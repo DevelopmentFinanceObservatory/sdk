@@ -95,6 +95,7 @@ const catalogueOf = (version: string, example: string): CatalogueResponse => ({
     by_origin: {
       dfo: { indicators: 1200, datasets: 30, publishers: 12 },
       data_commons: { indicators: 107717, datasets: 62, publishers: 30 },
+      un: { indicators: 0, datasets: 0, publishers: 0 },
     },
   },
   examples: [{ text: example, template: "", stat_var: "", place: "country/KEN" }],

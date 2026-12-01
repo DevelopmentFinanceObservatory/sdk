@@ -244,20 +244,21 @@ describe("a ref fetched with latest", () => {
 
 describe("a manifest's warnings", () => {
   test("reach the warning handler, or raise the first under strict", async () => {
-    const record = await scenario("fetch-spec-known-sentence");
-    const { spec } = stepOf(record, 0, "fetch");
+    const record = await scenario("fetch-spec-group-narrowed");
+    const { spec, window } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     const seen: DfoWarning[] = [];
     await fetchDataset(
       replay(record, { onWarning: (warning) => seen.push(warning) }).transport,
       spec,
+      { window },
     );
     assert.deepEqual(
       seen.map((warning) => warning.code),
       ["coverage_below_scope"],
     );
     assert.ok(seen.every((warning) => warning instanceof DataWarning));
-    await assert.rejects(fetchDataset(replay(record).transport, spec, { strict: true }), {
+    await assert.rejects(fetchDataset(replay(record).transport, spec, { window, strict: true }), {
       name: "DataWarning",
       code: "coverage_below_scope",
       severity: "warn",
@@ -265,22 +266,22 @@ describe("a manifest's warnings", () => {
   });
 
   test("lose their controls, which would reach a terminal as escapes", async () => {
-    const record = structuredClone(await scenario("fetch-spec-known-sentence"));
-    const { spec } = stepOf(record, 0, "fetch");
+    const record = structuredClone(await scenario("fetch-spec-group-narrowed"));
+    const { spec, window } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     for (const exchange of record.exchanges) {
       const body = exchange.response.json as { warnings?: Record<string, unknown>[] } | undefined;
       for (const warning of body?.warnings ?? []) warning["message"] = "\u001b[2Jclear\u202eflip";
     }
-    await assert.rejects(fetchDataset(replay(record).transport, spec, { strict: true }), {
+    await assert.rejects(fetchDataset(replay(record).transport, spec, { window, strict: true }), {
       name: "DataWarning",
       message: "[2Jclearflip [coverage_below_scope]",
     });
   });
 
   test('a warning with no code raises under strict with the code ""', async () => {
-    const record = structuredClone(await scenario("fetch-spec-known-sentence"));
-    const { spec } = stepOf(record, 0, "fetch");
+    const record = structuredClone(await scenario("fetch-spec-group-narrowed"));
+    const { spec, window } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     const withWarnings = record.exchanges
       .map((exchange) => exchange.response.json)
@@ -289,7 +290,7 @@ describe("a manifest's warnings", () => {
       );
     assert.ok(withWarnings.length > 0);
     for (const body of withWarnings) for (const warning of body.warnings) delete warning["code"];
-    await assert.rejects(fetchDataset(replay(record).transport, spec, { strict: true }), {
+    await assert.rejects(fetchDataset(replay(record).transport, spec, { window, strict: true }), {
       name: "DataWarning",
       code: "",
       severity: "warn",

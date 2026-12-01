@@ -250,8 +250,14 @@ async def test_a_spec_with_its_sentence_replays_the_recorded_build() -> None:
     replay = Replay("fetch-spec-known-sentence", base_url=BASE)
     call = replay.record["call"][0]["spec"]
     target = Spec(call["spec_id"], call["definition"], call["sentence"])
+    manifest = next(
+        e["response"]["json"]
+        for e in replay.record["exchanges"]
+        if e["request"]["method"] == "POST" and e["request"].get("path") == "/datasets"
+    )
     async with make(replay) as transport:
-        with pytest.warns(DataWarning, match="coverage falls short") as caught:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
             built = await fetch(transport, target)
     assert replay.exchanges == []
     expected = replay.record["expect"][0]["dataset"]["members"][0]
@@ -264,7 +270,9 @@ async def test_a_spec_with_its_sentence_replays_the_recorded_build() -> None:
     assert member.sentence == member.spec.sentence == expected["sentence"]
     assert member.digest == sha256_digest(member.data)
     assert member.spec.definition is not target.definition
-    assert caught[0].message.code == "coverage_below_scope"
+    assert [w.message.code for w in caught if isinstance(w.message, DataWarning)] == [
+        w["code"] for w in manifest.get("warnings", []) if w["severity"] != "info"
+    ]
     signed = replay.requests[-1]
     assert "authorization" not in signed.headers
     assert replay.requests[0].headers["authorization"] == f"Bearer {KEY}"
