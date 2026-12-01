@@ -13,6 +13,7 @@ export const COLUMN_ROLE_KEYS: Readonly<Record<string, string>> = {
   creditor: "origin",
   source: "origin",
   financingProvider: "origin",
+  financingExtender: "origin",
   recipient: "destination",
   debtor: "destination",
   target: "destination",

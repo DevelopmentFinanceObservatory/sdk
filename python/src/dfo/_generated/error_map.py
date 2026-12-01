@@ -124,7 +124,9 @@ ACTIONS: Final[dict[str, Action]] = {
     "facet_probe_ceiling": "fix_request",
     "filter_predicate_type_mismatch": "fix_request",
     "filter_unit_conversion_unsupported": "fix_request",
+    "frame_expired": "take_newest_version",
     "frame_not_refreshable": "fix_request",
+    "frame_not_served": "check_id",
     "frame_too_large": "fix_request",
     "frame_unavailable": "check_id",
     "growth_gap_year": "fix_request",
@@ -171,8 +173,10 @@ ACTIONS: Final[dict[str, Action]] = {
     "quotient_of_side_unit_unsupported": "fix_request",
     "quotient_of_zero_denominator": "fix_request",
     "rate_coverage_gap": "fix_request",
+    "recipe_frozen": "fix_request",
     "recipe_not_declared": "fix_request",
     "recipe_not_found": "check_id",
+    "recipe_not_migrated": "report",
     "refresh_not_permitted": "request_scope",
     "release_mismatch": "upgrade",
     "render_target_mismatch": "fix_request",
@@ -313,6 +317,7 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
 # Each code the website proxy answers itself: the HTTP status it answers with,
 # whose class the code raises at any status.
 PROXY_STATUSES: Final[dict[str, int]] = {
+    "invalid_api_key": 401,
     "rate_limited": 429,
     "transient_unavailable": 502,
 }

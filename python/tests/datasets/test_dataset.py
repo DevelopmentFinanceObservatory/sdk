@@ -133,7 +133,9 @@ def test_provenance_comes_from_the_manifest() -> None:
     assert data.citation.text == manifest()["citation"]["text"]
     assert data.sources == ("OECD Creditor Reporting System (CRS)",)
     assert data.licence == "OECD Terms and Conditions"
-    assert [notice.code for notice in data.warnings] == ["coverage_below_scope"]
+    assert [notice.code for notice in data.warnings] == [
+        warning["code"] for warning in manifest().get("warnings", [])
+    ]
     assert data.layout_version == str(manifest()["artifacts"][0]["rendering"]["layout"])
     assert data.assumptions == ()
     assert data.departures == data.requested_operations == ()

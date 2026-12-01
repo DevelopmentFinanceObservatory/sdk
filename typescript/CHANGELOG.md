@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The contract follows spec-kit `dc7574c`, whose served document is captured from dfo-apis `7ea5d68`. It adds the departure codes `codes_summed` and `dataset_defaulted`, the refusal codes `recipe_frozen`, `recipe_not_migrated`, `frame_not_served` and `frame_expired`, and the IATI reporter fields, and re-records every scenario at that commit.
+
 ## [0.9.0] - 2026-11-24
 
 ### Changed
