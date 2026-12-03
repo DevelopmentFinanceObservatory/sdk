@@ -261,6 +261,7 @@ test("a client has these methods and no others", () => {
     "search",
     "share",
     "snapshot",
+    "snapshotUrl",
     "storedVersions",
     "unshare",
     "withOptions",

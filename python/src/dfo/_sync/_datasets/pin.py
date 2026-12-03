@@ -20,6 +20,11 @@ the query of the rendering the member was built in, so it serves the same
 table. It reads the version's manifest first and refuses a version that is not
 pinned, since DFO holds an unpinned version for 30 days and a committed link to
 it breaks after that.
+
+`snapshot_url` gives a member's version as the permanent link to cite. It pins
+the version with the member's digest, which spends nothing when the version is
+already pinned, and returns the `url` DFO's answer names, unchanged: the
+version's page on the public site, whose host only the server knows.
 """
 
 from collections.abc import Mapping
@@ -106,10 +111,11 @@ def _dataset_members(data: object, caller: str) -> tuple[Member, ...]:
 
 
 def _pin_member(
-    transport: Transport, member: Member, *, deadline: float | None
-) -> None:
+    transport: Transport, member: Member | RefMember, *, deadline: float | None
+) -> tuple[Mapping[str, object], str | None]:
     """Pin one member's artifact by `deadline`, the clock reading the client's
-    `timeout` sets for the whole pin.
+    `timeout` sets for the whole pin, and return DFO's `pinned` object with the
+    answer's trace id.
 
     Raises:
         ContractError: The answer names another version or artifact
@@ -123,19 +129,53 @@ def _pin_member(
         deadline=deadline,
     )
     body = response_json(response)
+    trace_id = trace_id_of(response, body)
     pinned = body.get("pinned") if isinstance(body, Mapping) else None
-    named = (
-        (pinned.get("content_version"), pinned.get("artifact_digest"))
-        if isinstance(pinned, Mapping)
-        else None
-    )
-    if named != (member.content_version, member.digest):
+    if not isinstance(pinned, Mapping) or (
+        pinned.get("content_version"),
+        pinned.get("artifact_digest"),
+    ) != (member.content_version, member.digest):
         raise client_error(
             CONTRACT_VIOLATION,
             f"POST {path} answered no pin of {member.content_version} at "
             f"{member.digest}",
-            trace_id=trace_id_of(response, body),
+            trace_id=trace_id,
         )
+    return pinned, trace_id
+
+
+def snapshot_url(transport: Transport, member: object) -> str:
+    """Pin `member`'s version, then return its permanent link to cite.
+
+    Raises:
+        InvalidRequestError: `member` is not a Member or RefMember, or names a
+            frame DFO computed (`invalid_argument`), and no request is sent.
+        QuotaExceededError: The caller's daily pin allowance is spent
+            (`allowance_exhausted`).
+        ContractError: DFO answered for another version or artifact, or named
+            no link (`contract_violation`).
+    """
+    version = _reading(member, transport.caller, call="snapshot_url")
+    pinned, trace_id = _pin_member(
+        transport, version, deadline=transport.deadline(transport.timeout)
+    )
+    url = pinned.get("url")
+    if not isinstance(url, str) or not _is_web_url(url):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"The pin of {version.spec.spec_id} at {version.content_version} "
+            "answered no link to the version",
+            trace_id=trace_id,
+        )
+    return url
+
+
+def _is_web_url(text: str) -> bool:
+    try:
+        url = httpx2.URL(text)
+    except httpx2.InvalidURL:
+        return False
+    return url.scheme in ("https", "http") and bool(url.host)
 
 
 def file_url(transport: Transport, member: object) -> str:
@@ -149,7 +189,7 @@ def file_url(transport: Transport, member: object) -> str:
         DfoError: Whatever reading the version's manifest raised, such as
             `NotFoundError` for a version DFO never stored.
     """
-    reading = _reading(member, transport.caller)
+    reading = _reading(member, transport.caller, call="file_url")
     spec_id, content_version = reading.spec.spec_id, reading.content_version
     manifest, trace_id = stored_manifest(
         transport,
@@ -180,19 +220,20 @@ def file_url(transport: Transport, member: object) -> str:
     return str(url)
 
 
-def _reading(member: object, caller: str) -> Member | RefMember:
-    """`member`, refused unless it is a dataset version's member."""
+def _reading(member: object, caller: str, *, call: str) -> Member | RefMember:
+    """`member`, refused unless it is a dataset version's member, with `call`
+    named in the refusal."""
     if isinstance(member, DerivedMember | DerivedRefMember):
         raise client_error(
             INVALID_ARGUMENT,
-            f"file_url links to dataset versions, and {member.spec.spec_id} at "
+            f"{call} links to dataset versions, and {member.spec.spec_id} at "
             f"{member.content_version} is a frame DFO computed, which has no "
-            "stored file to link to. data.save(path) keeps its rows",
+            "stored version to link to. data.save(path) keeps its rows",
         )
     if not isinstance(member, Member | RefMember):
         raise client_error(
             INVALID_ARGUMENT,
-            "file_url takes a member of a Dataset, such as data.members[0] or "
+            f"{call} takes a member of a Dataset, such as data.members[0] or "
             f"data.ref.members[0] after data = {caller}.fetch(spec), not "
             f"{type(member).__name__}",
         )

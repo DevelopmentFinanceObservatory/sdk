@@ -12,7 +12,7 @@ import { Cards } from "./datasets/cards.ts";
 import type { Card, Served, Share, ShareUrl } from "./datasets/publication.ts";
 import { history, share, snapshot, unshare } from "./datasets/shares.ts";
 import type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";
-import { fileUrl, pin } from "./datasets/pin.ts";
+import { fileUrl, pin, snapshotUrl } from "./datasets/pin.ts";
 import type { Recipe } from "./datasets/recipe.ts";
 import { fetchDataset } from "./datasets/resolve.ts";
 import { waitFor } from "./datasets/operation.ts";
@@ -332,6 +332,7 @@ export class Client {
    *   the pin route does not take (`invalid_argument`); no request is sent.
    * @throws {QuotaExceededError} The daily pin allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
+   * @throws {ContractError} DFO answered for another version or artifact (`contract_violation`).
    */
   pin(data: Dataset): Promise<Dataset> {
     return pin(this.#transport, data);
@@ -352,6 +353,23 @@ export class Client {
    */
   fileUrl(member: Member | RefMember | DerivedMember | DerivedRefMember): Promise<string> {
     return fileUrl(this.#transport, member);
+  }
+
+  /**
+   * Pins a member's version, which cannot be undone and spends the daily pin allowance, then
+   * returns the version's permanent link to cite: its page on DFO's public site, which shows its
+   * rows and sources. `member` is one of `data.members` or `data.ref.members`. A version already
+   * pinned answers the same link and spends no allowance.
+   *
+   * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
+   *   frame DFO computed, which has no version link (`invalid_argument`), and no request is sent.
+   * @throws {QuotaExceededError} The daily pin allowance is spent (`allowance_exhausted`);
+   *   `retryAfterMs` says when it resets.
+   * @throws {ContractError} DFO answered for another version or artifact, or named no usable link
+   *   (`contract_violation`).
+   */
+  snapshotUrl(member: Member | RefMember | DerivedMember | DerivedRefMember): Promise<string> {
+    return snapshotUrl(this.#transport, member);
   }
 
   /**

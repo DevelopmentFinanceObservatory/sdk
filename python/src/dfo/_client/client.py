@@ -43,6 +43,7 @@ from dfo._datasets.dataset import Dataset
 from dfo._datasets.fetch import Session
 from dfo._datasets.pin import file_url as pinned_file_url
 from dfo._datasets.pin import pin as pin_versions
+from dfo._datasets.pin import snapshot_url as pinned_snapshot_url
 from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
 from dfo._datasets.recipe import Recipe
 from dfo._datasets.resolve import fetch
@@ -556,6 +557,8 @@ class AsyncClient:
                 (`invalid_argument`); no request is sent.
             QuotaExceededError: The daily pin allowance is spent
                 (`allowance_exhausted`); `retry_after` says when it resets.
+            ContractError: DFO answered for another version or artifact
+                (`contract_violation`).
         """
         return await pin_versions(self._session.transport, data)
 
@@ -583,6 +586,30 @@ class AsyncClient:
             NotFoundError: DFO never stored the version.
         """
         return await pinned_file_url(self._session.transport, member)
+
+    async def snapshot_url(
+        self, member: Member | RefMember | DerivedMember | DerivedRefMember, /
+    ) -> str:
+        """Pin a member's version, which cannot be undone and spends the daily
+        pin allowance, then return the version's permanent link to cite: its
+        page on DFO's public site, which shows its rows and sources.
+
+        A version already pinned answers the same link and spends no
+        allowance.
+
+        Args:
+            member: One of `data.members` or `data.ref.members`.
+
+        Raises:
+            InvalidRequestError: `member` is not a Member or RefMember, or names
+                a frame DFO computed, which has no version link
+                (`invalid_argument`), and no request is sent.
+            QuotaExceededError: The daily pin allowance is spent
+                (`allowance_exhausted`); `retry_after` says when it resets.
+            ContractError: DFO answered for another version or artifact, or
+                named no usable link (`contract_violation`).
+        """
+        return await pinned_snapshot_url(self._session.transport, member)
 
     async def share(
         self,

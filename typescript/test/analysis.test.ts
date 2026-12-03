@@ -1,4 +1,4 @@
-// DFO's operations: running a recipe, reading derived frames, pins and links to pinned files. The replies are the
+// DFO's operations: running a recipe, reading derived frames, pins, links to pinned files and version links. The replies are the
 // ones python/tests/_async/datasets/test_analysis.py replays, recorded from dfo-apis' analysis
 // runner over its test doubles: a chain of quotient_of then growth that drops three series over
 // two inputs, and a rolling rank that settles on 2022.
@@ -13,7 +13,7 @@ import { envFrom } from "../src/config/env.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
 import type { FetchedMember } from "../src/datasets/dataset.ts";
 import { derivedDataset } from "../src/datasets/derived.ts";
-import { fileUrl, pin } from "../src/datasets/pin.ts";
+import { fileUrl, pin, snapshotUrl } from "../src/datasets/pin.ts";
 import { recipe } from "../src/datasets/recipe.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { InvalidRequestError, VersionNotPinnedError } from "../src/core/errors.ts";
@@ -710,6 +710,106 @@ describe("fileUrl", () => {
     const { transport } = make(problem({ status: 404, code: "snapshot_not_found" }));
     await assert.rejects(fileUrl(transport, dataset.members[0]!), { name: "NotFoundError" });
   });
+});
+
+const SITE = "https://site.example/data";
+
+type Pinned = Record<string, unknown>;
+
+/** Gives a pin answer the version link, on a host apart from the client's base URL. */
+const withLink = (pinned: Pinned) => {
+  pinned["url"] = `${SITE}?spec=${String(pinned["id"])}&v=${String(pinned["content_version"])}`;
+};
+
+/** DFO's answer to a pin, its `pinned` object changed by `edit`. */
+const linked =
+  (edit: (pinned: Pinned) => void = withLink) =>
+  async (request: Seen) => {
+    const answer = (await pinned(request).json()) as { pinned: Pinned };
+    edit(answer.pinned);
+    return json(answer)();
+  };
+
+describe("snapshotUrl", () => {
+  for (const source of ["members", "ref"] as const) {
+    test(`pins a member of data.${source} and returns DFO's link unchanged`, async () => {
+      const data = await versions();
+      const [reading] = source === "members" ? data.members : data.ref.members;
+      assert.ok(reading && !isDerived(reading));
+      const { transport, seen } = make(linked(), linked());
+      const first = await snapshotUrl(transport, reading);
+      const again = await snapshotUrl(transport, reading);
+      const pinPath = `POST ${BASE}/datasets/${reading.spec.spec_id}/${reading.contentVersion}/pin`;
+      assert.deepEqual(calls(seen), [pinPath, pinPath]);
+      assert.deepEqual(body(seen, 0), { schema_version: 1, artifact_digest: reading.digest });
+      const link = `${SITE}?spec=${reading.spec.spec_id}&v=${reading.contentVersion}`;
+      assert.deepEqual([first, again], [link, link]);
+    });
+  }
+
+  for (const [name, edit] of [
+    ["missing", () => {}],
+    ["empty", (pinned: Pinned) => void (pinned["url"] = "")],
+    ["relative", (pinned: Pinned) => void (pinned["url"] = "/data?spec=x")],
+    ["a number", (pinned: Pinned) => void (pinned["url"] = 7)],
+  ] as const) {
+    test(`throws when DFO names no link (${name})`, async () => {
+      const { transport } = make(linked(edit));
+      await assert.rejects(snapshotUrl(transport, (await versions()).members[0]!), {
+        name: "ContractError",
+        code: "contract_violation",
+      });
+    });
+  }
+
+  for (const [name, answer, errorName, code] of [
+    [
+      "another version",
+      json({ schema_version: 1, pinned: { url: SITE } }),
+      "ContractError",
+      "contract_violation",
+    ],
+    [
+      "allowance spent",
+      problem({ status: 429, code: "allowance_exhausted" }),
+      "QuotaExceededError",
+      "allowance_exhausted",
+    ],
+  ] as const) {
+    test(`throws when DFO does not confirm the pin (${name})`, async () => {
+      const { transport, seen } = make(answer);
+      await assert.rejects(snapshotUrl(transport, (await versions()).members[0]!), {
+        name: errorName,
+        code,
+      });
+      assert.equal(seen.length, 1);
+    });
+  }
+
+  for (const [name, target] of [
+    ["a derived ref member", async () => member("rank")],
+    [
+      "a derived member",
+      async () => {
+        const { dataset } = await derivedDataset(
+          await member("rank"),
+          await recordedJson("analysis-rank-manifest.json"),
+          await recordedBytes("analysis-rank-frame.parquet"),
+        );
+        return dataset.members[0];
+      },
+    ],
+    ["a dataset", versions],
+  ] as const) {
+    test(`refuses ${name} unsent`, async () => {
+      const { transport, seen } = make();
+      await assert.rejects(snapshotUrl(transport, (await target()) as never), {
+        name: "InvalidRequestError",
+        code: "invalid_argument",
+      });
+      assert.deepEqual(seen, []);
+    });
+  }
 });
 
 test("client.analysis runs one step as a recipe of one step", async () => {
