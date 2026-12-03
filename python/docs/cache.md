@@ -46,7 +46,7 @@ finally:
     del os.environ["DFO_OFFLINE"]
 ```
 
-Under `DFO_OFFLINE=1` every request raises `NetworkError` with the code `offline` before it is sent, so `dfo.search`, `answer.choose`, and the lookups raise it. A fetch raises it when the cache holds no version of a spec (or of a `latest="stored"` member's spec), when a ref names a version the cache lacks, when the cache is off, and when a spec is narrowed with `window`, `entities`, or `facets`, since only the server knows which version a narrowing builds. The client reads the variable on each call, so set it before the call runs.
+Under `DFO_OFFLINE=1` every request raises `NetworkError` with the code `offline` before it is sent, so `dfo.search`, `answer.choose`, and the lookups raise it. `dfo.lookup.stat_vars` raises it too, even with the StatVar table cached, since only the server names the current table. A fetch raises it when the cache holds no version of a spec (or of a `latest="stored"` member's spec), when a ref names a version the cache lacks, when the cache is off, and when a spec is narrowed with `window`, `entities`, or `facets`, since only the server knows which version a narrowing builds. The client reads the variable on each call, so set it before the call runs.
 
 `stale` is True only under `DFO_OFFLINE=1`, and it travels into the file `save` writes. Fetch again with the network to clear it.
 

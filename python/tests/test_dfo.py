@@ -192,6 +192,8 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "Source",
                 "Start",
                 "StatChange",
+                "StatVarOrigin",
+                "StatVars",
                 "SummedReading",
                 "UnitConversion",
                 "UnknownPart",
@@ -225,6 +227,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "error_code",
                 "node",
                 "resolve",
+                "stat_vars",
             ],
         ),
         (

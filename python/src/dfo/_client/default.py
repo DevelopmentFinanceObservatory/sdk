@@ -54,6 +54,7 @@ from dfo._datasets.recipe import Recipe
 from dfo._datasets.stored_versions import StoredTarget, StoredVersions
 from dfo._generated.wire import ResolveKind
 from dfo._http.hooks import HeaderProvider
+from dfo._search.stat_vars import StatVarOrigin, StatVars
 from dfo._sync._client.client import Client
 from dfo._sync._datasets.fetch import Session
 from dfo._sync._datasets.resolve import fetch as _fetch
@@ -578,6 +579,30 @@ def catalogue(*, place: str | None = None) -> Catalogue:
             examples to that country.
     """
     return default_client().lookup.catalogue(place=place)
+
+
+def stat_vars(
+    *,
+    origin: StatVarOrigin | None = None,
+    source: str | None = None,
+    dataset: str | None = None,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> StatVars:
+    """Every StatVar DFO Search serves, as a table with one row per StatVar,
+    with the default client.
+
+    Takes `client.lookup.stat_vars`'s arguments.
+
+    Raises:
+        InvalidRequestError: `origin` is not `dfo`, `data_commons` or `un`, or
+            `source` or `dataset` is not a non-empty string
+            (`invalid_argument`); no request is sent.
+        NotFoundError: The table holds no such source or dataset
+            (`node_not_held`).
+    """
+    return default_client().lookup.stat_vars(
+        origin=origin, source=source, dataset=dataset, timeout=timeout
+    )
 
 
 def _reset_after_fork() -> None:

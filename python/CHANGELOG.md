@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `dfo.lookup.stat_vars(*, origin=None, source=None, dataset=None, timeout=CLIENT_TIMEOUT)`, with `Client.lookup.stat_vars` and `AsyncClient.lookup.stat_vars`, lists every StatVar DFO Search serves, about 200,000, as a `dfo.types.StatVars` table with one row per StatVar and the columns `stat_var`, `name`, `origins`, `datasets` and `sources`. It reads the Parquet file `GET /graph/variables/table` redirects to, checks its sha256 against the digest the URL names, keeps it in the cache under that digest, and filters it locally, so a full list costs two requests with a cold cache, one with a warm one, and no paging. A digest URL that answers 404 follows the redirect once more. `StatVars` converts with `to_pandas()`, `to_polars()` and `to_arrow()`, refuses iteration naming them, and carries `complete`, `gaps`, `total`, `built_from` and `origins_served`. `origin` takes a `dfo.types.StatVarOrigin`, `dfo`, `data_commons` or `un`; another value raises `InvalidRequestError` (`invalid_argument`) before any request. An origin the deployment does not serve gives no rows, `complete` False and the gap `origin_not_served`. A source or dataset the table does not list raises `NotFoundError` (`node_not_held`) naming the nearest it lists, and one it lists with no rows gives an empty, complete list. A table that does not list the refs it holds refuses a `source` or `dataset` filter with `ContractError` (`contract_violation`). Under `DFO_OFFLINE=1` the call raises `NetworkError` (`offline`), since only the server names the current table.
+
 ## [0.9.0] - 2026-11-24
 
 ### Changed

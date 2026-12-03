@@ -74,6 +74,8 @@ CANDIDATES = textwrap.dedent(
 # does not list; a value the caller passes is closed.
 CHOICES = textwrap.dedent(
     """
+    from typing import assert_type
+
     import dfo
     from dfo.types import Assumption, Departure, Notice
 
@@ -87,10 +89,16 @@ CHOICES = textwrap.dedent(
         raised: dfo.errors.ClientErrorCode = "refusal_without_code"
         dfo.fetch(spec, entities={"recipient": ["country/NGA"], "donor": None})
         dfo.lookup.resolve("Nigeria", kinds=["country", "code"])
+        listed = dfo.lookup.stat_vars(origin="un", timeout=30)
+        assert_type(listed, dfo.types.StatVars)
+        assert_type(listed.total, int | None)
+        origin: dfo.types.StatVarOrigin = "data_commons"
 
 
     def passes_only_listed_values(spec: dfo.Spec) -> None:
         dfo.lookup.resolve("Nigeria", kinds=["countries"])  # error
+        dfo.lookup.stat_vars(origin="dc")  # error
+        dfo.lookup.stat_vars("dfo")  # error
         dfo.fetch(spec, entities={"recipient": "country/NGA"})  # error
         severity: dfo.types.Severity = "loud"  # error
         reason: dfo.types.DeclinedReason = "rude"  # error
@@ -225,7 +233,7 @@ def pyright_errors(source: str, directory: Path) -> list[int]:
 
 @pytest.mark.parametrize(
     ("source", "count"),
-    [(CANDIDATES, 3), (CHOICES, 9), (FETCH_TARGETS, 13), (FORWARDED_TARGETS, 0)],
+    [(CANDIDATES, 3), (CHOICES, 11), (FETCH_TARGETS, 13), (FORWARDED_TARGETS, 0)],
     ids=[
         "answer-forms",
         "closed-inputs-open-outputs",

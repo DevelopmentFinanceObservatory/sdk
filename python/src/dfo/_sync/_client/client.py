@@ -165,7 +165,7 @@ class Client:
 
     def _attach(self, session: Session) -> None:
         self._session = session
-        self.lookup = Lookup(session.transport)
+        self.lookup = Lookup(session.transport, session.cache)
         self.analysis = Analysis(session.transport, session.cache)
         self.cards = Cards(session.transport)
 

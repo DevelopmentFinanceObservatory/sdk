@@ -218,6 +218,26 @@ Germny -> not found; nearest: Germany  country/DEU
 
 `match.entity.dcid` holds the code of a resolved name, `match.candidates` the places an ambiguous one could mean, and `match.near_matches` the nearest spellings. `match.raw` keeps the server's result. `resolve` also takes `kinds`, such as `["country"]`, to limit the node kinds a name may match, `code_system` with `kinds=["code"]` to match one code system's codes, such as `CRSPurposeCodeEnum`, and `expand_members=True` to inline each group's members. `dfo.lookup.node("country/NGA")` returns one place, with the regions it belongs to in `node.raw`, and `as_of=` reads the graph on a past date. `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes from an error, and `dfo.lookup.catalogue()` lists what Search holds data on, with example questions. The result types live in `dfo.types`.
 
+## List every StatVar
+
+`dfo.lookup.stat_vars()` lists every StatVar DFO Search serves, about 200,000, as a table with one row per StatVar. Convert it to pandas and search the names:
+
+```python
+stat_vars = dfo.lookup.stat_vars()
+print(stat_vars)
+
+df = stat_vars.to_pandas()
+debt = df[df["name"].str.contains("debt service", case=False, na=False)]
+print(len(debt))
+```
+
+```text
+207,678 StatVars, complete
+179
+```
+
+The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset. `origin=`, `source=` and `dataset=` narrow the list, and combine: `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. The client keeps the table in its cache under its digest, so a second call sends one small request, and `to_polars()` and `to_arrow()` convert it too.
+
 ## Settings, keys, and errors
 
 `dfo.search` and `dfo.fetch` use a default client that reads `DFO_BASE_URL` and your stored key. `dfo.Client` carries the same calls with its own settings, and closes its connections on exit:
