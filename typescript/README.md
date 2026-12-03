@@ -90,7 +90,7 @@ console.log(facts.operations.map((item) => item.phrase));
 console.log(facts.warnings.map((item) => item.message));
 ```
 
-`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions, and `sources` lists the sources the part's answer can read from, as the next section shows. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
+`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions. Every part's facts also hold `sources`, the sources its answer can read from, as the next section shows. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
 
 ## Read a part from another source
 

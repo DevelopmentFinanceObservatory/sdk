@@ -773,6 +773,20 @@ def offered_row_without_request() -> dict[str, Any]:
     return wire
 
 
+def current_row_with_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[2]["request"] = rows[0]["request"]
+    return wire
+
+
+def greyed_row_with_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[1]["request"] = rows[0]["request"]
+    return wire
+
+
 def rows_sharing_a_key() -> dict[str, Any]:
     wire = sources_offered(0)
     rows = wire["parts"][0]["sources"]
@@ -821,6 +835,8 @@ async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> Non
         (lambda: load("search-1.json"), (0, 0)),
         (offered_row_without_request, (0, None)),
         (rows_sharing_a_key, (CRS, None)),
+        (current_row_with_request, (2, None)),
+        (greyed_row_with_request, (1, None)),
     ],
     ids=[
         "current-row",
@@ -838,6 +854,8 @@ async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> Non
         "part-lists-no-sources",
         "row-without-request",
         "rows-share-a-key",
+        "current-row-with-request",
+        "greyed-row-with-request",
     ],
 )
 async def test_a_source_that_cannot_be_followed_raises_invalid_request(
@@ -850,6 +868,17 @@ async def test_a_source_that_cannot_be_followed_raises_invalid_request(
     assert caught.value.code == "choice_invalid"
     assert caught.value.trace_id is None
     assert len(server.posted) == 1
+
+
+async def test_a_part_word_that_names_no_part_lists_the_sourced_parts() -> None:
+    answer, _ = await ask("q", sources_offered(2))
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(0, part="gross OD")
+    assert caught.value.code == "choice_invalid"
+    assert message_of(caught.value) == (
+        'No part is named "gross OD"; did you mean "gross ODA"?'
+        "\n  0 = gross ODA, 1 = net ODA"
+    )
 
 
 async def test_a_key_that_names_no_row_lists_the_rows_and_the_nearest() -> None:

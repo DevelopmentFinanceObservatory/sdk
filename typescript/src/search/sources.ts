@@ -14,6 +14,7 @@ import type { ChoiceKey } from "./choices.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
 import { isRecord, list } from "../core/json.ts";
+import { partText } from "../core/parts.ts";
 import { nearest } from "../core/nearest.ts";
 import type { SourceRow } from "../core/parse.ts";
 import type { DatasetResubmitInput } from "../wire.ts";
@@ -35,18 +36,48 @@ export function sourceRequest(
   for (const key of part === undefined ? [source] : [source, part]) {
     if (!isKey(key)) throw refuse(`${String(key)} is not an index or a key.`);
   }
-  // A part is named by its index or its words; the words of a choice's options name none here.
-  const index = part === undefined ? sourcedPart(answer) : partIndex(answer.parts, [], part);
+  const index = part === undefined ? sourcedPart(answer) : sourcedPartNamed(answer, part);
   const rows = answer.facts[index]!.sources;
   if (rows.length === 0) throw refuse(`Part ${index} lists no sources.`);
   const row = sourceRow(index, rows, list(answer.parts[index]!["sources"]), source);
-  if (row.request !== null) return row.request;
+  // The current and greyed rows are refused whatever they carry, so a malformed row that holds
+  // a request beside either state posts nothing.
   const named = JSON.stringify(row.label || row.key);
   if (row.current) throw refuse(`${named} is already the source of part ${index}.`);
   if (row.status === "greyed") {
     throw refuse(`${named} cannot answer part ${index} (${row.reason ?? "greyed"}).`);
   }
-  throw refuse(`${named} carries no request to follow in part ${index}.`);
+  if (row.request === null) {
+    throw refuse(`${named} carries no request to follow in part ${index}.`);
+  }
+  return row.request;
+}
+
+/** The index of the part a key names: its index, or its variable text. A text that names no
+ *  part is refused with the nearest name and the parts that list sources. */
+function sourcedPartNamed(answer: Answer, key: ChoiceKey): number {
+  if (typeof key === "number") return partIndex(answer.parts, [], key);
+  const named = answer.parts.flatMap((part, index) => (partText(part) === key ? [index] : []));
+  if (named.length === 1) return named[0]!;
+  if (named.length > 1) {
+    throw refuse(`${named.length} parts are named ${JSON.stringify(key)}; use an index.`);
+  }
+  const listed = answer.parts.flatMap((part, index) => {
+    const name = partText(part);
+    return answer.facts[index]!.sources.length > 0 && name !== null && name !== ""
+      ? [{ index, name }]
+      : [];
+  });
+  throw unmatched(
+    `No part is named ${JSON.stringify(key)}`,
+    nearest(
+      key,
+      listed.map(({ name }) => name),
+      (name) => name.trim().toLowerCase(),
+    ),
+    "name a part by its index or its words",
+    listed.map(({ index, name }) => `${index} = ${name}`).join(", "),
+  );
 }
 
 /** The index of the only part that lists sources. */

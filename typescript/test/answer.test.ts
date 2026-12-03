@@ -480,6 +480,13 @@ describe("follow", () => {
     delete rowsOf(wire)[0]!["request"];
     return wire;
   };
+  /** Part 0 of the one-part answer with row `at` given row 0's request. */
+  const withRequestOn = (at: number) => (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[at]!["request"] = rows[0]!["request"];
+    return wire;
+  };
   const sharingAKey = (): Record<string, unknown> => {
     const wire = offered(0);
     const rows = rowsOf(wire);
@@ -502,6 +509,8 @@ describe("follow", () => {
     ["a part that lists no sources", () => body("answer-mixed-fetch-raises"), 0, 1],
     ["an offered row without a request", withoutRequest, 0, undefined],
     ["a key two rows share", sharingAKey, CRS, undefined],
+    ["the current row though it carries a request", withRequestOn(2), 2, undefined],
+    ["a greyed row though it carries a request", withRequestOn(1), 1, undefined],
   ];
   for (const [name, wire, source, part] of refused) {
     test(`refuses ${name}, with no request`, async () => {
@@ -515,6 +524,31 @@ describe("follow", () => {
       assert.equal(error.traceId, null);
     });
   }
+
+  test("refuses a part word that names no part with the nearest and the sourced parts", async () => {
+    const error = await rejection(
+      answerFromBody(offered(2), offline(), null).follow(0, { part: "gross OD" }),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      'No part is named "gross OD"; did you mean "gross ODA"?',
+      "  0 = gross ODA, 1 = net ODA",
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("holds each row's request frozen, apart from the part it was read from", () => {
+    const wire = offered(0);
+    const answer = answerFromBody(wire, offline(), null);
+    const { request } = answer.facts[0]!.sources[0]!;
+    assert.ok(request !== null);
+    const [entry] = request.entries;
+    assert.throws(() => {
+      (entry as { variable_text: string }).variable_text = "edited";
+    }, TypeError);
+    (rowsOf(wire)[0]!["request"] as { kind: string }).kind = "edited";
+    assert.equal(request.kind, "dataset_resubmit");
+  });
 
   test("refuses a key no row has with the nearest key and the rows", async () => {
     const error = await rejection(

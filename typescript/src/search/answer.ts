@@ -480,10 +480,11 @@ export class Answer {
    * original answer would. The body is checked as a fresh Search response is, with the same
    * parser and strict checks.
    *
-   * The check proves the body is well formed, not that it came from Search. `choose` and `fetch`
-   * post what the answer holds: each part's spec and identity, and a place option's
-   * `data_query`. So a forged body can send any spec definition or parsed input to Search and
-   * the build route, under the client's key. With a public-tier key that costs quota, which a
+   * The check proves the body is well formed, not that it came from Search. `choose`, `follow`
+   * and `fetch` post what the answer holds: each part's spec and identity, a place option's
+   * `data_query`, and a source row's `request`, which `follow` posts exactly as the JSON gives
+   * it. So a forged body can send any spec definition, parsed input or `dataset_resubmit` input
+   * to Search and the build route, under the client's key. With a public-tier key that costs quota, which a
    * question route already exposes, so rate-limit both routes per visitor. With a key scoped
    * beyond the public tier, keep the answer on the server, stored under a random id that the
    * page sends back, or sign it before it leaves.

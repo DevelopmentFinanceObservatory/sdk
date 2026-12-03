@@ -8,7 +8,7 @@
  * read forms. The strict check (`strict.ts`) owns the strict members and raises `ContractError`
  * at their pointer.
  */
-import { isRecord, list, objects, present, strings, text } from "./json.ts";
+import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
 import type {
   Assumption,
   DatasetResubmitInput,
@@ -50,8 +50,8 @@ export type SourceRow = {
   /** Codes for how the source's figures differ from the first answer's beyond the measure, such
    *  as `concept_narrower`. */
   readonly caveats: readonly string[];
-  /** The Search input `answer.follow` posts, as the server sent it; null on the current row and
-   *  on a greyed row. */
+  /** The Search input `answer.follow` posts, a frozen copy of the one the server sent; null on
+   *  the current row and on a greyed row. */
   readonly request: DatasetResubmitInput | null;
 };
 
@@ -107,8 +107,8 @@ function sourcesOf(value: unknown): readonly SourceRow[] {
         measureLabel: text(row["measure_label"]),
         measureDiffers: row["measure_differs"] === true,
         caveats: Object.freeze(strings(row["caveats"])),
-        // Posted back verbatim; Search checks it.
-        request: isRecord(request) ? (request as DatasetResubmitInput) : null,
+        // Posted back verbatim, so a caller's edit to the part cannot change it; Search checks it.
+        request: isRecord(request) ? frozenJson(request as DatasetResubmitInput) : null,
       });
     }),
   );

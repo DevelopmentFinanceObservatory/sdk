@@ -210,8 +210,10 @@ class AsyncAnswer:
         The answer reads as a fresh Search response does, with the same checks,
         and holds no more than the JSON does: `choose` posts back each part's
         spec and identity and a place option's `data_query` as the JSON gives
-        them. JSON from a web page can therefore send any spec or parsed input to
-        Search and the build route through the client's key. With a public-tier
+        them, and `follow` posts a source row's `request` exactly as the JSON
+        gives it. JSON from a web page can therefore send any spec, parsed input
+        or `dataset_resubmit` input to Search and the build route through the
+        client's key. With a public-tier
         key that costs quota, so rate-limit the routes per visitor; with a key
         beyond the public tier, keep the JSON on the server, under a random id
         the page sends back, or sign it before it leaves.
@@ -348,15 +350,13 @@ class AsyncAnswer:
             # A bool is an int, and a caller without a type checker can pass anything.
             if isinstance(key, bool) or not isinstance(key, int | str):
                 raise client_error(CHOICE_INVALID, f"{key!r} is not an index or a key.")
-        index = (
-            self._sourced_part() if part is None else _part_index(self.parts, (), part)
-        )
+        index = self._sourced_part() if part is None else self._part_named(part)
         rows = self.parts[index].sources
         if not rows:
             raise client_error(CHOICE_INVALID, f"Part {index} lists no sources.")
         row = _source_row(index, rows, source)
-        if row.request is not None:
-            return row.request
+        # The current and greyed rows are refused whatever they carry, so a
+        # malformed row that holds a request beside either state posts nothing.
         named = cited(row.label or row.key)
         if row.current:
             raise client_error(
@@ -367,8 +367,36 @@ class AsyncAnswer:
                 CHOICE_INVALID,
                 f"{named} cannot answer part {index} ({row.reason or 'greyed'}).",
             )
-        raise client_error(
-            CHOICE_INVALID, f"{named} carries no request to follow in part {index}."
+        if row.request is None:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{named} carries no request to follow in part {index}.",
+            )
+        return row.request
+
+    def _part_named(self, key: int | str) -> int:
+        """The index of the part `key` names: its index, or its variable text. A
+        text that names no part is refused with the nearest name and the parts
+        that list sources."""
+        if isinstance(key, int):
+            return _part_index(self.parts, (), key)
+        named = [i for i, part in enumerate(self.parts) if part.variable_text == key]
+        if len(named) == 1:
+            return named[0]
+        if named:
+            raise client_error(
+                CHOICE_INVALID, f"{len(named)} parts are named {key!r}; use an index."
+            )
+        listed = [
+            (index, part.variable_text)
+            for index, part in enumerate(self.parts)
+            if part.sources and part.variable_text
+        ]
+        raise _unmatched(
+            f"No part is named {cited(key)}",
+            nearest(key, [name for _, name in listed], _label_fold),
+            "name a part by its index or its words",
+            ", ".join(f"{index} = {name}" for index, name in listed),
         )
 
     def _sourced_part(self) -> int:
