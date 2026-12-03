@@ -596,7 +596,7 @@ def stat_vars(
     Raises:
         InvalidRequestError: `origin` is not `dfo`, `data_commons` or `un`, or
             `source` or `dataset` is not a non-empty string
-            (`invalid_argument`); no request is sent.
+            (`invalid_argument`), and no request is sent.
         NotFoundError: The table holds no such source or dataset
             (`node_not_held`), or the digest URL answered 404 after the
             redirect was asked again (`not_found`).

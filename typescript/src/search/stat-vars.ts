@@ -6,12 +6,13 @@
  * `stat_var`, `name`, `origins`, `datasets` and `sources`. Its key-value metadata holds
  * `built_from`, `gaps`, `origins_served`, `complete`, `sources_held` and `datasets_held`. The
  * client keeps the newest table it decoded, keyed by digest, so a call whose redirect names that
- * digest sends one request and decodes nothing, and concurrent calls share one download. The `origin`, `source` and `dataset` filters run
- * on the held table, so a filtered list never disagrees with the whole one.
+ * digest sends one request and decodes nothing, and concurrent calls share one download. The
+ * `origin`, `source` and `dataset` filters run on the held table, so a filtered list never
+ * disagrees with the whole one.
  *
  * A browser hides a redirect's `Location`, so there the client follows the redirect, hashes the
- * bytes it receives and keys the table by that hash. The browser's HTTP cache, not this client,
- * then spares a warm call the download.
+ * bytes it receives and keys the table by that hash. The browser's HTTP cache then spares a warm
+ * call the download.
  */
 
 import { parquetRead } from "hyparquet";
@@ -190,7 +191,7 @@ export function checkStatVarFilters({
   }
   if (dataset !== undefined && !isRef(dataset)) {
     throw clientError("invalid_argument", {
-      detail: `dataset is ${shown(dataset)}; pass a Dataset ref GET /api/graph/sources lists.`,
+      detail: `dataset is ${shown(dataset)}. Pass a Dataset ref that GET /api/graph/sources lists.`,
     });
   }
   return { origin: origin as StatVarOrigin | undefined, source, dataset };
@@ -257,7 +258,7 @@ function checkHeld(
     throw clientError("contract_violation", {
       detail:
         `The StatVar table lists no ${filter}s_held, so a ${filter} it holds no StatVars for ` +
-        "cannot be told from one DFO does not hold; filter the list's items yourself.",
+        "cannot be told from one DFO does not hold. Filter the list's items yourself.",
     });
   }
   if (held.has(ref)) return;
@@ -272,18 +273,18 @@ function checkHeld(
   });
 }
 
-/** The key under which a browser's hidden redirect loads, since its digest is known only once
- *  the bytes arrive. No digest is empty. */
+/** The load key for a browser's hidden redirect, whose digest is known only once the bytes
+ *  arrive. It is the empty string, which no digest is. */
 const FOLLOWED = "";
 
 /**
  * Reads the newest StatVar table and holds it, one per client. Concurrent calls that need the
- * same table share one download and decode. The shared load runs under no caller's `signal` or
- * `timeout`, only the client's own `timeout` and `attemptTimeout`; each caller, the first
- * included, races its own `signal` and deadline against it and rejects alone when they end the
- * wait. When every caller has left, the load runs on and holds its table, so the next call finds
- * it. A table is held only when its redirect answered after the one that named the held table,
- * so a slow call never replaces a newer table with an older one.
+ * same table share one download and decode. The shared load runs under the client's own
+ * `timeout` and `attemptTimeout` and under no caller's `signal` or `timeout`. Each caller, the
+ * first included, races its own `signal` and deadline against the load and rejects alone when
+ * they end the wait. When every caller has left, the load runs on and holds its table, so the
+ * next call finds it. A table is held only when its redirect answered after the one that named
+ * the held table, so a slow call never replaces a newer table with an older one.
  */
 export class StatVarTableReader {
   #held: StatVarTable | undefined;
@@ -294,15 +295,17 @@ export class StatVarTableReader {
   readonly #loading = new Map<string, Promise<StatVarTable>>();
 
   /**
-   * The newest StatVar table: the held one when the server's redirect names its digest, else
-   * the table downloaded and decoded. A digest URL that answers 404, one a newer table replaced
-   * or another instance never held, sends the client back to the redirect once.
+   * The newest StatVar table. It is the held one when the server's redirect names its digest,
+   * and otherwise the table downloaded and decoded. A digest URL that answers 404, because a
+   * newer table replaced it or another instance never held it, sends the client back to the
+   * redirect once.
    *
    * @throws {ContractError} The route answered other than a 302, 303 or 307 with a `Location`,
    *   or the `Location` is off the API's origin or no path ending
    *   `/graph/variables/table/<sha256 hex>`, or the digest URL answered other than a 200 or a
-   *   302 (`unexpected_response`); the bytes are not a Parquet table of the contract's columns
-   *   and metadata (`contract_violation`).
+   *   302 (`unexpected_response`).
+   * @throws {ContractError} The bytes are not a Parquet table of the contract's columns and
+   *   metadata (`contract_violation`).
    * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
    *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
    * @throws {ServerError} The bytes did not hash to their digest on two downloads
@@ -314,7 +317,7 @@ export class StatVarTableReader {
       const redirect = await transport.requestRaw({ path: TABLE_PATH, ...wait });
       this.#answered += 1;
       const order = this.#answered;
-      // A browser's redirect is opaque, status 0 with no Location: it follows it instead.
+      // A browser's redirect is opaque (status 0, no Location), so the client follows it.
       if (redirect.status === 0) {
         return await this.#load(transport, wait, FOLLOWED, order, (shared) =>
           this.#follow(transport, shared),
@@ -335,7 +338,7 @@ export class StatVarTableReader {
           return decodeStatVarTable(bytes, located.digest);
         });
       } catch (error) {
-        // A digest a newer table replaced: the redirect names the newer one.
+        // A newer table replaced this digest, and the redirect now names the newer one.
         if (attempt === 0 && error instanceof NotFoundError) continue;
         throw error;
       }
@@ -357,7 +360,7 @@ export class StatVarTableReader {
   /**
    * The table of the load in flight under `key`, or of `start`'s, which later calls share until
    * it settles. `start` gets the shared wait, which holds no caller's `signal`. The load holds
-   * its table as `order` allows; the caller waits for it only as long as its own `wait` allows.
+   * its table as `order` allows. The caller waits for it as long as its own `wait` allows.
    *
    * @throws {DfoTimeoutError} The caller's deadline passed (`deadline_exceeded`).
    */
@@ -389,9 +392,9 @@ export class StatVarTableReader {
 }
 
 /**
- * `loading`, or the caller's own end of the wait: its `signal` aborting rejects with the
- * signal's reason, and its deadline passing rejects with `deadline_exceeded`. Either leaves
- * `loading` running for the calls that share it.
+ * Waits for `loading` or for the caller's own end of the wait. The caller's `signal` aborting
+ * rejects with the signal's reason, and its deadline passing rejects with `deadline_exceeded`.
+ * Either leaves `loading` running for the calls that share it.
  */
 async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): Promise<T> {
   const { signal, deadline } = wait;
@@ -484,10 +487,10 @@ const COLUMNS: Readonly<Record<string, ColumnType>> = {
  * Decodes the StatVar table's bytes. The columns decode column by column, through hyparquet's
  * `onChunk`, which skips assembling rows.
  *
- * @throws {ContractError} The bytes are no Parquet file, a column, or a metadata key other than
- *   `sources_held` and `datasets_held`, is missing, a column or key is of another type,
- *   `complete` is other than `"true"` or `"false"`, or a cell or list item is null where the
- *   table admits none (`contract_violation`).
+ * @throws {ContractError} The bytes are not a Parquet file, a column or a metadata key is
+ *   missing (`sources_held` and `datasets_held` may be absent), a column or key has another type,
+ *   `complete` is neither `"true"` nor `"false"`, or a cell or list item is null where the table
+ *   admits none (`contract_violation`).
  */
 export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Promise<StatVarTable> {
   const file = readTableFile(bytes);

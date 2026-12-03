@@ -9,7 +9,7 @@
  * code the contract does not map; any other body raises `contract_violation`. The client reads no
  * more of it, so an unknown member or enum value passes through untouched. An options key a
  * lookup does not take raises `InvalidRequestError` (`invalid_argument`) before any request.
- * `statVars` reads a Parquet table instead, through `stat-vars.ts`.
+ * `statVars` reads a Parquet table through `stat-vars.ts`.
  */
 
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
@@ -321,7 +321,7 @@ export class Lookup {
    * Every StatVar DFO Search serves, about 208,000, with each one's name, origins, Datasets and
    * sources, narrowed by `origin`, `source` and `dataset`. The client reads the whole list as
    * one Parquet file the server names by its sha256 and keeps the newest one it read, so in
-   * Node a later call sends one request and downloads nothing until the list changes; in a
+   * Node a later call sends one request and downloads nothing until the list changes. In a
    * browser every call follows the redirect and the browser's HTTP cache spares the download.
    * Concurrent calls share one download, which an aborted or timed-out call leaves running for
    * the others. The filters run on that list.

@@ -103,7 +103,7 @@ class StatVars:
     dcids those datasets sit under. `datasets` is empty for a StatVar no dataset
     holds, such as a conversion recipe.
 
-    A StatVars holds no Python rows: convert it with `to_pandas()`,
+    A StatVars holds no Python rows. Convert it with `to_pandas()`,
     `to_polars()` or `to_arrow()`. `len()` counts the StatVars.
 
     Attributes:
@@ -111,10 +111,11 @@ class StatVars:
             False when the server marks the table incomplete, or when the list
             is filtered to an origin the deployment does not serve, which
             `gaps` names as `origin_not_served`.
-        gaps: The codes of each way the list falls short: the table's gaps,
-            such as `labels_not_held`, which says some names are null because
-            no table DFO holds in memory names those StatVars, kept on every
-            filtered list, and `origin_not_served` after them.
+        gaps: The codes of each way the list falls short. They are the
+            table's gaps, which every filtered list keeps, then
+            `origin_not_served` where it applies. `labels_not_held` says some
+            names are null because no table DFO holds in memory names those
+            StatVars.
         built_from: The builds the table was read from, by table name:
             `origin_catalogue`, `coverage_index` and `code_index`.
         origins_served: The origin groups the deployment serves, a subset of
@@ -137,11 +138,11 @@ class StatVars:
         return self._table.num_rows
 
     def __iter__(self) -> Never:
-        """Refuse, naming the conversions: a StatVars holds no Python rows."""
+        """Refuse, naming the conversions, since a StatVars holds no Python rows."""
         raise TypeError(_NOT_A_FRAME)
 
     def __getitem__(self, key: object, /) -> Never:
-        """Refuse, naming the conversions: a StatVars holds no Python columns."""
+        """Refuse, naming the conversions, since a StatVars holds no Python columns."""
         raise TypeError(_NOT_A_FRAME)
 
     def to_arrow(self) -> pa.Table:
@@ -169,7 +170,7 @@ class StatVars:
         with `complete`, `gaps`, `built_from` and `origins_served` in `attrs`.
 
         `df.explode("datasets")` gives one row per StatVar and dataset. A merge
-        or a concat drops `attrs`; the state stays on the StatVars.
+        or a concat drops `attrs`. The state stays on the StatVars.
 
         Raises:
             ImportError: pandas is not installed.

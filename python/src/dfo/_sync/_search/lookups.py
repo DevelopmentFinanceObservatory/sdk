@@ -14,7 +14,7 @@ raises as the class the contract maps that code to, else `contract_violation`. T
 client reads the rest tolerantly, so an unknown member or enum value passes
 through untouched.
 
-`stat_vars` reads the server's StatVar table instead, a Parquet file
+`stat_vars` reads the server's StatVar table, a Parquet file
 `dfo._search.stat_vars` decodes. `GET /graph/variables/table` redirects to the
 file's digest URL, and the file is kept in the client's cache under that digest,
 so a full list costs two requests with a cold cache and one with a warm one.
@@ -350,12 +350,12 @@ class Lookup:
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> StatVars:
         """Every StatVar DFO Search serves, about 200,000, as a table with one
-        row per StatVar: its dcid, name, origins, datasets and sources.
+        row per StatVar, holding its dcid, name, origins, datasets and sources.
 
         The client reads one Parquet file the server builds per catalogue
         build, keeps it in its cache under the file's digest, and applies the
         filters itself, which combine. A call with a warm cache sends one
-        request, which asks for the current digest; a cold one sends two, and
+        request, which asks for the current digest. A cold one sends two, and
         with the cache off every call sends both and downloads the file.
 
         Args:
@@ -374,18 +374,18 @@ class Lookup:
         Raises:
             InvalidRequestError: `origin` is not one of the three groups, or
                 `source` or `dataset` is not a non-empty string
-                (`invalid_argument`); no request is sent.
+                (`invalid_argument`), and no request is sent.
             NotFoundError: The table holds no such source or dataset
-                (`node_not_held`); the message names the nearest it holds. A
-                source or dataset it holds with no StatVars gives an empty,
-                complete list. Also raised when the digest URL answers 404
-                after the redirect was asked again, or the deployment holds no
-                origin catalogue to list from (`not_found`).
+                (`node_not_held`), and the message names the nearest it holds.
+                A source or dataset it holds with no StatVars gives an empty,
+                complete list. The digest URL answering 404 after the redirect
+                was asked again, or a deployment with no origin catalogue to
+                list from, raises it with `not_found`.
             ServerError: The file did not hash to its digest twice
                 (`digest_mismatch`).
             ContractError: The route answered anything but a 302, 303 or 307 to
                 the table's digest URL on the API, or the digest URL anything
-                but a 200 (`unexpected_response`); or the file is not a Parquet
+                but a 200 (`unexpected_response`), or the file is not a Parquet
                 table of the contract's columns and metadata, or a `source` or
                 `dataset` filter meets a table that does not list the refs it
                 holds (`contract_violation`).
