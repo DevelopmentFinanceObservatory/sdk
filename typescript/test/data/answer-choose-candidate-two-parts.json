@@ -581,11 +581,21 @@
               }
             ]
           }
-        }
+        },
+        "sources": [
+          {
+            "key": "dc/base/WorldDevelopmentIndicators",
+            "label": "World Development Indicators",
+            "kind": "same_series",
+            "current": true,
+            "status": "offered",
+            "measure_differs": false
+          }
+        ]
       }
     ],
     "rendered_sentence": "Answered 1 of 2 parts. Mortality has 2 readings. Kenya's deaths rate per 1,000 people. World Development Indicators · 2013 to 2022. Kenya's number of deaths. Kenya Census · 2018 to 2022. GDP in the 48 countries in Sub-Saharan Africa, 2013 to 2022. Current US dollars · World Development Indicators. The data holds no values for 1 of the 48 countries in Sub-Saharan Africa. You asked for sub-Saharan Africa. This shows the countries in it, each on its own.",
     "status": "mixed",
-    "trace_id": "40f89003d7464c898f286e421cc39cb6"
+    "trace_id": "50057abb0afb4f62ad7295f1843f76b8"
   }
 }

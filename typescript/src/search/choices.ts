@@ -52,7 +52,7 @@ type Entry = DatasetResubmitInput["entries"][number];
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
 
 /** The gaps of the parts that await a choice: a candidates part's, or one that offers options. */
-export const waitingGaps = (answer: Answer): Gap[] =>
+export const waitingGaps = (answer: Pick<Answer, "gaps">): Gap[] =>
   answer.gaps.filter((gap) => gap.kind === "choice" || gap.options.length > 0);
 
 /** The gap of the only part that awaits a choice. */
@@ -68,14 +68,15 @@ export function onlyChoice(answer: Answer): Gap {
 
 /** The gap of the part a key names: its index, its variable text, or a word its options settle. */
 export function gapNamed(answer: Answer, key: ChoiceKey): Gap {
-  const index = partIndex(answer, key);
+  const index = partIndex(answer.parts, answer.gaps, key);
   const gap = answer.gaps.find((candidate) => candidate.partIndex === index);
   if (gap === undefined) throw refuse(`Part ${JSON.stringify(key)} already has a reading.`);
   return gap;
 }
 
-function partIndex(answer: Answer, key: ChoiceKey): number {
-  const { parts, gaps } = answer;
+/** The index of the part a key names among `parts`: its index, its variable text, or a word the
+ *  options of one of `gaps` settle. */
+export function partIndex(parts: readonly Part[], gaps: readonly Gap[], key: ChoiceKey): number {
   if (typeof key === "number") {
     if (Number.isInteger(key) && key >= 0 && key < parts.length) return key;
     throw refuse(`Part ${key} is out of range; the answer has ${parts.length} parts.`);
@@ -88,7 +89,7 @@ function partIndex(answer: Answer, key: ChoiceKey): number {
   }
   if (named.length === 1) return named[0]!;
   if (named.length === 0) {
-    const waiting = waitingGaps(answer).map((gap) => ({ gap, names: namesOf(gap) }));
+    const waiting = waitingGaps({ gaps }).map((gap) => ({ gap, names: namesOf(gap) }));
     const names = waiting.flatMap((waited) => waited.names);
     throw unmatched(
       `No part is named ${JSON.stringify(key)}`,
@@ -112,7 +113,7 @@ function namesOf(gap: Gap): string[] {
 
 /** The refusal of a key that names nothing: `lead`, then the nearest match, or else `how` to
  *  name one, and the valid choices on a line of their own. */
-function unmatched(
+export function unmatched(
   lead: string,
   near: string | undefined,
   how: string,

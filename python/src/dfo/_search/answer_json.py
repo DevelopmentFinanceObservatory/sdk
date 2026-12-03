@@ -58,6 +58,7 @@ _PART: Kept = {
     "reading_assumptions": True,
     "departures": True,
     "warnings": True,
+    "sources": True,
     "spec": _SPEC,
     "candidates": {"specs": _SPEC, "ordering": True, "truncated": True},
     "no_data": {

@@ -120,6 +120,39 @@ Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · Worl
 
 The choice searches again with that place pinned. Whether Search asks or picks a country for you depends on the wording, so a script that cannot stop to ask uses the full name, "GDP of the Democratic Republic of the Congo". [Look up a place code](../README.md#look-up-a-place-code) lists every place a name matches. A question can repeat a wording, as "aid from Congo to Congo" does, so each place `Option` carries `entity_choice`, the number of the wording it settles, and a menu groups options by it.
 
+## Read a part from another source
+
+Each part lists the sources its answer can read from in `part.sources`, one `SourceRow` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+
+```python
+answer = dfo.search("ODA to Kenya in 2022")
+for index, row in enumerate(answer.parts[0].sources):
+    print(index, row.key, "current" if row.current else row.reason or row.status)
+```
+
+```text
+0 provenance/OECDCreditorReportingSystem offered
+1 provenance/OECDDAC1 role_not_published
+2 provenance/OECDDAC2A current
+3 provenance/OECDDAC2B no_counterpart
+4 dataset/InternationalAidTransparencyInitiative offered
+```
+
+`answer.follow(source)` reads the part from another offered source, named by its index or its `key`, and returns Search's answer:
+
+```python
+crs = answer.follow("provenance/OECDCreditorReportingSystem")
+print(crs.sentence)
+```
+
+```text
+Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
+```
+
+The follow posts the row's `request` to Search as it stands, in one request with no model call. The other parts keep their answers. In a question of several parts, name the part by its index or its words: `answer.follow(0, part="gross ODA")`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measure_label` names the measure that source shows, and `measure_differs` is True when it is not the measure of the part's first answer, as gross disbursements differ from net ODA. `caveats` holds codes for other differences, such as `overlapping_reporters`.
+
+The current row and a greyed row carry no request. Following one raises `InvalidRequestError` with the code `choice_invalid` before any request, and a greyed row's `reason` says why its source cannot answer, such as `role_not_published`.
+
 ## Take the answered parts
 
 `fetch(partial=True)` builds the parts that have a reading and lists the rest in `data.missing`. In "debt service paid by Kenya and the price of tea in Kenya", Search finds no indicator for the price of tea:
@@ -308,7 +341,7 @@ for part in answer.parts:
 - `UnsupportedPart(reason)` was understood and is outside what DFO answers.
 - `UnknownPart(status, raw)` has a status newer than this client. Upgrade `development-finance` to read it.
 
-Every part also carries `variable_text` (the question's words for it), `sentence`, `departures`, `operations`, `assumptions`, and `warnings`. Each `Assumption` is a choice Search made that the question left open, such as the aid type, with its `kind`, `binding_ref`, `text`, and `refs`. The sentence states them in its "Assumed: ..." clause.
+Every part also carries `variable_text` (the question's words for it), `sentence`, `departures`, `operations`, `assumptions`, `warnings`, and `sources`, the sources its answer can read from. Each `Assumption` is a choice Search made that the question left open, such as the aid type, with its `kind`, `binding_ref`, `text`, and `refs`. The sentence states them in its "Assumed: ..." clause.
 
 ## Next
 

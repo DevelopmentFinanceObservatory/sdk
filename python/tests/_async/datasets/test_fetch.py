@@ -251,8 +251,7 @@ async def test_a_spec_with_its_sentence_replays_the_recorded_build() -> None:
     call = replay.record["call"][0]["spec"]
     target = Spec(call["spec_id"], call["definition"], call["sentence"])
     async with make(replay) as transport:
-        with pytest.warns(DataWarning, match="coverage falls short") as caught:
-            built = await fetch(transport, target)
+        built = await fetch(transport, target)
     assert replay.exchanges == []
     expected = replay.record["expect"][0]["dataset"]["members"][0]
     (member,) = built.members
@@ -264,7 +263,6 @@ async def test_a_spec_with_its_sentence_replays_the_recorded_build() -> None:
     assert member.sentence == member.spec.sentence == expected["sentence"]
     assert member.digest == sha256_digest(member.data)
     assert member.spec.definition is not target.definition
-    assert caught[0].message.code == "coverage_below_scope"
     signed = replay.requests[-1]
     assert "authorization" not in signed.headers
     assert replay.requests[0].headers["authorization"] == f"Bearer {KEY}"

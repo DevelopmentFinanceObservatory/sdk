@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `answer.follow(source, { part, signal, timeout })` reads a part from another of the sources Search lists for it and returns Search's new answer. `source` is a row's index in the part's `sources` or its `key`, such as `"provenance/OECDDAC2A"`, and `part` names the part by its index or its variable text, needed only when several parts list sources. The call posts the row's `request` to Search unchanged, in one request with no model call. The new answer reads as an answer to a question in words, also when the first answered a search by codes. A row that is the part's current source, is greyed or carries no request, a key that is not an index or a string or names no part or row or several rows, and a part that lists no sources throw `InvalidRequestError` (`choice_invalid`) before any request; a key that names no row gets the nearest key and the part's rows.
+- `PartFacts.sources`, and so `answer.facts[i].sources` and `partFacts(part).sources`, holds the part's `SourceRow`s, one per item of the part's `sources` in Search's order. A `SourceRow` has `key`, `label`, `kind`, `status`, `current`, `reason`, `measureLabel`, `measureDiffers`, `caveats` and `request`. `@developmentfinance/client/types` exports `SourceRow`, `SourceKey` and `FollowOptions`, and the wire types `PartSource` and `DatasetResubmitInput` they name.
+- `answer.toJSON()` keeps each part's `sources`, so an answer read back with `Answer.fromJSON` follows a row as the live answer does.
+
+### Changed
+
+- The contract follows spec-kit `cca44be`, whose served document is captured from dfo-apis `5596076f7`. It adds each answer part's `sources`, `entry` and `asked`, the `follow_source` scenario step and the `search-sources-offered` and `search-proxy-invalid-api-key` scenarios, and re-records the scenarios at that commit. The wire types in `@developmentfinance/client/wire` follow it: they add `PartSource`, `PartSourceYears`, `PartAsked`, `PartOrigin` and the other schemas the served document adds, and `DefinitePart`, `CandidatesPart`, `NoDataPart` and `UnsupportedPart` gain the optional members it adds, such as `sources`, `entry` and `origin`. `CatalogueResponse`'s `counts.by_origin` gains the required `un`.
+- The website proxy's `invalid_api_key` refusal, a 401 for a key the proxy does not know or one disabled, expired or malformed, throws `AuthenticationError` and is not retried.
+- The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) throw the class their action maps to.
+- The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.
+
 ## [0.9.0] - 2026-11-24
 
 ### Changed

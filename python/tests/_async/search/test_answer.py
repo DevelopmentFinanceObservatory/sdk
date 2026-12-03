@@ -757,6 +757,113 @@ async def test_several_waiting_parts_name_the_keyword_that_picks_one() -> None:
     assert "answer.choose(option, part=part)" in str(caught.value)
 
 
+def sources_offered(index: int) -> dict[str, Any]:
+    """The Search response at `index` of `search-sources-offered`: 0 is a
+    one-part answer whose part 0 reads DAC2a and offers the CRS and IATI, 2 a
+    two-part answer whose parts both list sources."""
+    record = json.loads(
+        (CONTRACT / "scenarios/search-sources-offered.json").read_text()
+    )
+    return copy.deepcopy(record["exchanges"][index]["response"]["json"])
+
+
+def offered_row_without_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    del wire["parts"][0]["sources"][0]["request"]
+    return wire
+
+
+def rows_sharing_a_key() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[4]["key"] = rows[0]["key"]
+    return wire
+
+
+CRS = "provenance/OECDCreditorReportingSystem"
+
+
+@pytest.mark.parametrize("source", [0, CRS], ids=["index", "key"])
+async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> None:
+    first = sources_offered(0)
+    answer, server = await ask("ODA to Kenya in 2022", first, sources_offered(1))
+    rows = answer.parts[0].sources
+    assert [(row.key, row.status, row.current) for row in rows[:3]] == [
+        (CRS, "offered", False),
+        ("provenance/OECDDAC1", "greyed", False),
+        ("provenance/OECDDAC2A", "offered", True),
+    ]
+    assert rows[1].reason == "role_not_published"
+    followed = await answer.follow(source)
+    assert server.posted[1] == {
+        "schema_version": 1,
+        "input": first["parts"][0]["sources"][0]["request"],
+    }
+    assert [row.key for row in followed.parts[0].sources if row.current] == [CRS]
+    assert followed.question == "ODA to Kenya in 2022"
+
+
+@pytest.mark.parametrize(
+    ("body", "call"),
+    [
+        (lambda: sources_offered(0), (2, None)),
+        (lambda: sources_offered(0), ("provenance/OECDDAC2A", 0)),
+        (lambda: sources_offered(0), (1, None)),
+        (lambda: sources_offered(0), (5, None)),
+        (lambda: sources_offered(0), (-1, None)),
+        (lambda: sources_offered(0), ("provenance/Nope", None)),
+        (lambda: sources_offered(0), (True, None)),
+        (lambda: sources_offered(0), (None, None)),
+        (lambda: sources_offered(0), (0, True)),
+        (lambda: sources_offered(0), (0, 1)),
+        (lambda: sources_offered(2), (0, None)),
+        (lambda: load("search-1.json"), (0, None)),
+        (lambda: load("search-1.json"), (0, 0)),
+        (offered_row_without_request, (0, None)),
+        (rows_sharing_a_key, (CRS, None)),
+    ],
+    ids=[
+        "current-row",
+        "current-row-by-key",
+        "greyed-row",
+        "row-out-of-range",
+        "row-negative",
+        "no-such-key",
+        "row-key-a-boolean",
+        "row-key-none",
+        "part-key-a-boolean",
+        "part-out-of-range",
+        "several-parts-list-sources",
+        "no-part-lists-sources",
+        "part-lists-no-sources",
+        "row-without-request",
+        "rows-share-a-key",
+    ],
+)
+async def test_a_source_that_cannot_be_followed_raises_invalid_request(
+    body: Callable[[], dict[str, Any]], call: tuple[Any, Any]
+) -> None:
+    answer, server = await ask("q", body())
+    source, part = call
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(source, part=part)
+    assert caught.value.code == "choice_invalid"
+    assert caught.value.trace_id is None
+    assert len(server.posted) == 1
+
+
+async def test_a_key_that_names_no_row_lists_the_rows_and_the_nearest() -> None:
+    answer, _ = await ask("q", sources_offered(0))
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow("provenance/OECDDAC2")
+    assert message_of(caught.value) == (
+        'Part 0 lists no source "provenance/OECDDAC2"; did you mean '
+        '"provenance/OECDDAC1"?\n  0 = provenance/OECDCreditorReportingSystem, '
+        "1 = provenance/OECDDAC1, 2 = provenance/OECDDAC2A (current), "
+        "3 = provenance/OECDDAC2B, 4 = dataset/InternationalAidTransparencyInitiative"
+    )
+
+
 async def test_a_resubmit_echoes_a_parts_separate_flag_and_operations() -> None:
     definite = load("search-1.json")["parts"][0]
     definite["separate"] = True

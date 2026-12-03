@@ -62,7 +62,7 @@ from dfo._core.errors import (
     VersionUnavailableError,
 )
 from dfo._core.refs import DatasetRef, RefMember
-from dfo._core.types import Gap, Rendering, Spec
+from dfo._core.types import Gap, Part, Rendering, Spec
 from dfo._datasets import analysis as _analysis
 from dfo._datasets import fetch as _fetch
 from dfo._datasets import operation as _operation
@@ -106,6 +106,7 @@ BASE_URLS = {
 STEP_KEYS = {
     "search": {"op", "question"},
     "choose": {"op", "part", "option"},
+    "follow_source": {"op", "part", "source"},
     "fetch-answer": {"op", "layout", "partial", "strict", "party_totals"},
     "fetch-spec": {
         "op",
@@ -125,6 +126,9 @@ STEP_KEYS = {
     "analysis": {"op", "tree", "latest", "include"},
     "stored_versions": {"op", "targets", "built"},
 }
+
+# The step forms that act on the answer an earlier step gave.
+ANSWERING = ("choose", "follow_source", "fetch-answer")
 
 
 def _load_scenarios() -> dict[str, dict[str, Any]]:
@@ -365,6 +369,8 @@ def _run(
             started = client.search(step["question"])
         case "choose":
             started = answer.choose(step["option"], **_options(step, "part"))
+        case "follow_source":
+            started = answer.follow(step["source"], part=step["part"])
         case "fetch-answer":
             options = _options(step, "layout", "partial", "strict", "party_totals")
             started = answer.fetch(**options)
@@ -640,6 +646,43 @@ class Step:
     pollers: list[AnyPoller]
     retry_waits: list[float]
     pending_waits: list[float] = field(default_factory=list)
+    # The answer a follow_source step followed a row of, and the part it named.
+    followed_from: Any = None
+    followed_part: int | None = None
+
+
+def _followed(answer: AsyncAnswer | Answer, step: Step) -> dict[str, Any] | None:
+    """A follow_source step's `followed`: the key of the one row the followed
+    part marks current, and the other parts whose status or spec_id changed or
+    that one answer lacks. None for any other step."""
+    if step.followed_part is None:
+        return None
+    part, before = step.followed_part, step.followed_from
+    current = None
+    if part < len(answer.parts):
+        marked = [row for row in answer.parts[part].sources if row.current]
+        if len(marked) == 1 and isinstance(key := marked[0].raw.get("key"), str):
+            current = key
+    count = max(len(before.parts), len(answer.parts))
+    changed = [
+        index
+        for index in range(count)
+        if index != part
+        and (
+            index >= len(before.parts)
+            or index >= len(answer.parts)
+            or _reading(before.parts[index]) != _reading(answer.parts[index])
+        )
+    ]
+    return {"current_source": current, "changed_parts": changed}
+
+
+def _reading(part: Part) -> tuple[object, object]:
+    """A part's status and its spec's spec_id, as the server sent them."""
+    spec = part.raw.get("spec")
+    return part.raw.get("status"), spec.get("spec_id") if isinstance(
+        spec, Mapping
+    ) else None
 
 
 # The classes of the warnings the client issues itself, which carry a code from
@@ -707,6 +750,7 @@ COMMON: dict[str, Reader] = {
 # The members an outcome of a kind leaves out when they hold nothing, read on
 # every step of that kind and compared as None when the outcome leaves them out.
 ABSENT: dict[str, tuple[str, ...]] = {
+    "answer": ("followed",),
     "dataset": ("party_totals_left_out",),
     "analysis": ("pending_waits", "freshness", "left_out_series"),
     "stored_versions": ("changed",),
@@ -729,6 +773,7 @@ READERS: dict[str, tuple[tuple[type, ...], dict[str, Reader]]] = {
                 }
                 for gap in answer.gaps
             ],
+            "followed": _followed,
         },
     ),
     "dataset": (
@@ -852,7 +897,7 @@ async def _replay(
     operation: Any = None
     for index, (step, outcome) in enumerate(zip(calls, outcomes, strict=True)):
         where = f"step {index} ({step['op']})"
-        if revive and _form(step) in ("choose", "fetch-answer"):
+        if revive and _form(step) in ANSWERING:
             answer = type(answer).from_json(answer.to_json(), client=client)
         retried, pended = len(clock.retry_waits), len(clock.pending_waits)
         with warnings.catch_warnings(record=True) as issued:
@@ -876,6 +921,8 @@ async def _replay(
             taken,
             clock.retry_waits[retried:],
             clock.pending_waits[pended:],
+            followed_from=answer,
+            followed_part=step["part"] if step["op"] == "follow_source" else None,
         )
         _check(where, outcome, result, waited)
         if isinstance(result, AsyncAnswer | Answer):
@@ -899,7 +946,7 @@ def fresh_process(monkeypatch: pytest.MonkeyPatch) -> None:
 ANSWER_STEPS = [
     name
     for name, record in SCENARIOS.items()
-    if any(_form(step) in ("choose", "fetch-answer") for step in record["call"])
+    if any(_form(step) in ANSWERING for step in record["call"])
 ]
 
 
@@ -925,8 +972,9 @@ def test_scenario_replays(
 def test_a_revived_answer_sends_the_requests_the_original_sends(
     name: str, flavour: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An answer read back from `to_json` chooses and fetches as the answer it
-    was written from: the same requests, byte for byte, and the same outcomes."""
+    """An answer read back from `to_json` chooses, follows a source and fetches
+    as the answer it was written from: the same requests, byte for byte, and the
+    same outcomes."""
     record = SCENARIOS[name]
     sent = []
     for revive in (False, True):
@@ -980,12 +1028,12 @@ def test_the_latest_replay_covers_both_layouts() -> None:
     assert layouts == {"long", "frame"}
 
 
-def test_the_revived_replay_covers_choose_steps() -> None:
-    """A cut that drops a member a choice posts fails a revived replay."""
+@pytest.mark.parametrize("op", ["choose", "follow_source"])
+def test_the_revived_replay_covers_the_steps_that_post_back(op: str) -> None:
+    """A cut that drops a member a choice or a followed row posts fails a
+    revived replay."""
     assert any(
-        step["op"] == "choose"
-        for name in ANSWER_STEPS
-        for step in SCENARIOS[name]["call"]
+        step["op"] == op for name in ANSWER_STEPS for step in SCENARIOS[name]["call"]
     )
 
 

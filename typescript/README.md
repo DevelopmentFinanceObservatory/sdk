@@ -90,7 +90,32 @@ console.log(facts.operations.map((item) => item.phrase));
 console.log(facts.warnings.map((item) => item.message));
 ```
 
-`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
+`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions, and `sources` lists the sources the part's answer can read from, as the next section shows. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
+
+## Read a part from another source
+
+Each part lists the sources its answer can read from in `answer.facts[i].sources`, one `SourceRow` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+
+```ts
+const oda = await client.search("ODA to Kenya in 2022");
+for (const [index, row] of oda.facts[0]!.sources.entries()) {
+  console.log(index, row.key, row.current ? "current" : (row.reason ?? row.status));
+}
+
+const crs = await oda.follow("provenance/OECDCreditorReportingSystem");
+console.log(crs.sentence);
+```
+
+```text
+0 provenance/OECDCreditorReportingSystem offered
+1 provenance/OECDDAC1 role_not_published
+2 provenance/OECDDAC2A current
+3 provenance/OECDDAC2B no_counterpart
+4 dataset/InternationalAidTransparencyInitiative offered
+Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
+```
+
+`follow` takes the row's index or its `key`, posts the row's `request` to Search as it stands, in one request with no model call, and returns Search's answer. The other parts keep their answers. In a question of several parts, name the part by its index or its words: `answer.follow(0, { part: "gross ODA" })`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measureLabel` names the measure that source shows, `measureDiffers` is true when it is not the measure of the part's first answer, and `caveats` holds codes for other differences, such as `overlapping_reporters`. The current row and a greyed row carry no request, and following one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
 
 ## Narrow a fetch
 

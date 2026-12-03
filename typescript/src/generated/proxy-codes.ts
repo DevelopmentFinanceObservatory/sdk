@@ -1,3 +1,7 @@
 // Generated from contract/proxy-codes.json and contract/actions.json by `pnpm generate`. Do not edit by hand.
 
-export const PROXY_CODE_STATUSES = { rate_limited: 429, transient_unavailable: 502 } as const;
+export const PROXY_CODE_STATUSES = {
+  invalid_api_key: 401,
+  rate_limited: 429,
+  transient_unavailable: 502,
+} as const;

@@ -9,7 +9,12 @@ from typing import Final
 
 READING_COLUMNS: Final[tuple[tuple[str, ...], ...]] = (
     ("time_period",),
-    ("financingProvider_label", "financingProvider"),
+    (
+        "financingProvider_label",
+        "financingProvider",
+        "financingExtender_label",
+        "financingExtender",
+    ),
     ("financingRecipient_label", "financingRecipient"),
     ("observationAbout_label", "observationAbout"),
     ("crsPurpose_label", "stat_var_crsPurpose"),

@@ -129,7 +129,12 @@ def test_one_member_matches_the_recorded_expectation() -> None:
 
 
 def test_provenance_comes_from_the_manifest() -> None:
-    data = built()
+    member = recorded_member()
+    body = copy.deepcopy(dict(member.manifest))
+    body["warnings"] = [
+        {"code": "coverage_below_scope", "severity": "warn", "message": "Short."}
+    ]
+    data = built(replace(member, manifest=body))
     assert data.citation.text == manifest()["citation"]["text"]
     assert data.sources == ("OECD Creditor Reporting System (CRS)",)
     assert data.licence == "OECD Terms and Conditions"

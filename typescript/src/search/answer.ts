@@ -3,7 +3,8 @@
  *
  * An answer holds readings. `fetch` builds the dataset when the answer is complete, and raises
  * `IncompleteAnswerError` before any build when it has a gap. `choose` settles a part
- * that awaits a choice and returns a new answer. `toJSON` and `Answer.fromJSON` carry an answer
+ * that awaits a choice and returns a new answer, and `follow` reads a part from another of the
+ * sources it lists. `toJSON` and `Answer.fromJSON` carry an answer
  * across a request, as between a web page and its server.
  */
 import { answerJson, readAnswerJson } from "./answer-json.ts";
@@ -11,6 +12,8 @@ import type { AnswerJson } from "./answer-json.ts";
 import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
 import { choiceInput, gapNamed, onlyChoice, pick } from "./choices.ts";
 import type { ChoiceKey } from "./choices.ts";
+import { sourceRequest } from "./sources.ts";
+import type { SourceKey } from "./sources.ts";
 import type { Client } from "../client.ts";
 import { clientError, problemAt200 } from "../core/errors.ts";
 import type { Dataset } from "../datasets/dataset.ts";
@@ -154,6 +157,13 @@ export type ChooseOptions = SearchOptions & {
   readonly part?: ChoiceKey;
 };
 
+/** A follow's options: the part whose source row it follows, and the Search request's signal and
+ *  timeout. */
+export type FollowOptions = SearchOptions & {
+  /** The part, by its index or its variable text. Needed only when several parts list sources. */
+  readonly part?: ChoiceKey;
+};
+
 /** A fetch's options, less the gaps the answer supplies. `window`, `entities` and `facets`
  *  narrow every reading, and `currency`, `priceBasis` and `baseYear` convert every reading, as
  *  `client.fetch` does for one spec. `strict` also throws the `SearchWarning` instead of
@@ -173,6 +183,13 @@ export const SEARCH_OPTIONS = declareOptions<SearchOptions>("client.search", {
 
 /** The keys `answer.choose` takes. */
 const CHOOSE_OPTIONS = declareOptions<ChooseOptions>("answer.choose", {
+  signal: true,
+  timeout: true,
+  part: true,
+});
+
+/** The keys `answer.follow` takes. */
+const FOLLOW_OPTIONS = declareOptions<FollowOptions>("answer.follow", {
   signal: true,
   timeout: true,
   part: true,
@@ -339,6 +356,32 @@ export class Answer {
       question: this.question,
       ...(this.#codes === null ? {} : { codes: this.#codes }),
     });
+  }
+
+  /**
+   * Reads a part from another of its sources and returns Search's answer, in one Search request
+   * with no model call. Each part lists the sources its answer can read from in
+   * `answer.facts[i].sources`. Following an offered row posts the row's `request` to Search
+   * unchanged, and the new answer reads that part from the row's source; the other parts keep
+   * their answers. In the new answer the part's rows list the same sources, with the followed one
+   * `current`, so `follow` on it reads from another again.
+   *
+   * The row is named by its index in the part's `sources` or its `key`, such as
+   * `"provenance/OECDDAC2A"`. `part` names the part by its index or its variable text, and is
+   * needed only when several parts list sources: `answer.follow(0, { part: "gross ODA" })`. The
+   * new answer reads as an answer to a question in words, also when this one answered a search by
+   * codes, since the followed source can publish the quantity under another code.
+   *
+   * @throws {InvalidRequestError} `part` is not given and no part, or more than one, lists
+   *   sources; a key is not an index or a string, or names no part or row, or several rows; the
+   *   part lists no sources; or the row is the part's current source, is greyed, or carries no
+   *   request (`choice_invalid`); or `options` is not an object or holds a key outside
+   *   `FollowOptions` (`invalid_argument`). No request is sent.
+   */
+  async follow(source: SourceKey, options: FollowOptions = {}): Promise<Answer> {
+    const { part, ...request } = checkOptions(FOLLOW_OPTIONS, options);
+    const input = describing(this.traceId, () => sourceRequest(this, source, part));
+    return resolveAnswer(this.#context, input, { ...request, question: this.question });
   }
 
   /**

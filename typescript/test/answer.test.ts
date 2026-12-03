@@ -439,6 +439,98 @@ describe("choose", () => {
   });
 });
 
+describe("follow", () => {
+  const CRS = "provenance/OECDCreditorReportingSystem";
+  /** The Search response at `index` of `search-sources-offered`: 0 is a one-part answer whose
+   *  part reads DAC2a and offers the CRS and IATI, 2 a two-part answer whose parts both list
+   *  sources. */
+  const offered = (index: number): Record<string, unknown> =>
+    structuredClone(record("search-sources-offered").exchanges[index]!.response.json) as Record<
+      string,
+      unknown
+    >;
+  const rowsOf = (wire: Record<string, unknown>): Record<string, unknown>[] =>
+    (wire["parts"] as { sources: Record<string, unknown>[] }[])[0]!.sources;
+
+  for (const source of [0, CRS]) {
+    test(`posts the row's request unchanged, the row named by ${typeof source}`, async () => {
+      const scenario = record("search-sources-offered");
+      const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+      const answer = answerFromBody(offered(0), { ...offline(), transport }, "ODA to Kenya");
+      const rows = answer.facts[0]!.sources;
+      assert.deepEqual(
+        rows.slice(0, 3).map((row) => [row.key, row.status, row.current, row.reason]),
+        [
+          [CRS, "offered", false, null],
+          ["provenance/OECDDAC1", "greyed", false, "role_not_published"],
+          ["provenance/OECDDAC2A", "offered", true, null],
+        ],
+      );
+      const followed = await answer.follow(source);
+      assert.deepEqual(
+        followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+        [CRS],
+      );
+      assert.equal(followed.question, "ODA to Kenya");
+    });
+  }
+
+  const withoutRequest = (): Record<string, unknown> => {
+    const wire = offered(0);
+    delete rowsOf(wire)[0]!["request"];
+    return wire;
+  };
+  const sharingAKey = (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[4]!["key"] = rows[0]!["key"];
+    return wire;
+  };
+  const refused: [string, () => Record<string, unknown>, unknown, unknown][] = [
+    ["the current row", () => offered(0), 2, undefined],
+    ["the current row by key", () => offered(0), "provenance/OECDDAC2A", 0],
+    ["a greyed row", () => offered(0), 1, undefined],
+    ["a row out of range", () => offered(0), 5, undefined],
+    ["a negative row", () => offered(0), -1, undefined],
+    ["a key no row has", () => offered(0), "provenance/Nope", undefined],
+    ["a boolean row key", () => offered(0), true, undefined],
+    ["a row key of null", () => offered(0), null, undefined],
+    ["a boolean part key", () => offered(0), 0, true],
+    ["a part out of range", () => offered(0), 0, 1],
+    ["no part when several list sources", () => offered(2), 0, undefined],
+    ["no part when none lists sources", () => body("answer-candidates-choose-fetch"), 0, undefined],
+    ["a part that lists no sources", () => body("answer-mixed-fetch-raises"), 0, 1],
+    ["an offered row without a request", withoutRequest, 0, undefined],
+    ["a key two rows share", sharingAKey, CRS, undefined],
+  ];
+  for (const [name, wire, source, part] of refused) {
+    test(`refuses ${name}, with no request`, async () => {
+      const answer = answerFromBody(wire(), offline(), null);
+      const untyped = answer as unknown as {
+        follow(source: unknown, options: { part?: unknown }): Promise<Answer>;
+      };
+      const error = await rejection(untyped.follow(source, part === undefined ? {} : { part }));
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.code, "choice_invalid");
+      assert.equal(error.traceId, null);
+    });
+  }
+
+  test("refuses a key no row has with the nearest key and the rows", async () => {
+    const error = await rejection(
+      answerFromBody(offered(0), offline(), null).follow("provenance/OECDDAC2"),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      'Part 0 lists no source "provenance/OECDDAC2"; did you mean "provenance/OECDDAC1"?',
+      "  0 = provenance/OECDCreditorReportingSystem, 1 = provenance/OECDDAC1, " +
+        "2 = provenance/OECDDAC2A (current), 3 = provenance/OECDDAC2B, " +
+        "4 = dataset/InternationalAidTransparencyInitiative",
+      "[choice_invalid]",
+    ]);
+  });
+});
+
 describe("choose by the printed label", () => {
   const printed = "Kenya's number of deaths, 2018 to 2022 · Kenya Census";
   // Each key names the second reading of `answer-candidates-choose-fetch`: its label, and its

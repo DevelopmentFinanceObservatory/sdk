@@ -27,14 +27,31 @@ PART_MEMBERS: dict[str, str | None] = {
     "departures": "departures",
     "assumptions": "assumptions",
     "status": "status",
+    "origin": None,
+    "entry": None,
 }
 COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
-    (_types.DefinitePart, _wire.DefinitePart, PART_MEMBERS | {"spec": "spec"}),
+    (
+        _types.DefinitePart,
+        _wire.DefinitePart,
+        PART_MEMBERS
+        | {
+            "spec": "spec",
+            "sources": "sources",
+            "excluded_sources": None,
+            "dataset_options": None,
+            "asked": None,
+        },
+    ),
     (
         _types.CandidatesPart,
         _wire.CandidatesPart,
         PART_MEMBERS
-        | {"candidates": "candidates", "reading_assumptions": "candidates"},
+        | {
+            "candidates": "candidates",
+            "reading_assumptions": "candidates",
+            "reading_entries": None,
+        },
     ),
     (
         _types.CandidatesPart,
@@ -46,7 +63,12 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "truncated": "truncated",
         },
     ),
-    (_types.NoDataPart, _wire.NoDataPart, PART_MEMBERS | {"no_data": "reason"}),
+    (
+        _types.NoDataPart,
+        _wire.NoDataPart,
+        PART_MEMBERS
+        | {"no_data": "reason", "sources": "sources", "dataset_options": None},
+    ),
     (
         _types.NoDataPart,
         _wire.NoData,
@@ -78,6 +100,24 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "mentions": "mentions",
             "data_query": "data_query",
             "entity_choice": "entity_choice",
+        },
+    ),
+    (
+        _types.SourceRow,
+        _wire.PartSource,
+        {
+            "key": "key",
+            "label": "label",
+            "kind": "kind",
+            "status": "status",
+            "current": "current",
+            "reason": "reason",
+            "measure_label": "measure_label",
+            "measure_differs": "measure_differs",
+            "years": None,
+            "series": None,
+            "caveats": "caveats",
+            "request": "request",
         },
     ),
     (
@@ -138,6 +178,7 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "unserved_members": None,
             "withheld_members": None,
             "withheld_provenances": None,
+            "reporting_organisation_count": None,
         },
     ),
     (

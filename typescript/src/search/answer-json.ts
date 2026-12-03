@@ -48,6 +48,7 @@ const PART: Kept = {
   reading_assumptions: true,
   departures: true,
   warnings: true,
+  sources: true,
   spec: SPEC,
   candidates: { specs: SPEC, ordering: true, truncated: true },
   no_data: {

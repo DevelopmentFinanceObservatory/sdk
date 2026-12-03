@@ -55,6 +55,21 @@ class ArtifactEntryModel(TypedDict):
     tier: str
     url: str
     enrichment_stamp: NotRequired[str | None]
+    move_facts: NotRequired[dict[str, Any] | None]
+
+
+class AskedMeasure(TypedDict):
+    axis: str
+    value: str
+    kind: Literal["named", "elected"]
+
+
+type Party = str
+
+
+class AskedOrganisation(TypedDict):
+    name: str
+    parties: list[Party]
 
 
 type Ref = str
@@ -305,6 +320,7 @@ class Departure(TypedDict):
     code: Literal[
         "closest_match",
         "measure_not_applied",
+        "codes_summed",
         "operation_not_applied",
         "breakdown_not_applied",
         "entity_unavailable",
@@ -319,6 +335,7 @@ class Departure(TypedDict):
         "direction_inferred",
         "organisation_read_as_party",
         "core_contribution_read",
+        "dataset_defaulted",
         "scope_limited",
     ]
     binding_ref: NotRequired[str | None]
@@ -335,6 +352,24 @@ class DeploymentFacetPolicy(TypedDict):
 class DerivedRoot(TypedDict):
     spec_id: str
     content_version: str
+
+
+class DerivedSide(TypedDict):
+    spec_id: str
+    option_id: str
+    provider: NotRequired[str | None]
+    populations: dict[str, list[str]]
+
+
+class DerivedWhole(TypedDict):
+    axis: Literal["sector", "region", "measure_basis", "provider", "donor", "recipient"]
+    kind: Literal["option", "published_total", "sum_of_members"]
+    part: DerivedSide
+    whole: DerivedSide
+    years: NotRequired[list[tuple[int, int]] | None]
+    members: NotRequired[list[str] | None]
+    alternatives: NotRequired[list[str]]
+    rebind: NotRequired[str | None]
 
 
 class DescribedProperty(TypedDict):
@@ -469,6 +504,12 @@ class EntityYearsModel(TypedDict):
 class Exclusion(TypedDict):
     ref: str
     reason: Literal["superseded_by_dfo", "superseded_by_un_system"]
+
+
+class ExclusionCount(TypedDict):
+    reason: str
+    side: str | None
+    rows: int
 
 
 type ExportFormat = Literal["csv", "xlsx", "parquet"]
@@ -629,6 +670,9 @@ class HealthResponse(TypedDict):
     capability_version: str
 
 
+type HeldKind = Literal["partial", "projected"]
+
+
 class IdentityBindingExact(TypedDict):
     state: NotRequired[Literal["exact"]]
     ref: str
@@ -655,6 +699,11 @@ class IdentityCurrencyRole(TypedDict):
 class IdentityFacetValueAbsent(TypedDict):
     state: NotRequired[Literal["value"]]
     ref: None
+
+
+class IdentityFacetValueNationalCurrency(TypedDict):
+    state: NotRequired[Literal["value"]]
+    national_currency: IdentityCurrencyRole
 
 
 class IdentityShapeDenominatorRef(TypedDict):
@@ -698,14 +747,17 @@ class IdentityUnitRequest(TypedDict):
 
 
 class IdentityWindowAll(TypedDict):
+    include: NotRequired[list[HeldKind] | None]
     kind: NotRequired[Literal["all"]]
 
 
 class IdentityWindowLatest(TypedDict):
+    include: NotRequired[list[HeldKind] | None]
     kind: NotRequired[Literal["latest"]]
 
 
 class IdentityWindowRange(TypedDict):
+    include: NotRequired[list[HeldKind] | None]
     kind: NotRequired[Literal["range"]]
     start_year: NotRequired[int | None]
     end_year: NotRequired[int | None]
@@ -771,6 +823,18 @@ type Columns1 = None
 class MissingEntityModel(TypedDict):
     ref: str
     label: str
+
+
+class MissingYear(TypedDict):
+    series: int
+    start_year: int
+    end_year: int
+
+
+class MissingYearCoverage(TypedDict):
+    series: int
+    start_year: int
+    end_year: int
 
 
 class NationalCurrency(TypedDict):
@@ -898,6 +962,9 @@ class OptionAvailability(TypedDict):
             "option_not_covered",
             "contributions_counted",
             "multilateral_destination",
+            "part_outside_whole",
+            "coverage_unknown",
+            "source_excluded",
         ]
         | None
     ]
@@ -907,6 +974,11 @@ class OptionAvailability(TypedDict):
 class OptionsFor(TypedDict):
     role: str
     scope: NotRequired[Literal["peers", "children"] | None]
+
+
+class OriginPublisher(TypedDict):
+    ref: str
+    label: str
 
 
 class OriginSplit(TypedDict):
@@ -950,6 +1022,14 @@ class ParsedEntity(TypedDict):
 type OpenRole = str
 
 
+type Offer = str
+
+
+class PartSourceYears(TypedDict):
+    first: int
+    last: int
+
+
 class PartyBlock(TypedDict):
     roles: list[str] | None
 
@@ -969,6 +1049,13 @@ class PartyTotalsLeftOutModel(TypedDict):
 class PeriodCoverage(TypedDict):
     period: str
     entities: int
+
+
+class PeriodFactsModel(TypedDict):
+    count: int
+    first: str | None
+    last: str | None
+    complete_through: str | None
 
 
 class PinRequest(TypedDict):
@@ -1034,6 +1121,11 @@ class PublishedFrameCoordinates(TypedDict):
     created: bool
 
 
+class PublishedRecipeHashes(TypedDict):
+    normal_form_hash: str
+    replay_key: str
+
+
 class QueryEcho(TypedDict):
     entry_path: Literal["raw_text", "parsed", "dataset_resubmit"]
     raw_query: NotRequired[str | None]
@@ -1044,6 +1136,12 @@ class QueryEcho(TypedDict):
 class RawTextInput(TypedDict):
     kind: NotRequired[Literal["raw_text"]]
     query: str
+    studio_routing: NotRequired[bool]
+
+
+type ReadingWarningCode = Literal[
+    "retrieval_score_weak", "slot_defaulted", "query_qualifier_dropped"
+]
 
 
 class RecipeLeftOutSeries(TypedDict):
@@ -1061,6 +1159,8 @@ class RecipeWriteResponse(TypedDict):
     spec_id: str
     content_version: str
     created: bool
+    normal_form_hash: str
+    replay_key: str
 
 
 class RefreshFrameRequest(TypedDict):
@@ -1100,6 +1200,18 @@ class ReleaseModel(TypedDict):
 class RenderFrame(TypedDict):
     spec_id: str
     content_version: str
+
+
+class RenderingNameModel(TypedDict):
+    spec_id: str
+    frame_version: str
+    content_version: str
+    rendering: dict[str, Any]
+    artifact_digest: str | None
+    enrichment_stamp: str | None
+    artifact_rendering: dict[str, Any] | None
+    current: Literal[True]
+    created_at: str | None
 
 
 class ReplayedFrameResponse(TypedDict):
@@ -1164,42 +1276,6 @@ class ResolvedScope(TypedDict):
     members: list[ResolvedEntity]
 
 
-class ResubmitPlaceholderEntry(TypedDict):
-    entry_kind: NotRequired[Literal["placeholder"]]
-    variable_text: str
-    status: Literal["no_data", "unsupported"]
-    reason: NotRequired[
-        Literal[
-            "source_not_resolved",
-            "source_ambiguous",
-            "source_code_not_held",
-            "source_code_ambiguous",
-            "source_code_shares_variable",
-            "entity_not_resolved",
-            "entity_ambiguous",
-            "entity_set_too_large",
-            "entity_role_not_admitted",
-            "variable_not_resolved",
-            "role_not_resolved",
-            "unit_not_resolved",
-            "rate_coverage_gap",
-            "no_matching_slice",
-            "binding_mismatch",
-            "denominator_not_available",
-            "no_observations",
-            "facet_not_available",
-            "role_incompatible",
-            "role_signature_incompatible",
-            "qualifier_not_bound",
-            "timed_out",
-        ]
-        | None
-    ]
-    code: NotRequired[str | None]
-    separate: NotRequired[bool]
-    operations: NotRequired[list[Operation]]
-
-
 class RetentionModel(TypedDict):
     pinned: bool
     held_until: NotRequired[str | None]
@@ -1214,6 +1290,12 @@ class RoleAxisFact(TypedDict):
     residual_count: NotRequired[int | None]
     members_available: bool
     holds_multilaterals: NotRequired[bool | None]
+
+
+class RoleMoveFactsModel(TypedDict):
+    column: str
+    count: int
+    sum_over: str | None
 
 
 class RootEntry(TypedDict):
@@ -1330,15 +1412,17 @@ class SchemaValueCount(TypedDict):
     stat_var_count: int
 
 
-class ScopeOutput(TypedDict):
-    place: NotRequired[GraphRef | None]
-
-
 class ScopeAndUnits(TypedDict):
     countries: list[str]
     years_covered: str | None
     granularity: str | None
     currencies: list[str]
+
+
+class ScopeSource(TypedDict):
+    ref: str
+    label: str
+    kind: Literal["provenance", "dataset", "source"]
 
 
 type SearchQuery = str
@@ -1483,6 +1567,12 @@ class SharedResponse(TypedDict):
     write_token: str
 
 
+class SideBinding(TypedDict):
+    kind: NotRequired[Literal["side"]]
+    role: str
+    refs: list[str]
+
+
 class SimpleUnit(TypedDict):
     ref: NotRequired[str]
     currency: NotRequired[str]
@@ -1550,6 +1640,7 @@ class SourceRef(TypedDict):
 class SpecRoot(TypedDict):
     spec_id: str
     rendering: NotRequired[RootRendering]
+    artifact_digest: NotRequired[str | None]
 
 
 type Statvar = str
@@ -1561,15 +1652,36 @@ class StatVarsSummed(TypedDict):
     count: int
 
 
+class StatedCallModel(TypedDict):
+    verb: Literal["rank", "growth"]
+    arguments: dict[str, str | list[str]]
+    code: str | None
+
+
+class StatedScopeRequest(TypedDict):
+    texts: list[str]
+
+
 class StepRef(TypedDict):
     ref: str
     label: NotRequired[str]
     at_mint: NotRequired[Literal[True]]
 
 
+class StudioRoute(TypedDict):
+    target: NotRequired[Literal["studio"]]
+    mode: Literal["auto", "offer"]
+    probability: float | None
+
+
 class Summed(TypedDict):
     count: int
     variables: list[StepRef]
+
+
+class SummedReadModel(TypedDict):
+    refusal: str | None
+    stat_vars: int
 
 
 class TextOrigin(TypedDict):
@@ -1582,6 +1694,7 @@ class TextOrigin(TypedDict):
 class TimeWindow(TypedDict):
     start_year: NotRequired[int | None]
     end_year: NotRequired[int | None]
+    include: NotRequired[list[HeldKind] | None]
 
 
 class Timing(TypedDict):
@@ -1623,6 +1736,7 @@ class UnavailableRootBody(TypedDict):
     content_version: str
     code: str
     reason: str
+    fix: NotRequired[dict[str, JsonValue] | None]
 
 
 class UnitAlternative(TypedDict):
@@ -1645,7 +1759,9 @@ class UnitCurrentPricesRequestBinding(TypedDict):
     prices: NotRequired[Literal["current"]]
 
 
-type UnitKind = Literal["currency", "purchasing_power", "percent", "other", "none"]
+type UnitKind = Literal[
+    "currency", "purchasing_power", "percent", "relative_change", "other", "none"
+]
 
 
 class UnitsFold(TypedDict):
@@ -1719,12 +1835,17 @@ class Warning(TypedDict):
     params: NotRequired[dict[str, int | str | list[str]] | None]
 
 
-class WindowAll(TypedDict):
-    kind: NotRequired[Literal["all"]]
+class WholeRequest(TypedDict):
+    axis: Literal["provider", "donor", "recipient"]
+    option_id: NotRequired[str | None]
+
+
+type WindowInclude = Literal["partial", "projected"]
 
 
 class WindowLatest(TypedDict):
     kind: NotRequired[Literal["latest"]]
+    include: NotRequired[list[WindowInclude] | None]
 
 
 class WindowModel(TypedDict):
@@ -1734,6 +1855,7 @@ class WindowModel(TypedDict):
 
 class WindowRange(TypedDict):
     kind: NotRequired[Literal["range"]]
+    include: NotRequired[list[WindowInclude] | None]
     start_year: NotRequired[int | None]
     end_year: NotRequired[int | None]
 
@@ -1799,6 +1921,12 @@ class DatasetsApiCapabilitiesCodeIndexStamp(TypedDict):
     code_counts: dict[str, int]
 
 
+class DatasetsApiManifestModelsReportedShare(TypedDict):
+    basis: Literal["value", "series"]
+    share: float
+    against: int
+
+
 class GraphApiCapabilitiesCapabilityCaps(TypedDict):
     node_pool_size: int
     resolve_timeout_seconds: int
@@ -1859,11 +1987,14 @@ class SearchEngineCapabilitiesCapabilityCaps(TypedDict):
     max_entities: int
     max_part_entities: int
     max_variable_text_chars: int
+    max_entry_variable_text_chars: int
     max_entity_text_chars: int
     max_role_text_chars: int
     max_time_text_chars: int
     max_unit_text_chars: int
     max_source_text_chars: int
+    max_stated_scope_texts: int
+    max_stated_scope_text_chars: int
     region_max_members: int
     scope_min_year: int
     scope_max_window_years: int
@@ -1878,6 +2009,12 @@ class SearchEngineCapabilitiesCodeIndexStamp(TypedDict):
     content_hash: str
     exported_at: str
     code_counts: dict[str, int]
+
+
+class SearchModelsCoverageReportedShare(TypedDict):
+    basis: Literal["value", "series"]
+    share: float
+    against: int
 
 
 class SearchModelsGrammarDataCommonsRef(TypedDict):
@@ -1936,7 +2073,9 @@ type Include = list[Included]
 
 class AnalysisVerified(TypedDict):
     status: NotRequired[Literal["verified"]]
-    outcome: Literal["same", "different", "not_stored", "roots_unavailable"]
+    outcome: Literal[
+        "same", "rendering_unproven", "different", "not_stored", "roots_unavailable"
+    ]
     frame: dict[str, str] | None
     frame_content_version: str | None
     output_digest: str | None
@@ -1948,6 +2087,7 @@ class AnalysisVerified(TypedDict):
     refusal_code: str | None
     refusal_reason: str | None
     unavailable_roots: list[UnavailableRootBody]
+    unproven_roots: list[dict[str, str]]
 
 
 class AnchorAnswer(TypedDict):
@@ -1955,6 +2095,20 @@ class AnchorAnswer(TypedDict):
     rule: str
     left_out: list[LeftOutSeriesBody]
     roots: list[RootVersion]
+
+
+class AskedExclusion(TypedDict):
+    phrase: str
+    organisations: NotRequired[list[AskedOrganisation]]
+    idle_measure: NotRequired[str | None]
+
+
+class AskedWarning(TypedDict):
+    code: ReadingWarningCode
+    on: NotRequired[Literal["part", "response"]]
+    severity: Literal["info", "warn", "degraded"]
+    message: str
+    measure: str
 
 
 class AvailabilityDefault(TypedDict):
@@ -2092,19 +2246,6 @@ class CountedEntityYearsModel(TypedDict):
     entities: list[EntityYearsModel]
 
 
-class CoverageBare(TypedDict):
-    kind: NotRequired[Literal["bare"]]
-    has_data: bool
-    window: NotRequired[TimeWindow | None]
-
-
-class CoverageBreadth(TypedDict):
-    kind: NotRequired[Literal["breadth"]]
-    has_data: bool
-    dimensions: list[BreadthDim]
-    window: NotRequired[TimeWindow | None]
-
-
 class CoverageDimension(TypedDict):
     label: str
     count: int
@@ -2112,29 +2253,11 @@ class CoverageDimension(TypedDict):
     noun: NotRequired[DimensionNoun | None]
 
 
-class CoverageExact(TypedDict):
-    kind: NotRequired[Literal["exact"]]
-    has_data: bool
-    observation_count: int
-    evidence: NotRequired[Literal["facet_metadata", "observed"]]
-    dimensions: NotRequired[list[BreadthDim] | None]
-    window: NotRequired[TimeWindow | None]
-
-
-class CoverageModel(TypedDict):
-    rows: int
-    dimensions: list[CoverageDimension]
-    window: NotRequired[dict[str, Any] | None]
-    recent_years: NotRequired[list[YearCoverage] | None]
-    elected_year: NotRequired[int | None]
-    fullest_year: NotRequired[YearCoverage | None]
-
-
 class CreateShareBody(TypedDict):
     cards: NotRequired[list[ShareCardBody]]
     latest: bool
     title: NotRequired[str | None]
-    kind: NotRequired[Literal["card", "canvas", "search", "conversation"]]
+    kind: NotRequired[Literal["card", "canvas", "search", "conversation"] | None]
     payload: NotRequired[JsonValue]
     write_token: NotRequired[str | None]
 
@@ -2155,6 +2278,7 @@ class DatasetRoot(TypedDict):
     spec_id: str
     content_version: str
     rendering: NotRequired[RootRendering]
+    artifact_digest: NotRequired[str | None]
 
 
 class DatasetVersion(TypedDict):
@@ -2188,11 +2312,13 @@ class DerivedManifestRoot(TypedDict):
 
 
 class DerivedRecipe(TypedDict):
+    schema_version: Literal[1, 2]
     normal_form_hash: str
     replay_key: str
     execution_identity: str
     tree: dict[str, JsonValue]
     roots: list[JsonValue]
+    frozen: NotRequired[str | None]
 
 
 class Diagnostics(TypedDict):
@@ -2237,7 +2363,7 @@ class EntityCoverage(TypedDict):
 
 
 class Entry(TypedDict):
-    axis: Literal["sector", "region", "measure_basis", "provider"]
+    axis: Literal["sector", "region", "measure_basis", "provider", "donor", "recipient"]
     option_id: str
     provenance: Literal["explicit", "carried"]
     concept: NotRequired[str | None]
@@ -2296,6 +2422,7 @@ class Headline(TypedDict):
     series: int
     role_counts: dict[str, int]
     recent_years: list[HeadlineYear]
+    missing_year: NotRequired[MissingYear | None]
 
 
 class IdentityFacetValueRequest(TypedDict):
@@ -2304,7 +2431,7 @@ class IdentityFacetValueRequest(TypedDict):
 
 
 class LedgerStep(TypedDict):
-    axis: Literal["sector", "region", "measure_basis", "provider"]
+    axis: Literal["sector", "region", "measure_basis", "provider", "donor", "recipient"]
     prior: Entry | None
     applied: Entry
     revision: int
@@ -2355,6 +2482,24 @@ class MintOptions(TypedDict):
     layout: NotRequired[Literal["frame"] | None]
 
 
+class MoveFactsModel(TypedDict):
+    version: Literal[2]
+    rows: int
+    periods: PeriodFactsModel
+    units: int
+    stat_vars: int
+    facets_uniform: bool
+    additive_across_entities: bool | None
+    dimensionless: bool | None
+    ordinal: bool
+    composed_unit: bool
+    summed_read: SummedReadModel | None
+    sum_all: str | None
+    roles: list[RoleMoveFactsModel]
+    calls: list[StatedCallModel]
+    checked: NotRequired[bool]
+
+
 class OperationEnvelope(TypedDict):
     operation_id: str
     status: Literal["pending", "running", "done", "failed"]
@@ -2372,7 +2517,9 @@ class OperationResource(TypedDict):
 class Option(TypedDict):
     option_id: str
     label: str
-    binding: SlotBinding | EntitiesBinding | ShapeBinding | ProviderBinding
+    binding: (
+        SlotBinding | EntitiesBinding | ShapeBinding | ProviderBinding | SideBinding
+    )
     availability: OptionAvailability
 
 
@@ -2404,6 +2551,7 @@ class OrganisationNode(TypedDict):
 class OriginCounts(TypedDict):
     dfo: OriginSplit
     data_commons: OriginSplit
+    un: OriginSplit
 
 
 class ParsedPart(TypedDict):
@@ -2418,6 +2566,14 @@ class ParsedPart(TypedDict):
     operations: NotRequired[list[Operation]]
     open_roles: NotRequired[list[OpenRole] | None]
     separate: NotRequired[bool]
+
+
+class PartAsked(TypedDict):
+    measure: NotRequired[list[AskedMeasure]]
+    window: Literal["named", "latest", "all"]
+    excluded_datasets: NotRequired[list[str]]
+    exclusions: NotRequired[list[AskedExclusion]]
+    warnings: NotRequired[list[AskedWarning]]
 
 
 class PinResponse(TypedDict):
@@ -2483,6 +2639,7 @@ class ProvenanceRef(TypedDict):
 class PublishFrameResponse(TypedDict):
     schema_version: NotRequired[Literal[1]]
     published: PublishedFrameCoordinates
+    recipe: NotRequired[PublishedRecipeHashes | None]
 
 
 class RecipeAnchor(TypedDict):
@@ -2550,6 +2707,7 @@ class ResolvedStatVars(TypedDict):
     member_count_exact: NotRequired[bool]
     served_count: NotRequired[int | None]
     sums_components: NotRequired[bool]
+    splices_components: NotRequired[bool]
     data_date_range: NotRequired[DateRange | None]
     source_codes: NotRequired[list[SourceCode]]
 
@@ -2604,9 +2762,14 @@ class SchemaSearchHit(TypedDict):
     score: float | None
 
 
+class ScopeOutput(TypedDict):
+    place: NotRequired[GraphRef | None]
+    sources: NotRequired[list[ScopeSource]]
+
+
 class ScopeChoice(TypedDict):
     id: str
-    axis: Literal["sector", "region", "measure_basis", "provider"]
+    axis: Literal["sector", "region", "measure_basis", "provider", "donor", "recipient"]
     rule: str
     provenance: Literal["explicit", "carried", "default"]
     active: str
@@ -2631,6 +2794,7 @@ class SeriesFacetRef(TypedDict):
     source: NotRequired[SourceRef | None]
     data_commons: NotRequired[SearchModelsGrammarDataCommonsRef | None]
     documentation: NotRequired[str | None]
+    reporting_organisation: NotRequired[SeriesFacetRef | None]
 
 
 class ShapeUpstream(TypedDict):
@@ -2670,7 +2834,13 @@ class ShareSlotCardResponse(TypedDict):
     stored_intent: dict[str, Any]
     fact_summary: FactSummaryModel
     resolved_payload: dict[str, Any]
+    period_mode: Literal["fixed", "rolling"]
+    period_start: str | None
+    period_end: str | None
+    latest_periods: int | None
+    period_grain: Literal["year", "month", "day"] | None
     retention: NotRequired[RetentionModel | None]
+    frame: ShareFrameModel | None
     freshness: Literal["current", "stale", "pending"]
 
 
@@ -2761,6 +2931,25 @@ class SourceNode(TypedDict):
     source: SourceBlock
 
 
+class StatedScopeEntry(TypedDict):
+    axis: Literal["sector", "region", "measure_basis", "provider", "donor", "recipient"]
+    option_id: str
+    origin: TextOrigin
+
+
+class StatedScopeReading(TypedDict):
+    entries: list[StatedScopeEntry]
+    total: bool
+    mentions: list[str]
+    sums_providers: bool
+    named_years: list[int]
+    projection: bool
+
+
+class StatedScopeResponse(TypedDict):
+    readings: list[StatedScopeReading]
+
+
 class Step(TypedDict):
     id: str
     op: str
@@ -2777,6 +2966,8 @@ class Step(TypedDict):
     entity_coverage: NotRequired[list[EntityCoverage]]
     choice: NotRequired[Choice]
     summed: NotRequired[Summed]
+    reporters_summed: NotRequired[Literal[True]]
+    reporters_combined: NotRequired[int]
     converted_from: NotRequired[SimpleUnit | ComposedUnit | None]
     unit: NotRequired[SimpleUnit | ComposedUnit | None]
 
@@ -2854,22 +3045,6 @@ class UnitNode(TypedDict):
     unit: UnitBlock
 
 
-class UnsupportedPart(TypedDict):
-    variable_text: NotRequired[str | None]
-    separate: NotRequired[bool]
-    warnings: NotRequired[list[Warning]]
-    timing_ms: NotRequired[Timing | None]
-    rendered_sentence: NotRequired[str | None]
-    sentence_plan: NotRequired[list[SentenceToken] | None]
-    restatement: NotRequired[ParsedPart | None]
-    entity_refs: NotRequired[list[EntityRefs]]
-    operations: NotRequired[list[Operation]]
-    departures: NotRequired[list[Departure]]
-    assumptions: NotRequired[list[Assumption]]
-    status: Literal["unsupported"]
-    unsupported: Unsupported
-
-
 class Usage(TypedDict):
     api_access: UsageEntry | None
     python: UsageEntry | None
@@ -2894,6 +3069,7 @@ class WarningModel(TypedDict):
     stat_var_ref: NotRequired[str | None]
     stat_var_label: NotRequired[str | None]
     member_count: NotRequired[int | None]
+    reporting_organisation_count: NotRequired[int | None]
     off_cadence_members: NotRequired[CountedRefsModel | None]
     out_of_window_members: NotRequired[CountedRefsModel | None]
     unserved_members: NotRequired[CountedRefsModel | None]
@@ -2906,6 +3082,11 @@ class WarningModel(TypedDict):
     omitted_entity_years: NotRequired[CountedEntityYearsModel | None]
 
 
+class WindowAll(TypedDict):
+    kind: NotRequired[Literal["all"]]
+    include: NotRequired[list[WindowInclude] | None]
+
+
 class WriteReplyResponse(TypedDict):
     component_id: str
     revision: int
@@ -2915,6 +3096,11 @@ class WriteReplyResponse(TypedDict):
     changed: list[ChangedFieldModel]
     fact_summary: FactSummaryModel
     resolved_payload: dict[str, Any]
+    period_mode: Literal["fixed", "rolling"]
+    period_start: str | None
+    period_end: str | None
+    latest_periods: int | None
+    period_grain: Literal["year", "month", "day"] | None
 
 
 type FieldOptionalText = FieldText | None
@@ -2950,6 +3136,16 @@ class DatasetsApiCapabilitiesCapabilities(TypedDict):
     analysis_execution_identity: dict[str, str]
     caps: DatasetsApiCapabilitiesCapabilityCaps
     code_index: DatasetsApiCapabilitiesCodeIndexStamp
+
+
+class DatasetsApiManifestModelsHeldBack(TypedDict):
+    kind: Literal["partial", "projected"]
+    served: bool
+    source: str
+    source_name: NotRequired[str | None]
+    start_year: int
+    end_year: int
+    reported_share: NotRequired[DatasetsApiManifestModelsReportedShare | None]
 
 
 class GraphApiCapabilitiesCapabilities(TypedDict):
@@ -3014,6 +3210,16 @@ class SearchEngineCapabilitiesCapabilities(TypedDict):
     default_policies: list[CapabilityDefaultPolicy]
     caps: SearchEngineCapabilitiesCapabilityCaps
     code_index: SearchEngineCapabilitiesCodeIndexStamp
+
+
+class SearchModelsCoverageHeldBack(TypedDict):
+    kind: HeldKind
+    served: bool
+    source: str
+    source_name: str | None
+    start_year: int
+    end_year: int
+    reported_share: SearchModelsCoverageReportedShare | None
 
 
 class ProblemDetails(TypedDict):
@@ -3083,7 +3289,8 @@ class BaseIdentity(TypedDict):
             IdentityBindingValue
             | IdentityBindingSet
             | IdentityFacetValueRequest
-            | IdentityFacetValueAbsent,
+            | IdentityFacetValueAbsent
+            | IdentityFacetValueNationalCurrency,
         ]
         | None
     ]
@@ -3105,6 +3312,7 @@ class CatalogueAnswer(TypedDict):
     schema_version: NotRequired[Literal[1]]
     query_echo: QueryEcho
     diagnostics: Diagnostics
+    route: NotRequired[StudioRoute | None]
     kind: Literal["catalogue"]
     scope: ScopeOutput
 
@@ -3143,6 +3351,11 @@ class ComponentReadResponse(TypedDict):
     stored_intent: dict[str, Any]
     fact_summary: FactSummaryModel
     resolved_payload: dict[str, Any]
+    period_mode: Literal["fixed", "rolling"]
+    period_start: str | None
+    period_end: str | None
+    latest_periods: int | None
+    period_grain: Literal["year", "month", "day"] | None
     retention: NotRequired[RetentionModel | None]
 
 
@@ -3230,6 +3443,42 @@ class Counts(TypedDict):
     by_origin: OriginCounts
 
 
+class CoverageBare(TypedDict):
+    kind: NotRequired[Literal["bare"]]
+    has_data: bool
+    window: NotRequired[TimeWindow | None]
+    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+
+
+class CoverageBreadth(TypedDict):
+    kind: NotRequired[Literal["breadth"]]
+    has_data: bool
+    dimensions: list[BreadthDim]
+    window: NotRequired[TimeWindow | None]
+    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+
+
+class CoverageExact(TypedDict):
+    kind: NotRequired[Literal["exact"]]
+    has_data: bool
+    observation_count: int
+    evidence: NotRequired[Literal["facet_metadata", "observed"]]
+    dimensions: NotRequired[list[BreadthDim] | None]
+    window: NotRequired[TimeWindow | None]
+    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+
+
+class CoverageModel(TypedDict):
+    rows: int
+    dimensions: list[CoverageDimension]
+    window: NotRequired[dict[str, Any] | None]
+    recent_years: NotRequired[list[YearCoverage] | None]
+    elected_year: NotRequired[int | None]
+    fullest_year: NotRequired[YearCoverage | None]
+    missing_year: NotRequired[MissingYearCoverage | None]
+    held_back: NotRequired[list[DatasetsApiManifestModelsHeldBack] | None]
+
+
 class CreateReplyResponse(TypedDict):
     component_id: str
     revision: int
@@ -3239,6 +3488,11 @@ class CreateReplyResponse(TypedDict):
     changed: list[ChangedFieldModel]
     fact_summary: FactSummaryModel
     resolved_payload: dict[str, Any]
+    period_mode: Literal["fixed", "rolling"]
+    period_start: str | None
+    period_end: str | None
+    latest_periods: int | None
+    period_grain: Literal["year", "month", "day"] | None
     affordance: str
     write_token: str
     composition_write_token: NotRequired[str | None]
@@ -3274,6 +3528,7 @@ class DeclinedAnswer(TypedDict):
     schema_version: NotRequired[Literal[1]]
     query_echo: QueryEcho
     diagnostics: Diagnostics
+    route: NotRequired[StudioRoute | None]
     kind: Literal["declined"]
     reason: Literal["out_of_scope", "requires_analysis"]
     scope: ScopeOutput
@@ -3354,6 +3609,29 @@ class ParsedInput(TypedDict):
     carried_entries: NotRequired[list[Entry] | None]
 
 
+class PartOrigin(TypedDict):
+    identity: BaseIdentity
+    entity_groups: NotRequired[
+        dict[Literal["observationAbout", "origin", "destination"], EntityGroup] | None
+    ]
+    assumptions: NotRequired[list[Assumption]]
+    asked: PartAsked
+    publishers: NotRequired[list[OriginPublisher]]
+    offers: NotRequired[list[Offer]]
+
+
+class PostedRecipe(TypedDict):
+    schema_version: Literal[1, 2]
+    normal_form_hash: str
+    replay_key: str
+    execution_identity: str
+    tree: dict[str, JsonValue]
+    roots: list[JsonValue]
+    anchor: NotRequired[RecipeAnchor | None]
+    left_out: NotRequired[None]
+    frozen: NotRequired[None]
+
+
 class ProvenanceNode(TypedDict):
     ref: str
     label: str | None
@@ -3389,8 +3667,30 @@ class ProvenanceUsage(TypedDict):
     facets: SchemaFacets
 
 
+class PublishFrameRequest(TypedDict):
+    schema_version: NotRequired[Literal[1]]
+    spec_id: str
+    content_version: str
+    role_keys: list[RoleKey]
+    rows: list[
+        dict[
+            str,
+            dict[str, str | dict[str, str] | dict[str, str | int | float | bool | None]]
+            | dict[str, str | int | float | bool | None]
+            | str
+            | int
+            | float
+            | bool
+            | None,
+        ]
+    ]
+    input_content_versions: list[InputContentVersion]
+    recipe: NotRequired[PostedRecipe | None]
+    steps: NotRequired[list[Step] | None]
+
+
 class Recipe(TypedDict):
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     normal_form_hash: str
     replay_key: str
     execution_identity: str
@@ -3398,6 +3698,7 @@ class Recipe(TypedDict):
     roots: list[JsonValue]
     anchor: NotRequired[RecipeAnchor | None]
     left_out: NotRequired[RecipeLeftOut | None]
+    frozen: NotRequired[str | None]
 
 
 class ResolutionTrace(TypedDict):
@@ -3420,6 +3721,7 @@ class ResubmitCandidate(TypedDict):
         dict[Literal["observationAbout", "origin", "destination"], EntityGroup] | None
     ]
     assumptions: NotRequired[list[Assumption] | None]
+    asked: NotRequired[PartAsked | None]
 
 
 class ResubmitCandidatesEntry(TypedDict):
@@ -3428,6 +3730,7 @@ class ResubmitCandidatesEntry(TypedDict):
     ordering: Literal["broadest_first", "intent_rank"]
     truncated: bool
     candidates: list[ResubmitCandidate]
+    excluded_sources: NotRequired[list[str]]
     separate: NotRequired[bool]
     operations: NotRequired[list[Operation]]
 
@@ -3442,7 +3745,50 @@ class ResubmitIdentityEntry(TypedDict):
     separate: NotRequired[bool]
     operations: NotRequired[list[Operation]]
     assumptions: NotRequired[list[Assumption] | None]
+    origin: NotRequired[PartOrigin | None]
+    asked: NotRequired[PartAsked | None]
+    excluded_sources: NotRequired[list[str]]
     scope_entries: NotRequired[list[Entry] | None]
+    whole: NotRequired[WholeRequest | None]
+
+
+class ResubmitPlaceholderEntry(TypedDict):
+    entry_kind: NotRequired[Literal["placeholder"]]
+    variable_text: str
+    status: Literal["no_data", "unsupported"]
+    reason: NotRequired[
+        Literal[
+            "source_not_resolved",
+            "source_ambiguous",
+            "source_code_not_held",
+            "source_code_ambiguous",
+            "source_code_shares_variable",
+            "entity_not_resolved",
+            "entity_ambiguous",
+            "entity_set_too_large",
+            "entity_role_not_admitted",
+            "variable_not_resolved",
+            "role_not_resolved",
+            "unit_not_resolved",
+            "rate_coverage_gap",
+            "no_matching_slice",
+            "binding_mismatch",
+            "denominator_not_available",
+            "no_observations",
+            "facet_not_available",
+            "role_incompatible",
+            "role_signature_incompatible",
+            "qualifier_not_bound",
+            "timed_out",
+        ]
+        | None
+    ]
+    code: NotRequired[str | None]
+    separate: NotRequired[bool]
+    operations: NotRequired[list[Operation]]
+    origin: NotRequired[PartOrigin | None]
+    excluded_sources: NotRequired[list[str]]
+    warnings: NotRequired[list[Warning]]
 
 
 class SchemaCheckRow(TypedDict):
@@ -3602,6 +3948,30 @@ class StatVarSetInput(TypedDict):
     scope: NotRequired[ScopeInput | None]
 
 
+class UnsupportedPart(TypedDict):
+    variable_text: NotRequired[str | None]
+    separate: NotRequired[bool]
+    warnings: NotRequired[list[Warning]]
+    timing_ms: NotRequired[Timing | None]
+    rendered_sentence: NotRequired[str | None]
+    sentence_plan: NotRequired[list[SentenceToken] | None]
+    restatement: NotRequired[ParsedPart | None]
+    entity_refs: NotRequired[list[EntityRefs]]
+    operations: NotRequired[list[Operation]]
+    departures: NotRequired[list[Departure]]
+    assumptions: NotRequired[list[Assumption]]
+    origin: NotRequired[PartOrigin | None]
+    entry: NotRequired[
+        ResubmitIdentityEntry
+        | ResubmitCandidatesEntry
+        | ResubmitPlaceholderEntry
+        | ResubmitParsedEntry
+        | None
+    ]
+    status: Literal["unsupported"]
+    unsupported: Unsupported
+
+
 class FieldRef(TypedDict):
     format_version: Literal[1, 2]
     members: list[FieldRefMember]
@@ -3654,6 +4024,8 @@ class DerivedManifest(TypedDict):
     anchor: RecipeAnchor | None
     left_out: list[RecipeDroppedSeries] | None
     left_out_complete: bool | None
+    move_facts: dict[str, Any] | None
+    warnings: NotRequired[list[WarningModel]]
 
 
 class EntityOptions(TypedDict):
@@ -3686,6 +4058,7 @@ class Manifest(TypedDict):
     output_options: NotRequired[OutputOptionsModel | None]
     series_coverage_stamp: NotRequired[str | None]
     retention: NotRequired[RetentionModel | None]
+    move_facts: NotRequired[dict[str, Any] | None]
 
 
 class MintRequest(TypedDict):
@@ -3758,28 +4131,34 @@ class PartScope(TypedDict):
     choices: list[ScopeChoice]
     compiled: CompiledScope
     ledger: NotRequired[list[LedgerStep]]
+    derived: NotRequired[DerivedWhole | None]
 
 
-class PublishFrameRequest(TypedDict):
-    schema_version: NotRequired[Literal[1]]
-    spec_id: str
-    content_version: str
-    role_keys: list[RoleKey]
-    rows: list[
-        dict[
-            str,
-            dict[str, str | dict[str, str] | dict[str, str | int | float | bool | None]]
-            | dict[str, str | int | float | bool | None]
-            | str
-            | int
-            | float
-            | bool
-            | None,
+class PartSource(TypedDict):
+    key: str
+    label: str
+    kind: Literal["default", "equivalent", "same_series"]
+    current: bool
+    status: Literal["offered", "greyed"]
+    reason: NotRequired[
+        Literal[
+            "source_excluded",
+            "role_not_published",
+            "no_counterpart",
+            "not_declared",
+            "measure_not_published",
+            "facet_not_available",
+            "no_data",
+            "mint_failed",
         ]
+        | None
     ]
-    input_content_versions: list[InputContentVersion]
-    recipe: NotRequired[Recipe | None]
-    steps: NotRequired[list[Step] | None]
+    measure_label: NotRequired[str | None]
+    measure_differs: NotRequired[bool]
+    years: NotRequired[PartSourceYears | None]
+    series: NotRequired[int | None]
+    caveats: NotRequired[list[str]]
+    request: NotRequired[DatasetResubmitInput | None]
 
 
 class RefRoot(TypedDict):
@@ -3827,14 +4206,24 @@ class AnalysisReady(TypedDict):
     rows: int
     role_keys: list[str]
     stat_var_count: int
-    exclusions: list[dict[str, JsonValue]]
+    exclusions: list[dict[str, JsonValue]] | None
+    exclusion_counts: NotRequired[list[ExclusionCount] | None]
     time: dict[str, JsonValue]
     execution_identity: dict[str, str]
     resolved_periods: list[dict[str, JsonValue]]
     derived_roots: NotRequired[list[RootVersion]]
     stat_vars_summed: NotRequired[list[StatVarsSummed]]
+    warnings: NotRequired[list[WarningModel]]
     resolved_roots: NotRequired[list[ResolvedRootBody] | None]
     manifest: NotRequired[DerivedManifest | None]
+
+
+class DatasetOption(TypedDict):
+    dataset: GraphRef
+    measure_label: str
+    measure_differs: bool
+    years: list[int]
+    input: DatasetResubmitInput
 
 
 OptionsResponse = TypedDict(
@@ -3876,9 +4265,18 @@ class CandidatesPart(TypedDict):
     operations: NotRequired[list[Operation]]
     departures: NotRequired[list[Departure]]
     assumptions: NotRequired[list[Assumption]]
+    origin: NotRequired[PartOrigin | None]
+    entry: NotRequired[
+        ResubmitIdentityEntry
+        | ResubmitCandidatesEntry
+        | ResubmitPlaceholderEntry
+        | ResubmitParsedEntry
+        | None
+    ]
     status: Literal["candidates"]
     candidates: CandidateSet
     reading_assumptions: NotRequired[dict[str, list[Assumption]]]
+    reading_entries: NotRequired[dict[str, ResubmitIdentityEntry]]
 
 
 class DefinitePart(TypedDict):
@@ -3893,8 +4291,20 @@ class DefinitePart(TypedDict):
     operations: NotRequired[list[Operation]]
     departures: NotRequired[list[Departure]]
     assumptions: NotRequired[list[Assumption]]
+    origin: NotRequired[PartOrigin | None]
+    entry: NotRequired[
+        ResubmitIdentityEntry
+        | ResubmitCandidatesEntry
+        | ResubmitPlaceholderEntry
+        | ResubmitParsedEntry
+        | None
+    ]
     status: Literal["definite"]
     spec: Spec
+    asked: NotRequired[PartAsked | None]
+    sources: NotRequired[list[PartSource]]
+    dataset_options: NotRequired[list[DatasetOption]]
+    excluded_sources: NotRequired[list[str]]
 
 
 class NearestRealSpec(TypedDict):
@@ -3966,8 +4376,18 @@ class NoDataPart(TypedDict):
     operations: NotRequired[list[Operation]]
     departures: NotRequired[list[Departure]]
     assumptions: NotRequired[list[Assumption]]
+    origin: NotRequired[PartOrigin | None]
+    entry: NotRequired[
+        ResubmitIdentityEntry
+        | ResubmitCandidatesEntry
+        | ResubmitPlaceholderEntry
+        | ResubmitParsedEntry
+        | None
+    ]
     status: Literal["no_data"]
     no_data: NoData
+    sources: NotRequired[list[PartSource]]
+    dataset_options: NotRequired[list[DatasetOption]]
 
 
 type Parts = DefinitePart | CandidatesPart | NoDataPart | UnsupportedPart
@@ -3977,6 +4397,7 @@ class Resolution(TypedDict):
     schema_version: NotRequired[Literal[1]]
     query_echo: QueryEcho
     diagnostics: Diagnostics
+    route: NotRequired[StudioRoute | None]
     kind: Literal["resolution"]
     parts: list[Parts]
     rendered_sentence: NotRequired[str | None]
@@ -4064,6 +4485,7 @@ The values of `Assumption.kind` in the served document.
 type DepartureCode = Literal[
     "closest_match",
     "measure_not_applied",
+    "codes_summed",
     "operation_not_applied",
     "breakdown_not_applied",
     "entity_unavailable",
@@ -4078,6 +4500,7 @@ type DepartureCode = Literal[
     "direction_inferred",
     "organisation_read_as_party",
     "core_contribution_read",
+    "dataset_defaulted",
     "scope_limited",
 ]
 """How a reading differs from what the question asked.
