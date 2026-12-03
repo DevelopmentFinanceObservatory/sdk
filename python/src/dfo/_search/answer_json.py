@@ -59,6 +59,7 @@ _PART: Kept = {
     "departures": True,
     "warnings": True,
     "sources": True,
+    "entry": True,
     "spec": _SPEC,
     "candidates": {"specs": _SPEC, "ordering": True, "truncated": True},
     "no_data": {

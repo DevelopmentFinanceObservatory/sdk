@@ -12,8 +12,11 @@ unchanged, a parsed input that Search binds again. Any other choice posts a
 `dataset_resubmit` with one entry per part, so Search composes the sentence and
 folds the parts again; a pick in a one-part answer posts one entry:
 
-- an answered definite part posts its spec's identity and entity groups;
 - the chosen candidate posts its identity, and the chosen option its one parsed part;
+- any other part that carries an `entry` posts it unchanged, the entry Search built
+  to reproduce the part, with its origin, what was asked and its window; the rules
+  below build the entry of a part without one;
+- an answered definite part posts its spec's identity and entity groups;
 - a candidates part left alone posts its candidate set in the server's order;
 - any other part posts its `restatement`, which Search resolves again and so keeps
   its message and its choices; a part without one is restated as a placeholder.
@@ -958,15 +961,21 @@ def _entry(
 ) -> dict[str, Any]:
     """The `dataset_resubmit` entry for one part, settled by `chosen` when given.
 
-    Only an answered part posts its reading's identity. A definite part with a
-    gap, whose reading is not its series code's alone, posts its restatement.
-    Search answers an identity entry with no restatement, so the code would be
-    lost and the inexact reading would come back without its gap.
+    A part the choice leaves posts its `entry` unchanged, the entry Search built
+    to reproduce it, with its origin, what was asked and its window; a part
+    without one posts the entry built from the part. Only an answered part posts
+    its reading's identity. A definite part with a gap, whose reading is not its
+    series code's alone, posts its restatement, even beside an `entry`. Search
+    answers an identity entry with no restatement, so the code would be lost and
+    the inexact reading would come back without its gap.
     """
     if isinstance(chosen, Candidate):
         return _identity_entry(part, chosen.raw)
     if chosen is not None:
         return {"entry_kind": "parsed", "part": _option_part(chosen)}
+    built = part.raw.get("entry")
+    if isinstance(built, Mapping) and (answered or not isinstance(part, DefinitePart)):
+        return dict(built)
     if answered and isinstance(part, DefinitePart):
         return _identity_entry(part, part.raw["spec"])
     if isinstance(part, CandidatesPart):

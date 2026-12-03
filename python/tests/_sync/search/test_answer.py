@@ -867,6 +867,21 @@ def test_a_source_that_cannot_be_followed_raises_invalid_request(
     assert len(server.posted) == 1
 
 
+def test_a_choice_beside_a_followed_part_posts_its_entry_unchanged() -> None:
+    """The followed part's `entry` carries its `origin`, which an identity entry
+    built from the part would lose."""
+    record = json.loads(
+        (CONTRACT / "scenarios/choose-beside-followed-source.json").read_text()
+    )
+    bodies = [exchange["response"]["json"] for exchange in record["exchanges"]]
+    answer, server = ask("q", *bodies)
+    followed = answer.follow(CRS, part=1)
+    followed.choose(0, part=0)
+    posted = server.posted[2]["input"]["entries"][1]
+    assert posted == bodies[1]["parts"][1]["entry"]
+    assert "origin" in posted
+
+
 def test_a_part_word_that_names_no_part_lists_the_sourced_parts() -> None:
     answer, _ = ask("q", sources_offered(2))
     with pytest.raises(InvalidRequestError) as caught:
@@ -1406,12 +1421,18 @@ def test_a_live_code_part_without_stat_vars_is_a_gap() -> None:
     assert [gap.part_index for gap in answer.gaps] == [0, 1, 2]
 
 
-def test_a_choice_beside_a_code_gap_posts_the_code_part_restated() -> None:
+@pytest.mark.parametrize("entry", [False, True], ids=["no-entry", "beside-its-entry"])
+def test_a_choice_beside_a_code_gap_posts_the_code_part_restated(
+    entry: bool,
+) -> None:
     # Search answers an identity entry with no restatement, so posting the
     # code-gapped part by its identity would lose its code and its gap. Posted
-    # restated, it comes back with its code, and the new answer checks it again.
+    # restated, it comes back with its code, and the new answer checks it again,
+    # also when the part carries the identity entry Search built for it.
     body = load("search-two-parts-candidates.json")
     body["parts"][0] = with_inexact_first_code(load("search-codes.json"))["parts"][0]
+    if entry:
+        body["parts"][0]["entry"] = {"entry_kind": "identity", "variable_text": "x"}
     reply = with_inexact_first_code(load("probe-resubmit-code-part.json"))
     answer, server = ask(TWO_PARTS, body, reply)
     assert [(gap.part_index, gap.kind) for gap in answer.gaps] == [

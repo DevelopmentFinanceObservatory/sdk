@@ -49,6 +49,7 @@ const PART: Kept = {
   departures: true,
   warnings: true,
   sources: true,
+  entry: true,
   spec: SPEC,
   candidates: { specs: SPEC, ordering: true, truncated: true },
   no_data: {

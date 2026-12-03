@@ -6,6 +6,7 @@ import { parquetMetadata } from "hyparquet";
 
 import { Answer, answerFromBody, SearchWarning } from "../src/search/answer.ts";
 import { partFacts } from "../src/core/parse.ts";
+import { isRecord } from "../src/core/json.ts";
 import { optionLine } from "../src/search/choices.ts";
 import type { AnswerContext, Candidate, Gap, Option } from "../src/search/answer.ts";
 import {
@@ -402,6 +403,8 @@ describe("choose", () => {
     const definite = (body("answer-definite-fetch")["parts"] as DefinitePart[])[0]!;
     const groups = { origin: { label: "Germany", ref: "country/DEU" } };
     definite.spec.resolved.entity_groups = groups;
+    // A part without the entry Search built posts the identity built from its spec.
+    delete definite["entry"];
     const candidates = (body("answer-candidates-choose-fetch")["parts"] as CandidatesPart[])[0]!;
     const chosen = candidates.candidates.specs[1]!;
     const resolution = {
@@ -524,6 +527,21 @@ describe("follow", () => {
       assert.equal(error.traceId, null);
     });
   }
+
+  test("a choice beside a followed part posts the part's entry unchanged", async () => {
+    const scenario = record("choose-beside-followed-source");
+    const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1) });
+    const first = structuredClone(scenario.exchanges[0]!.response.json) as Record<string, unknown>;
+    const followed = await answerFromBody(first, { ...offline(), transport }, null).follow(CRS, {
+      part: 1,
+    });
+    const { entry } = followed.parts[1]!;
+    assert.ok(isRecord(entry) && "origin" in entry);
+    // The replay refuses a request whose body differs from the recorded one, which posts it.
+    await followed.choose(0, { part: 0 });
+    const posted = scenario.exchanges[2]!.request.json as { input: { entries: unknown[] } };
+    assert.deepEqual(posted.input.entries[1], entry);
+  });
 
   test("refuses a part word that names no part with the nearest and the sourced parts", async () => {
     const error = await rejection(
@@ -1134,7 +1152,11 @@ describe("reading a Search response", () => {
     [
       "a restatement that is not an object posts a placeholder",
       "choose-place-two-parts",
-      (_, p) => (p[1]!["restatement"] = "ODA disbursements"),
+      // A part without the entry Search built posts the entry built from the part.
+      (_, p) => {
+        delete p[1]!["entry"];
+        p[1]!["restatement"] = "ODA disbursements";
+      },
       (entries) => {
         assert.deepEqual(entries[1], {
           entry_kind: "placeholder",
@@ -1147,7 +1169,10 @@ describe("reading a Search response", () => {
     [
       "assumptions that are not an array post none",
       "choose-candidate-echoes-assumptions",
-      (_, p) => (p[1]!["assumptions"] = {}),
+      (_, p) => {
+        delete p[1]!["entry"];
+        p[1]!["assumptions"] = {};
+      },
       (entries) => {
         assert.equal("assumptions" in entries[1]!, false);
       },

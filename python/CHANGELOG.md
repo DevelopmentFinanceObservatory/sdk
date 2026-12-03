@@ -14,7 +14,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The contract follows spec-kit `cca44be`, whose served document is captured from dfo-apis `5596076f7`. It adds each answer part's `sources`, `entry` and `asked`, the `follow_source` scenario step and the `search-sources-offered` and `search-proxy-invalid-api-key` scenarios, and re-records the scenarios at that commit.
+- The contract follows spec-kit `589c881`, whose served document is captured from dfo-apis `0b7678a17`. It adds each answer part's `sources`, `entry` and `asked`, the `follow_source` scenario step and the `search-sources-offered`, `search-proxy-invalid-api-key` and `choose-beside-followed-source` scenarios, and re-records the scenarios at that commit.
+- A choice in an answer of several parts posts every part it leaves as the part's `entry`, unchanged, where Search sent one: the entry Search built to reproduce the part, with its origin, what was asked and its window. A part read from a followed source therefore keeps that source when another part is chosen. A part without an `entry` posts the entry built from the part, as before, and so does a definite part whose reading is not the series code it was asked by, which posts its restatement. `answer.to_json()` keeps each part's `entry`, so a revived answer posts it too.
 - The website proxy's `invalid_api_key` refusal, a 401 for a key the proxy does not know or one disabled, expired or malformed, raises `AuthenticationError` and is not retried.
 - The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) raise the class their action maps to.
 - The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.

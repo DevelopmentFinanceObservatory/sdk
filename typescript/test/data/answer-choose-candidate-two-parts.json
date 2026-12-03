@@ -26,6 +26,152 @@
         "operations": [],
         "departures": [],
         "assumptions": [],
+        "entry": {
+          "entry_kind": "candidates",
+          "variable_text": "mortality",
+          "ordering": "intent_rank",
+          "truncated": false,
+          "candidates": [
+            {
+              "identity": {
+                "identity_version": "spec1",
+                "shape": {
+                  "kind": "statvar_schema",
+                  "population_type": "MortalityEvent",
+                  "measured_property": "count",
+                  "stat_type": "measuredValue",
+                  "measurement_denominator": {
+                    "ref": "Count_Person"
+                  }
+                },
+                "slots": [
+                  {
+                    "property": "causeOfDeath",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  }
+                ],
+                "entities": {
+                  "observationAbout": ["country/KEN"]
+                },
+                "requested_window": {
+                  "kind": "range",
+                  "start_year": 2013,
+                  "end_year": 2022
+                }
+              },
+              "assumptions": [],
+              "asked": {
+                "measure": [
+                  {
+                    "axis": "populationType",
+                    "value": "MortalityEvent",
+                    "kind": "elected"
+                  },
+                  {
+                    "axis": "measuredProperty",
+                    "value": "count",
+                    "kind": "elected"
+                  }
+                ],
+                "window": "named",
+                "excluded_datasets": [],
+                "exclusions": [],
+                "warnings": []
+              }
+            },
+            {
+              "identity": {
+                "identity_version": "spec1",
+                "shape": {
+                  "kind": "statvar_schema",
+                  "population_type": "MortalityEvent",
+                  "measured_property": "count",
+                  "stat_type": "measuredValue"
+                },
+                "slots": [
+                  {
+                    "property": "age",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "ageGroupClassification",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "causeOfDeath",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "ethnicity",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "gender",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "incidentType",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "race",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  },
+                  {
+                    "property": "residentStatus",
+                    "binding": {
+                      "state": "unbound"
+                    }
+                  }
+                ],
+                "entities": {
+                  "observationAbout": ["country/KEN"]
+                },
+                "requested_window": {
+                  "kind": "range",
+                  "start_year": 2013,
+                  "end_year": 2022
+                }
+              },
+              "assumptions": [],
+              "asked": {
+                "measure": [
+                  {
+                    "axis": "populationType",
+                    "value": "MortalityEvent",
+                    "kind": "elected"
+                  },
+                  {
+                    "axis": "measuredProperty",
+                    "value": "count",
+                    "kind": "elected"
+                  }
+                ],
+                "window": "named",
+                "excluded_datasets": [],
+                "exclusions": [],
+                "warnings": []
+              }
+            }
+          ],
+          "operations": []
+        },
         "status": "candidates",
         "candidates": {
           "ordering": "intent_rank",
@@ -372,6 +518,142 @@
           }
         ],
         "assumptions": [],
+        "entry": {
+          "entry_kind": "identity",
+          "variable_text": "GDP",
+          "identity": {
+            "identity_version": "spec1",
+            "shape": {
+              "kind": "statvar_schema",
+              "population_type": "EconomicActivity",
+              "measured_property": "amount",
+              "stat_type": "measuredValue",
+              "measurement_qualifier": "Nominal"
+            },
+            "slots": [
+              {
+                "property": "activitySource",
+                "binding": {
+                  "state": "value",
+                  "ref": "GrossDomesticProduction"
+                }
+              },
+              {
+                "property": "economicSector",
+                "binding": {
+                  "state": "unbound"
+                }
+              },
+              {
+                "property": "naics",
+                "binding": {
+                  "state": "unbound"
+                }
+              },
+              {
+                "property": "schoolGradeLevel",
+                "binding": {
+                  "state": "unbound"
+                }
+              }
+            ],
+            "entities": {
+              "observationAbout": [
+                "country/AGO",
+                "country/BDI",
+                "country/BEN",
+                "country/BFA",
+                "country/BWA",
+                "country/CAF",
+                "country/CIV",
+                "country/CMR",
+                "country/COD",
+                "country/COG",
+                "country/COM",
+                "country/CPV",
+                "country/DJI",
+                "country/ERI",
+                "country/ETH",
+                "country/GAB",
+                "country/GHA",
+                "country/GIN",
+                "country/GMB",
+                "country/GNB",
+                "country/GNQ",
+                "country/KEN",
+                "country/LBR",
+                "country/LSO",
+                "country/MDG",
+                "country/MLI",
+                "country/MOZ",
+                "country/MRT",
+                "country/MUS",
+                "country/MWI",
+                "country/NAM",
+                "country/NER",
+                "country/NGA",
+                "country/RWA",
+                "country/SEN",
+                "country/SLE",
+                "country/SOM",
+                "country/SSD",
+                "country/STP",
+                "country/SWZ",
+                "country/SYC",
+                "country/TCD",
+                "country/TGO",
+                "country/TZA",
+                "country/UGA",
+                "country/ZAF",
+                "country/ZMB",
+                "country/ZWE"
+              ]
+            },
+            "requested_window": {
+              "kind": "range",
+              "start_year": 2013,
+              "end_year": 2022
+            },
+            "facets": {
+              "unit": {
+                "state": "value",
+                "ref": "USDollar"
+              }
+            }
+          },
+          "entity_groups": {
+            "observationAbout": {
+              "ref": "SubSaharanAfrica",
+              "label": "Sub-Saharan Africa",
+              "entity_type": "UNGeoRegion"
+            }
+          },
+          "operations": [],
+          "assumptions": [],
+          "asked": {
+            "measure": [
+              {
+                "axis": "populationType",
+                "value": "EconomicActivity",
+                "kind": "elected"
+              },
+              {
+                "axis": "measuredProperty",
+                "value": "amount",
+                "kind": "elected"
+              },
+              {
+                "axis": "measurementQualifier",
+                "value": "Nominal",
+                "kind": "elected"
+              }
+            ],
+            "window": "named",
+            "excluded_datasets": [],
+            "exclusions": [],
+            "warnings": []
+          }
+        },
         "status": "definite",
         "spec": {
           "spec_id": "spec_310c03c5f99c73c41d12226098714f81",
@@ -596,6 +878,6 @@
     ],
     "rendered_sentence": "Answered 1 of 2 parts. Mortality has 2 readings. Kenya's deaths rate per 1,000 people. World Development Indicators · 2013 to 2022. Kenya's number of deaths. Kenya Census · 2018 to 2022. GDP in the 48 countries in Sub-Saharan Africa, 2013 to 2022. Current US dollars · World Development Indicators. The data holds no values for 1 of the 48 countries in Sub-Saharan Africa. You asked for sub-Saharan Africa. This shows the countries in it, each on its own.",
     "status": "mixed",
-    "trace_id": "50057abb0afb4f62ad7295f1843f76b8"
+    "trace_id": "2f93e36556ef4958885f0bb951564af6"
   }
 }

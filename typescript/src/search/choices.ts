@@ -7,6 +7,9 @@
  * assumptions:
  *
  * - the chosen option posts its one parsed part, and a chosen candidate its identity;
+ * - any other part that carries an `entry` posts it unchanged, the entry Search built to
+ *   reproduce the part, with its origin, what was asked and its window; the rules below build
+ *   the entry of a part without one;
  * - an answered definite part posts its spec's identity and entity groups;
  * - a candidates part left alone posts its candidate set in the server's order, with `ordering`
  *   and `truncated` echoed, since Search cannot recompute that order from a restatement;
@@ -258,7 +261,15 @@ function chosenEntry(part: Part, chosen: Candidate | Option): Entry {
   return { entry_kind: "parsed", part: onePart(chosen).part };
 }
 
+/** The entry a part the choice leaves posts: its `entry` unchanged, the entry Search built to
+ *  reproduce it, with its origin, what was asked and its window, else the entry built from the
+ *  part. A definite part with a gap, whose reading is not its series code's alone, posts its
+ *  restatement even beside an `entry`, since an identity entry would lose the code. */
 function entry(part: Part, answered: boolean): Entry {
+  const built: unknown = part["entry"];
+  const codeGap = !answered && isKnownPart(part) && part.status === "definite";
+  // Posted as Search sent it; Search checks it.
+  if (isRecord(built) && !codeGap) return built as Entry;
   if (answered && isKnownPart(part) && part.status === "definite") {
     return identityEntry(part, part.spec);
   }
