@@ -368,7 +368,7 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     (
         "stat-vars-one",
         lambda: _stat_vars(source="source/OECD"),
-        "StatVars(1 StatVar, complete)",
+        "StatVars(1 StatVar, complete; gaps: labels_not_held)",
         True,
     ),
     (
@@ -376,7 +376,7 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         lambda: read_stat_var_table(
             table_bytes(metadata={"origins_served": ["dfo"]})
         ).select(origin="un"),
-        "StatVars(0 StatVars, incomplete; gaps: origin_not_served)",
+        "StatVars(0 StatVars, incomplete; gaps: labels_not_held, origin_not_served)",
         True,
     ),
     (

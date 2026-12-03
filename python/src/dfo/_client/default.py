@@ -598,7 +598,14 @@ def stat_vars(
             `source` or `dataset` is not a non-empty string
             (`invalid_argument`); no request is sent.
         NotFoundError: The table holds no such source or dataset
-            (`node_not_held`).
+            (`node_not_held`), or the digest URL answered 404 after the
+            redirect was asked again (`not_found`).
+        ServerError: The file did not hash to its digest twice
+            (`digest_mismatch`).
+        ContractError: The redirect or the digest URL answered what the
+            contract does not describe (`unexpected_response`), or the file is
+            not the contract's table (`contract_violation`).
+        NetworkError: `DFO_OFFLINE=1` is set (`offline`).
     """
     return default_client().lookup.stat_vars(
         origin=origin, source=source, dataset=dataset, timeout=timeout

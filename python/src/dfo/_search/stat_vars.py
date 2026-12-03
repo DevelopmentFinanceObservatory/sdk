@@ -47,10 +47,8 @@ ORIGINS: Final[tuple[StatVarOrigin, ...]] = ("dfo", "data_commons", "un")
 # The table's columns, in order, as `StatVars.to_arrow` returns them.
 COLUMNS: Final = ("stat_var", "name", "origins", "datasets", "sources")
 
-# The gap a list filtered to an origin the deployment does not serve carries,
-# and the permanent gap of a list with StatVars no in-memory table names.
+# The gap a list filtered to an origin the deployment does not serve carries.
 ORIGIN_NOT_SERVED: Final = "origin_not_served"
-LABELS_NOT_HELD: Final = "labels_not_held"
 
 # The location `GET /graph/variables/table` redirects to, ending in the file's
 # sha256 hex.
@@ -110,11 +108,13 @@ class StatVars:
 
     Attributes:
         complete: Whether the rows are the whole list the filters ask for.
-            False when the list is filtered to an origin the deployment does
-            not serve, which `gaps` names as `origin_not_served`.
-        gaps: The codes of each way the list falls short: `origin_not_served`,
-            or the permanent `labels_not_held`, which says some rows lack a
-            name because no table DFO holds names them.
+            False when the server marks the table incomplete, or when the list
+            is filtered to an origin the deployment does not serve, which
+            `gaps` names as `origin_not_served`.
+        gaps: The codes of each way the list falls short: the table's gaps,
+            such as `labels_not_held`, which says some names are null because
+            no table DFO holds in memory names those StatVars, kept on every
+            filtered list, and `origin_not_served` after them.
         built_from: The builds the table was read from, by table name:
             `origin_catalogue`, `coverage_index` and `code_index`.
         origins_served: The origin groups the deployment serves, a subset of
@@ -145,17 +145,31 @@ class StatVars:
         raise TypeError(_NOT_A_FRAME)
 
     def to_arrow(self) -> pa.Table:
-        """The table as a `pyarrow.Table`."""
-        return self._table
+        """The table as a `pyarrow.Table`, its state in the schema metadata.
+
+        The metadata holds `complete` as `true` or `false`, and `gaps`,
+        `built_from` and `origins_served` as JSON text, the keys and encoding
+        of the server's table.
+        """
+        return self._table.replace_schema_metadata(
+            {
+                "complete": "true" if self.complete else "false",
+                "gaps": json.dumps(list(self.gaps)),
+                "built_from": json.dumps(dict(self.built_from)),
+                "origins_served": json.dumps(list(self.origins_served)),
+            }
+        )
 
     def __arrow_c_stream__(self, requested_schema: object | None = None) -> object:
         """A fresh Arrow C stream of the table, read by pandas, polars and DuckDB."""
-        return self._table.__arrow_c_stream__(requested_schema)
+        return self.to_arrow().__arrow_c_stream__(requested_schema)
 
     def to_pandas(self) -> pandas.DataFrame:
-        """The table as a pandas DataFrame, each list column a column of arrays.
+        """The table as a pandas DataFrame, each list column a column of arrays,
+        with `complete`, `gaps`, `built_from` and `origins_served` in `attrs`.
 
-        `df.explode("datasets")` gives one row per StatVar and dataset.
+        `df.explode("datasets")` gives one row per StatVar and dataset. A merge
+        or a concat drops `attrs`; the state stays on the StatVars.
 
         Raises:
             ImportError: pandas is not installed.
@@ -166,7 +180,14 @@ class StatVars:
             raise ImportError(
                 "to_pandas() needs pandas: pip install 'development-finance[pandas]'"
             ) from error
-        return self._table.to_pandas()
+        frame = self._table.to_pandas()
+        frame.attrs.update(
+            complete=self.complete,
+            gaps=list(self.gaps),
+            built_from=dict(self.built_from),
+            origins_served=list(self.origins_served),
+        )
+        return frame
 
     def to_polars(self) -> polars.DataFrame:
         """The table as a polars DataFrame, each list column a list column.
@@ -221,9 +242,10 @@ class StatVarTable:
         """The StatVars the filters keep, all of them together.
 
         An origin the deployment does not serve keeps no rows and marks the list
-        incomplete with the gap `origin_not_served`. A source or dataset the
-        table holds that no row names keeps no rows, and the list is complete.
-        `labels_not_held` stays only while a kept row has no name.
+        incomplete with the gap `origin_not_served`, after the table's gaps. A
+        source or dataset the table holds that no row names keeps no rows, and
+        the list is as complete as the table. Every list keeps the table's
+        gaps, `labels_not_held` included.
 
         Raises:
             NotFoundError: The table holds no such source or dataset
@@ -241,7 +263,8 @@ class StatVarTable:
         if origin is not None and origin not in self.origins_served:
             table = table.slice(0, 0)
             complete = False
-            gaps = (*(gap for gap in gaps if gap != LABELS_NOT_HELD), ORIGIN_NOT_SERVED)
+            if ORIGIN_NOT_SERVED not in gaps:
+                gaps = (*gaps, ORIGIN_NOT_SERVED)
         else:
             for column, value in (
                 ("origins", origin),
@@ -250,8 +273,6 @@ class StatVarTable:
             ):
                 if value is not None:
                     table = _rows_naming(table, column, value)
-        if LABELS_NOT_HELD in gaps and table.column("name").null_count == 0:
-            gaps = tuple(gap for gap in gaps if gap != LABELS_NOT_HELD)
         return StatVars(
             complete=complete,
             gaps=gaps,
@@ -318,9 +339,10 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
 
     Raises:
         ContractError: `data` is not Parquet, lacks a column or holds it as
-            another type, has a null `stat_var`, or its metadata lacks
-            `built_from`, `gaps` or `origins_served`, or holds one, or
-            `sources_held` or `datasets_held`, as another JSON type
+            another type, has a null `stat_var`, `origins`, `datasets` or
+            `sources`, or its metadata lacks `built_from`, `gaps`,
+            `origins_served` or a `complete` of `true` or `false`, or holds
+            one, or `sources_held` or `datasets_held`, as another JSON type
             (`contract_violation`).
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
@@ -347,8 +369,12 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
             raise _refused(f"holds {name} as {kind}")
     metadata = table.schema.metadata or {}
     table = table.select(list(COLUMNS)).replace_schema_metadata(None)
-    if table.column("stat_var").null_count:
-        raise _refused("has a row with no stat_var")
+    for name in ("stat_var", "origins", "datasets", "sources"):
+        if table.column(name).null_count:
+            raise _refused(f"has a row with no {name}")
+    complete = metadata.get(b"complete")
+    if complete not in (b"true", b"false"):
+        raise _refused("names no complete of true or false")
     built_from = _meta(metadata, "built_from", dict)
     if built_from is None or not all(
         isinstance(value, str) for value in built_from.values()
@@ -364,7 +390,7 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
         built_from=MappingProxyType(built_from),
         gaps=tuple(gaps),
         origins_served=tuple(origins_served),
-        complete=metadata.get(b"complete", b"true") == b"true",
+        complete=complete == b"true",
         sources_held=None if sources_held is None else frozenset(sources_held),
         datasets_held=None if datasets_held is None else frozenset(datasets_held),
     )

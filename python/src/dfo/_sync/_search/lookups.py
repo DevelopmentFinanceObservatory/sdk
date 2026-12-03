@@ -29,7 +29,6 @@ import httpx2
 from typing_extensions import deprecated
 
 from dfo._core.codes import (
-    CONTRACT_VIOLATION,
     INVALID_ARGUMENT,
     NAME_DEPRECATED,
     UNEXPECTED_RESPONSE,
@@ -130,30 +129,34 @@ def _table_location(transport: Transport, *, deadline: float | None) -> tuple[st
     from the redirect `GET /graph/variables/table` answers.
 
     Raises:
-        ContractError: The route answered anything but a redirect with a
-            Location (`unexpected_response`), or a Location that is no path on
-            the API ending `/graph/variables/table/<sha256 hex>`
-            (`contract_violation`).
+        ContractError: The route answered anything but a 302, 303 or 307
+            whose Location resolves on the API's origin to a path ending
+            `/graph/variables/table/<sha256 hex>` (`unexpected_response`).
     """
     response = transport.request("GET", _TABLE_ROUTE, deadline=deadline)
     location = response.headers.get("location")
-    if response.status_code not in (302, 303, 307) or not location:
+    url = digest = None
+    if response.status_code in (302, 303, 307) and location:
+        try:
+            url = transport.origin_url(location)
+        except ContractError:
+            url = None
+        digest = None if url is None else table_digest(httpx2.URL(url).path)
+    if url is None or digest is None:
+        if response.status_code not in (302, 303, 307):
+            answered = ""
+        elif not location:
+            answered = " with no Location"
+        else:
+            answered = " to another URL"
         raise client_error(
             UNEXPECTED_RESPONSE,
-            f"GET {_TABLE_ROUTE} answered HTTP {response.status_code}"
-            f"{'' if location else ' with no Location'}; it answers a 303 to "
-            "the table's digest URL",
+            f"GET {_TABLE_ROUTE} answered HTTP {response.status_code}{answered}; "
+            "it answers a 303 to the table's digest URL on the API, "
+            "/graph/variables/table/<sha256 hex>",
             status=response.status_code,
             trace_id=trace_id_of(response),
         )
-    with describing(trace_id_of(response)):
-        url = transport.origin_url(location)
-        digest = table_digest(httpx2.URL(url).path)
-        if digest is None:
-            raise client_error(
-                CONTRACT_VIOLATION,
-                f"GET {_TABLE_ROUTE} redirected to {url}, which names no sha256 digest",
-            )
     return url, digest
 
 
@@ -173,7 +176,7 @@ def _table_at(
             and (data := sync_offload(cache.get_bytes, digest)) is not None
         ):
             return data
-        data = download(transport, url, digest, deadline=deadline)
+        data = download(transport, url, digest, redirects=False, deadline=deadline)
         if cache is not None:
             sync_offload(cache.put_bytes, digest, data, fetched_at=fetch_time())
         return data
@@ -352,7 +355,8 @@ class Lookup:
         The client reads one Parquet file the server builds per catalogue
         build, keeps it in its cache under the file's digest, and applies the
         filters itself, which combine. A call with a warm cache sends one
-        request, which asks for the current digest; a cold one sends two.
+        request, which asks for the current digest; a cold one sends two, and
+        with the cache off every call sends both and downloads the file.
 
         Args:
             origin: Keep the StatVars served under one origin group: `dfo`,
@@ -374,12 +378,17 @@ class Lookup:
             NotFoundError: The table holds no such source or dataset
                 (`node_not_held`); the message names the nearest it holds. A
                 source or dataset it holds with no StatVars gives an empty,
-                complete list.
+                complete list. Also raised when the digest URL answers 404
+                after the redirect was asked again, or the deployment holds no
+                origin catalogue to list from (`not_found`).
             ServerError: The file did not hash to its digest twice
                 (`digest_mismatch`).
-            ContractError: The redirect or the file is not what the contract
-                describes, or a `source` or `dataset` filter meets a table that
-                does not list the refs it holds (`contract_violation`).
+            ContractError: The route answered anything but a 302, 303 or 307 to
+                the table's digest URL on the API, or the digest URL anything
+                but a 200 (`unexpected_response`); or the file is not a Parquet
+                table of the contract's columns and metadata, or a `source` or
+                `dataset` filter meets a table that does not list the refs it
+                holds (`contract_violation`).
             NetworkError: `DFO_OFFLINE=1` is set (`offline`), since only the
                 server names the current table.
         """

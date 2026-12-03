@@ -6,9 +6,11 @@ the local filters and their refusals.
 file, so the sync client passes the same tests.
 """
 
+import json
 from pathlib import Path
 
 import httpx2
+import pyarrow as pa
 import pytest
 
 from dfo._core.errors import (
@@ -102,11 +104,16 @@ def test_a_new_digest_downloads_the_new_table(cache: Cache) -> None:
     assert len(listed) == 2
 
 
-def test_a_gone_digest_follows_the_redirect_once_more(cache: Cache) -> None:
+@pytest.mark.parametrize(
+    "gone",
+    [problem(404, "not_found"), httpx2.Response(404)],
+    ids=["not-found", "without-a-code"],
+)
+def test_a_gone_digest_follows_the_redirect_once_more(
+    cache: Cache, gone: httpx2.Response
+) -> None:
     newer = table_bytes(ROWS[:2])
-    server = Server(
-        redirect_to(TABLE), problem(404, "not_found"), redirect_to(newer), served(newer)
-    )
+    server = Server(redirect_to(TABLE), gone, redirect_to(newer), served(newer))
     with client_over(server, cache) as client:
         listed = client.lookup.stat_vars()
     assert server.calls() == [
@@ -140,39 +147,75 @@ def test_bytes_that_miss_their_digest_are_refused_and_not_cached(
         with pytest.raises(ServerError) as caught:
             client.lookup.stat_vars()
     assert caught.value.code == "digest_mismatch"
+    assert server.calls() == [ROUTE, DIGEST_URL, DIGEST_URL]
     assert cache.get_bytes(f"sha256:{hex_of(TABLE)}") is None
 
 
+@pytest.mark.parametrize("status", [302, 303, 307])
+def test_a_302_303_or_307_to_the_digest_url_is_followed(status: int) -> None:
+    redirect = httpx2.Response(status, headers={"location": table_path(TABLE)})
+    server = Server(redirect, served(TABLE))
+    with client_over(server) as client:
+        listed = client.lookup.stat_vars()
+    assert server.calls() == [ROUTE, DIGEST_URL]
+    assert len(listed) == len(ROWS)
+
+
 @pytest.mark.parametrize(
-    ("response", "code"),
+    "response",
     [
-        (served(TABLE), "unexpected_response"),
-        (httpx2.Response(303), "unexpected_response"),
-        (
-            httpx2.Response(303, headers={"location": "/api/v1/graph/variables/table"}),
-            "contract_violation",
+        served(TABLE),
+        httpx2.Response(303),
+        httpx2.Response(301, headers={"location": table_path(TABLE)}),
+        httpx2.Response(308, headers={"location": table_path(TABLE)}),
+        httpx2.Response(303, headers={"location": "/api/v1/graph/variables/table"}),
+        httpx2.Response(
+            303,
+            headers={"location": f"/api/v1/graph/other/{hex_of(TABLE)}"},
         ),
-        (
-            httpx2.Response(
-                303,
-                headers={
-                    "location": f"https://elsewhere.example.org{table_path(TABLE)}"
-                },
-            ),
-            "contract_violation",
+        httpx2.Response(
+            303,
+            headers={"location": f"https://elsewhere.example.org{table_path(TABLE)}"},
         ),
     ],
-    ids=["no-redirect", "no-location", "no-digest", "other-origin"],
+    ids=[
+        "no-redirect",
+        "no-location",
+        "301",
+        "308",
+        "no-digest",
+        "other-path",
+        "other-origin",
+    ],
 )
 def test_a_redirect_without_a_digest_url_is_refused(
-    response: httpx2.Response, code: str
+    response: httpx2.Response,
 ) -> None:
     server = Server(response)
     with client_over(server) as client:
         with pytest.raises(ContractError) as caught:
             client.lookup.stat_vars()
-    assert caught.value.code == code
+    assert caught.value.code == "unexpected_response"
     assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx2.Response(302, headers={"location": "https://storage.example.org/t"}),
+        httpx2.Response(204),
+    ],
+    ids=["302", "204"],
+)
+def test_the_digest_url_serves_the_table_only_with_a_200(
+    response: httpx2.Response,
+) -> None:
+    server = Server(redirect_to(TABLE), response)
+    with client_over(server) as client:
+        with pytest.raises(ContractError) as caught:
+            client.lookup.stat_vars()
+    assert caught.value.code == "unexpected_response"
+    assert server.calls() == [ROUTE, DIGEST_URL]
 
 
 @pytest.mark.parametrize(
@@ -216,21 +259,16 @@ def test_the_filters_keep_the_rows_that_name_them(
 
 
 @pytest.mark.parametrize(
-    ("filters", "gaps"),
-    [
-        ({}, ("labels_not_held",)),
-        ({"dataset": "dataset/wdi"}, ("labels_not_held",)),
-        ({"origin": "dfo"}, ()),
-    ],
-    ids=["whole", "with-an-unnamed-row", "every-row-named"],
+    "filters",
+    [{}, {"dataset": "dataset/wdi"}, {"origin": "dfo"}, {"source": "source/IMF"}],
+    ids=["whole", "with-an-unnamed-row", "every-row-named", "no-rows"],
 )
-def test_labels_not_held_stays_while_a_kept_row_has_no_name(
-    filters: dict[str, str], gaps: tuple[str, ...]
-) -> None:
-    server = Server(redirect_to(TABLE), served(TABLE))
+def test_every_list_carries_the_tables_gaps(filters: dict[str, str]) -> None:
+    table = table_bytes(metadata={"gaps": ["labels_not_held", "a_new_gap"]})
+    server = Server(redirect_to(table), served(table))
     with client_over(server) as client:
         listed = client.lookup.stat_vars(**filters)  # ty: ignore[invalid-argument-type]
-    assert listed.gaps == gaps
+    assert listed.gaps == ("labels_not_held", "a_new_gap")
 
 
 def test_an_origin_the_deployment_does_not_serve_is_an_incomplete_list() -> None:
@@ -242,7 +280,7 @@ def test_an_origin_the_deployment_does_not_serve_is_an_incomplete_list() -> None
     assert (listed.complete, listed.total, listed.gaps) == (
         False,
         None,
-        ("origin_not_served",),
+        ("labels_not_held", "origin_not_served"),
     )
 
 
@@ -346,3 +384,24 @@ def test_pandas_searches_the_names_and_explodes_the_datasets() -> None:
     assert found["stat_var"].tolist() == ["DebtService_IDS"]
     assert len(frame.explode("datasets")) == 6
     assert listed.to_polars().height == len(ROWS)
+
+
+def test_the_conversions_carry_the_lists_state() -> None:
+    table = table_bytes(metadata={"origins_served": ["dfo", "data_commons"]})
+    server = Server(redirect_to(table), served(table))
+    with client_over(server) as client:
+        listed = client.lookup.stat_vars(origin="un")
+    state = {
+        "complete": False,
+        "gaps": ["labels_not_held", "origin_not_served"],
+        "built_from": BUILT_FROM,
+        "origins_served": ["dfo", "data_commons"],
+    }
+    assert listed.to_pandas().attrs == state
+    for arrow in (listed.to_arrow(), pa.table(listed)):
+        metadata = arrow.schema.metadata
+        assert metadata[b"complete"] == b"false"
+        assert {
+            key: json.loads(metadata[key.encode()])
+            for key in ("gaps", "built_from", "origins_served")
+        } == {key: state[key] for key in ("gaps", "built_from", "origins_served")}

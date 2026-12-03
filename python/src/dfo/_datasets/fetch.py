@@ -791,10 +791,14 @@ async def download(
     *,
     params: Mapping[str, Any] | None = None,
     size: object = None,
+    redirects: bool = True,
     deadline: float | None,
 ) -> bytes:
     """Fetch a file through the route that redirects to it, checked on `digest`,
     or taken as served when `digest` is None.
+
+    With `redirects` False, the route serves the file itself, so only a 200
+    is read and a 302 is an unexpected response.
 
     The route answers 200, whose body is the file, read until `deadline` while a
     byte arrives at least every `DOWNLOAD_STALL_S`, or a 302, whose `Location`
@@ -811,8 +815,8 @@ async def download(
             (`digest_mismatch`), the signed fetch failed on both
             (`download_failed`), or the file passed its size
             (`response_too_large`).
-        ContractError: The route answered another 2xx or 3xx
-            (`unexpected_response`), a 302 with no Location, or a Location on
+        ContractError: The route answered another 2xx or 3xx, or a 302 with
+            `redirects` False (`unexpected_response`), a 302 with no Location, or a Location on
             neither the API's origin nor the storage host
             (`contract_violation`).
     """
@@ -826,7 +830,7 @@ async def download(
         )
         if response.status_code == 200:
             data = response.content
-        elif response.status_code == 302:
+        elif redirects and response.status_code == 302:
             location = response.headers.get("location")
             if not location:
                 raise client_error(
@@ -852,7 +856,7 @@ async def download(
             raise client_error(
                 UNEXPECTED_RESPONSE,
                 f"GET {target} answered HTTP {response.status_code}; "
-                "a file route answers 200 or a 302",
+                f"a file route answers 200{' or a 302' if redirects else ''}",
                 status=response.status_code,
                 trace_id=trace_id_of(response),
             )

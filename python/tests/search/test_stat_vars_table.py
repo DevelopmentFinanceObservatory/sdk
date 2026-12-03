@@ -11,11 +11,15 @@ import sys
 import time
 from pathlib import Path
 
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
-from dfo._core.errors import NotFoundError
+from dfo._core.errors import ContractError, NotFoundError
 from dfo._search.stat_vars import read_stat_var_table
-from tests._stat_vars import FULL_ROWS, synthetic_table_bytes, table_bytes
+from tests._stat_vars import FULL_ROWS, ROWS, synthetic_table_bytes, table_bytes
+
+_LIST = pa.list_(pa.string())
 
 
 @pytest.fixture(scope="module")
@@ -94,3 +98,87 @@ def test_a_filter_leaves_pandas_unimported(tmp_path: Path) -> None:
         [sys.executable, "-c", script], capture_output=True, text=True, check=True
     )
     assert result.stdout.split() == ["False"]
+
+
+def _rewritten(
+    data: bytes, *, metadata: dict[str, str | None] | None = None, **columns: object
+) -> bytes:
+    """`data` with raw metadata values set (None drops a key) and columns
+    replaced by Arrow arrays, each field nullable."""
+    table = pq.read_table(pa.BufferReader(data))
+    held = {
+        key.decode(): value.decode() for key, value in table.schema.metadata.items()
+    }
+    for key, value in (metadata or {}).items():
+        if value is None:
+            held.pop(key, None)
+        else:
+            held[key] = value
+    for name, column in columns.items():
+        assert isinstance(column, pa.Array)
+        index = table.schema.get_field_index(name)
+        table = table.set_column(index, pa.field(name, column.type), column)
+    sink = pa.BufferOutputStream()
+    pq.write_table(table.replace_schema_metadata(held), sink)
+    return sink.getvalue().to_pybytes()
+
+
+_ROWS = len(ROWS)
+
+
+@pytest.mark.parametrize(
+    ("raw", "complete"), [("true", True), ("false", False)], ids=["true", "false"]
+)
+def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
+    held = read_stat_var_table(_rewritten(table_bytes(), metadata={"complete": raw}))
+    assert held.complete is complete
+    assert held.select(dataset="dataset/wdi").complete is complete
+
+
+@pytest.mark.parametrize(
+    ("metadata", "columns"),
+    [
+        ({"complete": None}, {}),
+        ({"complete": "True"}, {}),
+        ({"complete": "1"}, {}),
+        ({}, {"origins": pa.array([["dfo"]] * (_ROWS - 1) + [None], _LIST)}),
+        ({}, {"datasets": pa.array([None] + [[]] * (_ROWS - 1), _LIST)}),
+        ({}, {"sources": pa.array([[]] * (_ROWS - 1) + [None], _LIST)}),
+        ({}, {"stat_var": pa.array(["a"] * (_ROWS - 1) + [None], pa.string())}),
+        ({}, {"origins": pa.array([[1]] * _ROWS, pa.list_(pa.int8()))}),
+    ],
+    ids=[
+        "complete-missing",
+        "complete-capitalised",
+        "complete-one",
+        "null-origins",
+        "null-datasets",
+        "null-sources",
+        "null-stat-var",
+        "list-of-integers",
+    ],
+)
+def test_a_table_off_the_contract_shape_is_a_contract_violation(
+    metadata: dict[str, str | None], columns: dict[str, pa.Array]
+) -> None:
+    data = _rewritten(table_bytes(), metadata=metadata, **columns)
+    with pytest.raises(ContractError) as caught:
+        read_stat_var_table(data)
+    assert caught.value.code == "contract_violation"
+
+
+def test_bytes_that_are_not_parquet_are_a_contract_violation() -> None:
+    with pytest.raises(ContractError) as caught:
+        read_stat_var_table(b"<html>not a table</html>")
+    assert caught.value.code == "contract_violation"
+
+
+def test_a_large_list_column_reads_as_a_list() -> None:
+    large = pa.large_list(pa.string())
+    data = _rewritten(
+        table_bytes(),
+        origins=pa.array([row[2] for row in ROWS], large),
+        datasets=pa.array([row[3] for row in ROWS], large),
+    )
+    listed = read_stat_var_table(data).select(origin="dfo", dataset="dataset/crs")
+    assert listed.to_arrow().column("stat_var").to_pylist() == ["ODA_Gross"]
