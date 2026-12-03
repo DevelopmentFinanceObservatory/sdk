@@ -1,6 +1,6 @@
 # Use DFO in a data pipeline
 
-A pipeline asks for the same readings on every run, keeps what it got, checks for newer data, and records where the numbers came from. This page builds that loop from `dfo.search(codes=...)`, `DatasetRef`, `dfo.pin`, `dfo.file_url`, and `Provenance`.
+A pipeline asks for the same readings on every run, keeps what it got, checks for newer data, and records where the numbers came from. This page builds that loop from `dfo.search(codes=...)`, `DatasetRef`, `dfo.pin`, `dfo.file_url`, `dfo.snapshot_url`, and `Provenance`.
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
@@ -116,6 +116,24 @@ The link serves the member's version as Parquet, in the rendering the member was
 `file_url` reads the version's manifest once. An unpinned version raises `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.held_until` is the date DFO stops guaranteeing it. Run `dfo.pin(data)`, then ask again. A member of a derived dataset from `dfo.analysis` raises `invalid_argument`.
 
 The link serves a plain Parquet file, which pyarrow reads. `dfo.load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `dfo.fetch(ref)` gives the same version as a Dataset with its provenance.
+
+## Cite a reading
+
+Reports and papers cite each reading with a link readers can open. `dfo.snapshot_url(member)` pins a member's version and returns a permanent link to that version's page on the DFO website. The page shows the rows and their sources.
+
+```python
+data = dfo.fetch(ref)
+for member in data.members:
+    print(dfo.snapshot_url(member))
+```
+
+```text
+https://developmentfinance.org/data?spec=spec_5e5170d48b8a22e7f5d2e85919397ff3&v=cv_701c2cb05afe3b8947bd0c17c64d3cb3
+```
+
+The link points to one version, so it always shows the same rows. Cite this link in reports and papers, and use `file_url` when a program needs to read the file.
+
+Each call sends one pin request. A new pin counts against the daily allowance, as `dfo.pin` does. If the version is already pinned, the call returns the same link and does not count against that allowance, so you can call `dfo.snapshot_url` whenever you need a link. A member of a derived dataset from `dfo.analysis` has no version link, so `dfo.snapshot_url` fails with `invalid_argument` before sending a request. Save a derived dataset's rows with `data.save(path)`.
 
 ## Record provenance
 

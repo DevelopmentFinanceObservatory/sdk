@@ -9,7 +9,9 @@ back. `Client` and `AsyncClient` carry the same calls for one configuration
 each.
 
 `dfo.pin(data)` keeps a Dataset's versions fetchable with no time limit,
-`dfo.file_url(member)` links to a pinned member's file for any HTTP client, and
+`dfo.file_url(member)` links to a pinned member's file for any HTTP client,
+`dfo.snapshot_url(member)` pins a member's version and gives its permanent link
+to cite, and
 `dfo.latest_year(offset)` names a year DFO settles each time an operation runs.
 `dfo.share(cards, latest=...)` publishes cards from `dfo.cards` as a link that
 follows new data or stays fixed; `dfo.snapshot`, `dfo.unshare` and
@@ -35,6 +37,7 @@ from dfo._client.default import (
     search,
     share,
     snapshot,
+    snapshot_url,
     stored_versions,
     unshare,
 )
@@ -74,6 +77,7 @@ __all__ = [
     "search",
     "share",
     "snapshot",
+    "snapshot_url",
     "stored_versions",
     "types",
     "unshare",

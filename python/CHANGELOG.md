@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `dfo.snapshot_url(member)`, `Client.snapshot_url`, and `AsyncClient.snapshot_url` pin a member's version and return its permanent citation link. That link is the `url` from DFO's pin response, unchanged (`/data?spec=<spec_id>&v=<content_version>` on the public site). If the version is already pinned, the call returns the same link and does not count against the allowance. Passing a member of a derived dataset raises `InvalidRequestError` (`invalid_argument`) before sending a request. A pin response without an absolute http or https `url` raises `ContractError` (`contract_violation`), as it does from a DFO deployment that predates the field.
+
 ## [0.9.0] - 2026-11-24
 
 ### Changed

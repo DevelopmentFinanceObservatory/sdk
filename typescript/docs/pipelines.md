@@ -1,6 +1,6 @@
 # Use DFO in a data pipeline
 
-A pipeline asks for the same readings on every run, keeps what it got, checks for newer data, and records where the numbers came from. This page builds that loop from `client.search({ codes })`, `DatasetRef`, `client.pin`, `client.fileUrl`, and `Provenance`.
+A pipeline asks for the same readings on every run, keeps what it got, checks for newer data, and records where the numbers came from. This page builds that loop from `client.search({ codes })`, `DatasetRef`, `client.pin`, `client.fileUrl`, `client.snapshotUrl`, and `Provenance`.
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
@@ -117,6 +117,25 @@ The link serves the member's version as Parquet, in the rendering the member was
 `fileUrl` reads the version's manifest once. An unpinned version throws `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.heldUntil` is the `Date` DFO stops guaranteeing it. Run `client.pin(data)`, then ask again. A member of a derived dataset from `client.analysis` throws `invalid_argument`.
 
 The link serves a plain Parquet file, which a Parquet reader such as hyparquet reads. `load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `client.fetch(ref)` gives the same version as a Dataset with its provenance.
+
+## Cite a reading
+
+Reports and papers cite each reading with a link readers can open. `client.snapshotUrl(member)` pins a member's version and returns a permanent link to that version's page on the DFO website. The page shows the rows and their sources.
+
+```ts
+const data = await client.fetch(committed);
+for (const member of data.members) {
+  console.log(await client.snapshotUrl(member));
+}
+```
+
+```text
+https://developmentfinance.org/data?spec=spec_5e5170d48b8a22e7f5d2e85919397ff3&v=cv_701c2cb05afe3b8947bd0c17c64d3cb3
+```
+
+The link points to one version, so it always shows the same rows. Cite this link in reports and papers, and use `fileUrl` when a program needs to read the file.
+
+Each call sends one pin request. A new pin counts against the daily allowance, as `client.pin` does. If the version is already pinned, the call returns the same link and does not count against that allowance, so you can call `client.snapshotUrl` whenever you need a link. A member of a derived dataset from `client.analysis` has no version link, so `client.snapshotUrl` fails with `invalid_argument` before sending a request. Save a derived dataset's rows with `data.toBytes()`.
 
 ## Record provenance
 

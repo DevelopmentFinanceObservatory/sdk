@@ -1,5 +1,5 @@
-"""Tests for DFO's operations: running a recipe, reading derived frames, pins and
-links to pinned files.
+"""Tests for DFO's operations: running a recipe, reading derived frames, pins,
+links to pinned files and version links.
 
 The replies are recorded from dfo-apis' analysis runner over its test doubles
 (`tests/datasets_api/_analysis_doubles.py` and `test_derived.py`): a chain of
@@ -40,7 +40,7 @@ from dfo._core.types import Layout, Rendering, Spec
 from dfo._datasets.analysis import AsyncAnalysis
 from dfo._datasets.cache import Cache
 from dfo._datasets.dataset import Dataset, build_dataset, derived_dataset
-from dfo._datasets.pin import file_url, pin
+from dfo._datasets.pin import file_url, pin, snapshot_url
 from dfo._datasets.recipe import recipe
 from dfo._datasets.resolve import fetch
 from dfo._http.transport import AsyncTransport
@@ -779,6 +779,112 @@ async def test_file_url_refuses_what_is_not_a_stored_version_unsent(
         with pytest.raises(InvalidRequestError) as caught:
             await file_url(transport, target())
     assert type(caught.value) is InvalidRequestError
+    assert caught.value.code == "invalid_argument"
+    assert server.requests == []
+
+
+SITE = "https://site.example/data"
+
+
+def linked_answer(request: httpx2.Request) -> httpx2.Response:
+    """DFO's answer to a pin, with the version link on a host apart from the
+    client's base URL."""
+    answer = pinned_answer(request)
+    body = json.loads(answer.content)
+    pinned = body["pinned"]
+    pinned["url"] = f"{SITE}?spec={pinned['id']}&v={pinned['content_version']}"
+    return json_response(200, body)
+
+
+@pytest.mark.parametrize("source", ["members", "ref"])
+async def test_snapshot_url_pins_the_version_and_returns_dfo_link_unchanged(
+    source: str,
+) -> None:
+    data = built()
+    (reading,) = data.members if source == "members" else data.ref.members
+    requests: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return linked_answer(request)
+
+    async with make(handler) as transport:
+        first = await snapshot_url(transport, reading)
+        again = await snapshot_url(transport, reading)
+    version = f"datasets/{reading.spec.spec_id}/{reading.content_version}"
+    assert [(r.method, str(r.url)) for r in requests] == [
+        ("POST", f"{BASE}/{version}/pin")
+    ] * 2
+    assert [json.loads(r.content) for r in requests] == [
+        {"schema_version": 1, "artifact_digest": reading.digest}
+    ] * 2
+    link = f"{SITE}?spec={reading.spec.spec_id}&v={reading.content_version}"
+    assert (first, again) == (link, link)
+
+
+@pytest.mark.parametrize(
+    "url", [None, "", "/data?spec=x", 7], ids=["missing", "empty", "relative", "number"]
+)
+async def test_snapshot_url_without_a_link_from_dfo_raises(url: object) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(pinned_answer(request).content)
+        if url is not None:
+            body["pinned"]["url"] = url
+        return json_response(200, body)
+
+    async with make(handler) as transport:
+        with pytest.raises(ContractError) as caught:
+            await snapshot_url(transport, built().members[0])
+    assert caught.value.code == "contract_violation"
+
+
+@pytest.mark.parametrize(
+    ("answer", "error_class", "code"),
+    [
+        (
+            json_response(200, {"schema_version": 1, "pinned": {"url": SITE}}),
+            ContractError,
+            "contract_violation",
+        ),
+        (
+            problem(429, "allowance_exhausted"),
+            QuotaExceededError,
+            "allowance_exhausted",
+        ),
+    ],
+    ids=["another-version", "allowance-spent"],
+)
+async def test_a_snapshot_url_pin_dfo_does_not_confirm_raises(
+    answer: httpx2.Response, error_class: type[DfoError], code: str
+) -> None:
+    server = Server(answer)
+    async with make(server) as transport:
+        with pytest.raises(error_class) as caught:
+            await snapshot_url(transport, built().members[0])
+    assert caught.value.code == code
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        lambda: member("rank"),
+        lambda: derived_dataset(
+            member("rank"),
+            load("analysis-rank-manifest.json"),
+            (DATA / "analysis-rank-frame.parquet").read_bytes(),
+        ).members[0],
+        built,
+    ],
+    ids=["derived-ref-member", "derived-member", "dataset"],
+)
+async def test_snapshot_url_refuses_what_is_not_a_stored_version_unsent(
+    target: Any,
+) -> None:
+    server = Server()
+    async with make(server) as transport:
+        with pytest.raises(InvalidRequestError) as caught:
+            await snapshot_url(transport, target())
     assert caught.value.code == "invalid_argument"
     assert server.requests == []
 

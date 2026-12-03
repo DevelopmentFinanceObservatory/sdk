@@ -395,6 +395,8 @@ def pin(data: Dataset, /) -> Dataset:
             a frame DFO computed, which the pin route does not take
             (`invalid_argument`); no request is sent.
         QuotaExceededError: The daily pin allowance is spent (`allowance_exhausted`).
+        ContractError: DFO answered for another version or artifact
+            (`contract_violation`).
     """
     return default_client().pin(data)
 
@@ -415,6 +417,28 @@ def file_url(member: Member | RefMember | DerivedMember | DerivedRefMember, /) -
         NotFoundError: DFO never stored the version.
     """
     return default_client().file_url(member)
+
+
+def snapshot_url(
+    member: Member | RefMember | DerivedMember | DerivedRefMember, /
+) -> str:
+    """Pin a member's version, which cannot be undone and spends the daily pin
+    allowance, then return the version's permanent link to cite, with the
+    default client.
+
+    Takes `Client.snapshot_url`'s argument, one of `data.members` or
+    `data.ref.members`. A version already pinned answers the same link and
+    spends no allowance.
+
+    Raises:
+        InvalidRequestError: `member` is not a Member or RefMember, or names a
+            frame DFO computed, which has no version link (`invalid_argument`),
+            and no request is sent.
+        QuotaExceededError: The daily pin allowance is spent (`allowance_exhausted`).
+        ContractError: DFO answered for another version or artifact, or named no
+            usable link (`contract_violation`).
+    """
+    return default_client().snapshot_url(member)
 
 
 def share(

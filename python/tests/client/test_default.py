@@ -68,6 +68,7 @@ def parameters(function: Callable[..., Any]) -> list[inspect.Parameter]:
         (dfo.lookup.catalogue, Lookup.catalogue),
         (dfo.pin, Client.pin),
         (dfo.file_url, Client.file_url),
+        (dfo.snapshot_url, Client.snapshot_url),
         (dfo.share, Client.share),
         (dfo.snapshot, Client.snapshot),
         (dfo.unshare, Client.unshare),

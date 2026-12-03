@@ -17,6 +17,11 @@
  * base URL, with the query of the rendering the member was built in, so it serves the same table.
  * It reads the version's manifest first and refuses a version that is not pinned, since DFO holds
  * an unpinned version for 30 days and a committed link to it breaks after that.
+ *
+ * `snapshotUrl` gives a member's version as the permanent link to cite. It pins the version with
+ * the member's digest, which spends nothing when the version is already pinned, and returns the
+ * `url` DFO's answer names, unchanged: the version's page on the public site, whose host only the
+ * server knows.
  */
 
 import { Dataset, dayText, heldUntilOf, pinnedDataset } from "./dataset.ts";
@@ -94,8 +99,13 @@ function datasetMembers(data: unknown): readonly Member[] {
 const typeName = (value: unknown): string =>
   value === null ? "null" : Array.isArray(value) ? "an array" : typeof value;
 
-/** Pins one member's artifact, once DFO's answer names its version and digest. */
-async function pinMember(transport: Transport, member: Member, deadline: number): Promise<void> {
+/** Pins one member's artifact, and returns DFO's `pinned` object once it names the member's
+ *  version and digest, with the answer's trace id. */
+async function pinMember(
+  transport: Transport,
+  member: Member | RefMember,
+  deadline: number,
+): Promise<{ pinned: Record<string, unknown>; traceId: string | null }> {
   const path = `/datasets/${member.spec.spec_id}/${member.contentVersion}/pin`;
   const response = await transport.request({
     path,
@@ -113,6 +123,46 @@ async function pinMember(transport: Transport, member: Member, deadline: number)
       traceId: response.traceId,
     });
   }
+  return { pinned, traceId: response.traceId };
+}
+
+/**
+ * Pins `member`'s version, then returns its permanent link to cite.
+ *
+ * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
+ *   frame DFO computed (`invalid_argument`), and no request is sent.
+ * @throws {QuotaExceededError} The caller's daily pin allowance is spent
+ *   (`allowance_exhausted`).
+ * @throws {ContractError} DFO answered for another version or artifact, or named no link
+ *   (`contract_violation`).
+ */
+export async function snapshotUrl(
+  transport: Transport,
+  member: Member | RefMember | DerivedMember | DerivedRefMember,
+): Promise<string> {
+  const version = readingOf(member, "snapshotUrl");
+  const { pinned, traceId } = await pinMember(transport, version, transport.callDeadline());
+  const url = pinned["url"];
+  if (typeof url !== "string" || !isWebUrl(url)) {
+    throw clientError("contract_violation", {
+      detail:
+        `The pin of ${version.spec.spec_id} at ${version.contentVersion} answered no link to ` +
+        "the version.",
+      traceId,
+    });
+  }
+  return url;
+}
+
+/** Whether `text` is an absolute http or https URL. `new URL` in place of the static `URL.parse`,
+ *  which Node 22.0 and browsers before 2024 lack. */
+function isWebUrl(text: string): boolean {
+  try {
+    const url = new URL(text);
+    return (url.protocol === "https:" || url.protocol === "http:") && url.host !== "";
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -129,7 +179,7 @@ export async function fileUrl(
   transport: Transport,
   member: Member | RefMember | DerivedMember | DerivedRefMember,
 ): Promise<string> {
-  const reading = readingOf(member);
+  const reading = readingOf(member, "fileUrl");
   const { spec_id: specId } = reading.spec;
   const { manifest, traceId } = await storedManifest(transport, specId, reading.contentVersion, {
     deadline: transport.callDeadline(),
@@ -155,20 +205,20 @@ const matches = (pattern: RegExp, value: unknown): boolean =>
   typeof value === "string" && pattern.test(value);
 
 /** `member`, refused unless it is a dataset version's member, with the spec id, version and
- *  rendering its link is built from. */
-function readingOf(member: unknown): Member | RefMember {
+ *  rendering its link is built from, and `call` named in the refusal. */
+function readingOf(member: unknown, call: "fileUrl" | "snapshotUrl"): Member | RefMember {
   const notMember = () =>
     invalid(
-      "fileUrl takes a member of a dataset, such as data.members[0] or data.ref.members[0] " +
+      `${call} takes a member of a dataset, such as data.members[0] or data.ref.members[0] ` +
         `after const data = await client.fetch(spec), not ${member instanceof Dataset ? "a Dataset" : typeName(member)}.`,
     );
   if (!isRecord(member) || !isRecord(member["spec"])) throw notMember();
   const reading = member as Member | RefMember | DerivedRefMember;
   if (isDerived(reading)) {
     throw invalid(
-      `fileUrl links to dataset versions, and ${reading.spec.spec_id} at ` +
-        `${reading.contentVersion} is a frame DFO computed, which has no stored file to link to. ` +
-        "data.toBytes() keeps its rows.",
+      `${call} links to dataset versions, and ${reading.spec.spec_id} at ` +
+        `${reading.contentVersion} is a frame DFO computed, which has no stored version to link ` +
+        "to. data.toBytes() keeps its rows.",
     );
   }
   // The spec id and version become path segments, so each must have its id's form.
