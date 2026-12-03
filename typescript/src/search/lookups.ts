@@ -9,6 +9,7 @@
  * code the contract does not map; any other body raises `contract_violation`. The client reads no
  * more of it, so an unknown member or enum value passes through untouched. An options key a
  * lookup does not take raises `InvalidRequestError` (`invalid_argument`) before any request.
+ * `statVars` reads a Parquet table instead, through `stat-vars.ts`.
  */
 
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
@@ -29,6 +30,8 @@ import type {
   ResolveResponse,
 } from "../wire.ts";
 import { Catalogue, Code, Match, Node } from "./lookup-results.ts";
+import { checkStatVarFilters, readStatVarTable, selectStatVars } from "./stat-vars.ts";
+import type { StatVarOrigin, StatVars, StatVarTable } from "./stat-vars.ts";
 import type { GraphNode } from "./lookup-results.ts";
 
 /** A lookup's cancellation and timeout. */
@@ -61,6 +64,15 @@ export type CatalogueOptions = LookupOptions & {
   readonly place?: string;
 };
 
+export type StatVarsOptions = LookupOptions & {
+  /** Keeps the StatVars served under this origin group. */
+  readonly origin?: StatVarOrigin;
+  /** Keeps the StatVars a Dataset of this source holds, a source dcid such as `source/OECD`. */
+  readonly source?: string;
+  /** Keeps the StatVars this Dataset holds, a ref `GET /api/graph/sources` lists. */
+  readonly dataset?: string;
+};
+
 const RESOLVE_OPTIONS = declareOptions<ResolveOptions>("client.lookup.resolve", {
   signal: true,
   timeout: true,
@@ -81,6 +93,13 @@ const CATALOGUE_OPTIONS = declareOptions<CatalogueOptions>("client.lookup.catalo
   signal: true,
   timeout: true,
   place: true,
+});
+const STAT_VARS_OPTIONS = declareOptions<StatVarsOptions>("client.lookup.statVars", {
+  signal: true,
+  timeout: true,
+  origin: true,
+  source: true,
+  dataset: true,
 });
 
 /** The body of a lookup's response, once it holds what `schema` requires and passes `nested`,
@@ -143,19 +162,21 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
   deadline: transport.callDeadline(timeout),
 });
 
-/** The lookups: names to graph nodes, a node by its dcid, a code's registry entry, and what
- *  Search holds data on. */
+/** The lookups: names to graph nodes, a node by its dcid, a code's registry entry, what
+ *  Search holds data on, and the StatVars it serves. */
 export class Lookup {
   readonly #transport: Transport;
+  /** The newest StatVar table read, which a call whose redirect names its digest reuses. */
+  #statVarTable: StatVarTable | undefined;
 
   /** @internal Lookups come from `client.lookup`. The client calls this constructor. */
   constructor(transport: Transport) {
     this.#transport = transport;
   }
 
-  /** The lookups' calls, as `<Lookup: resolve(names), node(dcid), errorCode(code), catalogue()>`. */
+  /** The lookups' calls, as `<Lookup: resolve(names), node(dcid), errorCode(code), catalogue(), statVars()>`. */
   toString(): string {
-    return "<Lookup: resolve(names), node(dcid), errorCode(code), catalogue()>";
+    return "<Lookup: resolve(names), node(dcid), errorCode(code), catalogue(), statVars()>";
   }
 
   /** Node's `console.log` and `util.inspect` show the lookups as `String(client.lookup)` does. */
@@ -294,6 +315,36 @@ export class Lookup {
         },
       ) as CatalogueResponse,
     );
+  }
+
+  /**
+   * Every StatVar DFO Search serves, about 208,000, with each one's name, origins, Datasets and
+   * sources, narrowed by `origin`, `source` and `dataset`. The client reads the whole list as
+   * one Parquet file the server names by its sha256 and keeps the newest one it read, so a
+   * later call sends one request and downloads nothing until the list changes. The filters run
+   * on that list.
+   *
+   * An `origin` the deployment does not serve gives no items, `complete` false and the gap
+   * `origin_not_served`. A `source` or `dataset` DFO holds with no StatVar gives an empty,
+   * complete list.
+   *
+   * @throws {InvalidRequestError} `origin` is not `dfo`, `data_commons` or `un`, or `source` or
+   *   `dataset` is not a non-empty string (`invalid_argument`); no request is sent.
+   * @throws {NotFoundError} DFO holds no such source or Dataset (`node_not_held`). The message
+   *   names the nearest one held.
+   * @throws {ContractError} The table is not the one the contract describes
+   *   (`contract_violation`), such as bytes that do not hash to the digest their URL names.
+   */
+  async statVars(options: StatVarsOptions = {}): Promise<StatVars> {
+    const call = checkOptions(STAT_VARS_OPTIONS, options);
+    const filters = checkStatVarFilters(call);
+    const table = await readStatVarTable(
+      this.#transport,
+      callOptions(this.#transport, call),
+      this.#statVarTable,
+    );
+    this.#statVarTable = table;
+    return selectStatVars(table, filters);
   }
 }
 

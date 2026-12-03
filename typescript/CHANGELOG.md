@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `client.lookup.statVars({ origin, source, dataset, signal, timeout })` lists every StatVar DFO Search serves, about 208,000, as a `StatVars` with `items`, `complete`, `gaps`, `total`, `builtFrom` and `originsServed`. Each item is a frozen `StatVar` with `dcid`, `name`, `origins`, `datasets` and `sources`. The client follows the 303 from `GET /graph/variables/table` to the Parquet file it names by sha256, checks the bytes against that digest, and keeps the newest table it decoded, so a first call sends two requests and a later one sends one and downloads nothing until the digest changes. A digest the server answers 404 for sends the client back to the redirect once. The filters run on the held table: an `origin` the deployment does not serve gives no items, `complete` false and the gap `origin_not_served`; a `source` or `dataset` the table's `sources_held` or `datasets_held` lacks throws `NotFoundError` (`node_not_held`) naming the nearest one held; an `origin` other than `dfo`, `data_commons` or `un` throws `InvalidRequestError` (`invalid_argument`) before any request. A table without the columns or metadata keys the contract names, bytes that do not hash to their digest, and a `source` or `dataset` filter on a table that does not list `sources_held` or `datasets_held` throw `ContractError` (`contract_violation`). The whole list of 207,678 StatVars decodes in about 0.15 s in Node and holds about 60 MB of heap. `@developmentfinance/client/types` exports `StatVar`, `StatVars`, `StatVarOrigin` and `StatVarsOptions`. `String(client.lookup)` names `statVars()`.
+
 ## [0.9.0] - 2026-11-24
 
 ### Changed
