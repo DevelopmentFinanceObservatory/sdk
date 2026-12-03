@@ -30,8 +30,8 @@ import type {
   ResolveResponse,
 } from "../wire.ts";
 import { Catalogue, Code, Match, Node } from "./lookup-results.ts";
-import { checkStatVarFilters, readStatVarTable, selectStatVars } from "./stat-vars.ts";
-import type { StatVarOrigin, StatVars, StatVarTable } from "./stat-vars.ts";
+import { checkStatVarFilters, selectStatVars, StatVarTableReader } from "./stat-vars.ts";
+import type { StatVarOrigin, StatVars } from "./stat-vars.ts";
 import type { GraphNode } from "./lookup-results.ts";
 
 /** A lookup's cancellation and timeout. */
@@ -167,7 +167,7 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
 export class Lookup {
   readonly #transport: Transport;
   /** The newest StatVar table read, which a call whose redirect names its digest reuses. */
-  #statVarTable: StatVarTable | undefined;
+  readonly #statVarTables = new StatVarTableReader();
 
   /** @internal Lookups come from `client.lookup`. The client calls this constructor. */
   constructor(transport: Transport) {
@@ -320,30 +320,38 @@ export class Lookup {
   /**
    * Every StatVar DFO Search serves, about 208,000, with each one's name, origins, Datasets and
    * sources, narrowed by `origin`, `source` and `dataset`. The client reads the whole list as
-   * one Parquet file the server names by its sha256 and keeps the newest one it read, so a
-   * later call sends one request and downloads nothing until the list changes. The filters run
-   * on that list.
+   * one Parquet file the server names by its sha256 and keeps the newest one it read, so in
+   * Node a later call sends one request and downloads nothing until the list changes; in a
+   * browser every call follows the redirect and the browser's HTTP cache spares the download.
+   * Concurrent calls share one download, which an aborted or timed-out call leaves running for
+   * the others. The filters run on that list.
    *
    * An `origin` the deployment does not serve gives no items, `complete` false and the gap
    * `origin_not_served`. A `source` or `dataset` DFO holds with no StatVar gives an empty,
-   * complete list.
+   * complete list. `complete` is also false when the server marks the table incomplete. A
+   * filtered list carries the table's gaps, such as `labels_not_held`.
    *
    * @throws {InvalidRequestError} `origin` is not `dfo`, `data_commons` or `un`, or `source` or
    *   `dataset` is not a non-empty string (`invalid_argument`); no request is sent.
    * @throws {NotFoundError} DFO holds no such source or Dataset (`node_not_held`). The message
    *   names the nearest one held.
-   * @throws {ContractError} The table is not the one the contract describes
-   *   (`contract_violation`), such as bytes that do not hash to the digest their URL names.
+   * @throws {NotFoundError} The table's digest URL answered 404 after the client followed the
+   *   redirect again.
+   * @throws {ContractError} The table route answered other than a 302, 303 or 307 with a
+   *   `Location`, the redirect names no digest path on the API's origin, or the digest URL
+   *   answered other than a 200 or a 302 (`unexpected_response`); the bytes are not a Parquet
+   *   table of the contract's shape, or a `source` or `dataset` filter meets a table that does
+   *   not list the ones it holds (`contract_violation`).
+   * @throws {ServerError} The bytes did not hash to the digest their URL names on two downloads
+   *   (`digest_mismatch`).
    */
   async statVars(options: StatVarsOptions = {}): Promise<StatVars> {
     const call = checkOptions(STAT_VARS_OPTIONS, options);
     const filters = checkStatVarFilters(call);
-    const table = await readStatVarTable(
+    const table = await this.#statVarTables.read(
       this.#transport,
       callOptions(this.#transport, call),
-      this.#statVarTable,
     );
-    this.#statVarTable = table;
     return selectStatVars(table, filters);
   }
 }

@@ -6,7 +6,7 @@
  * `stat_var`, `name`, `origins`, `datasets` and `sources`. Its key-value metadata holds
  * `built_from`, `gaps`, `origins_served`, `complete`, `sources_held` and `datasets_held`. The
  * client keeps the newest table it decoded, keyed by digest, so a call whose redirect names that
- * digest sends one request and decodes nothing. The `origin`, `source` and `dataset` filters run
+ * digest sends one request and decodes nothing, and concurrent calls share one download. The `origin`, `source` and `dataset` filters run
  * on the held table, so a filtered list never disagrees with the whole one.
  *
  * A browser hides a redirect's `Location`, so there the client follows the redirect, hashes the
@@ -16,13 +16,15 @@
 
 import { parquetRead } from "hyparquet";
 
-import { capped, clientError, NotFoundError, serverCode } from "../core/errors.ts";
+import { capped, clientError, DfoError, NotFoundError, serverCode } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
 import { inline } from "../core/text.ts";
+import { download } from "../datasets/fetch.ts";
+import type { Wait } from "../datasets/operation.ts";
 import { readParquet } from "../datasets/parquet.ts";
-import type { ColumnType } from "../datasets/parquet.ts";
-import type { CallOptions, Transport } from "../http/transport.ts";
+import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
+import type { Transport } from "../http/transport.ts";
 import type { StatVarsOptions } from "./lookups.ts";
 
 /** The origin groups a StatVar is served under. */
@@ -36,12 +38,13 @@ export type StatVarFilters = {
 };
 
 const TABLE_PATH = "/graph/variables/table";
-const TABLE_MEDIA_TYPE = "application/vnd.apache.parquet";
 /** The most decoded bytes the table's body may hold. The list of 207,678 StatVars is 5.1 MB. */
 const TABLE_MAX_BYTES = 256 * 2 ** 20;
-const DIGEST = /^[0-9a-f]{64}$/;
+/** The statuses the table route may redirect with, as the Python client accepts. */
+const REDIRECTS: ReadonlySet<number> = new Set([302, 303, 307]);
+/** The path a redirect from the table route names, ending in the table's sha256 hex. */
+const TABLE_LOCATION = /\/graph\/variables\/table\/([0-9a-f]{64})$/;
 
-const LABELS_NOT_HELD = "labels_not_held";
 const ORIGIN_NOT_SERVED = "origin_not_served";
 
 const INSPECT = Symbol.for("nodejs.util.inspect.custom");
@@ -94,11 +97,13 @@ export class StatVar {
 export class StatVars {
   /** One per StatVar, in dcid order. */
   readonly items: readonly StatVar[];
-  /** True when `items` holds every StatVar the filters keep. With an origin the deployment
-   *  does not serve, false, with no items and the gap `origin_not_served`. */
+  /** True when `items` holds every StatVar the filters keep. False when the server marks the
+   *  table incomplete, and with an origin the deployment does not serve, which gives no items
+   *  and the gap `origin_not_served`. */
   readonly complete: boolean;
-  /** The code of each way the list or its names fall short: `labels_not_held` when a StatVar
-   *  has no name because no table the server reads holds one, `origin_not_served` as above. */
+  /** The code of each way the list or its names fall short: the table's gaps, such as
+   *  `labels_not_held` when some StatVar has no name because no table the server reads holds
+   *  one, on every list, filtered or not, and `origin_not_served` as above. */
   readonly gaps: readonly string[];
   /** The count of StatVars the filters keep, or null when the list is not complete. */
   readonly total: number | null;
@@ -212,7 +217,10 @@ export function selectStatVars(table: StatVarTable, filters: StatVarFilters): St
     return new StatVars({
       items: Object.freeze([]),
       complete: false,
-      gaps: Object.freeze([ORIGIN_NOT_SERVED]),
+      gaps: Object.freeze([
+        ...table.gaps.filter((gap) => gap !== ORIGIN_NOT_SERVED),
+        ORIGIN_NOT_SERVED,
+      ]),
       builtFrom,
       originsServed,
     });
@@ -229,10 +237,14 @@ export function selectStatVars(table: StatVarTable, filters: StatVarFilters): St
         (dataset === undefined || item.datasets.includes(dataset)),
     ),
   );
-  // A filtered list carries `labels_not_held` only when it holds a StatVar with no name.
-  const unnamed = items.some((item) => item.name === null);
-  const gaps = Object.freeze(table.gaps.filter((gap) => gap !== LABELS_NOT_HELD || unnamed));
-  return new StatVars({ items, complete: table.complete, gaps, builtFrom, originsServed });
+  // The table's gaps describe the deployment, so a filtered list carries them as served.
+  return new StatVars({
+    items,
+    complete: table.complete,
+    gaps: table.gaps,
+    builtFrom,
+    originsServed,
+  });
 }
 
 /** @throws {NotFoundError} `held` lacks `ref` (`node_not_held`), naming the nearest held. */
@@ -260,60 +272,163 @@ function checkHeld(
   });
 }
 
+/** The key under which a browser's hidden redirect loads, since its digest is known only once
+ *  the bytes arrive. No digest is empty. */
+const FOLLOWED = "";
+
 /**
- * The newest StatVar table: `held` when the server's redirect names its digest, else the table
- * downloaded and decoded. A digest the server no longer serves sends the client back to the
- * redirect once.
- *
- * @throws {ContractError} The redirect has no `Location`, names a URL off the API's origin or
- *   no digest, the bytes do not hash to their digest, or the table lacks a column or metadata
- *   key or holds one of another type (`contract_violation`); the route answered other than a
- *   redirect, or the body is no Parquet file (`unexpected_response`).
- * @throws {NotFoundError} The digest was not found after following the redirect twice.
+ * Reads the newest StatVar table and holds it, one per client. Concurrent calls that need the
+ * same table share one download and decode. The shared load runs under no caller's `signal` or
+ * `timeout`, only the client's own `timeout` and `attemptTimeout`; each caller, the first
+ * included, races its own `signal` and deadline against it and rejects alone when they end the
+ * wait. When every caller has left, the load runs on and holds its table, so the next call finds
+ * it. A table is held only when its redirect answered after the one that named the held table,
+ * so a slow call never replaces a newer table with an older one.
  */
-export async function readStatVarTable(
-  transport: Transport,
-  call: CallOptions,
-  held: StatVarTable | undefined,
-): Promise<StatVarTable> {
-  for (let attempt = 0; ; attempt += 1) {
-    const redirect = await transport.requestRaw({ path: TABLE_PATH, ...call });
-    // A browser's redirect is opaque, status 0 with no Location: it follows it instead.
-    if (redirect.status === 0) {
-      const bytes = await transport.fetchSigned(transport.url({ path: TABLE_PATH }), {
-        ...call,
-        follow: true,
-        maxBytes: TABLE_MAX_BYTES,
-      });
-      const digest = await sha256Hex(bytes);
-      return held?.digest === digest ? held : decodeStatVarTable(bytes, digest);
+export class StatVarTableReader {
+  #held: StatVarTable | undefined;
+  /** The order of the redirect that named the held table; 0 while none is held. */
+  #heldOrder = 0;
+  /** How many redirects have answered, which orders the tables they name. */
+  #answered = 0;
+  readonly #loading = new Map<string, Promise<StatVarTable>>();
+
+  /**
+   * The newest StatVar table: the held one when the server's redirect names its digest, else
+   * the table downloaded and decoded. A digest URL that answers 404, one a newer table replaced
+   * or another instance never held, sends the client back to the redirect once.
+   *
+   * @throws {ContractError} The route answered other than a 302, 303 or 307 with a `Location`,
+   *   or the `Location` is off the API's origin or no path ending
+   *   `/graph/variables/table/<sha256 hex>`, or the digest URL answered other than a 200 or a
+   *   302 (`unexpected_response`); the bytes are not a Parquet table of the contract's columns
+   *   and metadata (`contract_violation`).
+   * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
+   *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
+   * @throws {ServerError} The bytes did not hash to their digest on two downloads
+   *   (`digest_mismatch`).
+   * @throws {NotFoundError} The digest URL answered 404 after following the redirect twice.
+   */
+  async read(transport: Transport, wait: Wait): Promise<StatVarTable> {
+    for (let attempt = 0; ; attempt += 1) {
+      const redirect = await transport.requestRaw({ path: TABLE_PATH, ...wait });
+      this.#answered += 1;
+      const order = this.#answered;
+      // A browser's redirect is opaque, status 0 with no Location: it follows it instead.
+      if (redirect.status === 0) {
+        return await this.#load(transport, wait, FOLLOWED, order, (shared) =>
+          this.#follow(transport, shared),
+        );
+      }
+      const located = tableLocation(transport, redirect.status, redirect.headers);
+      const held = this.#held;
+      if (held?.digest === located.digest) return held;
+      try {
+        return await this.#load(transport, wait, located.digest, order, async (shared) => {
+          const bytes = await download(
+            transport,
+            { url: located.url.href },
+            `sha256:${located.digest}`,
+            shared,
+            TABLE_MAX_BYTES,
+          );
+          return decodeStatVarTable(bytes, located.digest);
+        });
+      } catch (error) {
+        // A digest a newer table replaced: the redirect names the newer one.
+        if (attempt === 0 && error instanceof NotFoundError) continue;
+        throw error;
+      }
     }
-    const located = tableLocation(transport, redirect.status, redirect.headers);
-    if (held?.digest === located.digest) return held;
-    let bytes: Uint8Array;
-    try {
-      ({ body: bytes } = await transport.requestRaw({
-        url: located.url.href,
-        headers: { accept: TABLE_MEDIA_TYPE },
-        maxBytes: TABLE_MAX_BYTES,
-        ...call,
-      }));
-    } catch (error) {
-      // A digest a newer table replaced: the redirect names the newer one.
-      if (attempt === 0 && error instanceof NotFoundError && error.code === "not_found") continue;
-      throw error;
-    }
+  }
+
+  /** The table the browser's followed redirect serves, decoded unless it is the held one. */
+  async #follow(transport: Transport, wait: Wait): Promise<StatVarTable> {
+    const bytes = await transport.fetchSigned(transport.url({ path: TABLE_PATH }), {
+      ...wait,
+      follow: true,
+      maxBytes: TABLE_MAX_BYTES,
+    });
     const digest = await sha256Hex(bytes);
-    if (digest !== located.digest) {
-      throw clientError("contract_violation", {
-        detail:
-          `The StatVar table at ${located.url.pathname} hashes to sha256 ${digest}, not the ` +
-          "digest its URL names.",
-      });
+    const held = this.#held;
+    return held?.digest === digest ? held : decodeStatVarTable(bytes, digest);
+  }
+
+  /**
+   * The table of the load in flight under `key`, or of `start`'s, which later calls share until
+   * it settles. `start` gets the shared wait, which holds no caller's `signal`. The load holds
+   * its table as `order` allows; the caller waits for it only as long as its own `wait` allows.
+   *
+   * @throws {DfoTimeoutError} The caller's deadline passed (`deadline_exceeded`).
+   */
+  #load(
+    transport: Transport,
+    wait: Wait,
+    key: string,
+    order: number,
+    start: (shared: Wait) => Promise<StatVarTable>,
+  ): Promise<StatVarTable> {
+    let loading = this.#loading.get(key);
+    if (loading === undefined) {
+      loading = start({ deadline: transport.callDeadline() })
+        .then((table) => this.#hold(table, order))
+        .finally(() => this.#loading.delete(key));
+      this.#loading.set(key, loading);
     }
-    return decodeStatVarTable(bytes, digest);
+    return raced(transport, loading, wait);
+  }
+
+  /** `table`, held when the redirect that named it answered after the held table's. */
+  #hold(table: StatVarTable, order: number): StatVarTable {
+    if (order > this.#heldOrder) {
+      this.#held = table;
+      this.#heldOrder = order;
+    }
+    return table;
   }
 }
+
+/**
+ * `loading`, or the caller's own end of the wait: its `signal` aborting rejects with the
+ * signal's reason, and its deadline passing rejects with `deadline_exceeded`. Either leaves
+ * `loading` running for the calls that share it.
+ */
+async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): Promise<T> {
+  const { signal, deadline } = wait;
+  signal?.throwIfAborted();
+  if (signal === undefined && deadline === Infinity) return loading;
+  let stop: (error: unknown) => void = () => undefined;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop = reject;
+  });
+  const onAbort = (): void => {
+    stop(signal?.reason);
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const arm = (): void => {
+    const remaining = deadline - transport.now();
+    if (remaining <= 0) {
+      stop(
+        clientError("deadline_exceeded", {
+          detail: `The call to ${TABLE_PATH} ran past its timeout.`,
+        }),
+      );
+      return;
+    }
+    // A timer holds at most 2^31 - 1 ms, so a longer wait arms another when it fires.
+    timer = setTimeout(arm, Math.min(Math.ceil(remaining), MAX_TIMER_MS));
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (deadline !== Infinity) arm();
+  try {
+    return await Promise.race([loading, stopped]);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** The digest URL a redirect from the table route names, and its digest. */
 function tableLocation(
@@ -321,23 +436,28 @@ function tableLocation(
   status: number,
   headers: Headers,
 ): { url: URL; digest: string } {
-  if (status < 300 || status >= 400) {
+  const location = headers.get("location");
+  if (!REDIRECTS.has(status) || location === null || location === "") {
     throw clientError("unexpected_response", {
       status,
-      detail: `${TABLE_PATH} answered HTTP ${status}, not a redirect to the StatVar table.`,
+      detail:
+        `${TABLE_PATH} answered HTTP ${status}${location ? "" : " with no Location"}; it ` +
+        "answers a 303 to the StatVar table's digest URL.",
     });
   }
-  const location = headers.get("location");
-  if (location === null || location === "") {
-    throw clientError("contract_violation", {
+  let url: URL;
+  try {
+    url = transport.originUrl(location);
+  } catch (error) {
+    throw clientError("unexpected_response", {
       status,
-      detail: `The redirect from ${TABLE_PATH} has no Location header.`,
+      detail: `The redirect from ${TABLE_PATH} names ${capped(location)}, which leaves the API's origin.`,
+      cause: error,
     });
   }
-  const url = transport.originUrl(location);
-  const digest = url.pathname.split("/").at(-1) ?? "";
-  if (!DIGEST.test(digest)) {
-    throw clientError("contract_violation", {
+  const digest = TABLE_LOCATION.exec(url.pathname)?.[1];
+  if (digest === undefined) {
+    throw clientError("unexpected_response", {
       status,
       detail: `The redirect from ${TABLE_PATH} names ${capped(url.pathname)}, which ends in no sha256 digest.`,
     });
@@ -362,16 +482,15 @@ const COLUMNS: Readonly<Record<string, ColumnType>> = {
 
 /**
  * Decodes the StatVar table's bytes. The columns decode column by column, through hyparquet's
- * `onChunk`, which skips assembling rows: the whole list of about 208,000 StatVars decodes in
- * about 0.2 s in Node.
+ * `onChunk`, which skips assembling rows.
  *
- * @throws {ContractError} A column, or a metadata key other than `sources_held` and
- *   `datasets_held`, is missing, a column or key is of another type, or a cell is
- *   null where the table admits none (`contract_violation`); the bytes are no Parquet file
- *   (`unexpected_response`).
+ * @throws {ContractError} The bytes are no Parquet file, a column, or a metadata key other than
+ *   `sources_held` and `datasets_held`, is missing, a column or key is of another type,
+ *   `complete` is other than `"true"` or `"false"`, or a cell or list item is null where the
+ *   table admits none (`contract_violation`).
  */
 export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Promise<StatVarTable> {
-  const file = readParquet(bytes);
+  const file = readTableFile(bytes);
   for (const [name, type] of Object.entries(COLUMNS)) {
     const column = file.columns.find((held) => held.name === name);
     if (column === undefined || JSON.stringify(column.type) !== JSON.stringify(type)) {
@@ -419,10 +538,7 @@ export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Pro
       },
     });
   } catch (error) {
-    throw clientError("unexpected_response", {
-      detail: `The StatVar table is not a Parquet file the client can read: ${error instanceof Error ? error.message : String(error)}.`,
-      cause: error,
-    });
+    throw unreadableTable(error);
   }
   const {
     stat_var: ids,
@@ -463,6 +579,25 @@ export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Pro
   };
 }
 
+/** The footer and columns of the table's Parquet bytes.
+ *
+ * @throws {ContractError} The bytes are no Parquet file the client can read
+ *   (`contract_violation`). */
+function readTableFile(bytes: Uint8Array): ParquetFile {
+  try {
+    return readParquet(bytes);
+  } catch (error) {
+    if (error instanceof DfoError && error.code === "contract_violation") throw error;
+    throw unreadableTable(error);
+  }
+}
+
+const unreadableTable = (error: unknown) =>
+  clientError("contract_violation", {
+    detail: `The StatVar table is not a Parquet file the client can read: ${error instanceof Error ? error.message : String(error)}.`,
+    cause: error,
+  });
+
 /** `value` as a frozen list, the one `shared` holds for an equal list if there is one. Most
  *  StatVars share their lists, such as `["dfo"]`, so the whole table holds a few thousand
  *  lists where it would hold over 600,000, and 59 MB of heap where it would take 168 MB. */
@@ -477,7 +612,8 @@ function sharedList(
   const key = `${value.length}\u0000${value.join("\u0000")}`;
   let list = shared.get(key);
   if (list === undefined) {
-    list = Object.freeze([...(value as string[])]);
+    if (!value.every((item) => typeof item === "string")) throw cellFault(row, column);
+    list = Object.freeze([...value]);
     shared.set(key, list);
   }
   return list;
