@@ -34,7 +34,7 @@ from dfo._sync._http.transport import Transport
 from dfo._sync._search.lookups import Lookup
 from tests._data import DATA, load
 from tests._fetch_support import Replay
-from tests._stat_vars import served, table_bytes, table_path
+from tests._stat_vars import served, table_bytes
 
 DEFAULT_URL = "https://default.example.org/api"
 QUESTION = "ODA disbursements from Germany to Nigeria for basic health care"
@@ -225,14 +225,11 @@ def test_the_lookup_functions_ask_the_default_client(
         },
     }
     table = table_bytes()
-    digest_path = table_path(table).replace("/v1", "")
     seen: list[str] = []
 
     def serve(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
         if request.url.path == "/api/graph/variables/table":
-            return httpx2.Response(303, headers={"location": digest_path})
-        if request.url.path == digest_path:
             return served(table)
         return httpx2.Response(200, json=bodies[request.url.path])
 
@@ -242,7 +239,7 @@ def test_the_lookup_functions_ask_the_default_client(
     dfo.lookup.error_code("spec_not_found")
     dfo.lookup.catalogue()
     assert len(dfo.lookup.stat_vars(origin="dfo")) == 3
-    assert seen == [*bodies, "/api/graph/variables/table", digest_path]
+    assert seen == [*bodies, "/api/graph/variables/table"]
 
 
 def test_the_deprecated_code_function_warns_and_reads_as_error_code(

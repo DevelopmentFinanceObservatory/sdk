@@ -34,6 +34,12 @@ there since the miss included, and `manifest_candidates` lists the legacy
 directory's manifests too. The cache never writes, evicts or counts an
 entry in the legacy directory.
 
+`stat-vars.json` records the StatVar tables the cache holds, a JSON array of
+their digests, most recent first, at most `STAT_VAR_TABLES_KEPT`. Reading it
+drops a digest whose file is gone, and a record that is missing or does not
+parse reads as none held. The cache-layout rule leaves it out, so other clients
+ignore it.
+
 Concurrent fetches in one process download an artifact once: `downloading`
 holds its digest while the first fetch reads the cache, downloads and stores,
 and the others then read the stored file. `merging` holds a manifest's path while
@@ -72,6 +78,12 @@ _READ_FLAGS = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK
 
 # The default bound on the artifacts the cache keeps, in bytes.
 DEFAULT_MAX_BYTES = 2 * 1024**3
+
+# The StatVar tables `stat-vars.json` records, at most.
+STAT_VAR_TABLES_KEPT = 2
+
+# The record of the StatVar tables the cache holds, inside the cache directory.
+STAT_VAR_TABLES = PurePosixPath("stat-vars.json")
 
 # The artifacts being downloaded into any cache of this process, by path.
 _DOWNLOADS = KeyedLock()
@@ -405,6 +417,34 @@ class Cache:
         ]
         return sorted(found, key=lambda manifest: manifest["prepared_at"], reverse=True)
 
+    def stat_var_tables(self) -> tuple[str, ...]:
+        """The digests of the StatVar tables the cache holds, most recent first.
+
+        A digest whose file is gone is left out. A missing record, or one that
+        is not a JSON array, reads as none held, and an item that is not a
+        digest is skipped.
+        """
+        if (directory := self.directory) is None:
+            return ()
+        return tuple(
+            digest
+            for digest in _recorded_digests(directory / STAT_VAR_TABLES)
+            if (path := self._file(digest)) is not None and path.is_file()
+        )
+
+    def note_stat_var_table(self, digest: str, /) -> None:
+        """Record `digest`, a StatVar table the cache holds, as the most recent,
+        keeping `STAT_VAR_TABLES_KEPT` digests."""
+        if (directory := self.directory) is None or DIGEST.fullmatch(digest) is None:
+            return
+        path = directory / STAT_VAR_TABLES
+        with _MERGES.hold(str(path)):
+            recorded = _recorded_digests(path)
+            kept = [digest, *(held for held in recorded if held != digest)]
+            kept = kept[:STAT_VAR_TABLES_KEPT]
+            if kept != recorded:
+                _write(path, json.dumps(kept).encode())
+
     def _file(self, digest: str) -> Path | None:
         """The artifact's path, or None when the cache is disabled or `digest` is
         not a sha256 digest."""
@@ -623,6 +663,24 @@ def _checked_manifest(
         logger.debug("dfo cache: %s names another version; skipped", path)
         return None
     return manifest
+
+
+def _recorded_digests(path: Path) -> list[str]:
+    """The digests the record at `path` lists, in order, or none when it is
+    missing or not a JSON array."""
+    if (data := _read_regular(path)) is None:
+        return []
+    try:
+        recorded = loads(data)
+    except ValueError:
+        return []
+    if not isinstance(recorded, list):
+        return []
+    return [
+        item
+        for item in recorded
+        if isinstance(item, str) and DIGEST.fullmatch(item) is not None
+    ]
 
 
 def _touch(path: Path) -> None:

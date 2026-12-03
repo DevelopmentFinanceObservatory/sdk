@@ -17,10 +17,12 @@ import dfo._datasets.fetch as fetch_module
 import dfo._datasets.resolve as resolve_module
 import dfo._sync._datasets.fetch as sync_fetch_module
 import dfo._sync._datasets.resolve as sync_resolve_module
+from dfo._client.client import AsyncClient
 from dfo._core.errors import DfoTimeoutError
 from dfo._core.refs import DatasetRef, RefMember
 from dfo._core.types import Spec
 from dfo._datasets.cache import Cache, file_entry, manifest_entry, sha256_digest
+from dfo._datasets.fetch import Session
 from dfo._datasets.resolve import fetch
 from dfo._http.hooks import KeyedLock
 from dfo._http.transport import AsyncTransport
@@ -41,6 +43,7 @@ from tests._fetch_support import (
     posted_spec,
     redirect,
 )
+from tests._stat_vars import ROWS, etag_of, not_modified, served, table_bytes
 
 FETCHES = 10
 SENTENCE = "Germany's gross ODA disbursements to Nigeria for basic health care."
@@ -116,6 +119,27 @@ def test_concurrent_async_fetches_download_one_file_once(
     assert routes.downloads == 1
     assert len(built) == FETCHES
     assert cache.get_bytes(sha256_digest(DATA)) == DATA
+
+
+def test_concurrent_cold_stat_var_calls_download_the_table_once(tmp_path: Path) -> None:
+    table = table_bytes()
+    bodies: list[bool] = []
+
+    def routes(request: httpx2.Request) -> httpx2.Response:
+        named = request.headers.get("if-none-match") == etag_of(table)
+        bodies.append(not named)
+        return not_modified(etag_of(table)) if named else served(table)
+
+    async def main() -> list[int]:
+        transport = AsyncTransport(
+            base_url=BASE, api_key=False, http_transport=httpx2.MockTransport(routes)
+        )
+        async with AsyncClient._over(Session(transport, Cache(tmp_path, env={}))) as c:
+            listed = await asyncio.gather(*(c.lookup.stat_vars() for _ in range(5)))
+        return [len(each) for each in listed]
+
+    assert asyncio.run(main()) == [len(ROWS)] * 5
+    assert bodies == [True, False, False, False, False]
 
 
 @pytest.mark.parametrize("target", ["spec", "ref"])

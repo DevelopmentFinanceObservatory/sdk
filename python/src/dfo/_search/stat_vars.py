@@ -1,10 +1,10 @@
 """Every StatVar DFO Search serves, read from the server's StatVar table.
 
-`GET /graph/variables/table` redirects to `/graph/variables/table/{digest}`, a
-Parquet file named by the sha256 of its bytes, with one row per StatVar in dcid
-order. Its columns are `stat_var`, `name`, `origins`, `datasets` and `sources`,
-and its key-value metadata holds `built_from`, `gaps`, `origins_served`,
-`complete`, `sources_held` and `datasets_held`, each as JSON text.
+`GET /graph/variables/table` serves a Parquet file whose weak `ETag` names the
+sha256 of its bytes, with one row per StatVar in dcid order. Its columns are
+`stat_var`, `name`, `origins`, `datasets` and `sources`, and its key-value
+metadata holds `built_from`, `gaps`, `origins_served`, `complete`,
+`sources_held` and `datasets_held`, each as JSON text.
 `read_stat_var_table` decodes the file and `StatVarTable.select` applies the
 `origin`, `source` and `dataset` filters locally, with pyarrow compute, so a
 filtered list cannot disagree with the whole one.
@@ -17,7 +17,6 @@ imports pyarrow inside the functions that read or filter a table, so
 from __future__ import annotations
 
 import json
-import re
 import struct
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -50,10 +49,6 @@ COLUMNS: Final = ("stat_var", "name", "origins", "datasets", "sources")
 # The gap a list filtered to an origin the deployment does not serve carries.
 ORIGIN_NOT_SERVED: Final = "origin_not_served"
 
-# The location `GET /graph/variables/table` redirects to, ending in the file's
-# sha256 hex.
-_TABLE_PATH = re.compile(r"/graph/variables/table/(?P<hex>[0-9a-f]{64})")
-
 _NOT_A_FRAME = (
     "StatVars is a table. Use stat_vars.to_pandas(), stat_vars.to_polars(), "
     "or stat_vars.to_arrow()."
@@ -81,15 +76,6 @@ def check_filters(*, origin: object, source: object, dataset: object) -> None:
                 f"{name} is a non-empty string, a ref from the table's "
                 f"{name}s column, or None, not {cited(value)}",
             )
-
-
-def table_digest(path: str, /) -> str | None:
-    """The digest, `sha256:<hex>`, a table location's path names, or None when
-    the path is not `.../graph/variables/table/<sha256 hex>`."""
-    found = _TABLE_PATH.search(path)
-    if found is None or found.end() != len(path):
-        return None
-    return "sha256:" + found["hex"]
 
 
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
@@ -341,12 +327,13 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     Raises:
         ContractError: `data` is not Parquet, lacks a column or holds it as
             another type, has a null `stat_var`, `origins`, `datasets` or
-            `sources`, or its metadata lacks `built_from`, `gaps`,
-            `origins_served` or a `complete` of `true` or `false`, or holds
-            one, or `sources_held` or `datasets_held`, as another JSON type
-            (`contract_violation`).
+            `sources`, or a null item in one of the last three, or its
+            metadata lacks `built_from`, `gaps`, `origins_served` or a
+            `complete` of `true` or `false`, or holds one, or `sources_held`
+            or `datasets_held`, as another JSON type (`contract_violation`).
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
+    import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.parquet as pq  # noqa: PLC0415 - pyarrow loads on first use
 
     try:
@@ -373,6 +360,9 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     for name in ("stat_var", "origins", "datasets", "sources"):
         if table.column(name).null_count:
             raise _refused(f"has a row with no {name}")
+    for name in ("origins", "datasets", "sources"):
+        if pc.call_function("list_flatten", [table.column(name)]).null_count:
+            raise _refused(f"has a null item in a row's {name}")
     complete = metadata.get(b"complete")
     if complete not in (b"true", b"false"):
         raise _refused("names no complete of true or false")

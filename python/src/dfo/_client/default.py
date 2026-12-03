@@ -598,13 +598,15 @@ def stat_vars(
             `source` or `dataset` is not a non-empty string
             (`invalid_argument`), and no request is sent.
         NotFoundError: The table holds no such source or dataset
-            (`node_not_held`), or the digest URL answered 404 after the
-            redirect was asked again (`not_found`).
-        ServerError: The file did not hash to its digest twice
-            (`digest_mismatch`).
-        ContractError: The redirect or the digest URL answered what the
-            contract does not describe (`unexpected_response`), or the file is
-            not the contract's table (`contract_violation`).
+            (`node_not_held`), or the deployment holds no origin catalogue to
+            list from (`not_found`).
+        ServerError: The file did not hash to the digest its `ETag` names
+            twice (`digest_mismatch`), or passed 256 MiB
+            (`response_too_large`).
+        ContractError: The route answered what the contract does not describe
+            (`unexpected_response`), or the file is not the contract's table
+            (`contract_violation`).
+        DfoTimeoutError: `timeout` passed (`deadline_exceeded`).
         NetworkError: `DFO_OFFLINE=1` is set (`offline`).
     """
     return default_client().lookup.stat_vars(

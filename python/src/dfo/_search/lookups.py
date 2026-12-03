@@ -14,11 +14,13 @@ client reads the rest tolerantly, so an unknown member or enum value passes
 through untouched.
 
 `stat_vars` reads the server's StatVar table, a Parquet file
-`dfo._search.stat_vars` decodes. `GET /graph/variables/table` redirects to the
-file's digest URL, and the file is kept in the client's cache under that digest,
-so a full list costs two requests with a cold cache and one with a warm one.
+`dfo._search.stat_vars` decodes, from `GET /graph/variables/table`. The client
+keeps the file in its cache under the digest the response's `ETag` names, and
+names the tables it holds in `If-None-Match`, so a call sends one request, and
+the server answers 304 with no body when the cache holds the current table.
 """
 
+import re
 from collections.abc import Callable, Sequence
 from datetime import date
 from typing import Any
@@ -28,17 +30,13 @@ import httpx2
 from typing_extensions import deprecated
 
 from dfo._core.codes import (
+    DEADLINE_EXCEEDED,
+    DIGEST_MISMATCH,
     INVALID_ARGUMENT,
     NAME_DEPRECATED,
     UNEXPECTED_RESPONSE,
 )
-from dfo._core.errors import (
-    ContractError,
-    NotFoundError,
-    client_error,
-    client_warning,
-    warn,
-)
+from dfo._core.errors import ContractError, client_error, client_warning, warn
 from dfo._core.lookup_results import (
     Catalogue,
     Code,
@@ -52,11 +50,12 @@ from dfo._core.lookup_results import (
 from dfo._core.parse import require_members
 from dfo._core.refusals import CODE, describing, trace_id_of
 from dfo._core.text import control_fault, has_dot_segment
-from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
+from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout, passed
 from dfo._core.types import matches
 from dfo._datasets.build import Cache, response_json
+from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import fetch_time
-from dfo._datasets.fetch import download, holding
+from dfo._datasets.fetch import holding
 from dfo._generated.strict import JsonType
 from dfo._generated.wire import ResolveKind
 from dfo._http.hooks import async_offload
@@ -66,11 +65,18 @@ from dfo._search.stat_vars import (
     StatVars,
     check_filters,
     read_stat_var_table,
-    table_digest,
 )
 
-# The route that redirects to the StatVar table's digest URL.
+# The route that serves the StatVar table.
 _TABLE_ROUTE = "/graph/variables/table"
+_TABLE_HOLD = "stat-vars"  # the key concurrent table loads wait on
+
+# The most decoded bytes the StatVar table's body may hold. The table is about
+# 5 MB, so a body past this is a fault, refused before it is all read.
+STAT_VAR_TABLE_MAX_BYTES = 256 * 2**20
+
+# An `ETag` naming the table's digest, weak or strong.
+_ETAG = re.compile(r'(?:W/)?"([0-9a-f]{64})"')
 
 
 def _lookup_body[T](
@@ -123,80 +129,121 @@ def _check_dcid(dcid: object) -> None:
     )
 
 
-async def _table_location(
-    transport: AsyncTransport, *, deadline: float | None
-) -> tuple[str, str]:
-    """The URL of the current StatVar table and its digest, `sha256:<hex>`,
-    from the redirect `GET /graph/variables/table` answers.
-
-    Raises:
-        ContractError: The route answered anything but a 302, 303 or 307
-            whose Location resolves on the API's origin to a path ending
-            `/graph/variables/table/<sha256 hex>` (`unexpected_response`).
-    """
-    response = await transport.request("GET", _TABLE_ROUTE, deadline=deadline)
-    location = response.headers.get("location")
-    url = digest = None
-    if response.status_code in (302, 303, 307) and location:
-        try:
-            url = transport.origin_url(location)
-        except ContractError:
-            url = None
-        digest = None if url is None else table_digest(httpx2.URL(url).path)
-    if url is None or digest is None:
-        if response.status_code not in (302, 303, 307):
-            answered = ""
-        elif not location:
-            answered = " with no Location"
-        else:
-            answered = " to another URL"
-        raise client_error(
-            UNEXPECTED_RESPONSE,
-            f"GET {_TABLE_ROUTE} answered HTTP {response.status_code}{answered}; "
-            "it answers a 303 to the table's digest URL on the API, "
-            "/graph/variables/table/<sha256 hex>",
-            status=response.status_code,
-            trace_id=trace_id_of(response),
-        )
-    return url, digest
-
-
-async def _table_at(
-    transport: AsyncTransport,
-    cache: Cache | None,
-    url: str,
-    digest: str,
-    *,
-    deadline: float | None,
-) -> bytes:
-    """The table at `url` from the cache, else downloaded, checked on `digest`
-    and stored."""
-    async with holding(transport, cache, digest, deadline=deadline):
-        if (
-            cache is not None
-            and (data := await async_offload(cache.get_bytes, digest)) is not None
-        ):
-            return data
-        data = await download(
-            transport, url, digest, redirects=False, deadline=deadline
-        )
-        if cache is not None:
-            await async_offload(cache.put_bytes, digest, data, fetched_at=fetch_time())
-        return data
-
-
 async def _stat_var_table(
     transport: AsyncTransport, cache: Cache | None, *, deadline: float | None
 ) -> bytes:
-    """The bytes of the current StatVar table. A digest URL that answers 404,
-    one a newer build replaced or another instance never held, asks the
-    redirect once more for the current digest."""
-    url, digest = await _table_location(transport, deadline=deadline)
-    try:
-        return await _table_at(transport, cache, url, digest, deadline=deadline)
-    except NotFoundError:
-        url, digest = await _table_location(transport, deadline=deadline)
-        return await _table_at(transport, cache, url, digest, deadline=deadline)
+    """`_request_stat_var_table` held under one key, so concurrent calls in a
+    process download the table once. The rest wait, then send `If-None-Match`
+    naming the digest the first stored and read a 304.
+
+    Raises:
+        DfoTimeoutError: The wait passed `deadline` (`deadline_exceeded`).
+    """
+    async with holding(transport, cache, _TABLE_HOLD, deadline=deadline):
+        return await _request_stat_var_table(transport, cache, deadline=deadline)
+
+
+async def _request_stat_var_table(
+    transport: AsyncTransport, cache: Cache | None, *, deadline: float | None
+) -> bytes:
+    """The bytes of the current StatVar table, from one request in the usual case.
+
+    The request names the tables the cache holds in `If-None-Match`, and a 304
+    reads the one its `ETag` names from the cache. A 304 naming a table the
+    cache lacks asks once more without `If-None-Match`, and a 200 whose bytes
+    miss the digest its `ETag` names asks once more, so a call sends at most
+    three requests.
+
+    Raises:
+        ServerError: The table did not hash to its `ETag`'s digest twice
+            (`digest_mismatch`), or passed `STAT_VAR_TABLE_MAX_BYTES`
+            (`response_too_large`).
+        ContractError: The route answered another status, a 200 without an
+            `ETag` naming a sha256 digest, or a 304 to a request that named no
+            table (`unexpected_response`).
+    """
+    held = () if cache is None else await async_offload(cache.stat_var_tables)
+    conditional = bool(held)
+    mismatched = False
+    while True:
+        headers = (
+            {"If-None-Match": ", ".join(f'W/"{_hex(digest)}"' for digest in held)}
+            if conditional
+            else None
+        )
+        response = await transport.request(
+            "GET",
+            _TABLE_ROUTE,
+            headers=headers,
+            deadline=deadline,
+            max_bytes=STAT_VAR_TABLE_MAX_BYTES,
+            file=True,
+        )
+        digest = _etag_digest(response)
+        if response.status_code == 304 and conditional:
+            if cache is not None and digest is not None:
+                data = await async_offload(cache.get_bytes, digest)
+                if data is not None:
+                    await async_offload(cache.note_stat_var_table, digest)
+                    return data
+            conditional = False
+            continue
+        if response.status_code != 200 or digest is None:
+            untagged = " with no ETag naming a digest" * (response.status_code == 200)
+            raise client_error(
+                UNEXPECTED_RESPONSE,
+                f"GET {_TABLE_ROUTE} answered HTTP {response.status_code}{untagged}; "
+                'it answers 200 with the ETag W/"<sha256 hex>", or 304 to a '
+                "request whose If-None-Match names the current table",
+                status=response.status_code,
+                trace_id=trace_id_of(response),
+            )
+        data = response.content
+        found = await async_offload(sha256_digest, data)
+        if found == digest:
+            if cache is not None:
+                await async_offload(
+                    cache.put_bytes, digest, data, fetched_at=fetch_time()
+                )
+                await async_offload(cache.note_stat_var_table, digest)
+            _check_deadline(transport, deadline, "the StatVar table was hashed")
+            return data
+        _check_deadline(transport, deadline, "the StatVar table was hashed")
+        if mismatched:
+            raise client_error(
+                DIGEST_MISMATCH,
+                f"The StatVar table hashes to {found}, not {digest}, the digest "
+                "its ETag names",
+                trace_id=trace_id_of(response),
+            )
+        mismatched = True
+
+
+def _etag_digest(response: httpx2.Response) -> str | None:
+    """The digest, `sha256:<hex>`, the response's `ETag` names, with or without
+    `W/`, or None when it names none."""
+    etag = response.headers.get("etag")
+    found = None if etag is None else _ETAG.fullmatch(etag.strip())
+    return None if found is None else "sha256:" + found[1]
+
+
+def _hex(digest: str) -> str:
+    return digest.removeprefix("sha256:")
+
+
+def _check_deadline(
+    transport: AsyncTransport, deadline: float | None, what: str
+) -> None:
+    """Raise once `deadline` has passed, since a step on a worker thread runs
+    to its end whatever the deadline.
+
+    Raises:
+        DfoTimeoutError: `deadline` passed (`deadline_exceeded`).
+    """
+    if deadline is not None and transport.now() >= deadline:
+        raise client_error(
+            DEADLINE_EXCEEDED, f"{passed(deadline).capitalize()} while {what}"
+        )
 
 
 class AsyncLookup:
@@ -359,9 +406,10 @@ class AsyncLookup:
 
         The client reads one Parquet file the server builds per catalogue
         build, keeps it in its cache under the file's digest, and applies the
-        filters itself, which combine. A call with a warm cache sends one
-        request, which asks for the current digest. A cold one sends two, and
-        with the cache off every call sends both and downloads the file.
+        filters itself, which combine. A call sends one request, which names
+        the tables the cache holds, and the server answers 304 with no body
+        when one is current, so only a new build downloads the file. With the
+        cache off every call downloads it.
 
         Args:
             origin: Keep the StatVars served under one origin group: `dfo`,
@@ -373,8 +421,9 @@ class AsyncLookup:
             dataset: Keep the StatVars a dataset holds, by its ref, as the
                 `datasets` column holds it. A base Data Commons dataset holds
                 those with data at the places Search scans.
-            timeout: The longest the call takes, in seconds, both requests
-                included. Defaults to the client's `timeout`.
+            timeout: The longest the call takes, in seconds, reading and
+                filtering the table included. Defaults to the client's
+                `timeout`.
 
         Raises:
             InvalidRequestError: `origin` is not one of the three groups, or
@@ -383,17 +432,19 @@ class AsyncLookup:
             NotFoundError: The table holds no such source or dataset
                 (`node_not_held`), and the message names the nearest it holds.
                 A source or dataset it holds with no StatVars gives an empty,
-                complete list. The digest URL answering 404 after the redirect
-                was asked again, or a deployment with no origin catalogue to
-                list from, raises it with `not_found`.
-            ServerError: The file did not hash to its digest twice
-                (`digest_mismatch`).
-            ContractError: The route answered anything but a 302, 303 or 307 to
-                the table's digest URL on the API, or the digest URL anything
-                but a 200 (`unexpected_response`), or the file is not a Parquet
+                complete list. A deployment with no origin catalogue to list
+                from raises it with `not_found`.
+            ServerError: The file did not hash to the digest its `ETag` names
+                twice (`digest_mismatch`), or passed 256 MiB
+                (`response_too_large`).
+            ContractError: The route answered anything but a 200 with an `ETag`
+                naming the file's digest, or a 304 to a request naming cached
+                tables (`unexpected_response`), or the file is not a Parquet
                 table of the contract's columns and metadata, or a `source` or
                 `dataset` filter meets a table that does not list the refs it
                 holds (`contract_violation`).
+            DfoTimeoutError: `timeout` passed, while the file downloaded or
+                while it was decoded or filtered (`deadline_exceeded`).
             NetworkError: `DFO_OFFLINE=1` is set (`offline`), since only the
                 server names the current table.
         """
@@ -402,6 +453,9 @@ class AsyncLookup:
         deadline = transport.deadline(transport.call_timeout(timeout))
         data = await _stat_var_table(transport, self._cache, deadline=deadline)
         table = await async_offload(read_stat_var_table, data)
-        return await async_offload(
+        _check_deadline(transport, deadline, "the StatVar table was decoded")
+        listed = await async_offload(
             table.select, origin=origin, source=source, dataset=dataset
         )
+        _check_deadline(transport, deadline, "the StatVar table was filtered")
+        return listed

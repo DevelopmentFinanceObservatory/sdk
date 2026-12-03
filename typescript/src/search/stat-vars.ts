@@ -1,27 +1,25 @@
 /**
  * The StatVars DFO Search serves, read from the server's StatVar table.
  *
- * `GET /graph/variables/table` answers a 303 to `/api/graph/variables/table/{digest}`, an
- * immutable Parquet file whose lower-case sha256 hex is `digest`, with one row per StatVar:
- * `stat_var`, `name`, `origins`, `datasets` and `sources`. Its key-value metadata holds
- * `built_from`, `gaps`, `origins_served`, `complete`, `sources_held` and `datasets_held`. The
- * client keeps the newest table it decoded, keyed by digest, so a call whose redirect names that
- * digest sends one request and decodes nothing, and concurrent calls share one download. The
+ * `GET /graph/variables/table` answers a Parquet file with one row per StatVar: `stat_var`,
+ * `name`, `origins`, `datasets` and `sources`. Its key-value metadata holds `built_from`, `gaps`,
+ * `origins_served`, `complete`, `sources_held` and `datasets_held`. The weak `ETag`
+ * `W/"<digest>"` names the lower-case sha256 hex of the file's bytes before any content
+ * encoding, and a request whose `If-None-Match` names the current digest answers 304 with no
+ * body. The client keeps the newest table it decoded, keyed by digest, so a call the server
+ * answers with that digest decodes nothing, and concurrent calls share one request. The
  * `origin`, `source` and `dataset` filters run on the held table, so a filtered list never
  * disagrees with the whole one.
- *
- * A browser hides a redirect's `Location`, so there the client follows the redirect, hashes the
- * bytes it receives and keys the table by that hash. The browser's HTTP cache then spares a warm
- * call the download.
  */
 
 import { parquetRead } from "hyparquet";
 
+import { inBrowser } from "../config/keys.ts";
 import { capped, clientError, DfoError, NotFoundError, serverCode } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
 import { inline } from "../core/text.ts";
-import { download } from "../datasets/fetch.ts";
+import { DIGEST_MISMATCH, DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
 import type { Wait } from "../datasets/operation.ts";
 import { readParquet } from "../datasets/parquet.ts";
 import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
@@ -41,10 +39,6 @@ export type StatVarFilters = {
 const TABLE_PATH = "/graph/variables/table";
 /** The most decoded bytes the table's body may hold. The list of 207,678 StatVars is 5.1 MB. */
 const TABLE_MAX_BYTES = 256 * 2 ** 20;
-/** The statuses the table route may redirect with, as the Python client accepts. */
-const REDIRECTS: ReadonlySet<number> = new Set([302, 303, 307]);
-/** The path a redirect from the table route names, ending in the table's sha256 hex. */
-const TABLE_LOCATION = /\/graph\/variables\/table\/([0-9a-f]{64})$/;
 
 const ORIGIN_NOT_SERVED = "origin_not_served";
 
@@ -273,121 +267,108 @@ function checkHeld(
   });
 }
 
-/** The load key for a browser's hidden redirect, whose digest is known only once the bytes
- *  arrive. It is the empty string, which no digest is. */
-const FOLLOWED = "";
+/** A weak or strong entity tag naming a sha256 hex digest. */
+const DIGEST_TAG = /^(?:W\/)?"([0-9a-f]{64})"$/;
 
 /**
- * Reads the newest StatVar table and holds it, one per client. Concurrent calls that need the
- * same table share one download and decode. The shared load runs under the client's own
- * `timeout` and `attemptTimeout` and under no caller's `signal` or `timeout`. Each caller, the
- * first included, races its own `signal` and deadline against the load and rejects alone when
- * they end the wait. When every caller has left, the load runs on and holds its table, so the
- * next call finds it. A table is held only when its redirect answered after the one that named
- * the held table, so a slow call never replaces a newer table with an older one.
+ * Reads the newest StatVar table and holds it, one per client. Calls share one load. A call
+ * that finds a load in flight waits for it, and one that finds none starts one. The shared load
+ * runs under the client's own `timeout` and `attemptTimeout` and under no caller's `signal` or
+ * `timeout`. Each caller, the first included, races its own `signal` and deadline against the
+ * load and rejects alone when they end the wait. When every caller has left, the load runs on
+ * and holds its table, so the next call finds it. A load starts only once the one before it has
+ * settled, so the table it holds is never older than the held one.
  */
 export class StatVarTableReader {
   #held: StatVarTable | undefined;
-  /** The order of the redirect that named the held table; 0 while none is held. */
-  #heldOrder = 0;
-  /** How many redirects have answered, which orders the tables they name. */
-  #answered = 0;
-  readonly #loading = new Map<string, Promise<StatVarTable>>();
+  #loading: Promise<StatVarTable> | undefined;
 
   /**
-   * The newest StatVar table. It is the held one when the server's redirect names its digest,
-   * and otherwise the table downloaded and decoded. A digest URL that answers 404, because a
-   * newer table replaced it or another instance never held it, sends the client back to the
-   * redirect once.
+   * The newest StatVar table. It is the held one when the server says it is current, and
+   * otherwise the table the server sent, decoded.
    *
-   * @throws {ContractError} The route answered other than a 302, 303 or 307 with a `Location`,
-   *   or the `Location` is off the API's origin or no path ending
-   *   `/graph/variables/table/<sha256 hex>`, or the digest URL answered other than a 200 or a
-   *   302 (`unexpected_response`).
+   * @throws {ContractError} The route answered other than a 200 or a 304, a 200 with no `ETag`
+   *   naming a sha256 hex digest, or a 304 to a request that named no table (`unexpected_response`).
    * @throws {ContractError} The bytes are not a Parquet table of the contract's columns and
    *   metadata (`contract_violation`).
    * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
    *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
-   * @throws {ServerError} The bytes did not hash to their digest on two downloads
+   * @throws {ServerError} The bytes did not hash to their `ETag`'s digest on two downloads
    *   (`digest_mismatch`).
-   * @throws {NotFoundError} The digest URL answered 404 after following the redirect twice.
    */
-  async read(transport: Transport, wait: Wait): Promise<StatVarTable> {
-    for (let attempt = 0; ; attempt += 1) {
-      const redirect = await transport.requestRaw({ path: TABLE_PATH, ...wait });
-      this.#answered += 1;
-      const order = this.#answered;
-      // A browser's redirect is opaque (status 0, no Location), so the client follows it.
-      if (redirect.status === 0) {
-        return await this.#load(transport, wait, FOLLOWED, order, (shared) =>
-          this.#follow(transport, shared),
-        );
-      }
-      const located = tableLocation(transport, redirect.status, redirect.headers);
-      const held = this.#held;
-      if (held?.digest === located.digest) return held;
-      try {
-        return await this.#load(transport, wait, located.digest, order, async (shared) => {
-          const bytes = await download(
-            transport,
-            { url: located.url.href },
-            `sha256:${located.digest}`,
-            shared,
-            TABLE_MAX_BYTES,
-          );
-          return decodeStatVarTable(bytes, located.digest);
-        });
-      } catch (error) {
-        // A newer table replaced this digest, and the redirect now names the newer one.
-        if (attempt === 0 && error instanceof NotFoundError) continue;
-        throw error;
-      }
-    }
-  }
-
-  /** The table the browser's followed redirect serves, decoded unless it is the held one. */
-  async #follow(transport: Transport, wait: Wait): Promise<StatVarTable> {
-    const bytes = await transport.fetchSigned(transport.url({ path: TABLE_PATH }), {
-      ...wait,
-      follow: true,
-      maxBytes: TABLE_MAX_BYTES,
-    });
-    const digest = await sha256Hex(bytes);
-    const held = this.#held;
-    return held?.digest === digest ? held : decodeStatVarTable(bytes, digest);
-  }
-
-  /**
-   * The table of the load in flight under `key`, or of `start`'s, which later calls share until
-   * it settles. `start` gets the shared wait, which holds no caller's `signal`. The load holds
-   * its table as `order` allows. The caller waits for it as long as its own `wait` allows.
-   *
-   * @throws {DfoTimeoutError} The caller's deadline passed (`deadline_exceeded`).
-   */
-  #load(
-    transport: Transport,
-    wait: Wait,
-    key: string,
-    order: number,
-    start: (shared: Wait) => Promise<StatVarTable>,
-  ): Promise<StatVarTable> {
-    let loading = this.#loading.get(key);
+  read(transport: Transport, wait: Wait): Promise<StatVarTable> {
+    // A call that is already out of time starts and joins no load.
+    wait.signal?.throwIfAborted();
+    if (wait.deadline <= transport.now()) return Promise.reject(timedOut());
+    let loading = this.#loading;
     if (loading === undefined) {
-      loading = start({ deadline: transport.callDeadline() })
-        .then((table) => this.#hold(table, order))
-        .finally(() => this.#loading.delete(key));
-      this.#loading.set(key, loading);
+      const started = this.#load(transport, { deadline: transport.callDeadline() })
+        .then((table) => {
+          this.#held = table;
+          return table;
+        })
+        .finally(() => {
+          this.#loading = undefined;
+        });
+      this.#loading = loading = started;
     }
     return raced(transport, loading, wait);
   }
 
-  /** `table`, held when the redirect that named it answered after the held table's. */
-  #hold(table: StatVarTable, order: number): StatVarTable {
-    if (order > this.#heldOrder) {
-      this.#held = table;
-      this.#heldOrder = order;
+  /**
+   * The table one load reads, in one request unless the server's answer sends it back. In Node
+   * the request names the held table's digest in `If-None-Match`, so a 304 returns the held
+   * table. A browser revalidates through its own HTTP cache, and a header set by hand would
+   * skip that cache, so a browser request names none. In either runtime, a 200 whose `ETag` names
+   * the held table returns it undecoded. A 304 that names a table the client no longer holds, and
+   * bytes that miss their digest, send the request once more.
+   */
+  async #load(transport: Transport, wait: Wait): Promise<StatVarTable> {
+    const held = this.#held;
+    let ask = held !== undefined && !inBrowser() ? held.digest : undefined;
+    let mismatched = 0;
+    for (;;) {
+      const response = await transport.requestRaw({
+        path: TABLE_PATH,
+        ...wait,
+        maxBytes: TABLE_MAX_BYTES,
+        bodyStall: DOWNLOAD_STALL_MS,
+        notModified: true,
+        ...(ask === undefined ? {} : { headers: { "if-none-match": `W/"${ask}"` } }),
+      });
+      const { status, headers } = response;
+      const tagged = DIGEST_TAG.exec(headers.get("etag") ?? "")?.[1];
+      if (status === 304) {
+        if (held !== undefined && ask !== undefined && tagged === held.digest) return held;
+        if (ask === undefined) {
+          throw clientError("unexpected_response", {
+            status,
+            detail: `${TABLE_PATH} answered 304 to a request that names no table the client holds.`,
+          });
+        }
+        // The server matched a table the client no longer holds, so it asks for the bytes.
+        ask = undefined;
+        continue;
+      }
+      if (status !== 200 || tagged === undefined) {
+        throw clientError("unexpected_response", {
+          status,
+          detail:
+            status === 200
+              ? `${TABLE_PATH} answered with no ETag naming the table's sha256 digest.`
+              : `${TABLE_PATH} answered HTTP ${status}, not a 200 or a 304.`,
+        });
+      }
+      if (held?.digest === tagged) return held;
+      const found = await sha256Hex(response.body);
+      if (found === tagged) return decodeStatVarTable(response.body, tagged);
+      mismatched += 1;
+      if (mismatched > 1) {
+        throw clientError(DIGEST_MISMATCH, {
+          detail: `The StatVar table hashes to ${found}, not the ${tagged} its ETag names.`,
+        });
+      }
     }
-    return table;
   }
 }
 
@@ -411,11 +392,7 @@ async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): 
   const arm = (): void => {
     const remaining = deadline - transport.now();
     if (remaining <= 0) {
-      stop(
-        clientError("deadline_exceeded", {
-          detail: `The call to ${TABLE_PATH} ran past its timeout.`,
-        }),
-      );
+      stop(timedOut());
       return;
     }
     // A timer holds at most 2^31 - 1 ms, so a longer wait arms another when it fires.
@@ -431,42 +408,12 @@ async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): 
   }
 }
 
-const MAX_TIMER_MS = 2 ** 31 - 1;
+const timedOut = () =>
+  clientError("deadline_exceeded", {
+    detail: `The call to ${TABLE_PATH} ran past its timeout.`,
+  });
 
-/** The digest URL a redirect from the table route names, and its digest. */
-function tableLocation(
-  transport: Transport,
-  status: number,
-  headers: Headers,
-): { url: URL; digest: string } {
-  const location = headers.get("location");
-  if (!REDIRECTS.has(status) || location === null || location === "") {
-    throw clientError("unexpected_response", {
-      status,
-      detail:
-        `${TABLE_PATH} answered HTTP ${status}${location ? "" : " with no Location"}; it ` +
-        "answers a 303 to the StatVar table's digest URL.",
-    });
-  }
-  let url: URL;
-  try {
-    url = transport.originUrl(location);
-  } catch (error) {
-    throw clientError("unexpected_response", {
-      status,
-      detail: `The redirect from ${TABLE_PATH} names ${capped(location)}, which leaves the API's origin.`,
-      cause: error,
-    });
-  }
-  const digest = TABLE_LOCATION.exec(url.pathname)?.[1];
-  if (digest === undefined) {
-    throw clientError("unexpected_response", {
-      status,
-      detail: `The redirect from ${TABLE_PATH} names ${capped(url.pathname)}, which ends in no sha256 digest.`,
-    });
-  }
-  return { url, digest };
-}
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
@@ -610,12 +557,13 @@ function sharedList(
   row: number,
   column: string,
 ): readonly string[] {
-  if (!Array.isArray(value)) throw cellFault(row, column);
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
+    throw cellFault(row, column);
+  }
   // No ref holds a NUL, so the count and the joined items tell lists apart.
   const key = `${value.length}\u0000${value.join("\u0000")}`;
   let list = shared.get(key);
   if (list === undefined) {
-    if (!value.every((item) => typeof item === "string")) throw cellFault(row, column);
     list = Object.freeze([...value]);
     shared.set(key, list);
   }

@@ -166,7 +166,7 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
  *  Search holds data on, and the StatVars it serves. */
 export class Lookup {
   readonly #transport: Transport;
-  /** The newest StatVar table read, which a call whose redirect names its digest reuses. */
+  /** The newest StatVar table read, which a call the server answers with its digest reuses. */
   readonly #statVarTables = new StatVarTableReader();
 
   /** @internal Lookups come from `client.lookup`. The client calls this constructor. */
@@ -320,11 +320,13 @@ export class Lookup {
   /**
    * Every StatVar DFO Search serves, about 208,000, with each one's name, origins, Datasets and
    * sources, narrowed by `origin`, `source` and `dataset`. The client reads the whole list as
-   * one Parquet file the server names by its sha256 and keeps the newest one it read, so in
-   * Node a later call sends one request and downloads nothing until the list changes. In a
-   * browser every call follows the redirect and the browser's HTTP cache spares the download.
-   * Concurrent calls share one download, which an aborted or timed-out call leaves running for
-   * the others. The filters run on that list.
+   * one Parquet file in one request and keeps the newest one it read, keyed by the sha256 the
+   * response's `ETag` names. In Node a later call names that digest in `If-None-Match`, and the
+   * server's 304 sends no bytes until the list changes. In a browser the browser's HTTP cache
+   * revalidates the file, and a response whose `ETag` names the held table is not decoded again.
+   * Concurrent calls share one request, which an aborted or timed-out call leaves running for
+   * the others. The table load is bounded by the client's timeout, and a longer per-call
+   * `timeout` does not extend it. The filters run on that list.
    *
    * An `origin` the deployment does not serve gives no items, `complete` false and the gap
    * `origin_not_served`. A `source` or `dataset` DFO holds with no StatVar gives an empty,
@@ -335,15 +337,14 @@ export class Lookup {
    *   `dataset` is not a non-empty string (`invalid_argument`); no request is sent.
    * @throws {NotFoundError} DFO holds no such source or Dataset (`node_not_held`). The message
    *   names the nearest one held.
-   * @throws {NotFoundError} The table's digest URL answered 404 after the client followed the
-   *   redirect again.
-   * @throws {ContractError} The table route answered other than a 302, 303 or 307 with a
-   *   `Location`, the redirect names no digest path on the API's origin, or the digest URL
-   *   answered other than a 200 or a 302 (`unexpected_response`); the bytes are not a Parquet
-   *   table of the contract's shape, or a `source` or `dataset` filter meets a table that does
-   *   not list the ones it holds (`contract_violation`).
-   * @throws {ServerError} The bytes did not hash to the digest their URL names on two downloads
-   *   (`digest_mismatch`).
+   * @throws {ContractError} The table route answered other than a 200 or a 304, a 200 with no
+   *   `ETag` naming a sha256 digest, or a 304 to a request that sent no `If-None-Match`
+   *   (`unexpected_response`).
+   * @throws {ContractError} The bytes are not a Parquet table of the contract's shape, or a
+   *   `source` or `dataset` filter meets a table that does not list the ones it holds
+   *   (`contract_violation`).
+   * @throws {ServerError} The bytes did not hash to the digest their `ETag` names on two
+   *   downloads (`digest_mismatch`).
    */
   async statVars(options: StatVarsOptions = {}): Promise<StatVars> {
     const call = checkOptions(STAT_VARS_OPTIONS, options);

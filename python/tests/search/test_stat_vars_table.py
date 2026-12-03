@@ -145,6 +145,9 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         ({}, {"datasets": pa.array([None] + [[]] * (_ROWS - 1), _LIST)}),
         ({}, {"sources": pa.array([[]] * (_ROWS - 1) + [None], _LIST)}),
         ({}, {"stat_var": pa.array(["a"] * (_ROWS - 1) + [None], pa.string())}),
+        ({}, {"origins": pa.array([["dfo", None]] * _ROWS, _LIST)}),
+        ({}, {"datasets": pa.array([[]] * (_ROWS - 1) + [[None]], _LIST)}),
+        ({}, {"sources": pa.array([[None, "source/UN"]] + [[]] * (_ROWS - 1), _LIST)}),
         ({}, {"origins": pa.array([[1]] * _ROWS, pa.list_(pa.int8()))}),
     ],
     ids=[
@@ -155,6 +158,9 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         "null-datasets",
         "null-sources",
         "null-stat-var",
+        "null-item-in-origins",
+        "null-item-in-datasets",
+        "null-item-in-sources",
         "list-of-integers",
     ],
 )

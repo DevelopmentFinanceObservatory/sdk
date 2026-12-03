@@ -1,5 +1,5 @@
-"""Tests for `lookup.stat_vars`: the requests a full list costs, the digest cache,
-the local filters and their refusals.
+"""Tests for `lookup.stat_vars`: the one request a call sends, the 304 the
+cache answers from, the local filters and their refusals.
 
 `scripts/gen_sync.py` derives `tests/_sync/search/test_stat_vars.py` from this
 file, so the sync client passes the same tests.
@@ -15,40 +15,60 @@ import pytest
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
     ContractError,
+    DfoTimeoutError,
     InvalidRequestError,
     NetworkError,
     NotFoundError,
     ServerError,
 )
-from dfo._datasets.cache import Cache
+from dfo._datasets.cache import Cache, sha256_digest
 from dfo._datasets.fetch import Session
 from dfo._http.transport import AsyncTransport
-from tests._fetch_support import BASE, ORIGIN, Server, problem
+from dfo._search.stat_vars import StatVarTable, read_stat_var_table
+from tests._fetch_support import BASE, Server
 from tests._stat_vars import (
     BUILT_FROM,
     ROWS,
+    etag_of,
     hex_of,
-    redirect_to,
+    not_modified,
     served,
     table_bytes,
-    table_path,
 )
 
 pytestmark = pytest.mark.anyio
 
 TABLE = table_bytes()
 ROUTE = f"GET {BASE}/graph/variables/table"
-DIGEST_URL = f"GET {ORIGIN}{table_path(TABLE)}"
 
 
-def client_over(server: Server, cache: Cache | None = None) -> AsyncClient:
+def client_over(
+    server: Server, cache: Cache | None = None, *, clock: list[float] | None = None
+) -> AsyncClient:
+    """A client over `server`. With `clock`, its first item is the time the
+    transport reads, which a test moves on."""
     transport = AsyncTransport(
         base_url=BASE,
         api_key=False,
         max_retries=0,
         http_transport=httpx2.MockTransport(server),
+        **({} if clock is None else {"clock": lambda: clock[0]}),
     )
     return AsyncClient._over(Session(transport, cache))
+
+
+def asked(server: Server) -> list[str | None]:
+    """The `If-None-Match` of each request `server` took."""
+    return [request.headers.get("if-none-match") for request in server.requests]
+
+
+def holding(cache: Cache, *tables: bytes) -> Cache:
+    """`cache` holding `tables`, the first the most recent."""
+    for data in reversed(tables):
+        digest = f"sha256:{hex_of(data)}"
+        cache.put_bytes(digest, data)
+        cache.note_stat_var_table(digest)
+    return cache
 
 
 @pytest.fixture(autouse=True)
@@ -61,135 +81,120 @@ def cache(tmp_path: Path) -> Cache:
     return Cache(tmp_path)
 
 
-async def test_a_full_list_costs_two_requests_cold_and_one_warm(cache: Cache) -> None:
-    server = Server(redirect_to(TABLE), served(TABLE), redirect_to(TABLE))
+async def test_a_cold_call_downloads_and_a_warm_one_reads_the_304_from_cache(
+    cache: Cache,
+) -> None:
+    server = Server(served(TABLE), not_modified(etag_of(TABLE)))
     async with client_over(server, cache) as client:
         cold = await client.lookup.stat_vars()
-        warm = await client.lookup.stat_vars()
-    assert server.calls() == [ROUTE, DIGEST_URL, ROUTE]
-    for listed in (cold, warm):
-        assert len(listed) == listed.total == len(ROWS)
-        assert listed.complete
-        assert listed.built_from == BUILT_FROM
-        assert listed.origins_served == ("dfo", "data_commons", "un")
-        assert listed.to_arrow().column_names == [
-            "stat_var",
-            "name",
-            "origins",
-            "datasets",
-            "sources",
-        ]
-        assert listed.to_arrow().column("stat_var").to_pylist() == [
-            row[0] for row in ROWS
-        ]
+        warm = await client.lookup.stat_vars(origin="dfo")
+    assert server.calls() == [ROUTE, ROUTE]
+    assert asked(server) == [None, etag_of(TABLE)]
+    assert len(cold) == cold.total == len(ROWS)
+    assert cold.complete
+    assert cold.built_from == BUILT_FROM
+    assert cold.origins_served == ("dfo", "data_commons", "un")
+    assert cold.to_arrow().column_names == [
+        "stat_var",
+        "name",
+        "origins",
+        "datasets",
+        "sources",
+    ]
+    assert cold.to_arrow().column("stat_var").to_pylist() == [row[0] for row in ROWS]
+    assert len(warm) == 3
 
 
-async def test_a_filtered_call_reads_the_cached_table_too(cache: Cache) -> None:
-    server = Server(redirect_to(TABLE), served(TABLE), redirect_to(TABLE))
-    async with client_over(server, cache) as client:
-        await client.lookup.stat_vars()
-        listed = await client.lookup.stat_vars(origin="dfo")
-    assert server.calls() == [ROUTE, DIGEST_URL, ROUTE]
-    assert len(listed) == 3
-
-
-async def test_a_new_digest_downloads_the_new_table(cache: Cache) -> None:
-    newer = table_bytes(ROWS[:2])
-    server = Server(
-        redirect_to(TABLE), served(TABLE), redirect_to(newer), served(newer)
-    )
-    async with client_over(server, cache) as client:
-        await client.lookup.stat_vars()
-        listed = await client.lookup.stat_vars()
-    assert server.calls()[3] == f"GET {ORIGIN}{table_path(newer)}"
-    assert len(listed) == 2
+async def test_if_none_match_names_the_two_most_recent_tables(cache: Cache) -> None:
+    second, third = table_bytes(ROWS[:2]), table_bytes(ROWS[:1])
+    server = Server(served(second), served(third), not_modified(etag_of(second)))
+    async with client_over(server, holding(cache, TABLE)) as client:
+        assert len(await client.lookup.stat_vars()) == 2
+        assert len(await client.lookup.stat_vars()) == 1
+        assert len(await client.lookup.stat_vars()) == 2
+    assert asked(server) == [
+        etag_of(TABLE),
+        f"{etag_of(second)}, {etag_of(TABLE)}",
+        f"{etag_of(third)}, {etag_of(second)}",
+    ]
 
 
 @pytest.mark.parametrize(
-    "gone",
-    [problem(404, "not_found"), httpx2.Response(404)],
-    ids=["not-found", "without-a-code"],
+    ("etag", "requests"),
+    [
+        (f'"{hex_of(TABLE)}"', 1),
+        (etag_of(table_bytes(ROWS[:1])), 2),
+        (None, 2),
+    ],
+    ids=["strong-etag", "uncached-digest", "no-etag"],
 )
-async def test_a_gone_digest_follows_the_redirect_once_more(
-    cache: Cache, gone: httpx2.Response
+async def test_a_304_reads_the_table_its_etag_names_or_asks_again_without_one(
+    cache: Cache, etag: str | None, requests: int
 ) -> None:
-    newer = table_bytes(ROWS[:2])
-    server = Server(redirect_to(TABLE), gone, redirect_to(newer), served(newer))
-    async with client_over(server, cache) as client:
+    server = Server(not_modified(etag), served(TABLE))
+    async with client_over(server, holding(cache, TABLE)) as client:
         listed = await client.lookup.stat_vars()
-    assert server.calls() == [
-        ROUTE,
-        DIGEST_URL,
-        ROUTE,
-        f"GET {ORIGIN}{table_path(newer)}",
-    ]
-    assert len(listed) == 2
+    assert asked(server) == [etag_of(TABLE), None][:requests]
+    assert len(listed) == len(ROWS)
 
 
-async def test_a_digest_gone_twice_raises() -> None:
-    server = Server(
-        redirect_to(TABLE),
-        problem(404, "not_found"),
-        redirect_to(TABLE),
-        problem(404, "not_found"),
-    )
-    async with client_over(server) as client:
-        with pytest.raises(NotFoundError):
-            await client.lookup.stat_vars()
-    assert len(server.requests) == 4
+@pytest.mark.parametrize("record", [b"", b"{not json", b'{"a": 1}', b'["sha256:x", 3]'])
+async def test_a_missing_or_corrupt_record_holds_no_table(
+    cache: Cache, record: bytes
+) -> None:
+    holding(cache, TABLE)
+    assert cache.directory is not None
+    (cache.directory / "stat-vars.json").write_bytes(record)
+    server = Server(served(TABLE))
+    async with client_over(server, cache) as client:
+        await client.lookup.stat_vars()
+    assert asked(server) == [None]
+    assert cache.stat_var_tables() == (f"sha256:{hex_of(TABLE)}",)
 
 
-async def test_bytes_that_miss_their_digest_are_refused_and_not_cached(
+async def test_a_table_gone_from_the_cache_is_not_named(cache: Cache) -> None:
+    holding(cache, TABLE)
+    cache.discard(f"sha256:{hex_of(TABLE)}")
+    server = Server(served(TABLE))
+    async with client_over(server, cache) as client:
+        await client.lookup.stat_vars()
+    assert asked(server) == [None]
+
+
+async def test_bytes_that_miss_their_etag_twice_are_refused_and_not_cached(
     cache: Cache,
 ) -> None:
-    tampered = table_bytes(ROWS[:1])
-    server = Server(redirect_to(TABLE), served(tampered), served(tampered))
+    tampered = served(table_bytes(ROWS[:1]), etag=etag_of(TABLE))
+    server = Server(tampered, tampered)
     async with client_over(server, cache) as client:
         with pytest.raises(ServerError) as caught:
             await client.lookup.stat_vars()
     assert caught.value.code == "digest_mismatch"
-    assert server.calls() == [ROUTE, DIGEST_URL, DIGEST_URL]
+    assert server.calls() == [ROUTE, ROUTE]
     assert cache.get_bytes(f"sha256:{hex_of(TABLE)}") is None
+    assert cache.stat_var_tables() == ()
 
 
-@pytest.mark.parametrize("status", [302, 303, 307])
-async def test_a_302_303_or_307_to_the_digest_url_is_followed(status: int) -> None:
-    redirect = httpx2.Response(status, headers={"location": table_path(TABLE)})
-    server = Server(redirect, served(TABLE))
+async def test_bytes_that_miss_their_etag_once_are_asked_for_again() -> None:
+    tampered = served(table_bytes(ROWS[:1]), etag=etag_of(TABLE))
+    server = Server(tampered, served(TABLE))
     async with client_over(server) as client:
-        listed = await client.lookup.stat_vars()
-    assert server.calls() == [ROUTE, DIGEST_URL]
-    assert len(listed) == len(ROWS)
+        assert len(await client.lookup.stat_vars()) == len(ROWS)
 
 
 @pytest.mark.parametrize(
     "response",
     [
-        served(TABLE),
-        httpx2.Response(303),
-        httpx2.Response(301, headers={"location": table_path(TABLE)}),
-        httpx2.Response(308, headers={"location": table_path(TABLE)}),
-        httpx2.Response(303, headers={"location": "/api/v1/graph/variables/table"}),
-        httpx2.Response(
-            303,
-            headers={"location": f"/api/v1/graph/other/{hex_of(TABLE)}"},
-        ),
-        httpx2.Response(
-            303,
-            headers={"location": f"https://elsewhere.example.org{table_path(TABLE)}"},
-        ),
+        served(TABLE, etag=None),
+        served(TABLE, etag='W/"not-a-digest"'),
+        served(TABLE, etag=f'W/"sha256:{hex_of(TABLE)}"'),
+        not_modified(etag_of(TABLE)),
+        httpx2.Response(302, headers={"location": "/api/v1/graph/variables/table/x"}),
+        httpx2.Response(204, headers={"etag": etag_of(TABLE)}),
     ],
-    ids=[
-        "no-redirect",
-        "no-location",
-        "301",
-        "308",
-        "no-digest",
-        "other-path",
-        "other-origin",
-    ],
+    ids=["no-etag", "etag-not-a-digest", "etag-prefixed", "304-unasked", "302", "204"],
 )
-async def test_a_redirect_without_a_digest_url_is_refused(
+async def test_an_answer_off_the_contract_is_an_unexpected_response(
     response: httpx2.Response,
 ) -> None:
     server = Server(response)
@@ -200,23 +205,59 @@ async def test_a_redirect_without_a_digest_url_is_refused(
     assert len(server.requests) == 1
 
 
-@pytest.mark.parametrize(
-    "response",
-    [
-        httpx2.Response(302, headers={"location": "https://storage.example.org/t"}),
-        httpx2.Response(204),
-    ],
-    ids=["302", "204"],
-)
-async def test_the_digest_url_serves_the_table_only_with_a_200(
-    response: httpx2.Response,
+async def test_a_table_past_its_size_limit_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server = Server(redirect_to(TABLE), response)
+    monkeypatch.setattr("dfo._search.lookups.STAT_VAR_TABLE_MAX_BYTES", len(TABLE) - 1)
+    server = Server(served(TABLE))
     async with client_over(server) as client:
-        with pytest.raises(ContractError) as caught:
+        with pytest.raises(ServerError) as caught:
             await client.lookup.stat_vars()
-    assert caught.value.code == "unexpected_response"
-    assert server.calls() == [ROUTE, DIGEST_URL]
+    assert caught.value.code == "response_too_large"
+
+
+@pytest.mark.parametrize("step", ["hash", "read_stat_var_table", "select"])
+async def test_a_deadline_that_passes_while_the_table_is_read_raises(
+    monkeypatch: pytest.MonkeyPatch, cache: Cache, step: str
+) -> None:
+    """The decode and the filter run on a worker thread, which a deadline cannot
+    stop, so the call checks the deadline after each. The slow step moves a
+    fake clock past it."""
+    clock = [0.0]
+
+    if step == "hash":
+
+        def slow_hash(data: bytes, /) -> str:
+            clock[0] += 10
+            return sha256_digest(data)
+
+        monkeypatch.setattr("dfo._search.lookups.sha256_digest", slow_hash)
+    elif step == "read_stat_var_table":
+
+        def slow_read(data: bytes, /) -> StatVarTable:
+            clock[0] += 10
+            return read_stat_var_table(data)
+
+        monkeypatch.setattr("dfo._search.lookups.read_stat_var_table", slow_read)
+    else:
+        select = StatVarTable.select
+
+        def slow_select(self: StatVarTable, **filters: str | None) -> object:
+            clock[0] += 10
+            return select(self, **filters)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(StatVarTable, "select", slow_select)
+    server = Server(served(TABLE))
+    async with client_over(server, cache, clock=clock) as client:
+        with pytest.raises(DfoTimeoutError) as caught:
+            await client.lookup.stat_vars(timeout=5)
+    assert caught.value.code == "deadline_exceeded"
+    if step == "hash":
+        # The verified table is stored, so the next call names its digest.
+        server.responses.append(not_modified(etag_of(TABLE)))
+        async with client_over(server, cache, clock=clock) as client:
+            await client.lookup.stat_vars()
+        assert asked(server)[-1] == etag_of(TABLE)
 
 
 @pytest.mark.parametrize(
@@ -251,7 +292,7 @@ async def test_the_digest_url_serves_the_table_only_with_a_200(
 async def test_the_filters_keep_the_rows_that_name_them(
     filters: dict[str, str], expected: list[str]
 ) -> None:
-    server = Server(redirect_to(TABLE), served(TABLE))
+    server = Server(served(TABLE))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars(**filters)  # ty: ignore[invalid-argument-type]
     assert listed.to_arrow().column("stat_var").to_pylist() == expected
@@ -266,7 +307,7 @@ async def test_the_filters_keep_the_rows_that_name_them(
 )
 async def test_every_list_carries_the_tables_gaps(filters: dict[str, str]) -> None:
     table = table_bytes(metadata={"gaps": ["labels_not_held", "a_new_gap"]})
-    server = Server(redirect_to(table), served(table))
+    server = Server(served(table))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars(**filters)  # ty: ignore[invalid-argument-type]
     assert listed.gaps == ("labels_not_held", "a_new_gap")
@@ -274,7 +315,7 @@ async def test_every_list_carries_the_tables_gaps(filters: dict[str, str]) -> No
 
 async def test_an_origin_the_deployment_does_not_serve_is_an_incomplete_list() -> None:
     table = table_bytes(metadata={"origins_served": ["dfo", "data_commons"]})
-    server = Server(redirect_to(table), served(table))
+    server = Server(served(table))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars(origin="un")
     assert len(listed) == 0
@@ -297,7 +338,7 @@ async def test_an_origin_the_deployment_does_not_serve_is_an_incomplete_list() -
 async def test_a_ref_the_table_does_not_hold_raises_with_the_nearest(
     filters: dict[str, str], named: str | None
 ) -> None:
-    server = Server(redirect_to(TABLE), served(TABLE))
+    server = Server(served(TABLE))
     async with client_over(server) as client:
         with pytest.raises(NotFoundError) as caught:
             await client.lookup.stat_vars(**filters)  # ty: ignore[invalid-argument-type]
@@ -312,9 +353,7 @@ async def test_a_table_without_its_held_refs_refuses_only_the_filter_on_them(
     missing: str,
 ) -> None:
     table = table_bytes(metadata={missing: None})
-    server = Server(
-        redirect_to(table), served(table), redirect_to(table), served(table)
-    )
+    server = Server(served(table), served(table))
     name = missing.removesuffix("s_held")
     async with client_over(server) as client:
         assert len(await client.lookup.stat_vars()) == len(ROWS)
@@ -332,7 +371,7 @@ async def test_a_table_whose_metadata_breaks_the_contract_is_refused(
     metadata: dict[str, object],
 ) -> None:
     table = table_bytes(metadata=metadata)
-    server = Server(redirect_to(table), served(table))
+    server = Server(served(table))
     async with client_over(server) as client:
         with pytest.raises(ContractError) as caught:
             await client.lookup.stat_vars()
@@ -368,7 +407,7 @@ async def test_offline_raises_before_any_request(
 
 
 async def test_stat_vars_refuse_iteration_naming_the_converters() -> None:
-    server = Server(redirect_to(TABLE), served(TABLE))
+    server = Server(served(TABLE))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars()
     for attempt in (lambda: iter(listed), lambda: listed["name"]):
@@ -377,7 +416,7 @@ async def test_stat_vars_refuse_iteration_naming_the_converters() -> None:
 
 
 async def test_pandas_searches_the_names_and_explodes_the_datasets() -> None:
-    server = Server(redirect_to(TABLE), served(TABLE))
+    server = Server(served(TABLE))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars()
     frame = listed.to_pandas()
@@ -389,7 +428,7 @@ async def test_pandas_searches_the_names_and_explodes_the_datasets() -> None:
 
 async def test_the_conversions_carry_the_lists_state() -> None:
     table = table_bytes(metadata={"origins_served": ["dfo", "data_commons"]})
-    server = Server(redirect_to(table), served(table))
+    server = Server(served(table))
     async with client_over(server) as client:
         listed = await client.lookup.stat_vars(origin="un")
     state = {

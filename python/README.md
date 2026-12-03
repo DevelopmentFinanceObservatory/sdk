@@ -236,7 +236,7 @@ print(len(debt))
 179
 ```
 
-The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. The client keeps the table in its cache under its digest, so a second call with the cache on sends one small request.
+The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table.
 
 ## Settings, keys, and errors
 

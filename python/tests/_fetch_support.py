@@ -288,6 +288,7 @@ class FakeCache:
     )
 
     times: dict[str, datetime] = field(default_factory=dict)
+    stat_var_digests: list[str] = field(default_factory=list)
 
     def get_bytes(self, digest: str, /) -> bytes | None:
         return self.files.get(digest)
@@ -343,6 +344,13 @@ class FakeCache:
             if (stored_id, stored_rendering) == (spec_id, _keyed(rendering))
         ]
         return sorted(stored, key=lambda body: body["prepared_at"], reverse=True)
+
+    def stat_var_tables(self) -> tuple[str, ...]:
+        return tuple(digest for digest in self.stat_var_digests if digest in self.files)
+
+    def note_stat_var_table(self, digest: str, /) -> None:
+        held = [digest, *(d for d in self.stat_var_digests if d != digest)]
+        self.stat_var_digests[:] = held[:2]
 
 
 def _keyed(rendering: Rendering) -> Rendering:

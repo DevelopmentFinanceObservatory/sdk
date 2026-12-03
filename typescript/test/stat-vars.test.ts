@@ -12,7 +12,7 @@ import {
   NotFoundError,
   ServerError,
 } from "../src/core/errors.ts";
-import { mockFetch, problem } from "./support.ts";
+import { mockFetch } from "./support.ts";
 
 const BASE = "https://api.example.org/api";
 const TABLE_URL = `${BASE}/graph/variables/table`;
@@ -72,7 +72,7 @@ const METADATA = {
 const stringList = (name: string): SchemaElement[] => [
   { name, repetition_type: "REQUIRED", converted_type: "LIST", num_children: 1 },
   { name: "list", repetition_type: "REPEATED", num_children: 1 },
-  { name: "element", repetition_type: "REQUIRED", type: "BYTE_ARRAY", converted_type: "UTF8" },
+  { name: "element", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
 ];
 
 /** A StatVar table of `rows` with `metadata`, in the layout pyarrow writes. */
@@ -108,31 +108,58 @@ const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes)
 
 const BYTES = tableBytes();
 const DIGEST = sha256(BYTES);
+const NEWER = tableBytes(ROWS.slice(0, 1));
 
-const redirect = (digest: string) => () =>
-  new Response(null, {
-    status: 303,
-    headers: { location: `/api/graph/variables/table/${digest}` },
-  });
-const file = (bytes: Uint8Array<ArrayBuffer>) => () =>
-  new Response(bytes, { headers: { "content-type": "application/vnd.apache.parquet" } });
+/** A 200 holding `bytes` under `etag`, by default the weak tag of their digest; null sends none. */
+const file =
+  (bytes: Uint8Array<ArrayBuffer>, etag: string | null = `W/"${sha256(bytes)}"`) =>
+  () =>
+    new Response(bytes, {
+      headers: {
+        "content-type": "application/vnd.apache.parquet",
+        ...(etag === null ? {} : { etag }),
+      },
+    });
+const notModified = (digest: string) => () =>
+  new Response(null, { status: 304, headers: { etag: `W/"${digest}"` } });
 
 const clientOf = (fetch: typeof globalThis.fetch): Client =>
   new Client({ baseUrl: BASE, apiKey: "dfo_k_test", fetch, maxRetries: 0 });
 
+/** The `If-None-Match` each request carried, null where it carried none. */
+const asked = (seen: readonly { headers: Headers }[]): (string | null)[] =>
+  seen.map(({ headers }) => headers.get("if-none-match"));
+
+/** A handler that answers `respond` once `release` is called. */
+function held(respond: () => Response): { handler: () => Promise<Response>; release: () => void } {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    handler: async () => {
+      await released;
+      return respond();
+    },
+    release,
+  };
+}
+
+const settle = async (): Promise<void> => {
+  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+};
+
 describe("lookup.statVars", () => {
-  test("reads the table in two requests cold, one warm, and asks for no page", async () => {
-    const { fetch, seen } = mockFetch(redirect(DIGEST), file(BYTES), redirect(DIGEST));
+  test("reads the table in one request cold, and gets a 304 warm for the digest it holds", async () => {
+    const { fetch, seen } = mockFetch(file(BYTES), notModified(DIGEST));
     const lookup = clientOf(fetch).lookup;
     const cold = await lookup.statVars();
+    const warm = await lookup.statVars({ origin: "un" });
     assert.deepEqual(
       seen.map(({ url }) => url),
-      [TABLE_URL, `${TABLE_URL}/${DIGEST}`],
+      [TABLE_URL, TABLE_URL],
     );
-    const warm = await lookup.statVars({ origin: "un" });
-    assert.equal(seen.length, 3);
-    assert.equal(seen[2]!.url, TABLE_URL);
-    assert.ok(seen.every(({ url }) => !url.includes("?")));
+    assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`]);
 
     assert.deepEqual(
       cold.items.map((item) => [item.dcid, item.name, item.origins, item.datasets, item.sources]),
@@ -155,252 +182,173 @@ describe("lookup.statVars", () => {
     }
   });
 
-  test("downloads a table whose digest changed, and keeps the newer one", async () => {
-    const newer = tableBytes(ROWS.slice(0, 1));
-    const { fetch, seen } = mockFetch(
-      redirect(DIGEST),
-      file(BYTES),
-      redirect(sha256(newer)),
-      file(newer),
-      redirect(sha256(newer)),
-    );
-    const lookup = clientOf(fetch).lookup;
-    await lookup.statVars();
-    assert.equal((await lookup.statVars()).total, 1);
-    assert.equal((await lookup.statVars()).total, 1);
-    assert.equal(seen.length, 5);
-  });
-
-  test("in a browser, follows the hidden redirect and decodes a table it holds only once", async () => {
-    const opaque = () => {
-      const response = new Response(null, { status: 200 });
-      Object.defineProperties(response, {
-        type: { value: "opaqueredirect" },
-        status: { value: 0 },
-      });
-      return response;
-    };
-    const { fetch, seen } = mockFetch(opaque, file(BYTES), opaque, file(BYTES));
-    const lookup = clientOf(fetch).lookup;
-    const cold = await lookup.statVars();
-    const warm = await lookup.statVars();
-    assert.deepEqual(
-      seen.map(({ url }) => url),
-      [TABLE_URL, TABLE_URL, TABLE_URL, TABLE_URL],
-    );
-    assert.equal(cold.total, 4);
-    assert.equal(warm.items, cold.items);
-  });
-
-  test("follows the redirect again once when the digest is gone, then raises", async () => {
-    const gone = problem({ code: "not_found", status: 404 });
-    const { fetch, seen } = mockFetch(
-      redirect("0".repeat(64)),
-      gone,
-      redirect(DIGEST),
-      file(BYTES),
-    );
+  test("reads a table whose ETag is strong", async () => {
+    const { fetch } = mockFetch(file(BYTES, `"${DIGEST}"`));
     assert.equal((await clientOf(fetch).lookup.statVars()).total, 4);
-    assert.equal(seen.length, 4);
-    // An edge's 404 carries no problem document, and sends the client back all the same.
-    const bare = () => new Response("Not Found", { status: 404 });
-    const edge = mockFetch(redirect("0".repeat(64)), bare, redirect(DIGEST), file(BYTES));
-    assert.equal((await clientOf(edge.fetch).lookup.statVars()).total, 4);
-    assert.equal(edge.seen.length, 4);
-
-    const twice = mockFetch(redirect(DIGEST), gone, redirect(DIGEST), gone);
-    await assert.rejects(clientOf(twice.fetch).lookup.statVars(), {
-      name: "NotFoundError",
-      code: "not_found",
-    });
-    assert.equal(twice.seen.length, 4);
   });
 
-  test("downloads bytes that miss their digest once more, then raises digest_mismatch", async () => {
-    const truncated = file(BYTES.slice(0, 100));
-    const once = mockFetch(redirect(DIGEST), truncated, file(BYTES));
-    assert.equal((await clientOf(once.fetch).lookup.statVars()).total, 4);
-    assert.deepEqual(
-      once.seen.map(({ url }) => url),
-      [TABLE_URL, `${TABLE_URL}/${DIGEST}`, `${TABLE_URL}/${DIGEST}`],
-    );
+  test("holds a newer table the server sends, and names it on the next call", async () => {
+    const { fetch, seen } = mockFetch(file(BYTES), file(NEWER), notModified(sha256(NEWER)));
+    const lookup = clientOf(fetch).lookup;
+    assert.equal((await lookup.statVars()).total, 4);
+    assert.equal((await lookup.statVars()).total, 1);
+    assert.equal((await lookup.statVars()).total, 1);
+    assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`, `W/"${sha256(NEWER)}"`]);
+  });
 
-    const twice = mockFetch(redirect("a".repeat(64)), file(BYTES), file(BYTES));
+  test("in a browser, sends no If-None-Match and decodes no table whose ETag it holds", async () => {
+    const global = globalThis as Record<string, unknown>;
+    global["window"] = { document: {} };
+    try {
+      const { fetch, seen } = mockFetch(file(BYTES), file(BYTES));
+      const lookup = new Client({
+        baseUrl: BASE,
+        apiKey: "dfo_k_test",
+        dangerouslyAllowBrowser: true,
+        fetch,
+        maxRetries: 0,
+      }).lookup;
+      const cold = await lookup.statVars();
+      const warm = await lookup.statVars();
+      assert.deepEqual(asked(seen), [null, null]);
+      assert.equal(warm.items, cold.items);
+    } finally {
+      delete global["window"];
+    }
+  });
+
+  // Each row gives an answer from the table route the client refuses as unexpected_response.
+  const REFUSED: [string, () => Response][] = [
+    ["a 200 with no ETag", file(BYTES, null)],
+    ["a 200 whose ETag names no digest", file(BYTES, 'W/"latest"')],
+    ["a 200 whose ETag is upper-case hex", file(BYTES, `W/"${DIGEST.toUpperCase()}"`)],
+    ["a 200 whose ETag is unquoted", file(BYTES, DIGEST)],
+    ["a 203", () => new Response(BYTES, { status: 203, headers: { etag: `W/"${DIGEST}"` } })],
+    [
+      "a redirect",
+      () => new Response(null, { status: 303, headers: { location: `${TABLE_URL}/${DIGEST}` } }),
+    ],
+  ];
+  for (const [name, answer] of REFUSED) {
+    test(`refuses ${name} as unexpected_response`, async () => {
+      const { fetch, seen } = mockFetch(answer);
+      await assert.rejects(clientOf(fetch).lookup.statVars(), (error: unknown) => {
+        assert.ok(error instanceof ContractError);
+        assert.equal(error.code, "unexpected_response");
+        return true;
+      });
+      assert.equal(seen.length, 1);
+    });
+  }
+
+  test("asks once more for bytes that miss their digest, then raises digest_mismatch", async () => {
+    const truncated = file(BYTES.slice(0, 100), `W/"${DIGEST}"`);
+    const once = mockFetch(truncated, file(BYTES));
+    assert.equal((await clientOf(once.fetch).lookup.statVars()).total, 4);
+    assert.equal(once.seen.length, 2);
+
+    const wrong = file(BYTES, `W/"${"a".repeat(64)}"`);
+    const twice = mockFetch(wrong, wrong);
     await assert.rejects(clientOf(twice.fetch).lookup.statVars(), (error: unknown) => {
       assert.ok(error instanceof ServerError);
       assert.equal(error.code, "digest_mismatch");
       return true;
     });
+    assert.equal(twice.seen.length, 2);
+  });
+
+  test("asks once more without If-None-Match after a 304 that names no table it holds", async () => {
+    const other = mockFetch(file(BYTES), notModified(sha256(NEWER)), file(NEWER));
+    const lookup = clientOf(other.fetch).lookup;
+    await lookup.statVars();
+    assert.equal((await lookup.statVars()).total, 1);
+    assert.deepEqual(asked(other.seen), [null, `W/"${DIGEST}"`, null]);
+
+    const twice = mockFetch(file(BYTES), notModified(sha256(NEWER)), notModified(DIGEST));
+    const again = clientOf(twice.fetch).lookup;
+    await again.statVars();
+    await assert.rejects(again.statVars(), { name: "ContractError", code: "unexpected_response" });
     assert.equal(twice.seen.length, 3);
   });
 
-  test("hashes only a 200 from the digest URL", async () => {
-    const partial = () => new Response(BYTES, { status: 203 });
-    const { fetch, seen } = mockFetch(redirect(DIGEST), partial);
-    await assert.rejects(clientOf(fetch).lookup.statVars(), {
+  test("a 304 to a request that sent no If-None-Match is refused without a retry", async () => {
+    const cold = mockFetch(notModified(DIGEST), file(BYTES));
+    await assert.rejects(clientOf(cold.fetch).lookup.statVars(), {
       name: "ContractError",
       code: "unexpected_response",
     });
-    assert.equal(seen.length, 2);
+    assert.deepEqual(asked(cold.seen), [null]);
   });
 
-  test("follows a 302, 303 or 307 to the table", async () => {
-    for (const status of [302, 303, 307]) {
-      const moved = () =>
-        new Response(null, {
-          status,
-          headers: { location: `/api/graph/variables/table/${DIGEST}` },
-        });
-      const { fetch } = mockFetch(moved, file(BYTES));
-      assert.equal((await clientOf(fetch).lookup.statVars()).total, 4);
-    }
-  });
-
-  test("refuses another answer from the table route, or a Location to no table digest", async () => {
-    const cases: [number, string | null, string][] = [
-      [301, `/api/graph/variables/table/${DIGEST}`, "unexpected_response"],
-      [308, `/api/graph/variables/table/${DIGEST}`, "unexpected_response"],
-      [303, null, "unexpected_response"],
-      [200, null, "unexpected_response"],
-      [303, `https://elsewhere.example/api/graph/variables/table/${DIGEST}`, "unexpected_response"],
-      [303, "/api/graph/variables/table/latest", "unexpected_response"],
-      [303, `/api/datasets/${DIGEST}`, "unexpected_response"],
-      [303, `/api/graph/variables/table/${DIGEST}/x`, "unexpected_response"],
-      [303, `/api/graph/variables/table/${DIGEST.toUpperCase()}`, "unexpected_response"],
-    ];
-    for (const [status, location, code] of cases) {
-      const { fetch, seen } = mockFetch(
-        () => new Response(null, { status, headers: location === null ? {} : { location } }),
-      );
-      await assert.rejects(clientOf(fetch).lookup.statVars(), (error: unknown) => {
-        assert.ok(error instanceof ContractError, `${status} ${location}`);
-        assert.equal(error.code, code, `${status} ${location}`);
-        return true;
-      });
-      assert.equal(seen.length, 1);
-    }
-  });
-
-  test("refuses bytes that are not a Parquet table as contract_violation", async () => {
-    const bytes = new TextEncoder().encode("not a parquet file at all");
-    const { fetch } = mockFetch(redirect(sha256(bytes)), file(bytes));
-    await assert.rejects(clientOf(fetch).lookup.statVars(), {
-      name: "ContractError",
-      code: "contract_violation",
-    });
-  });
-
-  test("refuses a null item in a list column", async () => {
-    const schema: SchemaElement[] = [
-      { name: "root", num_children: 5 },
-      { name: "stat_var", repetition_type: "REQUIRED", type: "BYTE_ARRAY", converted_type: "UTF8" },
-      { name: "name", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
-      ...stringList("origins"),
-      ...stringList("datasets"),
-      { name: "sources", repetition_type: "REQUIRED", converted_type: "LIST", num_children: 1 },
-      { name: "list", repetition_type: "REPEATED", num_children: 1 },
-      { name: "element", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
-    ];
-    const rows = [{ ...ROWS[0]!, sources: [null] }];
-    const bytes = new Uint8Array(
-      parquetWriteBuffer({
-        columnData: (["stat_var", "name", "origins", "datasets", "sources"] as const).map(
-          (name) => ({ name, data: rows.map((row) => row[name]) }),
-        ),
-        schema,
-        kvMetadata: Object.entries(METADATA).map(([key, value]) => ({ key, value })),
-      }),
-    );
-    const { fetch } = mockFetch(redirect(sha256(bytes)), file(bytes));
-    await assert.rejects(clientOf(fetch).lookup.statVars(), {
-      name: "ContractError",
-      code: "contract_violation",
-    });
-  });
-
-  test("downloads a table once for concurrent cold calls", async () => {
-    const { fetch, seen } = mockFetch(redirect(DIGEST), redirect(DIGEST), file(BYTES));
+  test("a call with an aborted signal sends no request", async () => {
+    const { fetch, seen } = mockFetch(file(BYTES));
     const lookup = clientOf(fetch).lookup;
-    const [whole, ours] = await Promise.all([lookup.statVars(), lookup.statVars({ origin: "un" })]);
-    assert.deepEqual(
-      seen.map(({ url }) => url),
-      [TABLE_URL, TABLE_URL, `${TABLE_URL}/${DIGEST}`],
+    const reason = new Error("stop");
+    await assert.rejects(
+      lookup.statVars({ signal: AbortSignal.abort(reason) }),
+      (error: unknown) => error === reason,
     );
-    assert.equal(ours.items[0], whole.items[3]);
+    await settle();
+    assert.equal(seen.length, 0);
   });
 
-  test("a caller that aborts leaves the shared load to the callers still waiting", async () => {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
+  test("an item that is null in a list whose twin holds an empty string is refused", async () => {
+    const rows = [
+      { ...ROWS[0]!, origins: [""] },
+      { ...ROWS[1]!, origins: [null as unknown as string] },
+    ];
+    const { fetch } = mockFetch(file(tableBytes(rows)));
+    await assert.rejects(clientOf(fetch).lookup.statVars(), {
+      name: "ContractError",
+      code: "contract_violation",
     });
-    const slow = async () => {
-      await released;
-      return file(BYTES)();
-    };
-    const { fetch, seen } = mockFetch(redirect(DIGEST), redirect(DIGEST), slow);
+  });
+
+  test("concurrent calls share one request, which a caller that aborts leaves running", async () => {
+    const slow = held(file(BYTES));
+    const { fetch, seen } = mockFetch(slow.handler);
     const lookup = clientOf(fetch).lookup;
     const controller = new AbortController();
     const first = lookup.statVars({ signal: controller.signal });
-    const second = lookup.statVars();
-    while (seen.length < 3) await new Promise((resolve) => setImmediate(resolve));
+    const second = lookup.statVars({ origin: "un" });
+    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
     const reason = new Error("stop");
     controller.abort(reason);
     await assert.rejects(first, (error: unknown) => error === reason);
-    release();
-    assert.equal((await second).total, 4);
-    assert.equal(seen.length, 3);
+    slow.release();
+    assert.equal((await second).total, 1);
+    assert.equal(seen.length, 1);
   });
 
-  test("a call after every waiter aborted still gets the table", async () => {
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const slow = async () => {
-      await released;
-      return file(BYTES)();
-    };
-    const { fetch, seen } = mockFetch(redirect(DIGEST), slow, redirect(DIGEST));
+  test("a call after every waiter aborted finds the table the load held", async () => {
+    const slow = held(file(BYTES));
+    const { fetch, seen } = mockFetch(slow.handler, notModified(DIGEST));
     const lookup = clientOf(fetch).lookup;
     const controller = new AbortController();
     const only = lookup.statVars({ signal: controller.signal });
-    while (seen.length < 2) await new Promise((resolve) => setImmediate(resolve));
+    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
     controller.abort(new Error("stop"));
     await assert.rejects(only);
-    release();
-    // The load finished and holds the table: the next call names it and downloads nothing.
-    for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+    slow.release();
+    await settle();
     assert.equal((await lookup.statVars()).total, 4);
-    assert.equal(seen.length, 3);
+    assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`]);
   });
 
-  test("keeps the newer table when an older call finishes last", async () => {
-    const newer = tableBytes(ROWS.slice(0, 1));
-    let release!: () => void;
-    const released = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const slow = async () => {
-      await released;
-      return file(BYTES)();
-    };
-    const { fetch, seen } = mockFetch(
-      redirect(DIGEST),
-      slow,
-      redirect(sha256(newer)),
-      file(newer),
-      redirect(sha256(newer)),
-    );
+  test("a call during a load waits for it, and the next load's newer table replaces it", async () => {
+    const slow = held(file(BYTES));
+    const { fetch, seen } = mockFetch(slow.handler, file(NEWER), notModified(sha256(NEWER)));
     const lookup = clientOf(fetch).lookup;
     const older = lookup.statVars();
-    while (seen.length < 2) await new Promise((resolve) => setImmediate(resolve));
-    assert.equal((await lookup.statVars()).total, 1);
-    release();
+    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
+    const joined = lookup.statVars();
+    slow.release();
     assert.equal((await older).total, 4);
-    // The newer table stays held, so the next call names it and downloads nothing.
+    assert.equal((await joined).total, 4);
+    assert.equal(seen.length, 1);
     assert.equal((await lookup.statVars()).total, 1);
-    assert.equal(seen.length, 5);
+    assert.equal((await lookup.statVars()).total, 1);
+    assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`, `W/"${sha256(NEWER)}"`]);
   });
 
   // Each row gives the filters and the StatVars, complete flag and gaps they give.
@@ -432,7 +380,7 @@ describe("lookup.statVars", () => {
   ];
   for (const [name, filters, dcids, complete, gaps] of FILTERS) {
     test(`filters by ${name}`, async () => {
-      const { fetch } = mockFetch(redirect(DIGEST), file(BYTES));
+      const { fetch } = mockFetch(file(BYTES));
       const listed = await clientOf(fetch).lookup.statVars(filters);
       assert.deepEqual(
         [listed.items.map((item) => item.dcid), listed.complete, listed.total, listed.gaps],
@@ -446,7 +394,7 @@ describe("lookup.statVars", () => {
       ...METADATA,
       origins_served: JSON.stringify(["dfo", "data_commons"]),
     });
-    const { fetch } = mockFetch(redirect(sha256(bytes)), file(bytes));
+    const { fetch } = mockFetch(file(bytes));
     const listed = await clientOf(fetch).lookup.statVars({ origin: "un" });
     assert.deepEqual(
       [listed.items, listed.complete, listed.total, listed.gaps],
@@ -455,7 +403,7 @@ describe("lookup.statVars", () => {
   });
 
   test("raises node_not_held for a source or dataset DFO does not hold, naming the nearest", async () => {
-    const { fetch } = mockFetch(redirect(DIGEST), file(BYTES), redirect(DIGEST));
+    const { fetch } = mockFetch(file(BYTES), notModified(DIGEST));
     const lookup = clientOf(fetch).lookup;
     await assert.rejects(lookup.statVars({ source: "source/WBB" }), (error: unknown) => {
       assert.ok(error instanceof NotFoundError);
@@ -496,7 +444,7 @@ describe("lookup.statVars", () => {
       tableBytes(ROWS, without("complete")),
       tableBytes(ROWS, { ...METADATA, complete: "True" }),
     ]) {
-      const { fetch } = mockFetch(redirect(sha256(bytes)), file(bytes));
+      const { fetch } = mockFetch(file(bytes));
       await assert.rejects(clientOf(fetch).lookup.statVars(), {
         name: "ContractError",
         code: "contract_violation",
@@ -512,7 +460,7 @@ describe("lookup.statVars", () => {
       ["datasets_held", { dataset: "dataset/IDS" }],
     ] as const) {
       const bytes = tableBytes(ROWS, without(key));
-      const { fetch } = mockFetch(redirect(sha256(bytes)), file(bytes), redirect(sha256(bytes)));
+      const { fetch } = mockFetch(file(bytes), notModified(sha256(bytes)));
       const lookup = clientOf(fetch).lookup;
       assert.equal((await lookup.statVars({ origin: "un" })).total, 1);
       await assert.rejects(lookup.statVars(filters), {

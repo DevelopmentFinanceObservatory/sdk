@@ -82,6 +82,8 @@ v1/dfo/cache1/
 
 `files/sha256/<hex>` holds a downloaded file under its digest, and `fetched/sha256/<hex>` the UTC time it left the server, such as `2026-11-13T09:14:05Z`. `manifests/<spec_id>/<content_version>/<rendering>.json` holds the version's manifest, where the rendering is `parquet` for the long table and `parquet-frame` for the frame. Clients that read this layout share the downloads on one machine.
 
+`dfo.lookup.stat_vars` keeps the StatVar table under `files/sha256/<hex>` too, and `stat-vars.json` lists the digests of the two most recent tables it stored, newest first, as a JSON array of `sha256:<hex>` strings. Each call names those tables in `If-None-Match`, and the server answers 304 with no body when one is current. The client skips a listed table whose file is gone, and reads a missing or unreadable `stat-vars.json` as no table held, so the next call downloads the table again.
+
 A read hashes the file again, and a file whose bytes differ from its digest counts as missing and downloads afresh. Each entry is written to a temporary name and renamed into place, so a reader sees whole files only, and several processes can share one cache. A relative `cache_dir` resolves against the working directory when the client is built.
 
 ## Clear, move, or disable the cache

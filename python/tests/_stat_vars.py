@@ -1,5 +1,5 @@
 """StatVar tables built in the tests, in the shape `GET /graph/variables/table`
-serves, and the responses that serve them.
+serves, and the 200 and 304 responses that serve them.
 
 Nothing here awaits, so the async tests and the sync tests generated from them
 use the same helpers.
@@ -100,26 +100,30 @@ def hex_of(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def table_path(data: bytes) -> str:
-    """The path the redirect names for the table `data`."""
-    return f"/api/v1/graph/variables/table/{hex_of(data)}"
+def etag_of(data: bytes) -> str:
+    """The weak `ETag` the route answers for the table `data`."""
+    return f'W/"{hex_of(data)}"'
 
 
-def redirect_to(data: bytes) -> httpx2.Response:
-    """The 303 `GET /graph/variables/table` answers for the table `data`."""
-    return httpx2.Response(
-        303,
-        headers={"location": table_path(data), "cache-control": "public, max-age=60"},
-    )
+def served(data: bytes, *, etag: str | None = "") -> httpx2.Response:
+    """The 200 `GET /graph/variables/table` answers for the table `data`, with
+    the `ETag` naming its digest, or `etag` when given, or none for None."""
+    headers = {
+        "content-type": "application/vnd.apache.parquet",
+        "cache-control": "public, max-age=60",
+    }
+    if etag is not None:
+        headers["etag"] = etag or etag_of(data)
+    return httpx2.Response(200, headers=headers, content=data)
 
 
-def served(data: bytes) -> httpx2.Response:
-    """The table `data` as its digest URL answers it."""
-    return httpx2.Response(
-        200,
-        headers={"content-type": "application/vnd.apache.parquet"},
-        content=data,
-    )
+def not_modified(etag: str | None) -> httpx2.Response:
+    """The 304 the route answers when `If-None-Match` names the current table,
+    with the `ETag` `etag`, or none for None."""
+    headers = {"cache-control": "public, max-age=60"}
+    if etag is not None:
+        headers["etag"] = etag
+    return httpx2.Response(304, headers=headers)
 
 
 # The StatVars the dfo-dev build served, the size the timing tests read.

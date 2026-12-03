@@ -1122,8 +1122,11 @@ export class Transport {
   }
 
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
-   *  redirect is returned to the caller. */
-  async requestRaw(options: RequestOptions): Promise<RawResponse> {
+   *  redirect is returned to the caller, and so is a 304 with `notModified`. With `bodyStall`,
+   *  a 200's body reads as `locate` reads one. */
+  async requestRaw(
+    options: RequestOptions & { bodyStall?: number; notModified?: boolean },
+  ): Promise<RawResponse> {
     const { response, body } = await this.#send(options);
     return new RawResponse(response.status, response.headers, body);
   }
@@ -1249,9 +1252,10 @@ export class Transport {
   }
 
   /**
-   * Sends one request with retries, returning a 2xx response or a redirect with its body, the
-   * key it carried and the URL it went to. A redirect is never followed. A 2xx body is read no
-   * further than `maxBytes`, any other no further than `JSON_BODY_MAX_BYTES`.
+   * Sends one request with retries, returning a 2xx response, a redirect, or with `notModified`
+   * a 304, with its body, the key it carried and the URL it went to. A redirect is never
+   * followed. A 2xx body is read no further than `maxBytes`, any other no further than
+   * `JSON_BODY_MAX_BYTES`.
    *
    * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
    *   goes with a GET or HEAD, or the timeout or retry count is out of range
@@ -1259,7 +1263,7 @@ export class Transport {
    * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
    */
   async #send(
-    request: RequestOptions & { bodyStall?: number },
+    request: RequestOptions & { bodyStall?: number; notModified?: boolean },
   ): Promise<Received & { key: string | undefined; url: URL }> {
     request.signal?.throwIfAborted();
     const options = { ...request, deadline: request.deadline ?? this.callDeadline() };
@@ -1296,7 +1300,9 @@ export class Transport {
         // Only a refusal's body is null, so a 2xx or redirect always has one.
         if (
           body !== null &&
-          ((response.status >= 200 && response.status < 300) || isRedirect(response))
+          ((response.status >= 200 && response.status < 300) ||
+            isRedirect(response) ||
+            (options.notModified === true && response.status === 304))
         ) {
           return { response, body, key, url };
         }
