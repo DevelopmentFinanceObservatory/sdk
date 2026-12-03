@@ -104,7 +104,8 @@ def _rewritten(
     data: bytes, *, metadata: dict[str, str | None] | None = None, **columns: object
 ) -> bytes:
     """`data` with raw metadata values set (None drops a key) and columns
-    replaced by Arrow arrays, each field nullable."""
+    replaced by Arrow arrays, each field nullable. A name ending in `+` appends
+    a second column of that name."""
     table = pq.read_table(pa.BufferReader(data))
     held = {
         key.decode(): value.decode() for key, value in table.schema.metadata.items()
@@ -116,6 +117,10 @@ def _rewritten(
             held[key] = value
     for name, column in columns.items():
         assert isinstance(column, pa.Array)
+        if name.endswith("+"):
+            field = pa.field(name.removesuffix("+"), column.type)
+            table = table.append_column(field, column)
+            continue
         index = table.schema.get_field_index(name)
         table = table.set_column(index, pa.field(name, column.type), column)
     sink = pa.BufferOutputStream()
@@ -149,6 +154,7 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         ({}, {"datasets": pa.array([[]] * (_ROWS - 1) + [[None]], _LIST)}),
         ({}, {"sources": pa.array([[None, "source/UN"]] + [[]] * (_ROWS - 1), _LIST)}),
         ({}, {"origins": pa.array([[1]] * _ROWS, pa.list_(pa.int8()))}),
+        ({}, {"stat_var+": pa.array(["a"] * _ROWS, pa.string())}),
     ],
     ids=[
         "complete-missing",
@@ -162,6 +168,7 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         "null-item-in-datasets",
         "null-item-in-sources",
         "list-of-integers",
+        "stat-var-twice",
     ],
 )
 def test_a_table_off_the_contract_shape_is_a_contract_violation(

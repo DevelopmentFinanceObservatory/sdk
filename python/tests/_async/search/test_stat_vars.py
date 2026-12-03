@@ -39,6 +39,7 @@ from tests._stat_vars import (
 pytestmark = pytest.mark.anyio
 
 TABLE = table_bytes()
+ON_DISK = table_bytes(ROWS[:2])
 ROUTE = f"GET {BASE}/graph/variables/table"
 
 
@@ -124,13 +125,17 @@ async def test_if_none_match_names_the_two_most_recent_tables(cache: Cache) -> N
     [
         (f'"{hex_of(TABLE)}"', 1),
         (etag_of(table_bytes(ROWS[:1])), 2),
+        (etag_of(ON_DISK), 2),
         (None, 2),
     ],
-    ids=["strong-etag", "uncached-digest", "no-etag"],
+    ids=["strong-etag", "uncached-digest", "unsent-digest-on-disk", "no-etag"],
 )
 async def test_a_304_reads_the_table_its_etag_names_or_asks_again_without_one(
     cache: Cache, etag: str | None, requests: int
 ) -> None:
+    """A 304 counts only for a table the request named. `ON_DISK` sits in the
+    cache's files, though the request names only `TABLE`."""
+    cache.put_bytes(f"sha256:{hex_of(ON_DISK)}", ON_DISK)
     server = Server(not_modified(etag), served(TABLE))
     async with client_over(server, holding(cache, TABLE)) as client:
         listed = await client.lookup.stat_vars()
@@ -220,9 +225,9 @@ async def test_a_table_past_its_size_limit_is_refused(
 async def test_a_deadline_that_passes_while_the_table_is_read_raises(
     monkeypatch: pytest.MonkeyPatch, cache: Cache, step: str
 ) -> None:
-    """The decode and the filter run on a worker thread, which a deadline cannot
-    stop, so the call checks the deadline after each. The slow step moves a
-    fake clock past it."""
+    """A step that ends past the deadline raises. The slow step moves a fake
+    clock past it. `tests/search/test_stat_vars_deadline.py` covers the async
+    client stopping its wait for a step still under way."""
     clock = [0.0]
 
     if step == "hash":

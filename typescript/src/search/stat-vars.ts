@@ -319,9 +319,10 @@ export class StatVarTableReader {
    * The table one load reads, in one request unless the server's answer sends it back. In Node
    * the request names the held table's digest in `If-None-Match`, so a 304 returns the held
    * table. A browser revalidates through its own HTTP cache, and a header set by hand would
-   * skip that cache, so a browser request names none. In either runtime, a 200 whose `ETag` names
-   * the held table returns it undecoded. A 304 that names a table the client no longer holds, and
-   * bytes that miss their digest, send the request once more.
+   * skip that cache, so a browser request names none. In either runtime, every 200's bytes are
+   * hashed, and a 200 whose bytes hash to the held table's digest returns it undecoded. A 304
+   * that names a table the client no longer holds sends the request once more. Bytes that miss
+   * their digest send it once more past the browser's HTTP cache, which may hold them stale.
    */
   async #load(transport: Transport, wait: Wait): Promise<StatVarTable> {
     const held = this.#held;
@@ -335,6 +336,7 @@ export class StatVarTableReader {
         bodyStall: DOWNLOAD_STALL_MS,
         notModified: true,
         ...(ask === undefined ? {} : { headers: { "if-none-match": `W/"${ask}"` } }),
+        ...(mismatched === 0 || !inBrowser() ? {} : { cache: "reload" as const }),
       });
       const { status, headers } = response;
       const tagged = DIGEST_TAG.exec(headers.get("etag") ?? "")?.[1];
@@ -359,9 +361,10 @@ export class StatVarTableReader {
               : `${TABLE_PATH} answered HTTP ${status}, not a 200 or a 304.`,
         });
       }
-      if (held?.digest === tagged) return held;
       const found = await sha256Hex(response.body);
-      if (found === tagged) return decodeStatVarTable(response.body, tagged);
+      if (found === tagged) {
+        return held?.digest === found ? held : decodeStatVarTable(response.body, found);
+      }
       mismatched += 1;
       if (mismatched > 1) {
         throw clientError(DIGEST_MISMATCH, {
@@ -401,11 +404,25 @@ async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): 
   signal?.addEventListener("abort", onAbort, { once: true });
   if (deadline !== Infinity) arm();
   try {
-    return await Promise.race([loading, stopped]);
+    const value = await Promise.race([loading, stopped]);
+    // A timer fires only between tasks, so hashing and decoding the table can run past it.
+    checkStatVarDeadline(transport, deadline);
+    return value;
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
+}
+
+/**
+ * Rejects a call whose deadline has passed. The table is hashed, decoded and filtered on the
+ * main thread, where no timer interrupts the work, so a call checks its deadline once that work
+ * is done. Bounding the call's wall-clock time would need the work moved off the main thread.
+ *
+ * @throws {DfoTimeoutError} The deadline has passed (`deadline_exceeded`).
+ */
+export function checkStatVarDeadline(transport: Transport, deadline: number): void {
+  if (deadline <= transport.now()) throw timedOut();
 }
 
 const timedOut = () =>

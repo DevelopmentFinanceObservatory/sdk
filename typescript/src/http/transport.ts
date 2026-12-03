@@ -1123,9 +1123,10 @@ export class Transport {
 
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
    *  redirect is returned to the caller, and so is a 304 with `notModified`. With `bodyStall`,
-   *  a 200's body reads as `locate` reads one. */
+   *  a 200's body reads as `locate` reads one. `cache: "reload"` asks the network and skips the
+   *  browser's HTTP cache, for bytes that cache may have served stale. */
   async requestRaw(
-    options: RequestOptions & { bodyStall?: number; notModified?: boolean },
+    options: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
   ): Promise<RawResponse> {
     const { response, body } = await this.#send(options);
     return new RawResponse(response.status, response.headers, body);
@@ -1263,7 +1264,7 @@ export class Transport {
    * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
    */
   async #send(
-    request: RequestOptions & { bodyStall?: number; notModified?: boolean },
+    request: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
   ): Promise<Received & { key: string | undefined; url: URL }> {
     request.signal?.throwIfAborted();
     const options = { ...request, deadline: request.deadline ?? this.callDeadline() };
@@ -1289,6 +1290,7 @@ export class Transport {
         headers,
         redirect: "manual",
         ...(body === undefined ? {} : { body }),
+        ...(options.cache === undefined ? {} : { cache: options.cache }),
       });
 
       let error: DfoError;

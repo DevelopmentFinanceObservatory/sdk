@@ -325,9 +325,9 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     Columns other than `COLUMNS` are dropped, and the table keeps no metadata.
 
     Raises:
-        ContractError: `data` is not Parquet, lacks a column or holds it as
-            another type, has a null `stat_var`, `origins`, `datasets` or
-            `sources`, or a null item in one of the last three, or its
+        ContractError: `data` is not Parquet, lacks a column, holds it
+            twice or as another type, has a null `stat_var`, `origins`,
+            `datasets` or `sources`, or a null item in one of the last three, or its
             metadata lacks `built_from`, `gaps`, `origins_served` or a
             `complete` of `true` or `false`, or holds one, or `sources_held`
             or `datasets_held`, as another JSON type (`contract_violation`).
@@ -343,8 +343,9 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     except (pa.ArrowException, OSError) as error:
         raise _refused(f"is not a Parquet file ({error})") from error
     for name in COLUMNS:
-        if name not in table.column_names:
-            raise _refused(f"has no {name} column")
+        count = table.column_names.count(name)
+        if count != 1:
+            raise _refused(f"has {count or 'no'} {name} columns")
         field = table.schema.field(name)
         kind = field.type
         if name in ("stat_var", "name"):

@@ -58,7 +58,7 @@ from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import fetch_time
 from dfo._generated.strict import JsonType
 from dfo._generated.wire import ResolveKind
-from dfo._http.hooks import sync_offload
+from dfo._http.hooks import OverranError, sync_offload, sync_within
 from dfo._search.stat_vars import (
     StatVarOrigin,
     StatVars,
@@ -133,9 +133,11 @@ def _check_dcid(dcid: object) -> None:
 def _stat_var_table(
     transport: Transport, cache: Cache | None, *, deadline: float | None
 ) -> bytes:
-    """`_request_stat_var_table` held under one key, so concurrent calls in a
-    process download the table once. The rest wait, then send `If-None-Match`
-    naming the digest the first stored and read a 304.
+    """`_request_stat_var_table` held under one key, so concurrent calls on one
+    event loop, or on the threads of the sync client, download the table once.
+    The rest wait, then send `If-None-Match` naming the digest the first stored
+    and read a 304. Each event loop holds the key apart from the others and from
+    the threads, so calls on two loops may download the table twice.
 
     Raises:
         DfoTimeoutError: The wait passed `deadline` (`deadline_exceeded`).
@@ -151,9 +153,9 @@ def _request_stat_var_table(
 
     The request names the tables the cache holds in `If-None-Match`, and a 304
     reads the one its `ETag` names from the cache. A 304 naming a table the
-    cache lacks asks once more without `If-None-Match`, and a 200 whose bytes
-    miss the digest its `ETag` names asks once more, so a call sends at most
-    three requests.
+    request did not name, or one the cache lacks, asks once more without
+    `If-None-Match`, and a 200 whose bytes miss the digest its `ETag` names
+    asks once more, so a call sends at most three requests.
 
     Raises:
         ServerError: The table did not hash to its `ETag`'s digest twice
@@ -182,7 +184,9 @@ def _request_stat_var_table(
         )
         digest = _etag_digest(response)
         if response.status_code == 304 and conditional:
-            if cache is not None and digest is not None:
+            # A 304 counts only for a table the request named. An older one the
+            # cache still holds on disk is not current.
+            if cache is not None and digest is not None and digest in held:
                 data = sync_offload(cache.get_bytes, digest)
                 if data is not None:
                     sync_offload(cache.note_stat_var_table, digest)
@@ -241,6 +245,37 @@ def _check_deadline(transport: Transport, deadline: float | None, what: str) -> 
         raise client_error(
             DEADLINE_EXCEEDED, f"{passed(deadline).capitalize()} while {what}"
         )
+
+
+def _offload_within[**P, R](
+    transport: Transport,
+    deadline: float | None,
+    what: str,
+    function: Callable[P, R],
+    /,
+    *args: P.args,
+    **kwargs: P.kwargs,
+) -> R:
+    """`function(*args, **kwargs)` on a worker thread, waited for until `deadline`.
+
+    The async client stops waiting at the deadline and leaves the thread to
+    finish in the background. The sync client runs the call on the calling
+    thread, which nothing can interrupt, so it checks the deadline once the call
+    ends.
+
+    Raises:
+        DfoTimeoutError: `deadline` passed (`deadline_exceeded`).
+    """
+    left = None if deadline is None else max(deadline - transport.now(), 0)
+    try:
+        result = sync_within(left, lambda: sync_offload(function, *args, **kwargs))
+    except OverranError as exc:
+        assert deadline is not None
+        raise client_error(
+            DEADLINE_EXCEEDED, f"{passed(deadline).capitalize()} while {what}"
+        ) from exc
+    _check_deadline(transport, deadline, what)
+    return result
 
 
 class Lookup:
@@ -439,7 +474,11 @@ class Lookup:
                 `dataset` filter meets a table that does not list the refs it
                 holds (`contract_violation`).
             DfoTimeoutError: `timeout` passed, while the file downloaded or
-                while it was decoded or filtered (`deadline_exceeded`).
+                while it was decoded or filtered (`deadline_exceeded`). The
+                async client raises at the deadline and leaves a decode or
+                filter under way to finish on its worker thread. The sync
+                client decodes and filters on the calling thread, which cannot
+                be interrupted, so it raises once the step ends.
             NetworkError: `DFO_OFFLINE=1` is set (`offline`), since only the
                 server names the current table.
         """
@@ -447,10 +486,19 @@ class Lookup:
         transport = self._transport
         deadline = transport.deadline(transport.call_timeout(timeout))
         data = _stat_var_table(transport, self._cache, deadline=deadline)
-        table = sync_offload(read_stat_var_table, data)
-        _check_deadline(transport, deadline, "the StatVar table was decoded")
-        listed = sync_offload(
-            table.select, origin=origin, source=source, dataset=dataset
+        table = _offload_within(
+            transport,
+            deadline,
+            "the StatVar table was decoded",
+            read_stat_var_table,
+            data,
         )
-        _check_deadline(transport, deadline, "the StatVar table was filtered")
-        return listed
+        return _offload_within(
+            transport,
+            deadline,
+            "the StatVar table was filtered",
+            table.select,
+            origin=origin,
+            source=source,
+            dataset=dataset,
+        )

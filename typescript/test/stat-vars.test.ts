@@ -1,17 +1,23 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
-import { parquetWriteBuffer } from "hyparquet-writer";
+import { parquetMetadata } from "hyparquet";
 import type { SchemaElement } from "hyparquet";
+import { parquetWriteBuffer } from "hyparquet-writer";
 
-import { Client } from "../src/client.ts";
+import { Client, clientOver } from "../src/client.ts";
+import { envFrom } from "../src/config/env.ts";
 import {
   ContractError,
+  DfoTimeoutError,
   InvalidRequestError,
   NotFoundError,
   ServerError,
 } from "../src/core/errors.ts";
+import { Transport } from "../src/http/transport.ts";
+import { decodeStatVarTable } from "../src/search/stat-vars.ts";
 import { mockFetch } from "./support.ts";
 
 const BASE = "https://api.example.org/api";
@@ -79,25 +85,30 @@ const stringList = (name: string): SchemaElement[] => [
 function tableBytes(
   rows: readonly Row[] = ROWS,
   metadata: Record<string, string> = METADATA,
+  repeated?: keyof Row,
 ): Uint8Array<ArrayBuffer> {
+  const elements: Record<keyof Row, SchemaElement[]> = {
+    stat_var: [
+      { name: "stat_var", repetition_type: "REQUIRED", type: "BYTE_ARRAY", converted_type: "UTF8" },
+    ],
+    name: [
+      { name: "name", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
+    ],
+    origins: stringList("origins"),
+    datasets: stringList("datasets"),
+    sources: stringList("sources"),
+  };
+  const names = Object.keys(elements) as (keyof Row)[];
+  // `repeated` writes that column a second time, which the contract refuses.
+  const written = repeated === undefined ? names : [...names, repeated];
   const schema: SchemaElement[] = [
-    { name: "root", num_children: 5 },
-    { name: "stat_var", repetition_type: "REQUIRED", type: "BYTE_ARRAY", converted_type: "UTF8" },
-    { name: "name", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
-    ...stringList("origins"),
-    ...stringList("datasets"),
-    ...stringList("sources"),
+    { name: "root", num_children: written.length },
+    ...written.flatMap((name) => elements[name]),
   ];
   const column = (name: keyof Row) => ({ name, data: rows.map((row) => row[name]) });
   return new Uint8Array(
     parquetWriteBuffer({
-      columnData: [
-        column("stat_var"),
-        column("name"),
-        column("origins"),
-        column("datasets"),
-        column("sources"),
-      ],
+      columnData: written.map(column),
       schema,
       kvMetadata: Object.entries(metadata).map(([key, value]) => ({ key, value })),
     }),
@@ -145,8 +156,9 @@ function held(respond: () => Response): { handler: () => Promise<Response>; rele
   };
 }
 
-const settle = async (): Promise<void> => {
-  for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+/** Resolves once `seen` holds `count` requests. */
+const sent = async (seen: readonly unknown[], count = 1): Promise<void> => {
+  while (seen.length < count) await new Promise((resolve) => setImmediate(resolve));
 };
 
 describe("lookup.statVars", () => {
@@ -257,6 +269,52 @@ describe("lookup.statVars", () => {
     assert.equal(twice.seen.length, 2);
   });
 
+  test("hashes a 200 whose ETag names the held table, and asks again past the HTTP cache", async () => {
+    const stale = file(NEWER, `W/"${DIGEST}"`);
+    const caches: (RequestCache | undefined)[] = [];
+    const noting =
+      (answer: () => Response) =>
+      (_request: unknown, init: RequestInit): Response => {
+        caches.push(init.cache);
+        return answer();
+      };
+    const failing = mockFetch(noting(file(BYTES)), noting(stale), noting(stale));
+    const lookup = clientOf(failing.fetch).lookup;
+    await lookup.statVars();
+    await assert.rejects(lookup.statVars(), (error: unknown) => {
+      assert.ok(error instanceof ServerError);
+      assert.equal(error.code, "digest_mismatch");
+      return true;
+    });
+    // Workers' fetch throws on cache: "reload", so only a browser sends it.
+    assert.deepEqual(caches, [undefined, undefined, undefined]);
+
+    const global = globalThis as Record<string, unknown>;
+    global["window"] = { document: {} };
+    try {
+      caches.length = 0;
+      const browser = mockFetch(noting(file(BYTES)), noting(stale), noting(stale));
+      const inBrowser = new Client({
+        baseUrl: BASE,
+        apiKey: "dfo_k_test",
+        dangerouslyAllowBrowser: true,
+        fetch: browser.fetch,
+        maxRetries: 0,
+      }).lookup;
+      await inBrowser.statVars();
+      await assert.rejects(inBrowser.statVars(), { code: "digest_mismatch" });
+      assert.deepEqual(caches, [undefined, undefined, "reload"]);
+    } finally {
+      delete global["window"];
+    }
+
+    const recovering = mockFetch(file(BYTES), stale, file(BYTES));
+    const again = clientOf(recovering.fetch).lookup;
+    const first = await again.statVars();
+    assert.equal((await again.statVars()).items, first.items);
+    assert.equal(recovering.seen.length, 3);
+  });
+
   test("asks once more without If-None-Match after a 304 that names no table it holds", async () => {
     const other = mockFetch(file(BYTES), notModified(sha256(NEWER)), file(NEWER));
     const lookup = clientOf(other.fetch).lookup;
@@ -288,8 +346,9 @@ describe("lookup.statVars", () => {
       lookup.statVars({ signal: AbortSignal.abort(reason) }),
       (error: unknown) => error === reason,
     );
-    await settle();
-    assert.equal(seen.length, 0);
+    // A later call starts the only load, so the aborted call left none running.
+    assert.equal((await lookup.statVars()).total, 4);
+    assert.equal(seen.length, 1);
   });
 
   test("an item that is null in a list whose twin holds an empty string is refused", async () => {
@@ -311,7 +370,7 @@ describe("lookup.statVars", () => {
     const controller = new AbortController();
     const first = lookup.statVars({ signal: controller.signal });
     const second = lookup.statVars({ origin: "un" });
-    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
+    await sent(seen);
     const reason = new Error("stop");
     controller.abort(reason);
     await assert.rejects(first, (error: unknown) => error === reason);
@@ -320,17 +379,21 @@ describe("lookup.statVars", () => {
     assert.equal(seen.length, 1);
   });
 
-  test("a call after every waiter aborted finds the table the load held", async () => {
+  test("a load every waiter left runs on, and a later call joins it and then finds its table", async () => {
     const slow = held(file(BYTES));
     const { fetch, seen } = mockFetch(slow.handler, notModified(DIGEST));
     const lookup = clientOf(fetch).lookup;
     const controller = new AbortController();
     const only = lookup.statVars({ signal: controller.signal });
-    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
+    await sent(seen);
     controller.abort(new Error("stop"));
     await assert.rejects(only);
+    // The fetch is still held open, so this call joins the load the aborted call left.
+    const later = lookup.statVars();
     slow.release();
-    await settle();
+    assert.equal((await later).total, 4);
+    assert.equal(seen.length, 1);
+    // The load has settled and holds its table, so the next call names its digest.
     assert.equal((await lookup.statVars()).total, 4);
     assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`]);
   });
@@ -340,7 +403,7 @@ describe("lookup.statVars", () => {
     const { fetch, seen } = mockFetch(slow.handler, file(NEWER), notModified(sha256(NEWER)));
     const lookup = clientOf(fetch).lookup;
     const older = lookup.statVars();
-    while (seen.length < 1) await new Promise((resolve) => setImmediate(resolve));
+    await sent(seen);
     const joined = lookup.statVars();
     slow.release();
     assert.equal((await older).total, 4);
@@ -349,6 +412,32 @@ describe("lookup.statVars", () => {
     assert.equal((await lookup.statVars()).total, 1);
     assert.equal((await lookup.statVars()).total, 1);
     assert.deepEqual(asked(seen), [null, `W/"${DIGEST}"`, `W/"${sha256(NEWER)}"`]);
+  });
+
+  test("rejects with deadline_exceeded when the table is ready only after the call's timeout", async () => {
+    let clock = 1_000_000;
+    const { fetch } = mockFetch(() => {
+      // The clock moves as a long decode would while the caller's timer waits for the thread.
+      clock += 10_000;
+      return file(BYTES)();
+    }, notModified(DIGEST));
+    const transport = new Transport({
+      baseUrl: BASE,
+      apiKey: "dfo_k_test",
+      env: envFrom({}),
+      readCredentialsFile: () => null,
+      fetch,
+      maxRetries: 0,
+      now: () => clock,
+    });
+    const lookup = clientOver(transport).lookup;
+    await assert.rejects(lookup.statVars({ timeout: 1_000 }), (error: unknown) => {
+      assert.ok(error instanceof DfoTimeoutError);
+      assert.equal(error.code, "deadline_exceeded");
+      return true;
+    });
+    // The shared load ran under the client's own timeout, so it held its table.
+    assert.equal((await lookup.statVars({ timeout: 1_000 })).total, 4);
   });
 
   // Each row gives the filters and the StatVars, complete flag and gaps they give.
@@ -452,6 +541,16 @@ describe("lookup.statVars", () => {
     }
   });
 
+  test("refuses a table that holds a required column twice", async () => {
+    for (const name of ["stat_var", "name", "origins", "datasets", "sources"] as const) {
+      const { fetch } = mockFetch(file(tableBytes(ROWS, METADATA, name)));
+      await assert.rejects(clientOf(fetch).lookup.statVars(), {
+        name: "ContractError",
+        code: "contract_violation",
+      });
+    }
+  });
+
   test("lists a table without sources_held or datasets_held, and refuses that filter on it", async () => {
     const without = (key: string) =>
       Object.fromEntries(Object.entries(METADATA).filter(([held]) => held !== key));
@@ -468,5 +567,79 @@ describe("lookup.statVars", () => {
         code: "contract_violation",
       });
     }
+  });
+
+  test("decodes the table the API's writer wrote, and filters it", async () => {
+    // Written by the API's table writer, Snappy-compressed, which hyparquet decodes unaided.
+    const bytes = new Uint8Array(
+      readFileSync(new URL("data/stat-var-table.parquet", import.meta.url)),
+    );
+    const digest = sha256(bytes);
+    assert.equal(digest, "191de5079e4398bd3fee385446e8e0c68fec7a3f91241544a38c12a4af7bbe7e");
+    const codecs = parquetMetadata(bytes.buffer).row_groups.flatMap((group) =>
+      group.columns.map((column) => column.meta_data?.codec),
+    );
+    assert.ok(codecs.length > 0 && codecs.every((codec) => codec === "SNAPPY"));
+
+    const table = await decodeStatVarTable(bytes, digest);
+    assert.deepEqual(
+      table.items.map((item) => [item.dcid, item.name, item.origins, item.datasets, item.sources]),
+      [
+        ["Amount_Disbursed_ODA", "ODA disbursed", ["dfo"], ["dc/d/OECD_CRS"], ["dc/s/OECD"]],
+        [
+          "Count_Person",
+          "Population",
+          ["dfo", "data_commons", "un"],
+          ["dc/d/UN_WPP", "dc/d/WorldBank_WDI"],
+          ["dc/s/UnitedNations", "dc/s/WorldBank"],
+        ],
+        ["Debt_Service_Ratio", null, ["dfo"], ["ledger/LedgerDebt"], []],
+        ["sdg/SI_POV_DAY1", "Poverty headcount at $2.15", ["un"], [], []],
+      ],
+    );
+    assert.deepEqual(
+      [table.complete, table.gaps, table.builtFrom, table.originsServed],
+      [
+        true,
+        ["labels_not_held"],
+        {
+          origin_catalogue: "cat-fixture",
+          coverage_index: "cov-fixture",
+          code_index: "idx-fixture",
+        },
+        ["dfo", "data_commons", "un"],
+      ],
+    );
+    assert.deepEqual(
+      [table.sourcesHeld, table.datasetsHeld],
+      [
+        new Set(["dc/s/OECD", "dc/s/UnitedNations", "dc/s/WorldBank", "dc/s/Empty"]),
+        new Set([
+          "dc/d/OECD_CRS",
+          "dc/d/UN_WPP",
+          "dc/d/WorldBank_WDI",
+          "ledger/LedgerDebt",
+          "dc/d/Empty",
+        ]),
+      ],
+    );
+
+    const { fetch } = mockFetch(
+      file(bytes),
+      ...Array.from({ length: 4 }, () => notModified(digest)),
+    );
+    const lookup = clientOf(fetch).lookup;
+    assert.equal((await lookup.statVars()).total, 4);
+    const dcids = async (filters: Record<string, string>) => {
+      const listed = await lookup.statVars(filters);
+      return [listed.items.map((item) => item.dcid), listed.complete];
+    };
+    assert.deepEqual(await dcids({ origin: "un" }), [["Count_Person", "sdg/SI_POV_DAY1"], true]);
+    assert.deepEqual(await dcids({ dataset: "ledger/LedgerDebt" }), [["Debt_Service_Ratio"], true]);
+    assert.deepEqual(await dcids({ source: "dc/s/Empty" }), [[], true]);
+    await assert.rejects(lookup.statVars({ dataset: "dc/d/Nothing" }), {
+      name: "NotFoundError",
+      code: "node_not_held",
+    });
   });
 });

@@ -30,7 +30,12 @@ import type {
   ResolveResponse,
 } from "../wire.ts";
 import { Catalogue, Code, Match, Node } from "./lookup-results.ts";
-import { checkStatVarFilters, selectStatVars, StatVarTableReader } from "./stat-vars.ts";
+import {
+  checkStatVarDeadline,
+  checkStatVarFilters,
+  selectStatVars,
+  StatVarTableReader,
+} from "./stat-vars.ts";
 import type { StatVarOrigin, StatVars } from "./stat-vars.ts";
 import type { GraphNode } from "./lookup-results.ts";
 
@@ -323,7 +328,8 @@ export class Lookup {
    * one Parquet file in one request and keeps the newest one it read, keyed by the sha256 the
    * response's `ETag` names. In Node a later call names that digest in `If-None-Match`, and the
    * server's 304 sends no bytes until the list changes. In a browser the browser's HTTP cache
-   * revalidates the file, and a response whose `ETag` names the held table is not decoded again.
+   * revalidates the file, and a response whose bytes hash to the held table's digest is not
+   * decoded again.
    * Concurrent calls share one request, which an aborted or timed-out call leaves running for
    * the others. The table load is bounded by the client's timeout, and a longer per-call
    * `timeout` does not extend it. The filters run on that list.
@@ -345,15 +351,19 @@ export class Lookup {
    *   (`contract_violation`).
    * @throws {ServerError} The bytes did not hash to the digest their `ETag` names on two
    *   downloads (`digest_mismatch`).
+   * @throws {DfoTimeoutError} The call's `timeout` passed (`deadline_exceeded`). Hashing,
+   *   decoding and filtering the table run on the main thread, where no timer can stop them, so
+   *   the call checks its deadline again once the table is decoded and once the filters have run.
+   *   A bound on wall-clock time would need that work moved off the main thread.
    */
   async statVars(options: StatVarsOptions = {}): Promise<StatVars> {
     const call = checkOptions(STAT_VARS_OPTIONS, options);
     const filters = checkStatVarFilters(call);
-    const table = await this.#statVarTables.read(
-      this.#transport,
-      callOptions(this.#transport, call),
-    );
-    return selectStatVars(table, filters);
+    const wait = callOptions(this.#transport, call);
+    const table = await this.#statVarTables.read(this.#transport, wait);
+    const listed = selectStatVars(table, filters);
+    checkStatVarDeadline(this.#transport, wait.deadline);
+    return listed;
   }
 }
 
