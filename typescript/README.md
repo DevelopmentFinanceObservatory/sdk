@@ -345,7 +345,7 @@ console.log(data.sentence);
 
 ## Look up names and codes
 
-`client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, and lists what Search holds data on. Each result prints as one line:
+`client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
 ```text
 Kenya -> Kenya  country/KEN  (country)
@@ -384,6 +384,20 @@ console.log(catalogue.examples[0]);
 ```
 
 `resolve` returns one `Match` per name, in order. A match holds the name as asked in `text`, its `status` (`resolved`, `ambiguous`, `not_found`, or `not_held`), the node it resolved to in `entity`, the nodes an ambiguous name may mean in `candidates`, and names close to one in `nearMatches`. Each node is an `Entity` with a `dcid`, a `name`, and a `kind`. `node` returns a `Node` with `dcid`, `name`, `kind`, and `types`, `code` a `Code` with `code` and `definition`, and `catalogue` a `Catalogue` with its `version`, `counts`, and example questions in `examples`. Every result keeps the server's payload in `raw`, which holds the country's regions in the example above.
+
+`statVars` lists every StatVar DFO Search serves, about 208,000, the set the catalogue counts as `indicators`. It returns a `StatVars` whose `items` hold one `StatVar` each, in dcid order, with its `dcid`, `name`, the origin groups serving it in `origins` (`dfo`, `data_commons` or `un`), the Datasets holding it in `datasets`, and their sources in `sources`. `origin`, `source` and `dataset` narrow the list, and combine:
+
+```ts
+const statVars = await client.lookup.statVars();
+console.log(`${statVars}`);
+const debt = statVars.items.filter((statVar) => /debt service/i.test(statVar.name ?? ""));
+console.log(debt.length, `${debt[0]}`);
+
+const ours = await client.lookup.statVars({ origin: "dfo" });
+console.log(ours.total, ours.builtFrom);
+```
+
+The client reads the whole list as one Parquet file of about 5 MB in one request, and keeps the newest one it read, keyed by the sha256 the response's `ETag` names. In Node a later call sends that digest in `If-None-Match`, and the server answers 304 with no body until the list changes. In a browser the browser's HTTP cache revalidates the file, and the client skips decoding a table whose `ETag` names the one it holds. Concurrent calls share one request, which an aborted or timed-out call leaves running for the others. The filters run on that list, so a filtered list never disagrees with the whole one. `complete` says whether `items` holds every StatVar the filters keep, and `total` counts them, or is null when the list is not complete. `complete` is false when the server marks the list incomplete. An `origin` the deployment does not serve gives no items, `complete` false and the gap `origin_not_served` in `gaps`. A filtered list carries the whole list's gaps, such as `labels_not_held`, which says some StatVar has no name. A `source` or `dataset` DFO does not hold throws `NotFoundError` with the code `node_not_held` and the nearest one it holds. One it holds with no StatVars gives an empty, complete list. `builtFrom` names the builds the list was read from.
 
 ## Errors
 

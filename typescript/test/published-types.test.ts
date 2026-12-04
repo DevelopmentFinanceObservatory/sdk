@@ -46,6 +46,8 @@ import type {
   Served,
   Severity,
   Share,
+  StatVar,
+  StatVars,
 } from "@developmentfinance/client/types";
 
 export async function rows(question: string): Promise<number> {
@@ -59,7 +61,11 @@ export async function rows(question: string): Promise<number> {
   const node: Node = await lookup.node("country/NGA");
   const matches: readonly Match[] = await lookup.resolve("Kenya");
   const near: number = matches[0]?.nearMatches.length ?? 0;
-  return parts.length + dataset.rowCount + bytes.length + node.dcid.length + near;
+  const ours: StatVars = await lookup.statVars({ origin: "dfo", dataset: "dataset/IDS" });
+  const first: StatVar | undefined = ours.items[0];
+  const datasets: readonly string[] = first?.datasets ?? [];
+  const total: number | null = ours.total;
+  return parts.length + dataset.rowCount + bytes.length + node.dcid.length + near + datasets.length + (total ?? 0);
 }
 
 // An answer's dataset and a spec's dataset are both a Dataset.
@@ -192,6 +198,10 @@ export async function mistakes(client: Client, answer: Answer): Promise<void> {
   for (const gap of answer.gaps) if (gap.kind === "nodata") console.log(gap);
   // @ts-expect-error A node kind the resolver does not take.
   await client.lookup.resolve(["Nigeria"], { kinds: ["countries"] });
+  // @ts-expect-error An origin the StatVar list does not have.
+  await client.lookup.statVars({ origin: "oecd" });
+  // @ts-expect-error A StatVar list is not an array; its StatVars are its items.
+  (await client.lookup.statVars()).map((item: unknown) => item);
   // @ts-expect-error A retry count as a string.
   new Client({ maxRetries: "3" });
   // @ts-expect-error A Date where a node takes a YYYY-MM-DD date.
