@@ -2,24 +2,27 @@
  * The answer format: an answer as JSON, which `answer.toJSON()` writes and `Answer.fromJSON`
  * reads, the same in every DFO client.
  *
- * The format is `{"format_version": 1, "question": …, "answer": …}`. An answer to a search by
- * codes, or one a choice or follow carried codes into, is `format_version` 2 with
- * `"codes": […]` beside the same members. `question` is the question asked, or null. `answer` is
- * the Search response body cut to the members a client reads, which `KEPT` lists, with the
- * answer's trace id as its `trace_id` when it has one. `codes` holds the series code each part's
- * reading is checked against, one per part in part order, each trimmed, or null for a part
- * checked against none, so an answer read back checks each reading against the code the caller
- * asked for. Two parts can be checked against one code. An answer to a question in words that
- * carries no codes holds no `codes`. The cut drops what no rule reads, such as each spec's
+ * The format is `{"format_version": 1, "question": …, "answer": …}`. An answer that carries codes
+ * holds `"codes": […]` beside the same members: the series code each part's reading is checked
+ * against, one per part in part order, each trimmed, so an answer read back checks each reading
+ * against the code the caller asked for. Codes that `client.search({ codes })` takes, distinct
+ * and none null, as an answer to a search by codes holds them, are format 2. Codes with a null,
+ * for a part checked against none, or with one code for two parts, as a choice or follow can
+ * carry them, are format 3, which a reader of formats 1 and 2 alone refuses. The writer uses the
+ * lowest format that holds the answer. An answer to a question in words that carries no codes
+ * holds no `codes`. `question` is the question asked, or null. `answer` is the Search response
+ * body cut to the members a client reads, which `KEPT` lists, with the answer's trace id as its
+ * `trace_id` when it has one. The cut drops what no rule reads, such as each spec's
  * `resolved.trace` and slots, the sentence-plan tokens' references, and the diagnostics beyond
  * `timed_out` and `warnings`. A member the cut keeps holds a copy of the value the response held,
  * malformed or not, so the body reads back exactly as the response read, and a change to the
  * written JSON leaves the answer it came from as it was.
  */
+import { InvalidRequestError } from "../core/errors.ts";
 import { FormatError } from "../core/ref.ts";
 import { isRecord, parseJson } from "../core/json.ts";
 import { traceIdFrom } from "../core/trace.ts";
-import { shown } from "./structured.ts";
+import { checkedCodes, shown } from "./structured.ts";
 
 /** The members a cut keeps under one object: `true` keeps the member's value whole, and a nested
  *  table keeps only its members, of the object the member holds or of each object item of the
@@ -74,12 +77,14 @@ export const KEPT: Kept = {
 };
 
 export const ANSWER_FORMAT_VERSION = 1;
-/** The format of an answer to a search by codes, which holds `codes`. */
+/** The format of an answer whose codes `client.search({ codes })` takes: distinct, none null. */
 export const CODES_FORMAT_VERSION = 2;
+/** The format of an answer whose codes hold a null or one code for two parts. */
+export const PART_CODES_FORMAT_VERSION = 3;
 
 /** An answer as JSON, in the answer format: format 1 for an answer to a question in words, and
- *  format 2, with the series code each part is checked against, for an answer that carries
- *  codes. */
+ *  format 2 or 3, with the series code each part is checked against, for an answer that carries
+ *  codes. Format 2 holds codes `client.search({ codes })` takes, and format 3 any other. */
 export type AnswerJson =
   | {
       format_version: 1;
@@ -88,6 +93,12 @@ export type AnswerJson =
     }
   | {
       format_version: 2;
+      question: string | null;
+      answer: Readonly<Record<string, unknown>>;
+      codes: string[];
+    }
+  | {
+      format_version: 3;
       question: string | null;
       answer: Readonly<Record<string, unknown>>;
       codes: (string | null)[];
@@ -118,7 +129,20 @@ export function answerJson(
   const cutBody = cut(body, KEPT) as Record<string, unknown>;
   const answer = traceId === null ? cutBody : { ...cutBody, trace_id: traceId };
   if (codes === null) return { format_version: ANSWER_FORMAT_VERSION, question, answer };
-  return { format_version: CODES_FORMAT_VERSION, question, answer, codes: [...codes] };
+  const searchable = searchCodes(codes);
+  return searchable === null
+    ? { format_version: PART_CODES_FORMAT_VERSION, question, answer, codes: [...codes] }
+    : { format_version: CODES_FORMAT_VERSION, question, answer, codes: searchable };
+}
+
+/** The codes when `client.search({ codes })` takes them, as format 2 holds them, else null. */
+function searchCodes(codes: readonly (string | null)[]): string[] | null {
+  try {
+    return checkedCodes(codes);
+  } catch (error) {
+    if (error instanceof InvalidRequestError) return null;
+    throw error;
+  }
 }
 
 const invalid = (pointer: string, detail: string): FormatError =>
@@ -130,10 +154,11 @@ const invalid = (pointer: string, detail: string): FormatError =>
  * body is checked as a Search response is, by the caller.
  *
  * @throws {FormatError} The value is not JSON, not an object, has a member the format does not
- *   name or lacks one, its `format_version` is not 1 or 2, it holds `codes` at format 1 or lacks
- *   them at format 2, its `question` is not a string or null, its `answer` is not an object, or
- *   its `codes` are not an array of non-blank strings or nulls, one per part of the answer
- *   (`format_invalid`).
+ *   name or lacks one, its `format_version` is not 1, 2 or 3, it holds `codes` at format 1 or
+ *   lacks them at format 2 or 3, its `question` is not a string or null, its `answer` is not an
+ *   object, or its `codes` do not hold one per part of the answer: at format 2 codes
+ *   `client.search({ codes })` takes, distinct and none null, and at format 3 non-blank strings
+ *   or nulls (`format_invalid`).
  */
 export function readAnswerJson(value: unknown): {
   question: string | null;
@@ -160,11 +185,18 @@ export function readAnswerJson(value: unknown): {
     }
   }
   const version = parsed["format_version"];
-  if (version !== ANSWER_FORMAT_VERSION && version !== CODES_FORMAT_VERSION) {
-    throw invalid("/format_version", `not ${ANSWER_FORMAT_VERSION} or ${CODES_FORMAT_VERSION}`);
+  if (
+    version !== ANSWER_FORMAT_VERSION &&
+    version !== CODES_FORMAT_VERSION &&
+    version !== PART_CODES_FORMAT_VERSION
+  ) {
+    throw invalid(
+      "/format_version",
+      `not ${ANSWER_FORMAT_VERSION}, ${CODES_FORMAT_VERSION} or ${PART_CODES_FORMAT_VERSION}`,
+    );
   }
   const hasCodes = Object.hasOwn(parsed, CODES);
-  if (version === CODES_FORMAT_VERSION && !hasCodes) throw invalid(`/${CODES}`, "missing");
+  if (version !== ANSWER_FORMAT_VERSION && !hasCodes) throw invalid(`/${CODES}`, "missing");
   if (version === ANSWER_FORMAT_VERSION && hasCodes) {
     throw invalid(`/${CODES}`, `not in format ${ANSWER_FORMAT_VERSION}`);
   }
@@ -173,15 +205,32 @@ export function readAnswerJson(value: unknown): {
     throw invalid("/question", "not a string or null");
   }
   if (!isRecord(answer)) throw invalid("/answer", "not an object");
-  const codes = hasCodes ? readCodes(parsed[CODES], answer) : null;
+  const codes = !hasCodes
+    ? null
+    : version === CODES_FORMAT_VERSION
+      ? readSearchCodes(parsed[CODES], answer)
+      : readPartCodes(parsed[CODES], answer);
   return { question, body: answer, traceId: traceIdFrom(answer["trace_id"]), codes };
 }
 
 const CODES = "codes";
 
-/** The `codes` member, one per part of `body`: each code trimmed as `client.search({ codes })`
- *  trims it, or null. */
-function readCodes(
+/** Format 2's `codes` member, read as `client.search({ codes })` reads codes, one per part of
+ *  `body`. */
+function readSearchCodes(value: unknown, body: Readonly<Record<string, unknown>>): string[] {
+  let codes: string[];
+  try {
+    codes = checkedCodes(value);
+  } catch (error) {
+    if (!(error instanceof InvalidRequestError)) throw error;
+    throw Object.assign(invalid(`/${CODES}`, error.detail), { cause: error });
+  }
+  return perPart(codes, body);
+}
+
+/** Format 3's `codes` member, one per part of `body`: each code trimmed as
+ *  `client.search({ codes })` trims it, or null. */
+function readPartCodes(
   value: unknown,
   body: Readonly<Record<string, unknown>>,
 ): readonly (string | null)[] {
@@ -195,10 +244,21 @@ function readCodes(
     }
     return code;
   });
+  return perPart(codes, body);
+}
+
+/** The codes, refused unless they are one per part of `body`. */
+function perPart<T extends string | null>(
+  codes: T[],
+  body: Readonly<Record<string, unknown>>,
+): T[] {
   const parts = body["parts"];
   const count = Array.isArray(parts) ? parts.length : 0;
   if (count !== codes.length) {
-    throw invalid(pointer, `holds ${codes.length} codes for ${count} parts; it holds one per part`);
+    throw invalid(
+      `/${CODES}`,
+      `holds ${codes.length} codes for ${count} parts; it holds one per part`,
+    );
   }
   return codes;
 }

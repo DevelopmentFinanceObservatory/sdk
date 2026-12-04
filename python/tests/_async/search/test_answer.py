@@ -787,6 +787,13 @@ def greyed_row_with_request() -> dict[str, Any]:
     return wire
 
 
+def row_of_an_unknown_status() -> dict[str, Any]:
+    """The CRS row, with its request, at a status this client does not know."""
+    wire = sources_offered(0)
+    wire["parts"][0]["sources"][0]["status"] = "pending"
+    return wire
+
+
 def rows_sharing_a_key() -> dict[str, Any]:
     wire = sources_offered(0)
     rows = wire["parts"][0]["sources"]
@@ -850,6 +857,7 @@ async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> Non
         (lambda: load_scenario_answer("choose-option-beside-definite"), (0, None)),
         (current_row_with_request, (2, None)),
         (greyed_row_with_request, (1, None)),
+        (row_of_an_unknown_status, (CRS, 0)),
     ],
     ids=[
         "current-row",
@@ -871,6 +879,7 @@ async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> Non
         "no-part-has-a-row-to-follow",
         "current-row-with-request",
         "greyed-row-with-request",
+        "row-of-an-unknown-status-in-a-named-part",
     ],
 )
 async def test_a_source_that_cannot_be_followed_raises_invalid_request(
@@ -981,6 +990,47 @@ async def test_a_rows_request_is_a_read_only_copy_and_follow_posts_it_whole() ->
     # The decoded body is the client's own; an edit to it leaves the request.
     answer.parts[0].raw["sources"][0]["request"]["kind"] = "tampered"
     await answer.follow(CRS)
+    assert server.posted[1]["input"] == sent
+
+
+def swap_rows(rows: list[dict[str, Any]]) -> None:
+    """Swaps the CRS row and the IATI row of a part's sources."""
+    rows[0], rows[4] = rows[4], rows[0]
+
+
+def swap_keys(rows: list[dict[str, Any]]) -> None:
+    """Swaps the keys of the CRS row and the IATI row."""
+    rows[0]["key"], rows[4]["key"] = rows[4]["key"], rows[0]["key"]
+
+
+def edit_request(rows: list[dict[str, Any]]) -> None:
+    """Edits a nested member of the CRS row's request."""
+    rows[0]["request"]["entries"][0]["variable_text"] = "edited"
+
+
+@pytest.mark.parametrize("revived", [False, True], ids=["live", "revived"])
+@pytest.mark.parametrize(
+    "edit", [swap_rows, swap_keys, edit_request], ids=["rows", "keys", "request"]
+)
+@pytest.mark.parametrize("source", [0, CRS], ids=["index", "key"])
+async def test_an_answer_keeps_the_rows_it_shows_once_its_body_is_edited(
+    revived: bool,
+    edit: Callable[[list[dict[str, Any]]], None],
+    source: int | str,
+) -> None:
+    first = sources_offered(0)
+    sent = copy.deepcopy(first["parts"][0]["sources"][0]["request"])
+    answer, server = await ask("q", first, sources_offered(1))
+    if revived:
+        question, body, trace_id, _ = read_answer_json(answer.to_json())
+        answer = answer_from_body(
+            body, question=question, source=answer._source, trace_id=trace_id
+        )
+    assert answer.parts[0].sources[0].key == CRS
+    saved = answer.to_json()
+    edit(answer.raw["parts"][0]["sources"])
+    assert answer.to_json() == saved
+    await answer.follow(source)
     assert server.posted[1]["input"] == sent
 
 
@@ -1630,7 +1680,7 @@ async def test_following_a_part_checks_only_the_other_parts_against_their_codes(
         (2, "choice"),
     ]
     stored = json.loads(followed.to_json())
-    assert (stored["format_version"], stored["codes"]) == (2, [None, *CODES[1:]])
+    assert (stored["format_version"], stored["codes"]) == (3, [None, *CODES[1:]])
     async with AsyncClient(base_url=BASE, api_key=False, cache=False) as client:
         revived = AsyncAnswer.from_json(json.dumps(stored), client=client)
     assert revived.gaps == followed.gaps

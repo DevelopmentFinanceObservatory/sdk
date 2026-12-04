@@ -149,28 +149,46 @@ def with_codes(codes: object, *, version: int = 2) -> str:
 
 
 @pytest.mark.parametrize(
-    ("codes", "read"),
+    ("codes", "read", "formats"),
     [
         (
             [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"],
             ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+            (2, 2),
         ),
-        ([None, "DT.TDS.BLAT.CD"], [None, "DT.TDS.BLAT.CD"]),
-        (["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"]),
+        ([None, "DT.TDS.BLAT.CD"], [None, "DT.TDS.BLAT.CD"], (3, 3)),
+        (
+            ["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"],
+            ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"],
+            (3, 3),
+        ),
+        (
+            ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+            ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+            (3, 2),
+        ),
     ],
-    ids=["trimmed", "a-part-checked-against-none", "two-parts-checked-against-one"],
+    ids=[
+        "trimmed",
+        "a-part-checked-against-none",
+        "two-parts-checked-against-one",
+        "format-3-codes-search-takes",
+    ],
 )
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_codes_read_back_trimmed_one_per_part(
+def test_codes_read_back_trimmed_one_per_part_in_the_lowest_format(
     flavour: str,
     codes: list[str | None],
     read: list[str | None],
+    formats: tuple[int, int],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """`formats` is the format the codes are read at, then the one they write."""
+    version, written = formats
     client, _ = serving(flavour, monkeypatch, 1)
-    revived = revive(flavour, with_codes(codes), client)
-    written = json.loads(revived.to_json())
-    assert (written["format_version"], written["codes"]) == (2, read)
+    revived = revive(flavour, with_codes(codes, version=version), client)
+    saved = json.loads(revived.to_json())
+    assert (saved["format_version"], saved["codes"]) == (written, read)
 
 
 @pytest.mark.parametrize(
@@ -183,14 +201,19 @@ def test_codes_read_back_trimmed_one_per_part(
         (edited(lambda value: value.update(format_version=True)), "/format_version"),
         (edited(lambda value: value.update(question=5)), "/question"),
         (edited(lambda value: value.update(answer=[])), "/answer"),
-        (edited(lambda value: value.update(format_version=3)), "/format_version"),
+        (edited(lambda value: value.update(format_version=4)), "/format_version"),
         (with_codes("DT.TDS.MLAT.CD"), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD"]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", " "]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"),
         (with_codes([1, "DT.TDS.MLAT.CD"]), "/codes"),
+        (with_codes([None, "DT.TDS.BLAT.CD"]), "/codes"),
+        (with_codes(["DT.TDS.MLAT.CD", "dt.tds.mlat.cd"]), "/codes"),
+        (with_codes(["DT.TDS.MLAT.CD", " "], version=3), "/codes"),
+        (with_codes([None], version=3), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], version=1), "/codes"),
         (edited(lambda value: value.update(format_version=2)), "/codes"),
+        (edited(lambda value: value.update(format_version=3)), "/codes"),
     ],
     ids=[
         "not-json",
@@ -206,8 +229,13 @@ def test_codes_read_back_trimmed_one_per_part(
         "a-blank-code",
         "a-code-only-a-byte-order-mark",
         "a-code-that-is-not-a-string",
+        "a-null-code-in-format-2",
+        "one-code-twice-in-format-2",
+        "a-blank-code-in-format-3",
+        "format-3-codes-short-of-the-parts",
         "codes-in-format-1",
         "format-2-without-codes",
+        "format-3-without-codes",
     ],
 )
 @pytest.mark.parametrize("flavour", FLAVOURS)

@@ -85,20 +85,42 @@ describe("the answer format", () => {
     codes,
   });
 
-  const accepted: [string, unknown[], (string | null)[]][] = [
-    ["trimmed", [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]],
-    ["null for a part checked against none", [null, "DT.TDS.BLAT.CD"], [null, "DT.TDS.BLAT.CD"]],
+  /** A name, the format and codes read, the codes read back, and the format they write. */
+  const accepted: [string, number, unknown[], (string | null)[], number][] = [
+    [
+      "trimmed",
+      2,
+      [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"],
+      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+      2,
+    ],
+    [
+      "null for a part checked against none",
+      3,
+      [null, "DT.TDS.BLAT.CD"],
+      [null, "DT.TDS.BLAT.CD"],
+      3,
+    ],
     [
       "one code for two parts",
+      3,
       ["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"],
       ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"],
+      3,
+    ],
+    [
+      "format 3 codes that search takes",
+      3,
+      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+      2,
     ],
   ];
-  for (const [name, codes, read] of accepted) {
-    test(`reads codes back one per part, ${name}`, () => {
-      const revived = Answer.fromJSON(JSON.stringify(withCodes(codes)), clientFrom(1).client);
-      const written = revived.toJSON();
-      assert.equal(written.format_version, 2);
+  for (const [name, version, codes, read, writes] of accepted) {
+    test(`reads codes back one per part in the lowest format, ${name}`, () => {
+      const value = JSON.stringify(withCodes(codes, version));
+      const written = Answer.fromJSON(value, clientFrom(1).client).toJSON();
+      assert.equal(written.format_version, writes);
       assert.deepEqual("codes" in written ? written.codes : undefined, read);
     });
   }
@@ -123,14 +145,19 @@ describe("the answer format", () => {
     ["a member the format does not name", () => ({ ...parsed(), extra: 1 }), "/extra"],
     ["a question that is not a string", () => ({ ...parsed(), question: 5 }), "/question"],
     ["an answer that is not an object", () => ({ ...parsed(), answer: [] }), "/answer"],
-    ["another format version", () => ({ ...parsed(), format_version: 3 }), "/format_version"],
+    ["another format version", () => ({ ...parsed(), format_version: 4 }), "/format_version"],
     ["codes that are not an array", () => withCodes("DT.TDS.MLAT.CD"), "/codes"],
     ["codes short of the parts", () => withCodes(["DT.TDS.MLAT.CD"]), "/codes"],
     ["a blank code", () => withCodes(["DT.TDS.MLAT.CD", " "]), "/codes"],
     ["a code only a byte order mark", () => withCodes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"],
     ["a code that is not a string", () => withCodes([1, "DT.TDS.MLAT.CD"]), "/codes"],
+    ["a null code in format 2", () => withCodes([null, "DT.TDS.BLAT.CD"]), "/codes"],
+    ["one code twice in format 2", () => withCodes(["DT.TDS.MLAT.CD", "dt.tds.mlat.cd"]), "/codes"],
+    ["a blank code in format 3", () => withCodes(["DT.TDS.MLAT.CD", " "], 3), "/codes"],
+    ["format 3 codes short of the parts", () => withCodes([null], 3), "/codes"],
     ["codes in format 1", () => withCodes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], 1), "/codes"],
     ["format 2 without codes", () => ({ ...parsed(), format_version: 2 }), "/codes"],
+    ["format 3 without codes", () => ({ ...parsed(), format_version: 3 }), "/codes"],
   ];
   for (const [name, value, pointer] of refusals) {
     test(`refuses ${name} as format_invalid`, () => {

@@ -548,7 +548,7 @@ describe("a search by codes", () => {
       format_version: number;
       codes: unknown;
     };
-    assert.deepEqual([stored.format_version, stored.codes], [2, [null, ...CODES.slice(1)]]);
+    assert.deepEqual([stored.format_version, stored.codes], [3, [null, ...CODES.slice(1)]]);
     const client = new Client({ baseUrl: "https://api.example.org/api", apiKey: false });
     const revived = Answer.fromJSON(stored, client);
     assert.deepEqual(
@@ -588,7 +588,7 @@ describe("a search by codes", () => {
     const stored = followed.toJSON();
     assert.deepEqual(
       [stored.format_version, "codes" in stored ? stored.codes : undefined],
-      [2, [null, CODES[1]]],
+      [3, [null, CODES[1]]],
     );
   });
 

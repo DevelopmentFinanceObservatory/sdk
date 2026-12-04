@@ -120,6 +120,8 @@ RESOLVE_PATH = "/search/resolve"
 SCHEMA_VERSION = 1
 # The status of a source row that cannot answer the question.
 _GREYED = "greyed"
+# The status of a source row that can: the only one `follow` posts.
+_OFFERED = "offered"
 
 
 _DATA_METHODS = frozenset(
@@ -180,6 +182,9 @@ class Answer:
     # The gaps check each reading against these, and `to_json`, `choose` and
     # `follow` carry them on.
     _codes: tuple[str | None, ...] | None = field(default=None, compare=False)
+    # The answer as `to_json` writes it, written when the answer is built, so
+    # an edit to `raw` changes none of it.
+    _json: str = field(compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
     # cannot import the client layer.
@@ -207,15 +212,15 @@ class Answer:
         The JSON holds the question and Search's response cut to the members the
         client reads, so a web page can hold an answer and post it back with the
         reader's choice. An answer to a search by codes, or one a choice or
-        follow carried codes into, is format 2 and also holds the codes, one
-        per part and null for a part checked against none, so the answer read
-        back checks each reading against the code asked for, as the live answer
-        does, and a reader of format 1 alone refuses it.
+        follow carried codes into, also holds the codes, one per part and null
+        for a part checked against none, so the answer read back checks each
+        reading against the code asked for, as the live answer does. Codes that
+        are distinct and none null are format 2, and codes with a null or one
+        code for two parts format 3, which development-finance 0.10.0 and
+        earlier refuse. The JSON is written when the answer is built, so an edit
+        to `raw` leaves it.
         """
-        return json.dumps(
-            answer_json(self.question, self.raw, self.trace_id, self._codes),
-            ensure_ascii=False,
-        )
+        return self._json
 
     @classmethod
     def from_json(cls, text: str | bytes, /, *, client: Client | None = None) -> Answer:
@@ -348,8 +353,8 @@ class Answer:
             InvalidRequestError: `part` is None and no part, or more than one,
                 has a row to follow; a key is not an index or a string, or
                 names no part or row, or several rows; the part lists no
-                sources; or the row is the part's current source, is greyed, or
-                carries no request (`choice_invalid`). No request is sent.
+                sources; or the row is the part's current source, has a status
+                other than `offered`, or carries no request (`choice_invalid`). No request is sent.
             ContractError: Search answers with another number of parts than
                 the codes the answer carries (`contract_violation`).
         """
@@ -386,8 +391,9 @@ class Answer:
         if not rows:
             raise client_error(CHOICE_INVALID, f"Part {index} lists no sources.")
         row = _source_row(index, rows, source)
-        # The current and greyed rows are refused whatever they carry, so a
-        # malformed row that holds a request beside either state posts nothing.
+        # The current row and a row of any status but offered are refused
+        # whatever they carry, so a malformed row that holds a request beside
+        # such a state posts nothing.
         named = cited(row.label or row.key)
         if row.current:
             raise client_error(
@@ -397,6 +403,12 @@ class Answer:
             raise client_error(
                 CHOICE_INVALID,
                 f"{named} cannot answer part {index} ({row.reason or 'greyed'}).",
+            )
+        if row.status != _OFFERED:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{named} is not offered for part {index} (status "
+                f"{cited(row.status)}).",
             )
         if row.request is None:
             raise client_error(
@@ -721,6 +733,7 @@ def answer_from_body(
             trace_id=trace_id,
             raw=body,
             _source=source,
+            _json=_saved(question, body, trace_id, None),
         )
     if kind is None:
         raise client_error(CONTRACT_VIOLATION, "The Search response names no kind")
@@ -773,7 +786,18 @@ def answer_from_body(
         _source=source,
         _readings=readings,
         _codes=tuple(codes) if codes is not None else None,
+        _json=_saved(question, body, trace_id, codes),
     )
+
+
+def _saved(
+    question: str | None,
+    body: Mapping[str, Any],
+    trace_id: str | None,
+    codes: Sequence[str | None] | None,
+) -> str:
+    """The answer as `to_json` writes it."""
+    return json.dumps(answer_json(question, body, trace_id, codes), ensure_ascii=False)
 
 
 def _carried(codes: Sequence[str | None]) -> tuple[str | None, ...] | None:

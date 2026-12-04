@@ -344,11 +344,12 @@ def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
     none, an item that is not an object reads as a row with no members, and a
     member of another JSON type reads as absent: a `key`, `label`, `kind` or
     `status` as "", and a `request` that is not an object as None. A row's
-    `request` is a read-only deep copy, so an edit to the decoded body leaves
-    what `follow` posts as the server sent it."""
+    `raw` and `request` are read-only deep copies, so an edit to the decoded
+    body leaves the row `follow` matches and what it posts as the server sent
+    them."""
     rows = []
     for item in _list(sources):
-        row = _object(item)
+        row = frozen_object(_object(item))
         request = row.get("request")
         rows.append(
             PartSource(
@@ -363,9 +364,7 @@ def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
                 caveats=tuple(
                     code for code in _list(row.get("caveats")) if isinstance(code, str)
                 ),
-                request=frozen_object(request)
-                if isinstance(request, Mapping)
-                else None,
+                request=request if isinstance(request, Mapping) else None,
                 raw=row,
             )
         )

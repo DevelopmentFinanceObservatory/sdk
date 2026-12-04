@@ -342,6 +342,8 @@ const data = await (await revived.choose(0)).fetch();
 console.log(data.sentence);
 ```
 
+An answer that carries series codes holds them, one per part. An answer to a search by codes, whose codes are distinct, is written at `format_version` 2. An answer whose codes hold a null, for a part checked against none such as a followed part, or one code for two parts is written at `format_version` 3, which `@developmentfinance/client` 0.10.0 and the Python client 0.10.0 refuse. An answer to a question in words that carries no codes stays at format 1. `fromJSON` reads all three, and holds a frozen copy of the value it reads, so an edit to that value afterwards changes neither the answer, `toJSON()` nor what `follow` posts.
+
 `fromJSON` checks that the JSON is well formed. It cannot tell whether it came from Search. `choose` and `fetch` post what the answer holds, so a forged answer can send any spec or parsed question to the API under your key. With a public-tier key that costs quota, as a question route does, so rate-limit both per visitor. With a key scoped beyond the public tier, keep the answer on the server under a random id and send the page the id. See [Use it in a web app](docs/web-apps.md) for the server-side version.
 
 ## Look up names and codes

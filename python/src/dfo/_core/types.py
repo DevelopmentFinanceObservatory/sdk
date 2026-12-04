@@ -519,7 +519,8 @@ class PartSource:
         request: The Search input `answer.follow` posts, a read-only copy of
             the one the server sent, its objects mappings and its arrays
             tuples; None on the current row and on a greyed row.
-        raw: The server's row object, decoded and untouched.
+        raw: A read-only copy of the server's row object, decoded and
+            untouched, which `answer.follow` matches a key or label against.
     """
 
     key: str

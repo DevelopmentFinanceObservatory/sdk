@@ -258,7 +258,7 @@ data = restored.choose(1).fetch()
 print(data.sentence)
 ```
 
-An answer to a search by codes is written at `format_version` 2 with the codes, one per part, so the answer read back checks each reading against the code asked for. An answer to a question in words stays at format 1.
+An answer that carries series codes holds them, one per part, so the answer read back checks each reading against the code asked for. An answer to a search by codes, whose codes are distinct, is written at `format_version` 2. An answer whose codes hold a null, for a part checked against none such as a followed part, or one code for two parts is written at `format_version` 3, which development-finance 0.10.0 and the TypeScript client 0.10.0 refuse. An answer to a question in words that carries no codes stays at format 1. `from_json` reads all three. The answer reads its sources once, when it is built or read back: an edit to `answer.raw` changes neither `to_json()`, what the answer shows, nor what `follow` posts.
 
 A web app uses this to show the readings on one request and build the reader's choice on the next. The JSON is plain data, and a browser can edit it before posting it back, so the answer can carry any reading and its builds run on your key. With a public-tier key that costs quota, so rate-limit the routes per visitor. With a key beyond the public tier, keep the JSON on the server under a random id the page sends back, or sign it before it leaves. The TypeScript client reads the same JSON with `Answer.fromJSON`.
 

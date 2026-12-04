@@ -555,6 +555,12 @@ describe("follow", () => {
     rows[at]!["request"] = rows[0]!["request"];
     return wire;
   };
+  /** The CRS row, with its request, at a status this client does not know. */
+  const unknownStatus = (): Record<string, unknown> => {
+    const wire = offered(0);
+    rowsOf(wire)[0]!["status"] = "pending";
+    return wire;
+  };
   const sharingAKey = (): Record<string, unknown> => {
     const wire = offered(0);
     const rows = rowsOf(wire);
@@ -586,6 +592,7 @@ describe("follow", () => {
     ],
     ["the current row though it carries a request", withRequestOn(2), 2, undefined],
     ["a greyed row though it carries a request", withRequestOn(1), 1, undefined],
+    ["a row of an unknown status in a named part", unknownStatus, CRS, 0],
   ];
   for (const [name, wire, source, part] of refused) {
     test(`refuses ${name}, with no request`, async () => {
@@ -630,9 +637,11 @@ describe("follow", () => {
       },
     ],
     [
-      "in the part it holds",
+      "in the part it holds, which refuses the edit",
       (answer) => {
-        swapRows(answer.parts[0]!["sources"] as unknown[]);
+        assert.throws(() => {
+          swapRows(answer.parts[0]!["sources"] as unknown[]);
+        }, TypeError);
       },
     ],
   ];
@@ -650,6 +659,58 @@ describe("follow", () => {
         [CRS],
       );
     });
+  }
+
+  /** The CRS row's request with its first entry's words edited. */
+  const editRequest = (rows: Record<string, unknown>[]): void => {
+    const request = rows[0]!["request"] as { entries: { variable_text: string }[] };
+    request.entries[0]!.variable_text = "edited";
+  };
+  const edits: [string, (rows: Record<string, unknown>[]) => void][] = [
+    ["its rows swapped", swapRows],
+    ["a request edited", editRequest],
+  ];
+  /** An answer read from a caller-owned value, and that value's first part's rows. */
+  const reads: [
+    string,
+    (context: Context) => { answer: Answer; rows: Record<string, unknown>[] },
+  ][] = [
+    [
+      "revived from a parsed value",
+      (context) => {
+        const saved = answerFromBody(offered(0), offline(), null).toJSON() as unknown as {
+          answer: Record<string, unknown>;
+        };
+        const answer = Answer.fromJSON(saved, clientOver(context.transport));
+        return { answer, rows: rowsOf(saved.answer) };
+      },
+    ],
+    [
+      "read live from a body",
+      (context) => {
+        const wire = offered(0);
+        return { answer: answerFromBody(wire, context, null), rows: rowsOf(wire) };
+      },
+    ],
+  ];
+  for (const [read, from] of reads) {
+    for (const [name, edit] of edits) {
+      test(`an answer ${read} keeps the rows it shows once its input has ${name}`, async () => {
+        const scenario = record("search-sources-offered");
+        // The replay refuses a request whose body differs from the recorded CRS request.
+        const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+        const { answer, rows } = from({ ...offline(), transport });
+        assert.equal(answer.facts[0]!.sources[0]!.key, CRS);
+        const saved = JSON.stringify(answer);
+        edit(rows);
+        assert.equal(JSON.stringify(answer), saved);
+        const followed = await answer.follow(0);
+        assert.deepEqual(
+          followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+          [CRS],
+        );
+      });
+    }
   }
 
   test("refuses a part word that names no part with the nearest and the sourced parts", async () => {

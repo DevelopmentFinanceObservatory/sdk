@@ -58,7 +58,7 @@ import type {
   RawTextInput,
 } from "../wire.ts";
 import type { Spec } from "../core/ref.ts";
-import { isRecord, list, text } from "../core/json.ts";
+import { frozenJson, isRecord, list, text } from "../core/json.ts";
 import type { Frozen } from "../core/json.ts";
 
 export { SearchWarning } from "../core/warnings.ts";
@@ -275,8 +275,9 @@ export class Answer {
   readonly diagnostics: AnswerDiagnostics;
   /** The Search response's trace id, to quote when reporting it. */
   readonly traceId: string | null;
-  /** The decoded response body, untouched; for an answer read by `Answer.fromJSON`, the cut
-   *  body it held. */
+  /** A frozen copy of the decoded response body, untouched; for an answer read by
+   *  `Answer.fromJSON`, of the cut body it held. The parts, `facts`, `follow` and `toJSON` read
+   *  this copy, so an edit to the value the answer was read from changes none of them. */
   readonly raw: Readonly<Record<string, unknown>>;
   readonly #context: AnswerContext;
   /** The series code each part's reading is checked against, in part order, null for a part
@@ -390,8 +391,8 @@ export class Answer {
    *
    * @throws {InvalidRequestError} `part` is not given and no part, or more than one, has a row to
    *   follow; a key is not an index or a string, or names no part or row, or several rows; the
-   *   part lists no sources; or the row is the part's current source, is greyed, or carries no
-   *   request (`choice_invalid`); or `options` is not an object or holds a key outside
+   *   part lists no sources; or the row is the part's current source, has a status other than
+   *   `offered`, or carries no request (`choice_invalid`); or `options` is not an object or holds a key outside
    *   `FollowOptions` (`invalid_argument`). No request is sent.
    * @throws {ContractError} Search answers with another number of parts than the codes the
    *   answer carries (`contract_violation`).
@@ -493,8 +494,10 @@ export class Answer {
    * answer's trace id, and holds no object the answer holds. An answer to a search by codes, or
    * one a choice or follow carried codes into, also holds `codes`, one per part and null for a
    * part checked against none, so the answer read back checks each reading against the code
-   * asked for, as the live answer does.
-   * `JSON.stringify(answer)` and `Response.json({ answer })` write it.
+   * asked for, as the live answer does. Codes that are distinct and none null are format 2, and
+   * codes with a null or one code for two parts format 3, which `@developmentfinance/client`
+   * 0.10.0 and earlier refuse. `JSON.stringify(answer)` and `Response.json({ answer })` write
+   * it.
    */
   toJSON(): AnswerJson {
     return answerJson(this.question, this.raw, this.traceId, this.#codes);
@@ -558,9 +561,9 @@ export async function resolveAnswer(
 }
 
 /**
- * Reads a decoded Search response into an answer. `traceId` is the trace id of the response
- * the body came from. `codes` are the series codes each part is checked against, one per part in
- * order and null for a part checked against none, as a search by codes asked them or a choice or
+ * Reads a decoded Search response, `value`, into an answer that holds a frozen copy of it.
+ * `traceId` is the trace id of the response the body came from. `codes` are the series codes
+ * each part is checked against, one per part in order and null for a part checked against none, as a search by codes asked them or a choice or
  * follow carried them, and they are the authority whatever a restatement names. Without them, as
  * for a question in words, a part's code is the `source_code` of its restatement. A
  * definite part asked by a code whose reading is not that code's series alone is a gap of kind
@@ -577,19 +580,22 @@ export async function resolveAnswer(
  *   `spec_id`. Any other member of the wrong type reads as absent.
  */
 export function answerFromBody(
-  body: unknown,
+  value: unknown,
   context: AnswerContext,
   question: string | null,
   traceId: string | null = null,
   codes?: readonly (string | null)[],
 ): Answer {
-  if (!isRecord(body)) {
+  if (!isRecord(value)) {
     throw clientError("contract_violation", {
       detail: "The Search response is not an object.",
     });
   }
-  const refused = problemAt200(body, traceId);
+  const refused = problemAt200(value, traceId);
   if (refused !== undefined) throw refused;
+  // The answer reads its own frozen copy, so the text, `facts`, `follow` and `toJSON` all read the
+  // body as it was when the answer was built, whatever the caller does to the value it passed.
+  const body = frozenJson(value);
   // A JSON object from the server, which the type describes and the client does not check.
   const diagnostics: AnswerDiagnostics = isRecord(body["diagnostics"]) ? body["diagnostics"] : {};
   const warnings = warningsOf(diagnostics["warnings"]);

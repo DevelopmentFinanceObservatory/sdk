@@ -17,7 +17,6 @@ import { isRecord, list } from "../core/json.ts";
 import type { Frozen } from "../core/json.ts";
 import { partText } from "../core/parts.ts";
 import { nearest } from "../core/nearest.ts";
-import { sourcesOf } from "../core/parse.ts";
 import type { PartSource } from "../core/parse.ts";
 import type { DatasetResubmitInput } from "../wire.ts";
 
@@ -30,8 +29,9 @@ const isKey = (key: unknown): key is number | string =>
   typeof key === "string" || (typeof key === "number" && Number.isInteger(key));
 
 /** The part a click on a row reads again, and the Search input it posts: the named row's
- *  `request`, whole. The rows and the keys they match are read from one snapshot of the part's
- *  `sources`, so the key a row matches and the request it posts are the same item's. */
+ *  `request`, whole. The rows are those `facts` shows and the keys they match are read from the
+ *  same frozen body, so the row a key matches, the row the answer shows and the request it posts
+ *  are one item's. */
 export function sourceRequest(
   answer: Answer,
   source: SourceKey,
@@ -41,16 +41,22 @@ export function sourceRequest(
     if (!isKey(key)) throw refuse(`${String(key)} is not an index or a key.`);
   }
   const index = part === undefined ? sourcedPart(answer) : sourcedPartNamed(answer, part);
+  // The rows `facts` shows, and the items of the answer's frozen body they were read from.
+  const rows = answer.facts[index]!.sources;
   const raw = list(answer.parts[index]!["sources"]);
-  const rows = sourcesOf(raw);
   if (rows.length === 0) throw refuse(`Part ${index} lists no sources.`);
   const row = sourceRow(index, rows, raw, source);
-  // The current and greyed rows are refused whatever they carry, so a malformed row that holds
-  // a request beside either state posts nothing.
+  // The current row and a row of any status but offered are refused whatever they carry, so a
+  // malformed row that holds a request beside such a state posts nothing.
   const named = JSON.stringify(row.label || row.key);
   if (row.current) throw refuse(`${named} is already the source of part ${index}.`);
   if (row.status === "greyed") {
     throw refuse(`${named} cannot answer part ${index} (${row.reason ?? "greyed"}).`);
+  }
+  if (row.status !== "offered") {
+    throw refuse(
+      `${named} is not offered for part ${index} (status ${JSON.stringify(row.status)}).`,
+    );
   }
   if (row.request === null) {
     throw refuse(`${named} carries no request to follow in part ${index}.`);
