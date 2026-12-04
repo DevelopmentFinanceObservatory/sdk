@@ -62,7 +62,7 @@ from dfo._core.errors import (
     VersionUnavailableError,
 )
 from dfo._core.refs import DatasetRef, RefMember
-from dfo._core.types import Gap, Part, Rendering, Spec
+from dfo._core.types import Gap, Rendering, Spec
 from dfo._datasets import analysis as _analysis
 from dfo._datasets import fetch as _fetch
 from dfo._datasets import operation as _operation
@@ -646,43 +646,126 @@ class Step:
     pollers: list[AnyPoller]
     retry_waits: list[float]
     pending_waits: list[float] = field(default_factory=list)
-    # The answer a follow_source step followed a row of, and the part it named.
-    followed_from: Any = None
+    # The answer a choose or follow_source step acted on, the part a
+    # follow_source step named, and the `part` a choose step named, if any.
+    before: Any = None
     followed_part: int | None = None
+    chose: Mapping[str, Any] | None = None
 
 
 def _followed(answer: AsyncAnswer | Answer, step: Step) -> dict[str, Any] | None:
     """A follow_source step's `followed`: the key of the one row the followed
-    part marks current, and the other parts whose status or spec_id changed or
-    that one answer lacks. None for any other step."""
+    part marks current, and the other parts `_changed_parts` names. None for
+    any other step."""
     if step.followed_part is None:
         return None
-    part, before = step.followed_part, step.followed_from
+    part = step.followed_part
     current = None
     if part < len(answer.parts):
         marked = [row for row in answer.parts[part].sources if row.current]
         if len(marked) == 1 and isinstance(key := marked[0].raw.get("key"), str):
             current = key
-    count = max(len(before.parts), len(answer.parts))
-    changed = [
+    return {
+        "current_source": current,
+        "changed_parts": _changed_parts(step.before, answer, part),
+    }
+
+
+def _chosen(answer: AsyncAnswer | Answer, step: Step) -> dict[str, Any] | None:
+    """A choose step's `chosen`: the other parts `_changed_parts` names. None
+    for any other step."""
+    if step.chose is None:
+        return None
+    before = step.before
+    named = step.chose.get("part")
+    gap = before._only_choice() if named is None else before._gap_named(named)
+    return {"changed_parts": _changed_parts(before, answer, gap.part_index)}
+
+
+def _changed_parts(
+    before: AsyncAnswer | Answer, after: AsyncAnswer | Answer, part: int
+) -> list[int]:
+    """The index of each part other than `part` whose reading
+    (`_part_reading`), ready entries' `asked` or series code differs between
+    the two answers, or that only one of them holds, as spec-kit's
+    `tools/validate_client_contract.py` `changed_parts` gives it. The series
+    codes are those each answer checks its parts against, so the client's own
+    carried codes are compared."""
+    held, codes = before._checks(), after._checks()
+    return [
         index
-        for index in range(count)
+        for index in range(max(len(before.parts), len(after.parts)))
         if index != part
         and (
             index >= len(before.parts)
-            or index >= len(answer.parts)
-            or _reading(before.parts[index]) != _reading(answer.parts[index])
+            or index >= len(after.parts)
+            or _part_reading(before.parts[index].raw)
+            != _part_reading(after.parts[index].raw)
+            or _asks_differ(before.parts[index].raw, after.parts[index].raw)
+            or held[index] != codes[index]
         )
     ]
-    return {"current_source": current, "changed_parts": changed}
 
 
-def _reading(part: Part) -> tuple[object, object]:
-    """A part's status and its spec's spec_id, as the server sent them."""
-    spec = part.raw.get("spec")
-    return part.raw.get("status"), spec.get("spec_id") if isinstance(
-        spec, Mapping
-    ) else None
+def _part_reading(part: Mapping[str, Any]) -> tuple[object, ...]:
+    """What a sibling's choice or click leaves a part holding: its `status`,
+    `spec_id`, `asked`, `origin`, source rows without their `request`,
+    candidate set (spec_ids in order, `ordering` and `truncated`) and option
+    keys (each no_data option's `label`, `mentions`, `entity_choice` and
+    `data_query`)."""
+    spec = _object(part, "spec")
+    candidates = _object(part, "candidates")
+    rows = part.get("sources")
+    options = _object(part, "no_data").get("options")
+    return (
+        part.get("status"),
+        spec.get("spec_id"),
+        part.get("asked"),
+        part.get("origin"),
+        [
+            {key: value for key, value in row.items() if key != "request"}
+            if isinstance(row, Mapping)
+            else row
+            for row in rows
+        ]
+        if isinstance(rows, list)
+        else rows,
+        [
+            item.get("spec_id") if isinstance(item, Mapping) else item
+            for item in candidates.get("specs") or []
+        ],
+        candidates.get("ordering"),
+        candidates.get("truncated"),
+        [
+            {
+                key: option.get(key)
+                for key in ("label", "mentions", "entity_choice", "data_query")
+            }
+            for option in options or []
+            if isinstance(option, Mapping)
+        ],
+    )
+
+
+def _asks_differ(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
+    """Whether a ready entry both parts serve under one spec_id asks
+    differently."""
+    asks, kept = _reading_asks(before), _reading_asks(after)
+    return any(asks[spec_id] != kept[spec_id] for spec_id in asks.keys() & kept.keys())
+
+
+def _reading_asks(part: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        spec_id: entry.get("asked")
+        for spec_id, entry in _object(part, "reading_entries").items()
+        if isinstance(entry, Mapping)
+    }
+
+
+def _object(holder: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """`holder`'s member `name` when it is an object, else an empty one."""
+    value = holder.get(name)
+    return value if isinstance(value, Mapping) else {}
 
 
 # The classes of the warnings the client issues itself, which carry a code from
@@ -750,7 +833,7 @@ COMMON: dict[str, Reader] = {
 # The members an outcome of a kind leaves out when they hold nothing, read on
 # every step of that kind and compared as None when the outcome leaves them out.
 ABSENT: dict[str, tuple[str, ...]] = {
-    "answer": ("followed",),
+    "answer": ("followed", "chosen"),
     "dataset": ("party_totals_left_out",),
     "analysis": ("pending_waits", "freshness", "left_out_series"),
     "stored_versions": ("changed",),
@@ -774,6 +857,7 @@ READERS: dict[str, tuple[tuple[type, ...], dict[str, Reader]]] = {
                 for gap in answer.gaps
             ],
             "followed": _followed,
+            "chosen": _chosen,
         },
     ),
     "dataset": (
@@ -897,6 +981,9 @@ async def _replay(
     operation: Any = None
     for index, (step, outcome) in enumerate(zip(calls, outcomes, strict=True)):
         where = f"step {index} ({step['op']})"
+        # The answer as Search gave it: the answer format cuts members such as
+        # `asked` and `origin`, which `_changed_parts` compares.
+        before = answer
         if revive and _form(step) in ANSWERING:
             answer = type(answer).from_json(answer.to_json(), client=client)
         retried, pended = len(clock.retry_waits), len(clock.pending_waits)
@@ -921,8 +1008,9 @@ async def _replay(
             taken,
             clock.retry_waits[retried:],
             clock.pending_waits[pended:],
-            followed_from=answer,
+            before=before,
             followed_part=step["part"] if step["op"] == "follow_source" else None,
+            chose=step if step["op"] == "choose" else None,
         )
         _check(where, outcome, result, waited)
         if isinstance(result, AsyncAnswer | Answer):

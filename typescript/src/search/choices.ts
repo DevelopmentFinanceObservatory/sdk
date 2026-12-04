@@ -6,7 +6,8 @@
  * one entry per part, in part order, and Search answers the picked reading with its sentence and
  * assumptions:
  *
- * - the chosen option posts its one parsed part, and a chosen candidate its identity;
+ * - the chosen option posts its one parsed part, and a chosen candidate the ready entry its part's
+ *   `reading_entries` holds under its `spec_id`, unchanged, else its identity;
  * - any other part that carries an `entry` posts it unchanged, the entry Search built to
  *   reproduce the part, with its origin, what was asked and its window; the rules below build
  *   the entry of a part without one;
@@ -257,8 +258,16 @@ function onePart(option: Option): { query: ParsedInput; part: ParsedPart } {
   return { query, part: parts[0]! };
 }
 
+/** The entry a choice posts for the part it settles. A chosen candidate posts the ready entry
+ *  the part's `reading_entries` holds under its `spec_id`, which carries what the question asked
+ *  of the reading, its exclusions and its window, else its identity built from the part. */
 function chosenEntry(part: Part, chosen: Candidate | Option): Entry {
-  if (chosen.kind === "candidate") return identityEntry(part, chosen.spec);
+  if (chosen.kind === "candidate") {
+    const byReading: unknown = part["reading_entries"];
+    const ready = isRecord(byReading) ? byReading[chosen.spec.spec_id] : undefined;
+    // Posted as Search sent it; Search checks it.
+    return isRecord(ready) ? (ready as Entry) : identityEntry(part, chosen.spec);
+  }
   return { entry_kind: "parsed", part: onePart(chosen).part };
 }
 

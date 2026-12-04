@@ -940,6 +940,44 @@ async def test_a_resubmit_omits_a_candidate_sets_absent_ordering_and_truncated()
     assert "truncated" not in entry
 
 
+REFUSED_SIBLING_ENTRY = {
+    "entry_kind": "placeholder",
+    "variable_text": "price of tea",
+    "status": "no_data",
+    "reason": "variable_not_resolved",
+    "restatement": {"variable_text": "price of tea", "entities": []},
+    "form": {"variable_text": "price of tea", "time_text": "since 2015"},
+    "bound_roles": ["observationAbout"],
+    "direction_readings": [{"Kenya": "destination"}],
+    "untold_groups": [["origin"]],
+}
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "none-for-the-pick"])
+async def test_a_pick_posts_its_ready_entry_and_every_other_part_its_entry(
+    ready: bool,
+) -> None:
+    """A pick posts the entry `reading_entries` holds for the picked spec, else
+    the identity built from the part; a refused sibling's placeholder entry goes
+    back whole, the members this client does not read included."""
+    wire = load("search-2.json")
+    part = wire["parts"][0]
+    specs = part["candidates"]["specs"]
+    ready_entry = identity_entry(
+        part, 1, asked={"window": "named", "excluded_datasets": ["IATI"]}
+    )
+    picked_spec = specs[1 if ready else 0]["spec_id"]
+    part["reading_entries"] = {picked_spec: ready_entry}
+    sibling = load("search-4.json")["parts"][1]
+    sibling["entry"] = REFUSED_SIBLING_ENTRY
+    wire["parts"].append(sibling)
+    wire["status"] = "mixed"
+    answer, server = await ask("q", wire, load("search-1.json"))
+    await answer.choose(1, part=0)
+    picked = ready_entry if ready else identity_entry(part, 1)
+    assert server.posted[1]["input"]["entries"] == [picked, REFUSED_SIBLING_ENTRY]
+
+
 def definite_with(member: str, value: object) -> dict[str, Any]:
     """search-1.json's definite part, with `member` set to `value`, beside a
     candidates part."""

@@ -11,7 +11,9 @@ unchanged, a parsed input that Search binds again. Any other choice posts a
 `dataset_resubmit` with one entry per part, so Search composes the sentence and
 folds the parts again; a pick in a one-part answer posts one entry:
 
-- the chosen candidate posts its identity, and the chosen option its one parsed part;
+- the chosen candidate posts the ready entry its part's `reading_entries` holds
+  under its spec id, unchanged, else its identity; the chosen option posts its one
+  parsed part;
 - any other part that carries an `entry` posts it unchanged, the entry Search built
   to reproduce the part, with its origin, what was asked and its window; the rules
   below build the entry of a part without one;
@@ -997,7 +999,8 @@ def _entry(
 ) -> dict[str, Any]:
     """The `dataset_resubmit` entry for one part, settled by `chosen` when given.
 
-    A part the choice leaves posts its `entry` unchanged, the entry Search built
+    A chosen candidate posts its ready entry, as `_picked_entry` gives it. A part
+    the choice leaves posts its `entry` unchanged, the entry Search built
     to reproduce it, with its origin, what was asked and its window; a part
     without one posts the entry built from the part. Only an answered part posts
     its reading's identity. A definite part with a gap from its series code
@@ -1005,7 +1008,7 @@ def _entry(
     the reading against it again.
     """
     if isinstance(chosen, Candidate):
-        return _identity_entry(part, chosen.raw)
+        return _picked_entry(part, chosen)
     if chosen is not None:
         return {"entry_kind": "parsed", "part": _option_part(chosen)}
     built = part.raw.get("entry")
@@ -1016,6 +1019,20 @@ def _entry(
     if isinstance(part, CandidatesPart):
         return _candidates_entry(part)
     return _restated_entry(part)
+
+
+def _picked_entry(part: Part, chosen: Candidate) -> dict[str, Any]:
+    """The entry that picks `chosen`: the ready entry the part's `reading_entries`
+    holds under its spec id, unchanged, else its identity built from the part.
+
+    The ready entry carries what the question asked of the reading, its
+    exclusions and its window, which an identity built here would lose.
+    """
+    by_spec = part.raw.get("reading_entries")
+    ready = by_spec.get(chosen.spec.spec_id) if isinstance(by_spec, Mapping) else None
+    if isinstance(ready, Mapping):
+        return dict(ready)
+    return _identity_entry(part, chosen.raw)
 
 
 def _restated_entry(part: Part) -> dict[str, Any]:

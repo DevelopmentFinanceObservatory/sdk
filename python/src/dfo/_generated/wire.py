@@ -58,10 +58,22 @@ class ArtifactEntryModel(TypedDict):
     move_facts: NotRequired[dict[str, Any] | None]
 
 
+type Place = str
+
+
+type ListedByItem = str
+
+
 class AskedMeasure(TypedDict):
     axis: str
     value: str
     kind: Literal["named", "elected"]
+
+
+type AskedName = str
+
+
+type AskedNotedWord = str
 
 
 type Party = str
@@ -70,6 +82,20 @@ type Party = str
 class AskedOrganisation(TypedDict):
     name: str
     parties: list[Party]
+
+
+class AskedPopulation(TypedDict):
+    words: AskedName
+    parties: list[Party]
+
+
+type Member = str
+
+
+type NamedAloneItem = str
+
+
+type Entity = str
 
 
 type Ref = str
@@ -96,9 +122,6 @@ class AvailabilitySource(TypedDict):
 
 class BareExportFrame(TypedDict):
     spec_id: str
-
-
-type Entity = str
 
 
 class Binding(TypedDict):
@@ -448,9 +471,6 @@ class EntityCounts(TypedDict):
     unclassified: int
 
 
-type Member = str
-
-
 class EntityGroup(TypedDict):
     ref: NotRequired[str | None]
     label: str
@@ -590,6 +610,7 @@ class FrameDimensionSummary(TypedDict):
     total_count: int
     truncated: bool
     plural: bool
+    holds_null: bool
 
 
 class FrameDimensionValuesResponse(TypedDict):
@@ -620,6 +641,7 @@ class FrameStructuralViewResponse(TypedDict):
     period_grain: str
     coverage: tuple[str, str] | None
     series_count: int
+    selects_per_period: bool
 
 
 class Freshness(TypedDict):
@@ -865,6 +887,7 @@ class NewestFrameStructuralViewResponse(TypedDict):
     period_grain: str
     coverage: tuple[str, str] | None
     series_count: int
+    selects_per_period: bool
 
 
 class NoDataDenominator(TypedDict):
@@ -974,6 +997,9 @@ class OptionAvailability(TypedDict):
 class OptionsFor(TypedDict):
     role: str
     scope: NotRequired[Literal["peers", "children"] | None]
+
+
+type OriginGroup = Literal["dfo", "data_commons", "un"]
 
 
 class OriginPublisher(TypedDict):
@@ -1179,16 +1205,11 @@ class Relaxation(TypedDict):
     dropped_value_dcids: list[str]
 
 
-class ReleaseDocumentResponse(TypedDict):
-    catalog_version: str
-    schema_version: int
-    member_types: list[str]
-    constraint_ids: list[str]
-    retry_modes: dict[str, str]
-    envelope_schema: dict[str, Any]
-    component_schemas: dict[str, dict[str, Any]]
-    intent_schemas_tolerant: dict[str, dict[str, Any]]
-    minimal_intents: dict[str, dict[str, Any]]
+class ReleaseLimits(TypedDict):
+    MAX_LINE_CHART_SERIES: int
+    MAX_SERIES_PER_COMPONENT: int
+    MAX_TABLE_ROWS: int
+    MAX_POINTS_PER_SERIES: int
 
 
 class ReleaseModel(TypedDict):
@@ -1274,6 +1295,12 @@ class ResolvedRootBody(TypedDict):
 class ResolvedScope(TypedDict):
     axis: Literal["observationAbout", "origin", "destination"]
     members: list[ResolvedEntity]
+
+
+type UntoldGroupItem = str
+
+
+type UntoldGroup = list[UntoldGroupItem]
 
 
 class RetentionModel(TypedDict):
@@ -1739,6 +1766,9 @@ class UnavailableRootBody(TypedDict):
     fix: NotRequired[dict[str, JsonValue] | None]
 
 
+type UndirectedRule = Literal["complement", "operation", "declaration", "coverage"]
+
+
 class UnitAlternative(TypedDict):
     currency: str | IdentityCurrencyRole
     label: str
@@ -1790,10 +1820,32 @@ class UsageTerm(TypedDict):
     types: list[str]
 
 
+class VariableItem(TypedDict):
+    ref: str
+    label: str | None
+    origins: list[OriginGroup]
+    datasets: list[str]
+    sources: list[str]
+
+
 class VariableSide(TypedDict):
     stat_var: str
     label: NotRequired[str]
     at_mint: NotRequired[Literal[True]]
+
+
+class VariablesPage(TypedDict):
+    items: list[VariableItem]
+    next_cursor: str | None
+    complete: bool
+    total: int | None
+    gaps: list[str]
+    built_from: dict[
+        Literal["origin_catalogue", "coverage_index", "code_index", "graph_release"],
+        str,
+    ]
+    origins_served: list[OriginGroup]
+    listing: str
 
 
 class VaryingColumnModel(TypedDict):
@@ -1812,6 +1864,13 @@ type Verb = Literal[
     "sum_of",
     "quotient_of",
 ]
+
+
+class VersionDefinition(TypedDict):
+    schema_version: NotRequired[Literal[1]]
+    spec_id: str
+    content_version: str
+    definition: DefinitionModel
 
 
 class VersionHistoryEntry(TypedDict):
@@ -2097,10 +2156,31 @@ class AnchorAnswer(TypedDict):
     roots: list[RootVersion]
 
 
+class AskedDirection(TypedDict):
+    words: AskedName
+    places: list[Place]
+    axis: RoleAxis
+    read_by: UndirectedRule
+    listed_by: NotRequired[list[ListedByItem]]
+    listed_label: NotRequired[AskedName | None]
+
+
 class AskedExclusion(TypedDict):
     phrase: str
     organisations: NotRequired[list[AskedOrganisation]]
     idle_measure: NotRequired[str | None]
+
+
+class AskedSet(TypedDict):
+    role: str
+    group: EntityGroup
+    members: list[Member]
+    named_alone: NotRequired[list[NamedAloneItem]]
+
+
+class AskedSide(TypedDict):
+    axis: RoleAxis
+    entities: list[Entity]
 
 
 class AskedWarning(TypedDict):
@@ -2568,14 +2648,6 @@ class ParsedPart(TypedDict):
     separate: NotRequired[bool]
 
 
-class PartAsked(TypedDict):
-    measure: NotRequired[list[AskedMeasure]]
-    window: Literal["named", "latest", "all"]
-    excluded_datasets: NotRequired[list[str]]
-    exclusions: NotRequired[list[AskedExclusion]]
-    warnings: NotRequired[list[AskedWarning]]
-
-
 class PinResponse(TypedDict):
     schema_version: NotRequired[Literal[1]]
     pinned: PinnedCoordinates
@@ -2659,6 +2731,19 @@ class RecipeDroppedSeries(TypedDict):
 class RecipeLeftOut(TypedDict):
     series: list[RecipeDroppedSeries]
     complete: bool
+
+
+class ReleaseDocumentResponse(TypedDict):
+    catalog_version: str
+    schema_version: int
+    member_types: list[str]
+    constraint_ids: list[str]
+    retry_modes: dict[str, str]
+    envelope_schema: dict[str, Any]
+    component_schemas: dict[str, dict[str, Any]]
+    intent_schemas_tolerant: dict[str, dict[str, Any]]
+    minimal_intents: dict[str, dict[str, Any]]
+    limits: ReleaseLimits
 
 
 class RenderBody(TypedDict):
@@ -3269,6 +3354,18 @@ class AnchorRequest(TypedDict):
     latest: NotRequired[Latest]
 
 
+class AskedQuestion(TypedDict):
+    members_in_words: NotRequired[bool]
+    entity_words: NotRequired[dict[AskedName, AskedName]]
+    named_sides: NotRequired[list[RoleAxis]]
+    whole_sides: NotRequired[list[AskedSide]]
+    dataset: NotRequired[str | None]
+    named_sets: NotRequired[list[AskedSet]]
+    whole_named: NotRequired[list[AskedPopulation]]
+    undirected: NotRequired[AskedDirection | None]
+    noted_words: NotRequired[list[AskedNotedWord] | None]
+
+
 class Availability(TypedDict):
     scope: Literal["dfo"]
     summary: AvailabilitySummary
@@ -3609,6 +3706,15 @@ class ParsedInput(TypedDict):
     carried_entries: NotRequired[list[Entry] | None]
 
 
+class PartAsked(TypedDict):
+    measure: NotRequired[list[AskedMeasure]]
+    window: Literal["named", "latest", "all"]
+    excluded_datasets: NotRequired[list[str]]
+    exclusions: NotRequired[list[AskedExclusion]]
+    warnings: NotRequired[list[AskedWarning]]
+    question: NotRequired[AskedQuestion | None]
+
+
 class PartOrigin(TypedDict):
     identity: BaseIdentity
     entity_groups: NotRequired[
@@ -3789,6 +3895,11 @@ class ResubmitPlaceholderEntry(TypedDict):
     origin: NotRequired[PartOrigin | None]
     excluded_sources: NotRequired[list[str]]
     warnings: NotRequired[list[Warning]]
+    restatement: NotRequired[ParsedPart | None]
+    form: NotRequired[ParsedPart | None]
+    bound_roles: NotRequired[list[Literal["observationAbout", "origin", "destination"]]]
+    direction_readings: NotRequired[list[dict[str, RoleAxis]]]
+    untold_groups: NotRequired[list[UntoldGroup]]
 
 
 class SchemaCheckRow(TypedDict):

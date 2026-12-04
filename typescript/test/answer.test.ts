@@ -399,6 +399,57 @@ describe("choose", () => {
     });
   });
 
+  const refusedSiblingEntry = {
+    entry_kind: "placeholder",
+    variable_text: "savings",
+    status: "no_data",
+    reason: "variable_not_resolved",
+    restatement: { variable_text: "savings", entities: [] },
+    form: { variable_text: "savings", time_text: "since 2015" },
+    bound_roles: ["observationAbout"],
+    direction_readings: [{ Kenya: "destination" }],
+    untold_groups: [["origin"]],
+  };
+  for (const ready of [true, false]) {
+    test(`a pick posts ${ready ? "its ready entry" : "its identity when no ready entry names it"}, and a refused sibling its entry whole`, async () => {
+      const resolution = body("resubmit-placeholder-without-restatement");
+      const [candidates, refused] = resolution["parts"] as [
+        CandidatesPart,
+        Record<string, unknown>,
+      ];
+      const chosen = candidates.candidates.specs[1]!;
+      const readyEntry = {
+        entry_kind: "identity",
+        variable_text: candidates.variable_text,
+        identity: chosen.definition.identity,
+        asked: { window: "named", excluded_datasets: ["IATI"] },
+      };
+      const keyedBy = candidates.candidates.specs[ready ? 1 : 0]!.spec_id;
+      (candidates as Record<string, unknown>)["reading_entries"] = { [keyedBy]: readyEntry };
+      refused["entry"] = refusedSiblingEntry;
+      const { fetch, seen } = mockFetch(json(body("answer-definite-fetch")));
+      const answer = answerFromBody(resolution, offline(fetch), null);
+
+      await answer.choose(1, { part: 0 });
+
+      const posted = JSON.parse(seen[0]!.body!) as { input: { entries: unknown[] } };
+      const picked = ready
+        ? readyEntry
+        : {
+            variable_text: candidates.variable_text,
+            entry_kind: "identity",
+            identity: chosen.definition.identity,
+            ...(chosen.resolved.entity_groups
+              ? { entity_groups: chosen.resolved.entity_groups }
+              : {}),
+            ...(candidates.reading_assumptions?.[chosen.spec_id]
+              ? { assumptions: candidates.reading_assumptions[chosen.spec_id] }
+              : {}),
+          };
+      assert.deepEqual(posted.input.entries, [picked, refusedSiblingEntry]);
+    });
+  }
+
   test("a several-part choice of a candidate posts identities for the definite and the chosen part", async () => {
     const definite = (body("answer-definite-fetch")["parts"] as DefinitePart[])[0]!;
     const groups = { origin: { label: "Germany", ref: "country/DEU" } };
@@ -406,6 +457,8 @@ describe("choose", () => {
     // A part without the entry Search built posts the identity built from its spec.
     delete definite["entry"];
     const candidates = (body("answer-candidates-choose-fetch")["parts"] as CandidatesPart[])[0]!;
+    // A part without the ready entry for the pick posts the identity built from the candidate.
+    delete candidates.reading_entries;
     const chosen = candidates.candidates.specs[1]!;
     const resolution = {
       ...body("answer-definite-fetch"),
@@ -709,10 +762,14 @@ describe("candidates", () => {
     const offered = (search!.response.json as { parts: Record<string, unknown>[] }).parts[0]!;
     const specId = (offered as CandidatesPart).candidates.specs[0]!.spec_id;
     offered["reading_assumptions"] = { [specId]: listed };
+    // The echo is the built identity's; a ready entry would post as Search sent it.
+    delete offered["reading_entries"];
     (resubmit!.response.json as { parts: Record<string, unknown>[] }).parts[0]!["assumptions"] =
       listed;
-    const posted = resubmit!.request.json as { input: { entries: { assumptions: unknown }[] } };
-    posted.input.entries[0]!.assumptions = [assumed];
+    // The pick posts the identity built from the part, with the items the client read.
+    const posted = resubmit!.request.json as { input: { entries: Record<string, unknown>[] } };
+    const { entry_kind, variable_text, identity } = posted.input.entries[0]!;
+    posted.input.entries[0] = { entry_kind, variable_text, identity, assumptions: [assumed] };
     const { transport, remaining } = replay(scenario);
 
     const answer = await clientOver(transport).search(stepOf(scenario, 0, "search").question);

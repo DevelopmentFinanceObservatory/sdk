@@ -92,8 +92,10 @@ export type AnswerSummary = StepSummary & {
   specs: string[];
   gaps: { part: number; kind: string; options: number }[];
   /** A follow_source step's: the key of the one row the followed part marks current, and the
-   *  other parts whose status or spec_id changed or that one answer lacks. */
+   *  other parts the click changed. */
   followed?: { current_source: string | null; changed_parts: number[] };
+  /** A choose step's that posted: the other parts the choice changed. */
+  chosen?: { changed_parts: number[] };
 };
 
 /** How the client followed one long build: `poll_waits` in seconds. */
