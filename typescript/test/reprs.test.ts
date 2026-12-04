@@ -14,6 +14,7 @@ import { latestYear } from "../src/core/periods.ts";
 import { RawResponse, Transport } from "../src/http/transport.ts";
 import { Answer, answerFromBody, SearchWarning } from "../src/search/answer.ts";
 import { Catalogue, Code, Match, Node } from "../src/search/lookup-results.ts";
+import { StatVar, StatVars } from "../src/search/stat-vars.ts";
 import type { GraphNode } from "../src/search/lookup-results.ts";
 import type { CatalogueResponse, EntityRef, ResolveResult } from "../src/wire.ts";
 import { NO_EXCHANGES, replay, scenarioBytes, scenarios } from "./replay.ts";
@@ -134,7 +135,7 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
   [
     "lookup",
     () => lookup,
-    "<Lookup: resolve(names), node(dcid), errorCode(code), catalogue()>",
+    "<Lookup: resolve(names), node(dcid), errorCode(code), catalogue(), statVars()>",
     true,
   ],
   [
@@ -212,6 +213,44 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
     () => new Catalogue(catalogueOf("cat_1", "Life expectancy in Kenya")),
     "108,917 indicators, 92 datasets, 42 publishers, 246 countries; " +
       '1 example question, such as "Life expectancy in Kenya"',
+    true,
+  ],
+  [
+    "stat-var",
+    () => new StatVar("Amount_Debt_Service", "Debt service", ["dfo", "data_commons"], [], []),
+    "Debt service  Amount_Debt_Service  (dfo, data_commons)",
+    true,
+  ],
+  [
+    "stat-var-unnamed",
+    () => new StatVar("Count_Person", null, ["data_commons"], [], []),
+    "Count_Person  (data_commons)",
+    true,
+  ],
+  [
+    "stat-vars",
+    () =>
+      new StatVars({
+        items: Array.from({ length: 1234 }, () => new StatVar("Count_Person", null, [], [], [])),
+        complete: true,
+        gaps: ["labels_not_held"],
+        builtFrom: {},
+        originsServed: ["dfo"],
+      }),
+    "1,234 StatVars, complete; gaps: labels_not_held",
+    true,
+  ],
+  [
+    "stat-vars-not-served",
+    () =>
+      new StatVars({
+        items: [],
+        complete: false,
+        gaps: ["origin_not_served"],
+        builtFrom: {},
+        originsServed: ["dfo"],
+      }),
+    "0 StatVars, incomplete; gaps: origin_not_served",
     true,
   ],
   [
@@ -534,6 +573,10 @@ const TAINTED_ROWS: [string, (taint: string) => { toString(): string }][] = [
       }),
   ],
   ["a catalogue", (taint) => new Catalogue(catalogueOf("cat_1", `GDP${taint}`))],
+  [
+    "a StatVar",
+    (taint) => new StatVar(`Count_Person${taint}`, `People${taint}`, [`dfo${taint}`], [], []),
+  ],
   ["a dataset ref", (taint) => DATASETS.get(taint)!.ref],
   ["a card", (taint) => cardOf(`German ODA${taint}`)],
   ["a share", (taint) => shareOf(`https://developmentfinance.org/s/k3Qx8vTa${taint}`)],

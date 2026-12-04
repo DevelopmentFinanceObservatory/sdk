@@ -104,7 +104,10 @@ export type {
   LookupOptions,
   NodeOptions,
   ResolveOptions,
+  StatVarsOptions,
 } from "./search/lookups.ts";
+export { StatVar, StatVars } from "./search/stat-vars.ts";
+export type { StatVarOrigin } from "./search/stat-vars.ts";
 export { Catalogue, Code, Entity, Match, Node } from "./search/lookup-results.ts";
 export type { GraphNode } from "./search/lookup-results.ts";
 export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operation.ts";

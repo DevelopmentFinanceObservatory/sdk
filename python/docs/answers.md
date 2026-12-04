@@ -267,6 +267,21 @@ PPG external debt service of Kenya
 
 `catalogue.counts` holds the counts, aid flows included, and `catalogue.raw` the variable and place behind each example.
 
+`dfo.lookup.stat_vars()` lists the StatVars behind the catalogue's `indicators` count, one row per StatVar, with its name, origins, datasets and sources. `origin=`, `source=` and `dataset=` narrow it:
+
+```python
+dfo_own = dfo.lookup.stat_vars(origin="dfo")
+print(dfo_own)
+print(dfo_own.to_pandas()["name"].head(2).tolist())
+```
+
+```text
+29,469 StatVars, complete
+['Official development finance mobilising private finance (gross disbursements)', 'Official development finance mobilising private finance through guarantees (gross disbursements)']
+```
+
+A StatVars is a table. `to_pandas()`, `to_polars()` and `to_arrow()` convert it, and `for row in stat_vars` raises `TypeError` naming them. `len(stat_vars)` counts the StatVars, and `stat_vars.total` gives the same count, or None when the list is not complete. `complete` is False when the server marks the table incomplete, and when `origin=` names an origin the deployment does not serve, with the gap `origin_not_served` in `stat_vars.gaps`. Every list keeps the table's gaps, such as `labels_not_held`, filtered or not. `to_pandas()` puts `complete`, `gaps`, `built_from` and `origins_served` in the frame's `attrs`, and `to_arrow()` in the schema metadata. A `source` or `dataset` the table does not list raises `NotFoundError` with the code `node_not_held`, naming the nearest it lists. `stat_vars.built_from` names the catalogue, coverage and code index builds the table was read from. Each call sends one request, and the server answers 304 with no body while the table in the [cache](cache.md) is current, so only a new build downloads the file again.
+
 ## Gap kinds
 
 `answer.gaps` and `IncompleteAnswerError.gaps` hold one `Gap` per part without a reading, with its `part_index`, `part`, `kind`, `message`, and `options`. A part with several readings offers its candidates as options, and a place that matches several offers one `Option` per place.

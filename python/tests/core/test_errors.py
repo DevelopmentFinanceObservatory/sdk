@@ -399,6 +399,8 @@ _BUILTIN_RAISES = {
     # Iteration, indexing and pickling refuse with the data model's TypeError.
     ("_datasets/dataset.py", "__iter__"),
     ("_datasets/dataset.py", "__getitem__"),
+    ("_search/stat_vars.py", "__iter__"),
+    ("_search/stat_vars.py", "__getitem__"),
     ("_config/keys.py", "__reduce__"),
 }
 

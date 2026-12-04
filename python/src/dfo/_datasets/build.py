@@ -175,6 +175,14 @@ class Cache(Protocol):
         """Stored manifests for a spec and rendering, newest first."""
         ...
 
+    def stat_var_tables(self) -> tuple[str, ...]:
+        """The digests of the StatVar tables stored, most recent first."""
+        ...
+
+    def note_stat_var_table(self, digest: str, /) -> None:
+        """Record `digest`, a StatVar table stored, as the most recent."""
+        ...
+
 
 def rendering_for(layout: str, *, party_totals: bool) -> Rendering:
     """The bare Parquet rendering both clients build for `layout`, the party-totals

@@ -34,6 +34,7 @@ from dfo._sync._http.transport import Transport
 from dfo._sync._search.lookups import Lookup
 from tests._data import DATA, load
 from tests._fetch_support import Replay
+from tests._stat_vars import served, table_bytes
 
 DEFAULT_URL = "https://default.example.org/api"
 QUESTION = "ODA disbursements from Germany to Nigeria for basic health care"
@@ -66,6 +67,7 @@ def parameters(function: Callable[..., Any]) -> list[inspect.Parameter]:
         (dfo.lookup.node, Lookup.node),
         (dfo.lookup.error_code, Lookup.error_code),
         (dfo.lookup.catalogue, Lookup.catalogue),
+        (dfo.lookup.stat_vars, Lookup.stat_vars),
         (dfo.pin, Client.pin),
         (dfo.file_url, Client.file_url),
         (dfo.share, Client.share),
@@ -222,10 +224,13 @@ def test_the_lookup_functions_ask_the_default_client(
             "examples": [],
         },
     }
+    table = table_bytes()
     seen: list[str] = []
 
     def serve(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
+        if request.url.path == "/api/graph/variables/table":
+            return served(table)
         return httpx2.Response(200, json=bodies[request.url.path])
 
     mock_clients(monkeypatch, {DEFAULT_URL: serve})
@@ -233,7 +238,8 @@ def test_the_lookup_functions_ask_the_default_client(
     dfo.lookup.node("country/NGA")
     dfo.lookup.error_code("spec_not_found")
     dfo.lookup.catalogue()
-    assert seen == list(bodies)
+    assert len(dfo.lookup.stat_vars(origin="dfo")) == 3
+    assert seen == [*bodies, "/api/graph/variables/table"]
 
 
 def test_the_deprecated_code_function_warns_and_reads_as_error_code(

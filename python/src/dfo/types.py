@@ -21,6 +21,9 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 `MaxRetriesArgument` type a client's `timeout` and `max_retries`, and
 `FROM_ENVIRONMENT`, their default, reads `DFO_TIMEOUT` and `DFO_MAX_RETRIES`.
 
+`StatVars` is what `dfo.lookup.stat_vars` returns, and `StatVarOrigin` the
+origin groups its `origin` takes.
+
 `Severity`, `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason`
 and `ResolveKind` are the values the served contract lists for each field. A
 field the client reads takes `Name | str`, since a newer server can send a value
@@ -110,6 +113,7 @@ from dfo._generated.wire import (
     Severity,
 )
 from dfo._search.answer import AsyncAnswer
+from dfo._search.stat_vars import StatVarOrigin, StatVars
 
 __all__ = [
     "CLIENT_TIMEOUT",
@@ -178,6 +182,8 @@ __all__ = [
     "Source",
     "Start",
     "StatChange",
+    "StatVarOrigin",
+    "StatVars",
     "SummedReading",
     "UnitConversion",
     "UnknownPart",

@@ -51,9 +51,12 @@ from dfo._datasets.dataset import Dataset, LeftOutSeries, LeftOutStep, build_dat
 from dfo._datasets.publication import Card, Served, Share
 from dfo._datasets.recipe import recipe
 from dfo._search.lookups import AsyncLookup
+from dfo._search.stat_vars import StatVars, read_stat_var_table
 from dfo._sync._search.answer import Answer
 from tests._data import load
 from tests._datasets import recorded_member
+from tests._stat_vars import ROWS as STAT_VAR_ROWS
+from tests._stat_vars import table_bytes
 
 SPEC_ID = "spec_" + "3f1a" * 8
 LONG = "Kenya's percent of total government expenditure on education, 2015 to 2022"
@@ -118,6 +121,15 @@ def _match(
 def _catalogue(examples: tuple[str, ...]) -> Catalogue:
     counts = {"publishers": 7, "variables": 13847, "aid": {}}
     return Catalogue("v1", counts, examples, {})
+
+
+def _stat_vars(**filters: str) -> StatVars:
+    return read_stat_var_table(table_bytes()).select(**filters)  # ty: ignore[invalid-argument-type]
+
+
+def _hostile_stat_vars() -> StatVars:
+    table = table_bytes(STAT_VAR_ROWS[:1], metadata={"gaps": [HOSTILE]})
+    return read_stat_var_table(table).select()
 
 
 _EDUCATION = Notice("empty_result", "warn", "The frame holds zero observations.")
@@ -242,13 +254,14 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     (
         "lookup",
         _lookup,
-        "<Lookup: resolve(*names), node(dcid), error_code(code), catalogue()>",
+        "<Lookup: resolve(*names), node(dcid), error_code(code), catalogue(), stat_vars()>",
         True,
     ),
     (
         "async-lookup",
         _async_lookup,
-        "<AsyncLookup: resolve(*names), node(dcid), error_code(code), catalogue()>",
+        "<AsyncLookup: resolve(*names), node(dcid), error_code(code), catalogue(), "
+        "stat_vars()>",
         True,
     ),
     (
@@ -344,6 +357,26 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         lambda: _catalogue(("ODA to Kenya since 2015",)),
         'Catalogue(7 publishers, 13,847 variables; 1 example question, such as "ODA '
         'to Kenya since 2015")',
+        True,
+    ),
+    (
+        "stat-vars",
+        _stat_vars,
+        "StatVars(5 StatVars, complete; gaps: labels_not_held)",
+        True,
+    ),
+    (
+        "stat-vars-one",
+        lambda: _stat_vars(source="source/OECD"),
+        "StatVars(1 StatVar, complete; gaps: labels_not_held)",
+        True,
+    ),
+    (
+        "stat-vars-origin-not-served",
+        lambda: read_stat_var_table(
+            table_bytes(metadata={"origins_served": ["dfo"]})
+        ).select(origin="un"),
+        "StatVars(0 StatVars, incomplete; gaps: labels_not_held, origin_not_served)",
         True,
     ),
     (
@@ -601,6 +634,7 @@ HOSTILE_ROWS: list[tuple[str, Callable[[], str], bool]] = [
     ("entity", lambda: repr(Entity(HOSTILE, HOSTILE, HOSTILE)), False),
     ("code", lambda: str(Code(HOSTILE, HOSTILE, {})), False),
     ("catalogue", lambda: str(_catalogue((HOSTILE,))), False),
+    ("stat-vars", lambda: repr(_hostile_stat_vars()), False),
     (
         "citation-source",
         lambda: repr(CitationSource("x", HOSTILE, licence=HOSTILE)),
