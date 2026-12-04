@@ -15,7 +15,6 @@ import type {
   DatasetResubmitInput,
   Departure,
   ParsedInput,
-  PartSource,
   ParsedPart,
   RequestedOperation,
   Warning,
@@ -27,7 +26,28 @@ import type {
  * offered row with `answer.follow`, which posts its `request` to Search and returns the answer
  * from that source. The current row and a greyed row carry no request.
  */
-export type SourceRow = {
+/** What a source row stands for: the row back to the part's first answer (`default`), a dataset
+ *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
+ *  (`same_series`); another string from a newer server. */
+export type SourceKind = "default" | "equivalent" | "same_series" | (string & {});
+
+/** Whether a source row can answer the question: `offered` or `greyed`; another string from a
+ *  newer server. */
+export type SourceStatus = "offered" | "greyed" | (string & {});
+
+/** Why a greyed source row cannot answer the question; another string from a newer server. */
+export type SourceReason =
+  | "source_excluded"
+  | "role_not_published"
+  | "no_counterpart"
+  | "not_declared"
+  | "measure_not_published"
+  | "facet_not_available"
+  | "no_data"
+  | "mint_failed"
+  | (string & {});
+
+export type PartSource = {
   /** The source's ref, unique within the part's rows, such as `provenance/OECDDAC2A`; `default`
    *  for the row back to the part's first answer. */
   readonly key: string;
@@ -35,14 +55,14 @@ export type SourceRow = {
   readonly label: string;
   /** `default`, `equivalent` (a dataset that publishes the same quantity, whose series can
    *  differ) or `same_series` (another publisher of the answer's own series). */
-  readonly kind: PartSource["kind"];
+  readonly kind: SourceKind;
   /** `offered` when the row is current or can be followed, `greyed` when the source cannot answer
    *  the question. */
-  readonly status: PartSource["status"];
+  readonly status: SourceStatus;
   /** Whether the part's answer reads from this source. */
   readonly current: boolean;
   /** Why a greyed row cannot answer, such as `role_not_published`; null on an offered row. */
-  readonly reason: NonNullable<PartSource["reason"]> | null;
+  readonly reason: SourceReason | null;
   /** The measure an answer from this source shows, such as "gross disbursements"; null on a
    *  greyed row. */
   readonly measureLabel: string | null;
@@ -67,7 +87,7 @@ export type PartFacts = {
   readonly warnings: readonly Warning[];
   /** The sources the part's answer can read from, one per item of its `sources` in order, so a
    *  row's index is its index in the response; empty when Search lists none. */
-  readonly sources: readonly SourceRow[];
+  readonly sources: readonly PartSource[];
 };
 
 /** A part's facts, read afresh on each call. `answer.facts[i]` is `partFacts(answer.parts[i])`. */
@@ -93,9 +113,9 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
 /** A part's source rows, one per item of the list. An item that is not an object reads as a row
  *  with no members, and a member of another JSON type as absent: `key`, `label`, `kind` and
  *  `status` as "", and a `request` that is not an object as null. */
-export function sourcesOf(value: unknown): readonly SourceRow[] {
+export function sourcesOf(value: unknown): readonly PartSource[] {
   return Object.freeze(
-    list(value).map((item): SourceRow => {
+    list(value).map((item): PartSource => {
       const row = isRecord(item) ? item : {};
       const request = row["request"];
       return Object.freeze({

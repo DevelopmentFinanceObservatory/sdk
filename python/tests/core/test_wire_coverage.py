@@ -5,6 +5,7 @@ it to an attribute or records that the class leaves it out.
 """
 
 from dataclasses import fields
+from typing import get_args, get_type_hints
 
 import pytest
 
@@ -103,7 +104,7 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
         },
     ),
     (
-        _types.SourceRow,
+        _types.PartSource,
         _wire.PartSource,
         {
             "key": "key",
@@ -248,3 +249,21 @@ def test_public_class_covers_its_wire_type(
     assert set(members) == wire_members
     attributes = {f.name for f in fields(public)}
     assert {a for a in members.values() if a is not None} <= attributes
+
+
+@pytest.mark.parametrize(
+    ("alias", "member"),
+    [
+        (_types.SourceKind, "kind"),
+        (_types.SourceStatus, "status"),
+        (_types.SourceReason, "reason"),
+    ],
+    ids=["kind", "status", "reason"],
+)
+def test_a_source_rows_known_values_are_the_wires(alias: object, member: str) -> None:
+    """`SourceKind`, `SourceStatus` and `SourceReason` list the values the served
+    `PartSource` gives its member, so a value the contract adds fails here."""
+    wire = get_type_hints(_wire.PartSource)[member]
+    known = [arg for arg in get_args(wire) if arg is not type(None)]
+    literal = known[0] if len(known) == 1 and get_args(known[0]) else wire
+    assert get_args(alias.__value__) == get_args(literal)  # type: ignore[attr-defined]

@@ -21,6 +21,7 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     option_line,
 )
 from dfo._datasets.progress import progress_mode
@@ -111,7 +112,12 @@ def answer_text(answer: AnswerView, /, *, codes: Sequence[str | None] | None) ->
     if answer.complete:
         lines = [line for _, line in hints(answer, departures=False)]
         return _text_lines(
-            [answer.sentence or "", *(f"  {line}" for line in lines), _FETCH_LINE]
+            [
+                answer.sentence or "",
+                *(f"  {line}" for line in lines),
+                *_follow_lines(answer),
+                _FETCH_LINE,
+            ]
         )
     return _incomplete(answer, lead="Answered", codes=codes)
 
@@ -211,10 +217,55 @@ def _incomplete(
         for gap in answer.gaps
         if (call := _choose_call(answer, gap, several=several)) is not None
     )
+    lines.extend(_follow_lines(answer))
     if count:
         noun = "part" if count == 1 else "parts"
         lines.append(f"  Or take the answered {noun}: answer.fetch(partial=True)")
     return _text_lines(lines)
+
+
+def followable(row: PartSource, /) -> bool:
+    """Whether `follow` can read a part from `row`: offered, not current and
+    carrying a request."""
+    return row.status == "offered" and not row.current and row.request is not None
+
+
+def followable_parts(parts: Sequence[Part], /) -> list[int]:
+    """The indices of the parts with a row to follow, which `follow` without
+    `part` picks among."""
+    return [
+        index
+        for index, part in enumerate(parts)
+        if any(followable(row) for row in part.sources)
+    ]
+
+
+def _follow_lines(answer: AnswerView) -> list[str]:
+    """One line per part with a row to follow: the other sources it offers and
+    the call that follows the first, naming the part when several qualify."""
+    listed = followable_parts(answer.parts)
+    lines = []
+    for index in listed:
+        rows = [row for row in answer.parts[index].sources if followable(row)]
+        names = ", ".join(row.label or row.key for row in rows)
+        if len(listed) == 1:
+            lines.append(
+                f"  Other sources: {names} · answer.follow({_quote(rows[0].key)})"
+            )
+            continue
+        part = _named_part(answer, index)
+        lines.append(
+            f"  Other sources for {_quote(answer.parts[index].variable_text)}: {names}"
+            f" · answer.follow({_quote(rows[0].key)}, part={part})"
+        )
+    return lines
+
+
+def _named_part(answer: AnswerView, index: int) -> str:
+    """The part's words when they name it alone, else its index."""
+    text = answer.parts[index].variable_text
+    named = [part for part in answer.parts if part.variable_text == text]
+    return _quote(text) if text and len(named) == 1 else str(index)
 
 
 def _asked(parts: Sequence[Part], codes: Sequence[str | None] | None) -> str:
@@ -257,10 +308,8 @@ def _choose_call(answer: AnswerView, gap: Gap, *, several: bool) -> str | None:
 
 
 def _part_key(answer: AnswerView, gap: Gap) -> str:
-    """The part's words when they name it alone, else its index."""
-    text = gap.part.variable_text
-    named = [part for part in answer.parts if part.variable_text == text]
-    return _quote(text) if text and len(named) == 1 else str(gap.part_index)
+    """The gap's part's words when they name it alone, else its index."""
+    return _named_part(answer, gap.part_index)
 
 
 def _option_key(answer: AnswerView, option: Option, gap: Gap) -> str:

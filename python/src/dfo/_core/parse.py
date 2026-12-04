@@ -15,6 +15,7 @@ from typing import Any, Final
 
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import ContractError, client_error
+from dfo._core.json_text import frozen_object
 from dfo._core.types import (
     Assumption,
     Candidate,
@@ -28,8 +29,8 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     RequestedOperation,
-    SourceRow,
     Spec,
     UnitConversion,
     UnknownPart,
@@ -337,18 +338,20 @@ def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
     )
 
 
-def parse_sources(sources: object, /) -> tuple[SourceRow, ...]:
+def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
     """A part's source rows, one per item of its `sources` list in order, so a
     row's index is its index in the response. A list that is not one reads as
     none, an item that is not an object reads as a row with no members, and a
     member of another JSON type reads as absent: a `key`, `label`, `kind` or
-    `status` as "", and a `request` that is not an object as None."""
+    `status` as "", and a `request` that is not an object as None. A row's
+    `request` is a read-only deep copy, so an edit to the decoded body leaves
+    what `follow` posts as the server sent it."""
     rows = []
     for item in _list(sources):
         row = _object(item)
         request = row.get("request")
         rows.append(
-            SourceRow(
+            PartSource(
                 key=_text(row.get("key")),
                 label=_text(row.get("label")),
                 kind=_text(row.get("kind")),
@@ -360,7 +363,9 @@ def parse_sources(sources: object, /) -> tuple[SourceRow, ...]:
                 caveats=tuple(
                     code for code in _list(row.get("caveats")) if isinstance(code, str)
                 ),
-                request=request if isinstance(request, Mapping) else None,
+                request=frozen_object(request)
+                if isinstance(request, Mapping)
+                else None,
                 raw=row,
             )
         )

@@ -791,10 +791,21 @@ def rows_sharing_a_key() -> dict[str, Any]:
     return wire
 
 
+def rows_sharing_a_label() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[4]["label"] = rows[0]["label"]
+    return wire
+
+
 CRS = "provenance/OECDCreditorReportingSystem"
 
 
-@pytest.mark.parametrize("source", [0, CRS], ids=["index", "key"])
+@pytest.mark.parametrize(
+    "source",
+    [0, CRS, "OECD Creditor Reporting System (CRS)"],
+    ids=["index", "key", "label"],
+)
 def test_follow_posts_the_rows_request_unchanged(source: int | str) -> None:
     first = sources_offered(0)
     answer, server = ask("ODA to Kenya in 2022", first, sources_offered(1))
@@ -832,6 +843,8 @@ def test_follow_posts_the_rows_request_unchanged(source: int | str) -> None:
         (lambda: load("search-1.json"), (0, 0)),
         (offered_row_without_request, (0, None)),
         (rows_sharing_a_key, (CRS, None)),
+        (rows_sharing_a_label, ("OECD Creditor Reporting System (CRS)", None)),
+        (lambda: load_scenario_answer("choose-option-beside-definite"), (0, None)),
         (current_row_with_request, (2, None)),
         (greyed_row_with_request, (1, None)),
     ],
@@ -851,6 +864,8 @@ def test_follow_posts_the_rows_request_unchanged(source: int | str) -> None:
         "part-lists-no-sources",
         "row-without-request",
         "rows-share-a-key",
+        "rows-share-a-label",
+        "no-part-has-a-row-to-follow",
         "current-row-with-request",
         "greyed-row-with-request",
     ],
@@ -899,10 +914,71 @@ def test_a_key_that_names_no_row_lists_the_rows_and_the_nearest() -> None:
         answer.follow("provenance/OECDDAC2")
     assert message_of(caught.value) == (
         'Part 0 lists no source "provenance/OECDDAC2"; did you mean '
-        '"provenance/OECDDAC1"?\n  0 = provenance/OECDCreditorReportingSystem, '
-        "1 = provenance/OECDDAC1, 2 = provenance/OECDDAC2A (current), "
-        "3 = provenance/OECDDAC2B, 4 = dataset/InternationalAidTransparencyInitiative"
+        '"provenance/OECDDAC1"?\n  0 = provenance/OECDCreditorReportingSystem '
+        '"OECD Creditor Reporting System (CRS)", 1 = provenance/OECDDAC1 "OECD DAC1", '
+        '2 = provenance/OECDDAC2A "OECD DAC2a" (current), '
+        '3 = provenance/OECDDAC2B "OECD DAC2b", '
+        '4 = dataset/InternationalAidTransparencyInitiative "IATI"'
     )
+
+
+def test_a_label_two_rows_share_lists_them_by_key_and_label() -> None:
+    answer, server = ask("q", rows_sharing_a_label())
+    with pytest.raises(InvalidRequestError) as caught:
+        answer.follow("OECD Creditor Reporting System (CRS)")
+    assert message_of(caught.value) == (
+        '2 sources of part 0 have the label "OECD Creditor Reporting System (CRS)"; '
+        "name one by its key:\n  0 = provenance/OECDCreditorReportingSystem "
+        '"OECD Creditor Reporting System (CRS)", '
+        "4 = dataset/InternationalAidTransparencyInitiative "
+        '"OECD Creditor Reporting System (CRS)"'
+    )
+    assert len(server.posted) == 1
+
+
+def load_scenario_answer(name: str) -> dict[str, Any]:
+    """The first Search response the scenario `name` records."""
+    record = json.loads((CONTRACT / f"scenarios/{name}.json").read_text())
+    return copy.deepcopy(record["exchanges"][0]["response"]["json"])
+
+
+def test_follow_without_a_part_picks_the_only_part_with_a_row_to_follow() -> None:
+    """Part 0 lists only its current row, so the only row to follow is part
+    1's, though both parts list sources."""
+    first = sources_offered(2)
+    gross = first["parts"][0]
+    gross["sources"] = [row for row in gross["sources"] if row["current"]]
+    answer, server = ask("q", first, sources_offered(3))
+    answer.follow(CRS)
+    posted = server.posted[1]["input"]
+    assert posted == first["parts"][1]["sources"][0]["request"]
+
+
+def test_several_parts_with_a_row_to_follow_are_listed() -> None:
+    answer, _ = ask("q", sources_offered(2))
+    with pytest.raises(InvalidRequestError) as caught:
+        answer.follow(CRS)
+    assert message_of(caught.value) == (
+        "2 parts of this answer have another source to follow; name the part: "
+        "answer.follow(source, part=part).\n  0 = gross ODA, 1 = net ODA"
+    )
+
+
+def test_a_rows_request_is_a_read_only_copy_and_follow_posts_it_whole() -> None:
+    first = sources_offered(0)
+    sent = copy.deepcopy(first["parts"][0]["sources"][0]["request"])
+    answer, server = ask("q", first, sources_offered(1))
+    row = answer.parts[0].sources[0]
+    assert row.request is not None
+    with pytest.raises(TypeError):
+        row.request["kind"] = "tampered"  # type: ignore[index]  # the edit under test
+    entries = row.request["entries"]
+    with pytest.raises((TypeError, AttributeError)):
+        entries.append({})
+    # The decoded body is the client's own; an edit to it leaves the request.
+    answer.parts[0].raw["sources"][0]["request"]["kind"] = "tampered"
+    answer.follow(CRS)
+    assert server.posted[1]["input"] == sent
 
 
 def test_a_resubmit_echoes_a_parts_separate_flag_and_operations() -> None:

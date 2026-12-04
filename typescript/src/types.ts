@@ -37,7 +37,6 @@ export type {
   NoDataReason,
   Notice,
   ParsedInput,
-  PartSource,
   RequestedOperation,
   ResolvedSpec,
   ResolveKind,
@@ -117,7 +116,13 @@ export type { GraphNode } from "./search/lookup-results.ts";
 export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operation.ts";
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
-export type { PartFacts, SourceRow } from "./core/parse.ts";
+export type {
+  PartFacts,
+  PartSource,
+  SourceKind,
+  SourceReason,
+  SourceStatus,
+} from "./core/parse.ts";
 export type { Frozen } from "./core/json.ts";
 export { isKnownPart, PART_STATUSES } from "./core/parts.ts";
 export type {

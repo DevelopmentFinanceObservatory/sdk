@@ -24,8 +24,8 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 `StatVars` is what `dfo.lookup.stat_vars` returns, and `StatVarOrigin` the
 origin groups its `origin` takes.
 
-`Severity`, `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason`
-and `ResolveKind` are the values the served contract lists for each field. A
+`Severity`, `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason`,
+`ResolveKind`, `SourceKind`, `SourceStatus` and `SourceReason` are the values the served contract lists for each field. A
 field the client reads takes `Name | str`, since a newer server can send a value
 the contract does not list yet; an option the client takes, such as `kinds`,
 takes `Name`.
@@ -67,10 +67,13 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     PriceBasis,
     Rendering,
     RequestedOperation,
-    SourceRow,
+    SourceKind,
+    SourceReason,
+    SourceStatus,
     UnitConversion,
     UnknownPart,
     UnsupportedPart,
@@ -165,6 +168,7 @@ __all__ = [
     "Option",
     "Pairing",
     "Part",
+    "PartSource",
     "PartyTotalsLeftOut",
     "PriceBasis",
     "Progress",
@@ -181,7 +185,9 @@ __all__ = [
     "Share",
     "ShareTarget",
     "Source",
-    "SourceRow",
+    "SourceKind",
+    "SourceReason",
+    "SourceStatus",
     "Start",
     "StatChange",
     "StatVarOrigin",

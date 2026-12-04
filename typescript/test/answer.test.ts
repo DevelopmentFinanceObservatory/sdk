@@ -508,8 +508,20 @@ describe("follow", () => {
   const rowsOf = (wire: Record<string, unknown>): Record<string, unknown>[] =>
     (wire["parts"] as { sources: Record<string, unknown>[] }[])[0]!.sources;
 
-  for (const source of [0, CRS]) {
-    test(`posts the row's request unchanged, the row named by ${typeof source}`, async () => {
+  const CRS_LABEL = "OECD Creditor Reporting System (CRS)";
+  const sharingALabel = (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[4]!["label"] = rows[0]!["label"];
+    return wire;
+  };
+
+  for (const [by, source] of [
+    ["index", 0],
+    ["key", CRS],
+    ["label", CRS_LABEL],
+  ] as const) {
+    test(`posts the row's request unchanged, the row named by its ${by}`, async () => {
       const scenario = record("search-sources-offered");
       const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
       const answer = answerFromBody(offered(0), { ...offline(), transport }, "ODA to Kenya");
@@ -565,6 +577,13 @@ describe("follow", () => {
     ["a part that lists no sources", () => body("answer-mixed-fetch-raises"), 0, 1],
     ["an offered row without a request", withoutRequest, 0, undefined],
     ["a key two rows share", sharingAKey, CRS, undefined],
+    ["a label two rows share", sharingALabel, CRS_LABEL, undefined],
+    [
+      "no part when no part has a row to follow",
+      () => body("choose-option-beside-definite"),
+      0,
+      undefined,
+    ],
     ["the current row though it carries a request", withRequestOn(2), 2, undefined],
     ["a greyed row though it carries a request", withRequestOn(1), 1, undefined],
   ];
@@ -665,9 +684,65 @@ describe("follow", () => {
     assert.ok(error instanceof InvalidRequestError);
     assert.deepEqual(error.message.split("\n"), [
       'Part 0 lists no source "provenance/OECDDAC2"; did you mean "provenance/OECDDAC1"?',
-      "  0 = provenance/OECDCreditorReportingSystem, 1 = provenance/OECDDAC1, " +
-        "2 = provenance/OECDDAC2A (current), 3 = provenance/OECDDAC2B, " +
-        "4 = dataset/InternationalAidTransparencyInitiative",
+      '  0 = provenance/OECDCreditorReportingSystem "OECD Creditor Reporting System (CRS)", ' +
+        '1 = provenance/OECDDAC1 "OECD DAC1", 2 = provenance/OECDDAC2A "OECD DAC2a" (current), ' +
+        '3 = provenance/OECDDAC2B "OECD DAC2b", ' +
+        '4 = dataset/InternationalAidTransparencyInitiative "IATI"',
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("refuses a label two rows share, listing them by key and label", async () => {
+    const error = await rejection(
+      answerFromBody(sharingALabel(), offline(), null).follow(CRS_LABEL),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      `2 sources of part 0 have the label "${CRS_LABEL}"; name one by its key:`,
+      `  0 = provenance/OECDCreditorReportingSystem "${CRS_LABEL}", ` +
+        `4 = dataset/InternationalAidTransparencyInitiative "${CRS_LABEL}"`,
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("without a part follows the only part with a row to follow", async () => {
+    // Part 0 lists only its current row, so part 1 holds the only row to follow.
+    const first = offered(2);
+    const gross = (first["parts"] as { sources: Record<string, unknown>[] }[])[0]!;
+    gross.sources = gross.sources.filter((row) => row["current"] === true);
+    const { fetch, seen } = mockFetch(json(offered(3)));
+    await answerFromBody(first, offline(fetch), null).follow(CRS);
+    const posted = JSON.parse(seen[0]!.body!) as { input: unknown };
+    const net = (first["parts"] as { sources: { request: unknown }[] }[])[1]!;
+    assert.deepEqual(posted.input, net.sources[0]!.request);
+  });
+
+  test("the answer text names the other sources and the call that follows the first", () => {
+    const lines = String(answerFromBody(offered(0), offline(), null)).split("\n");
+    assert.deepEqual(lines.slice(1), [
+      `  Other sources: ${CRS_LABEL}, IATI · await answer.follow("${CRS}")`,
+      "  Fetch: answer.fetch()",
+    ]);
+  });
+
+  test("the answer text names each part with other sources", () => {
+    const lines = String(answerFromBody(offered(2), offline(), null)).split("\n");
+    assert.deepEqual(lines.slice(-3), [
+      '  Other sources for "gross ODA": OECD DAC2a, IATI · ' +
+        'await answer.follow("provenance/OECDDAC2A", { part: "gross ODA" })',
+      `  Other sources for "net ODA": ${CRS_LABEL} · ` +
+        `await answer.follow("${CRS}", { part: "net ODA" })`,
+      "  Fetch: answer.fetch()",
+    ]);
+  });
+
+  test("without a part lists the parts that have a row to follow", async () => {
+    const error = await rejection(answerFromBody(offered(2), offline(), null).follow(CRS));
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      "2 parts of this answer have another source to follow; name the part: " +
+        "answer.follow(source, { part }).",
+      "  0 = gross ODA, 1 = net ODA",
       "[choice_invalid]",
     ]);
   });

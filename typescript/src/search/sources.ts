@@ -18,7 +18,7 @@ import type { Frozen } from "../core/json.ts";
 import { partText } from "../core/parts.ts";
 import { nearest } from "../core/nearest.ts";
 import { sourcesOf } from "../core/parse.ts";
-import type { SourceRow } from "../core/parse.ts";
+import type { PartSource } from "../core/parse.ts";
 import type { DatasetResubmitInput } from "../wire.ts";
 
 /** A source row named by its index in the part's `sources` or its `key`. */
@@ -85,25 +85,35 @@ function sourcedPartNamed(answer: Answer, key: ChoiceKey): number {
   );
 }
 
-/** The index of the only part that lists sources. */
+/** Whether `follow` can read a part from `row`: offered, not current and carrying a request. */
+export const followable = (row: PartSource): boolean =>
+  row.status === "offered" && !row.current && row.request !== null;
+
+/** The indices of the parts with a row to follow, which `follow` without `part` picks among. */
+export const followableParts = (answer: Answer): number[] =>
+  answer.facts.flatMap((facts, index) => (facts.sources.some(followable) ? [index] : []));
+
+/** The index of the only part with a row to follow: offered, not current and carrying a
+ *  request. */
 function sourcedPart(answer: Answer): number {
-  const listed = answer.facts.flatMap((facts, index) => (facts.sources.length > 0 ? [index] : []));
+  const listed = followableParts(answer);
   if (listed.length === 1) return listed[0]!;
-  if (listed.length === 0) throw refuse("No part of this answer lists sources.");
+  if (listed.length === 0) throw refuse("No part of this answer has another source to follow.");
   throw refuse(
-    `${listed.length} parts of this answer list sources; name the part: ` +
-      "answer.follow(source, { part }).",
+    `${listed.length} parts of this answer have another source to follow; name the part: ` +
+      "answer.follow(source, { part }).\n  " +
+      listed.map((index) => `${index} = ${partText(answer.parts[index]!) || index}`).join(", "),
   );
 }
 
-/** The row a key names among a part's rows, by index or by the `key` the server sent, so a row
- *  whose key is not a string matches no caller's key. */
+/** The row a key names among a part's rows: by index, else by the `key` the server sent, else by
+ *  its exact `label`, so a row whose key or label is not a string matches no caller's key. */
 function sourceRow(
   index: number,
-  rows: readonly SourceRow[],
+  rows: readonly PartSource[],
   raw: readonly unknown[],
   key: SourceKey,
-): SourceRow {
+): PartSource {
   if (typeof key === "number") {
     const row = rows[key];
     if (row !== undefined) return row;
@@ -111,22 +121,33 @@ function sourceRow(
       `Source ${key} is out of range; part ${index} lists ${rows.length}: ${sourceList(rows)}.`,
     );
   }
-  const found = rows.filter((_, at) => isRecord(raw[at]) && raw[at]["key"] === key);
-  if (found.length === 1) return found[0]!;
-  if (found.length === 0) {
-    const keys = rows.map((row) => row.key).filter((each) => each !== "");
-    throw unmatched(
-      `Part ${index} lists no source ${JSON.stringify(key)}`,
-      nearest(key, keys, (each) => each.trim().toLowerCase()),
-      "name it by index or key",
-      sourceList(rows),
-    );
+  for (const member of ["key", "label"]) {
+    const found = rows.filter((_, at) => isRecord(raw[at]) && raw[at][member] === key);
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) {
+      throw refuse(
+        `${found.length} sources of part ${index} have the ${member} ${JSON.stringify(key)}; ` +
+          `name one by its key:\n  ${sourceList(found, rows)}`,
+      );
+    }
   }
-  throw refuse(
-    `${found.length} sources of part ${index} have the key ${JSON.stringify(key)}; use an index.`,
+  const names = rows.flatMap((row) => [row.key, row.label]).filter((each) => each !== "");
+  throw unmatched(
+    `Part ${index} lists no source ${JSON.stringify(key)}`,
+    nearest(key, names, (each) => each.trim().toLowerCase()),
+    "name it by its key or label",
+    sourceList(rows),
   );
 }
 
-/** A part's rows as a refusal lists them, as `0 = provenance/OECDDAC2A (current), 1 = ...`. */
-const sourceList = (rows: readonly SourceRow[]): string =>
-  rows.map((row, at) => `${at} = ${row.key}${row.current ? " (current)" : ""}`).join(", ");
+/** Source rows as a refusal lists them, each by its index among `every` (the rows themselves by
+ *  default), its key and its label, as `0 = provenance/OECDDAC2A "OECD DAC2a" (current)`. */
+const sourceList = (rows: readonly PartSource[], every: readonly PartSource[] = rows): string =>
+  rows
+    .map(
+      (row) =>
+        `${every.indexOf(row)} = ${row.key}` +
+        (row.label ? ` ${JSON.stringify(row.label)}` : "") +
+        (row.current ? " (current)" : ""),
+    )
+    .join(", ");

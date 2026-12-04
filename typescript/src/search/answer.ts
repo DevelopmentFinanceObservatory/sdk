@@ -379,17 +379,22 @@ export class Answer {
    * answer the part's rows list the same sources, with the followed one
    * `current`, so `follow` on it reads from another again.
    *
-   * The row is named by its index in the part's `sources` or its `key`, such as
-   * `"provenance/OECDDAC2A"`. `part` names the part by its index or its variable text, and is
-   * needed only when several parts list sources: `answer.follow(0, { part: "gross ODA" })`. The
-   * followed part is checked against no code, also when this one answered a search by codes,
-   * since the followed source can publish the quantity under another code.
+   * The row is named by its `key`, such as `"provenance/OECDDAC2A"`, its exact `label`, or its
+   * index in the part's `sources`. An index holds only within this answer, since another answer
+   * can list the rows in another order, so a script names the row by its key. `part` names the
+   * part by its index or its variable text, and is needed only when several parts have a row to
+   * follow, offered, not current and carrying a request:
+   * `answer.follow("provenance/OECDCreditorReportingSystem", { part: "gross ODA" })`. The followed
+   * part is checked against no code, also when this one answered a search by codes, since the
+   * followed source can publish the quantity under another code.
    *
-   * @throws {InvalidRequestError} `part` is not given and no part, or more than one, lists
-   *   sources; a key is not an index or a string, or names no part or row, or several rows; the
+   * @throws {InvalidRequestError} `part` is not given and no part, or more than one, has a row to
+   *   follow; a key is not an index or a string, or names no part or row, or several rows; the
    *   part lists no sources; or the row is the part's current source, is greyed, or carries no
    *   request (`choice_invalid`); or `options` is not an object or holds a key outside
    *   `FollowOptions` (`invalid_argument`). No request is sent.
+   * @throws {ContractError} Search answers with another number of parts than the codes the
+   *   answer carries (`contract_violation`).
    */
   async follow(source: SourceKey, options: FollowOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(FOLLOW_OPTIONS, options);

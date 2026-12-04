@@ -66,6 +66,7 @@ from dfo._core.errors import (
     client_error,
     warn,
 )
+from dfo._core.json_text import thawed_json
 from dfo._core.nearest import nearest
 from dfo._core.parse import (
     parse_notices,
@@ -87,8 +88,8 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     PriceBasis,
-    SourceRow,
     Spec,
     UnsupportedPart,
     Window,
@@ -333,19 +334,24 @@ class Answer:
         In the new answer the part's rows list the same sources, with the
         followed one `current`, so `follow` on it reads from another again.
 
-        `follow(source)` follows a row of the only part that lists sources;
-        `follow(source, part=part)` names the part by its index or its variable
-        text. A row is named by its index in `part.sources` or its `key`, such
-        as "provenance/OECDDAC2A". The followed part is checked against no
-        code, also when this one answered a search by codes, since the followed
-        source can publish the quantity under another code.
+        `follow(source)` follows a row of the only part with a row to follow,
+        offered, not current and carrying a request; `follow(source,
+        part=part)` names the part by its index or its variable text. A row is
+        named by its `key`, such as "provenance/OECDDAC2A", its exact `label`,
+        or its index in `part.sources`. An index holds only within this
+        answer, since another answer can list the rows in another order, so a
+        script names the row by its key. The followed part is checked against
+        no code, also when this one answered a search by codes, since the
+        followed source can publish the quantity under another code.
 
         Raises:
             InvalidRequestError: `part` is None and no part, or more than one,
-                lists sources; a key is not an index or a string, or names no
-                part or row, or several rows; the part lists no sources; or the
-                row is the part's current source, is greyed, or carries no
-                request (`choice_invalid`). No request is sent.
+                has a row to follow; a key is not an index or a string, or
+                names no part or row, or several rows; the part lists no
+                sources; or the row is the part's current source, is greyed, or
+                carries no request (`choice_invalid`). No request is sent.
+            ContractError: Search answers with another number of parts than
+                the codes the answer carries (`contract_violation`).
         """
         with describing(self.trace_id):
             index, request = self._source_request(source, part)
@@ -368,9 +374,9 @@ class Answer:
 
     def _source_request(
         self, source: int | str, part: int | str | None
-    ) -> tuple[int, Mapping[str, Any]]:
-        """The part `follow` reads again and the Search input it posts: the named
-        row's `request`, whole."""
+    ) -> tuple[int, Any]:
+        """The part `follow` reads again and the Search input it posts: a fresh
+        copy of the named row's `request`, whole."""
         for key in (source,) if part is None else (source, part):
             # A bool is an int, and a caller without a type checker can pass anything.
             if isinstance(key, bool) or not isinstance(key, int | str):
@@ -397,7 +403,7 @@ class Answer:
                 CHOICE_INVALID,
                 f"{named} carries no request to follow in part {index}.",
             )
-        return index, row.request
+        return index, thawed_json(row.request)
 
     def _part_named(self, key: int | str) -> int:
         """The index of the part `key` names: its index, or its variable text. A
@@ -425,16 +431,23 @@ class Answer:
         )
 
     def _sourced_part(self) -> int:
-        """The index of the only part that lists sources."""
-        listed = [index for index, part in enumerate(self.parts) if part.sources]
+        """The index of the only part with a row to follow: offered, not
+        current and carrying a request."""
+        listed = _display.followable_parts(self.parts)
         if len(listed) == 1:
             return listed[0]
         if not listed:
-            raise client_error(CHOICE_INVALID, "No part of this answer lists sources.")
+            raise client_error(
+                CHOICE_INVALID, "No part of this answer has another source to follow."
+            )
         raise client_error(
             CHOICE_INVALID,
-            f"{len(listed)} parts of this answer list sources; name the part: "
-            "answer.follow(source, part=part).",
+            f"{len(listed)} parts of this answer have another source to follow; "
+            "name the part: answer.follow(source, part=part).\n  "
+            + ", ".join(
+                f"{index} = {self.parts[index].variable_text or index}"
+                for index in listed
+            ),
         )
 
     def fetch(
@@ -905,8 +918,9 @@ def _pick(gap: Gap, key: int | str, *, mention: int | str | None) -> Candidate |
     )
 
 
-def _source_row(index: int, rows: Sequence[SourceRow], key: int | str) -> SourceRow:
-    """The row `key` names among a part's source rows, by index or by `key`."""
+def _source_row(index: int, rows: Sequence[PartSource], key: int | str) -> PartSource:
+    """The row `key` names among a part's source rows: by index, else by `key`,
+    else by exact `label`."""
     if isinstance(key, int):
         if 0 <= key < len(rows):
             return rows[key]
@@ -915,29 +929,40 @@ def _source_row(index: int, rows: Sequence[SourceRow], key: int | str) -> Source
             f"Source {key} is out of range; part {index} lists {len(rows)}: "
             f"{_source_list(rows)}.",
         )
-    # The raw key, so a row whose key is not a string matches no caller's key.
-    found = [row for row in rows if row.raw.get("key") == key]
-    if len(found) == 1:
-        return found[0]
-    if not found:
-        raise _unmatched(
-            f"Part {index} lists no source {cited(key)}",
-            nearest(key, [row.key for row in rows if row.key], _label_fold),
-            "name it by index or key",
-            _source_list(rows),
-        )
-    raise client_error(
-        CHOICE_INVALID,
-        f"{len(found)} sources of part {index} have the key {key!r}; use an index.",
+    # The raw key and label, so a row whose key or label is not a string matches
+    # no caller's key.
+    for member in ("key", "label"):
+        found = [row for row in rows if row.raw.get(member) == key]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{len(found)} sources of part {index} have the {member} {cited(key)}; "
+                f"name one by its key:\n  {_source_list(found, rows)}",
+            )
+    names = [name for row in rows for name in (row.key, row.label) if name]
+    raise _unmatched(
+        f"Part {index} lists no source {cited(key)}",
+        nearest(key, names, _label_fold),
+        "name it by its key or label",
+        _source_list(rows),
     )
 
 
-def _source_list(rows: Sequence[SourceRow]) -> str:
-    """A part's rows as a refusal lists them, as `0 = provenance/OECDDAC2A
-    (current), 1 = dataset/InternationalAidTransparencyInitiative`."""
+def _source_list(
+    rows: Sequence[PartSource], every: Sequence[PartSource] | None = None
+) -> str:
+    """Source rows as a refusal lists them, each by its index among `every`
+    (the rows themselves by default), its key and its label, as
+    `0 = provenance/OECDDAC2A "OECD DAC2a" (current)`."""
+    listed = rows if every is None else every
+    at = {id(row): index for index, row in enumerate(listed)}
     return ", ".join(
-        f"{index} = {row.key}" + (" (current)" if row.current else "")
-        for index, row in enumerate(rows)
+        f"{at[id(row)]} = {row.key}"
+        + (f" {cited(row.label)}" if row.label else "")
+        + (" (current)" if row.current else "")
+        for row in rows
     )
 
 

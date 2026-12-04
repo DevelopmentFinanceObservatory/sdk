@@ -64,6 +64,26 @@ type Window = Literal["all", "latest"] | tuple[int, int]
 # year's (`constant`).
 type PriceBasis = Literal["current", "constant"]
 
+# What a source row stands for: the row back to the part's first answer
+# (`default`), a dataset that publishes the same quantity (`equivalent`), or
+# another publisher of the answer's own series (`same_series`).
+type SourceKind = Literal["default", "equivalent", "same_series"]
+
+# Whether a source row can answer the question: `offered` or `greyed`.
+type SourceStatus = Literal["offered", "greyed"]
+
+# Why a greyed source row cannot answer the question.
+type SourceReason = Literal[
+    "source_excluded",
+    "role_not_published",
+    "no_counterpart",
+    "not_declared",
+    "measure_not_published",
+    "facet_not_available",
+    "no_data",
+    "mint_failed",
+]
+
 # The gap kind the client adds to Search's: a status this client does not know.
 type _ClientGapKind = Literal["unknown"]
 
@@ -467,7 +487,7 @@ class Candidate:
 
 
 @dataclass(frozen=True, slots=True)
-class SourceRow:
+class PartSource:
     """One source a part's answer can read from, as Search lists it in the part's
     `sources`.
 
@@ -482,9 +502,11 @@ class SourceRow:
         label: The source's name, such as "OECD DAC2a".
         kind: `default`, `equivalent` (a dataset that publishes the same
             quantity, whose series can differ) or `same_series` (another
-            publisher of the answer's own series).
+            publisher of the answer's own series); another string from a newer
+            server.
         status: `offered` when the row is current or can be followed, or
-            `greyed` when the source cannot answer the question.
+            `greyed` when the source cannot answer the question; another
+            string from a newer server.
         current: Whether the part's answer reads from this source.
         reason: Why a greyed row cannot answer, such as `role_not_published`;
             None on an offered row.
@@ -494,17 +516,18 @@ class SourceRow:
             answer's.
         caveats: Codes for how the source's figures differ from the first
             answer's beyond the measure, such as `concept_narrower`.
-        request: The Search input `answer.follow` posts; None on the current
-            row and on a greyed row.
+        request: The Search input `answer.follow` posts, a read-only copy of
+            the one the server sent, its objects mappings and its arrays
+            tuples; None on the current row and on a greyed row.
         raw: The server's row object, decoded and untouched.
     """
 
     key: str
     label: str
-    kind: str
-    status: str
+    kind: SourceKind | str
+    status: SourceStatus | str
     current: bool = False
-    reason: str | None = None
+    reason: SourceReason | str | None = None
     measure_label: str | None = None
     measure_differs: bool = False
     caveats: tuple[str, ...] = ()
@@ -514,7 +537,16 @@ class SourceRow:
     @override
     def __repr__(self) -> str:
         state = "current" if self.current else self.reason or self.status
-        return _joined("SourceRow", _quoted(self.label or self.key), state)
+        differs = (
+            f"measure differs: {clipped(self.measure_label or '')}".rstrip()
+            if self.measure_differs
+            else None
+        )
+        caveats = counted(len(self.caveats), "caveat") if self.caveats else None
+        key = f"key={_quoted(self.key)}" if self.label and self.key else None
+        return _joined(
+            "PartSource", _quoted(self.label or self.key), key, state, differs, caveats
+        )
 
 
 # `match_args=False` on every part keeps the dataclass from declaring an empty
@@ -548,7 +580,7 @@ class Part:
     departures: tuple[Departure, ...] = ()
     operations: tuple[RequestedOperation, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
-    sources: tuple[SourceRow, ...] = ()
+    sources: tuple[PartSource, ...] = ()
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     @override

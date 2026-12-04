@@ -122,23 +122,25 @@ The choice searches again with that place pinned. Whether Search asks or picks a
 
 ## Read a part from another source
 
-Each part lists the sources its answer can read from in `part.sources`, one `SourceRow` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+A part's sources are the datasets that can answer that part. Each part lists the sources its answer can read from in `part.sources`, one `PartSource` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
 
 ```python
 answer = dfo.search("ODA to Kenya in 2022")
-for index, row in enumerate(answer.parts[0].sources):
-    print(index, row.key, "current" if row.current else row.reason or row.status)
+for row in answer.parts[0].sources:
+    state = "current" if row.current else row.reason or row.status
+    measure = f", {row.measure_label}" if row.measure_label else ""
+    print(f"{row.key} {state}{measure}")
 ```
 
 ```text
-0 provenance/OECDCreditorReportingSystem offered
-1 provenance/OECDDAC1 role_not_published
-2 provenance/OECDDAC2A current
-3 provenance/OECDDAC2B no_counterpart
-4 dataset/InternationalAidTransparencyInitiative offered
+provenance/OECDCreditorReportingSystem offered, net disbursements
+provenance/OECDDAC1 role_not_published
+provenance/OECDDAC2A current, net disbursements (bilateral flows)
+provenance/OECDDAC2B no_counterpart
+dataset/InternationalAidTransparencyInitiative offered, disbursements
 ```
 
-`answer.follow(source)` reads the part from another offered source, named by its index or its `key`, and returns Search's answer:
+`print(answer)` names the other sources a part offers and the call that follows the first, as `Other sources: OECD Creditor Reporting System (CRS), IATI · answer.follow("provenance/OECDCreditorReportingSystem")`. `answer.follow(source)` reads the part from another offered source, named by its `key` or its exact `label`, and returns Search's answer:
 
 ```python
 crs = answer.follow("provenance/OECDCreditorReportingSystem")
@@ -149,7 +151,7 @@ print(crs.sentence)
 Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
 ```
 
-The follow posts the row's `request` to Search as it stands, in one request with no model call. The other parts keep their answers. In a question of several parts, name the part by its index or its words: `answer.follow(0, part="gross ODA")`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measure_label` names the measure that source shows, and `measure_differs` is True when it is not the measure of the part's first answer, as gross disbursements differ from net ODA. `caveats` holds codes for other differences, such as `overlapping_reporters`.
+The follow posts the row's `request` to Search as it stands, in one request with no model call. The other parts keep their answers. An index into `part.sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", part="gross ODA")`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measure_label` names the measure that source shows, and `measure_differs` is True when it is not the measure of the part's first answer, as IATI's disbursements differ from net ODA. `caveats` holds codes for other differences, such as `overlapping_reporters`. `print(row)` shows both, as `PartSource("IATI", key="dataset/InternationalAidTransparencyInitiative", offered, measure differs: disbursements, 1 caveat)`.
 
 The current row and a greyed row carry no request. Following one raises `InvalidRequestError` with the code `choice_invalid` before any request, and a greyed row's `reason` says why its source cannot answer, such as `role_not_published`.
 

@@ -94,12 +94,13 @@ console.log(facts.warnings.map((item) => item.message));
 
 ## Read a part from another source
 
-Each part lists the sources its answer can read from in `answer.facts[i].sources`, one `SourceRow` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+A part's sources are the datasets that can answer that part. Each part lists the sources its answer can read from in `answer.facts[i].sources`, one `PartSource` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
 
 ```ts
 const oda = await client.search("ODA to Kenya in 2022");
-for (const [index, row] of oda.facts[0]!.sources.entries()) {
-  console.log(index, row.key, row.current ? "current" : (row.reason ?? row.status));
+for (const row of oda.facts[0]!.sources) {
+  const state = row.current ? "current" : (row.reason ?? row.status);
+  console.log(`${row.key} ${state}${row.measureLabel ? `, ${row.measureLabel}` : ""}`);
 }
 
 const crs = await oda.follow("provenance/OECDCreditorReportingSystem");
@@ -107,15 +108,15 @@ console.log(crs.sentence);
 ```
 
 ```text
-0 provenance/OECDCreditorReportingSystem offered
-1 provenance/OECDDAC1 role_not_published
-2 provenance/OECDDAC2A current
-3 provenance/OECDDAC2B no_counterpart
-4 dataset/InternationalAidTransparencyInitiative offered
+provenance/OECDCreditorReportingSystem offered, net disbursements
+provenance/OECDDAC1 role_not_published
+provenance/OECDDAC2A current, net disbursements (bilateral flows)
+provenance/OECDDAC2B no_counterpart
+dataset/InternationalAidTransparencyInitiative offered, disbursements
 Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
 ```
 
-`follow` takes the row's index or its `key`, posts the row's `request` to Search as it stands, in one request with no model call, and returns Search's answer. The other parts keep their answers. In a question of several parts, name the part by its index or its words: `answer.follow(0, { part: "gross ODA" })`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measureLabel` names the measure that source shows, `measureDiffers` is true when it is not the measure of the part's first answer, and `caveats` holds codes for other differences, such as `overlapping_reporters`. The current row and a greyed row carry no request, and following one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
+`follow` takes the row's `key` or its exact `label`, posts the row's `request` to Search as it stands, in one request with no model call, and returns Search's answer. The other parts keep their answers. An index into the part's `sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. `String(answer)` names the other sources a part offers and the call that follows the first, as `Other sources: OECD Creditor Reporting System (CRS), IATI · await answer.follow("provenance/OECDCreditorReportingSystem")`. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", { part: "gross ODA" })`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measureLabel` names the measure that source shows, `measureDiffers` is true when it is not the measure of the part's first answer, and `caveats` holds codes for other differences, such as `overlapping_reporters`. The current row and a greyed row carry no request, and following one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
 
 ## Narrow a fetch
 

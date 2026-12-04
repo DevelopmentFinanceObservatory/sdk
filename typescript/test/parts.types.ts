@@ -2,7 +2,9 @@
 // and leaves every other wire member `unknown`, so each `@ts-expect-error` line reads an unchecked
 // member as its wire type and the check fails if the part types ever claim it again.
 import type {
-  SourceRow,
+  PartSource,
+  SourceKind,
+  SourceStatus,
   CandidatesPart,
   DefinitePart,
   NoDataPart,
@@ -113,10 +115,20 @@ export const wireAssumptions = (part: Wire.DefinitePart): Wire.Assumption[] | un
   part.assumptions;
 
 // A row's request is frozen to its leaves, so an edit to it does not typecheck.
-export function editsARequest(row: SourceRow): void {
+export function editsARequest(row: PartSource): void {
   if (row.request === null) return;
   // @ts-expect-error The entries are readonly, so no entry can be added or replaced.
   row.request.entries[0] = row.request.entries[0]!;
   // @ts-expect-error The request's members are readonly.
   row.request.kind = "dataset_resubmit";
 }
+
+/** The string literals of an open union, its `string & {}` left out. */
+type Known<T> = T extends string ? (string extends T ? never : T) : never;
+// A source row's known kinds and statuses are the ones the served `PartSource` lists, so a value
+// the contract adds fails the check. The generated `reason` reads as `string`, so the Python
+// client's wire coverage test pins `SourceReason` against the served document instead.
+export type SourceValuesAreTheWires = [
+  Holds<Same<Known<SourceKind>, Known<Wire.PartSource["kind"]>>>,
+  Holds<Same<Known<SourceStatus>, Known<Wire.PartSource["status"]>>>,
+];
