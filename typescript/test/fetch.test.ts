@@ -27,7 +27,7 @@ import {
   scenarioBytes,
   stepOf,
 } from "./replay.ts";
-import type { Exchange } from "./replay.ts";
+import type { Exchange, Scenario } from "./replay.ts";
 import type { Dataset } from "../src/datasets/dataset.ts";
 import { contractJson, json, mockFetch, problem } from "./support.ts";
 import { Entity, Match } from "../src/search/lookup-results.ts";
@@ -243,8 +243,24 @@ describe("a ref fetched with latest", () => {
 });
 
 describe("a manifest's warnings", () => {
+  /** `fetch-spec-known-sentence` with a coverage warning in its manifest, which it records none
+   *  of. */
+  const warned = async (): Promise<Scenario> => {
+    const record = structuredClone(await scenario("fetch-spec-known-sentence"));
+    const manifests = record.exchanges
+      .map((exchange) => exchange.response.json)
+      .filter((body): body is { warnings: unknown[] } =>
+        Array.isArray((body as { warnings?: unknown } | undefined)?.warnings),
+      );
+    assert.equal(manifests.length, 1);
+    manifests[0]!.warnings = [
+      { code: "coverage_below_scope", severity: "warn", message: "The coverage falls short." },
+    ];
+    return record;
+  };
+
   test("reach the warning handler, or raise the first under strict", async () => {
-    const record = await scenario("fetch-spec-known-sentence");
+    const record = await warned();
     const { spec } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     const seen: DfoWarning[] = [];
@@ -265,7 +281,7 @@ describe("a manifest's warnings", () => {
   });
 
   test("lose their controls, which would reach a terminal as escapes", async () => {
-    const record = structuredClone(await scenario("fetch-spec-known-sentence"));
+    const record = await warned();
     const { spec } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     for (const exchange of record.exchanges) {
@@ -279,7 +295,7 @@ describe("a manifest's warnings", () => {
   });
 
   test('a warning with no code raises under strict with the code ""', async () => {
-    const record = structuredClone(await scenario("fetch-spec-known-sentence"));
+    const record = await warned();
     const { spec } = stepOf(record, 0, "fetch");
     assert.ok(spec);
     const withWarnings = record.exchanges

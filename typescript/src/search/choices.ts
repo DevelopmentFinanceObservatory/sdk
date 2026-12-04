@@ -6,17 +6,22 @@
  * one entry per part, in part order, and Search answers the picked reading with its sentence and
  * assumptions:
  *
- * - the chosen option posts its one parsed part, and a chosen candidate its identity;
+ * - the chosen option posts its one parsed part, and a chosen candidate the ready entry its part's
+ *   `reading_entries` holds under its `spec_id`, unchanged, else its identity;
+ * - any other part that carries an `entry` posts it unchanged, the entry Search built to
+ *   reproduce the part, with its origin, what was asked and its window; the rules below build
+ *   the entry of a part without one;
  * - an answered definite part posts its spec's identity and entity groups;
  * - a candidates part left alone posts its candidate set in the server's order, with `ordering`
  *   and `truncated` echoed, since Search cannot recompute that order from a restatement;
  * - any other part posts its `restatement`, which Search resolves again and so keeps its message
- *   and its choices, or a placeholder of its refusal when it has none. A definite part with a gap
- *   from its series code is one, so Search resolves it again.
+ *   and its choices, or a placeholder of its refusal when it has none.
  *
- * Every entry stands for its part, in part order, so the new answer to a search by codes keeps
- * the codes part for part and checks each reading against its code again. A reply with another
- * number of parts than codes breaks the contract.
+ * Every entry stands for its part, in part order, so the new answer keeps the code each part's
+ * reading is checked against, part for part, and checks each reading against it again. A part's
+ * code is the one a search by codes asked, else the `source_code` its restatement names. Search
+ * answers an entry with no restatement, so the client carries the codes itself. A reply with
+ * another number of parts than codes breaks the contract.
  *
  * Each identity echoes its reading's assumptions: a picked or listed candidate its part's
  * `reading_assumptions` under its `spec_id`, a definite part its own `assumptions`. Each list,
@@ -52,7 +57,7 @@ type Entry = DatasetResubmitInput["entries"][number];
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
 
 /** The gaps of the parts that await a choice: a candidates part's, or one that offers options. */
-export const waitingGaps = (answer: Answer): Gap[] =>
+export const waitingGaps = (answer: Pick<Answer, "gaps">): Gap[] =>
   answer.gaps.filter((gap) => gap.kind === "choice" || gap.options.length > 0);
 
 /** The gap of the only part that awaits a choice. */
@@ -68,14 +73,15 @@ export function onlyChoice(answer: Answer): Gap {
 
 /** The gap of the part a key names: its index, its variable text, or a word its options settle. */
 export function gapNamed(answer: Answer, key: ChoiceKey): Gap {
-  const index = partIndex(answer, key);
+  const index = partIndex(answer.parts, answer.gaps, key);
   const gap = answer.gaps.find((candidate) => candidate.partIndex === index);
   if (gap === undefined) throw refuse(`Part ${JSON.stringify(key)} already has a reading.`);
   return gap;
 }
 
-function partIndex(answer: Answer, key: ChoiceKey): number {
-  const { parts, gaps } = answer;
+/** The index of the part a key names among `parts`: its index, its variable text, or a word the
+ *  options of one of `gaps` settle. */
+export function partIndex(parts: readonly Part[], gaps: readonly Gap[], key: ChoiceKey): number {
   if (typeof key === "number") {
     if (Number.isInteger(key) && key >= 0 && key < parts.length) return key;
     throw refuse(`Part ${key} is out of range; the answer has ${parts.length} parts.`);
@@ -88,7 +94,7 @@ function partIndex(answer: Answer, key: ChoiceKey): number {
   }
   if (named.length === 1) return named[0]!;
   if (named.length === 0) {
-    const waiting = waitingGaps(answer).map((gap) => ({ gap, names: namesOf(gap) }));
+    const waiting = waitingGaps({ gaps }).map((gap) => ({ gap, names: namesOf(gap) }));
     const names = waiting.flatMap((waited) => waited.names);
     throw unmatched(
       `No part is named ${JSON.stringify(key)}`,
@@ -112,7 +118,7 @@ function namesOf(gap: Gap): string[] {
 
 /** The refusal of a key that names nothing: `lead`, then the nearest match, or else `how` to
  *  name one, and the valid choices on a line of their own. */
-function unmatched(
+export function unmatched(
   lead: string,
   near: string | undefined,
   how: string,
@@ -252,12 +258,27 @@ function onePart(option: Option): { query: ParsedInput; part: ParsedPart } {
   return { query, part: parts[0]! };
 }
 
+/** The entry a choice posts for the part it settles. A chosen candidate posts the ready entry
+ *  the part's `reading_entries` holds under its `spec_id`, which carries what the question asked
+ *  of the reading, its exclusions and its window, else its identity built from the part. */
 function chosenEntry(part: Part, chosen: Candidate | Option): Entry {
-  if (chosen.kind === "candidate") return identityEntry(part, chosen.spec);
+  if (chosen.kind === "candidate") {
+    const byReading: unknown = part["reading_entries"];
+    const ready = isRecord(byReading) ? byReading[chosen.spec.spec_id] : undefined;
+    // Posted as Search sent it; Search checks it.
+    return isRecord(ready) ? (ready as Entry) : identityEntry(part, chosen.spec);
+  }
   return { entry_kind: "parsed", part: onePart(chosen).part };
 }
 
+/** The entry a part the choice leaves posts: its `entry` unchanged, the entry Search built to
+ *  reproduce it, with its origin, what was asked and its window, else the entry built from the
+ *  part. A definite part with a gap from its series code posts its `entry` too: the client
+ *  carries the code, so the new answer checks the reading against it again. */
 function entry(part: Part, answered: boolean): Entry {
+  const built: unknown = part["entry"];
+  // Posted as Search sent it; Search checks it.
+  if (isRecord(built)) return built as Entry;
   if (answered && isKnownPart(part) && part.status === "definite") {
     return identityEntry(part, part.spec);
   }

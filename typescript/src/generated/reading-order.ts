@@ -2,7 +2,7 @@
 
 export const READING_COLUMNS = [
   ["time_period"],
-  ["financingProvider_label", "financingProvider"],
+  ["financingProvider_label", "financingProvider", "financingExtender_label", "financingExtender"],
   ["financingRecipient_label", "financingRecipient"],
   ["observationAbout_label", "observationAbout"],
   ["crsPurpose_label", "stat_var_crsPurpose"],

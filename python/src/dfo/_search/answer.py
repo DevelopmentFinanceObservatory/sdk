@@ -2,7 +2,8 @@
 
 An answer holds readings. `fetch` builds the dataset when the answer is
 complete, and raises `IncompleteAnswerError` before any build when it has a gap.
-`choose` settles a part that awaits a choice and returns a new answer.
+`choose` settles a part that awaits a choice and returns a new answer, and
+`follow` reads a part from another of the sources it lists.
 
 Every choice makes one Search request, and the new answer is Search's response.
 A choice of place or source in a one-part answer posts the option's `data_query`
@@ -10,17 +11,25 @@ unchanged, a parsed input that Search binds again. Any other choice posts a
 `dataset_resubmit` with one entry per part, so Search composes the sentence and
 folds the parts again; a pick in a one-part answer posts one entry:
 
+- the chosen candidate posts the ready entry its part's `reading_entries` holds
+  under its spec id, unchanged, else its identity; the chosen option posts its one
+  parsed part;
+- any other part that carries an `entry` posts it unchanged, the entry Search built
+  to reproduce the part, with its origin, what was asked and its window; the rules
+  below build the entry of a part without one;
 - an answered definite part posts its spec's identity and entity groups;
-- the chosen candidate posts its identity, and the chosen option its one parsed part;
 - a candidates part left alone posts its candidate set in the server's order;
 - any other part posts its `restatement`, which Search resolves again and so keeps
   its message and its choices; a part without one is restated as a placeholder.
-  A definite part with a gap from its series code is one, so Search resolves it
-  again.
 
-Every entry stands for its part, in part order, so the new answer to a search by
-codes keeps the codes part for part and checks each reading against its code
-again. A reply with another number of parts than codes breaks the contract.
+Every entry stands for its part, in part order, so the new answer keeps the code
+each part's reading is checked against, part for part, and checks each reading
+against it again. A part's code is the one a search by codes asked, else the
+`source_code` its restatement names. Search answers an entry with no
+restatement, so the client carries the codes itself. A reply with another number
+of parts than codes breaks the contract. `follow` carries every code but the
+followed part's, since the followed source can publish the quantity under
+another code.
 
 Each identity echoes its reading's assumptions: a definite part's `assumptions`,
 and a candidate's entry in its part's `reading_assumptions`. Search then states
@@ -56,6 +65,7 @@ from dfo._core.errors import (
     client_error,
     warn,
 )
+from dfo._core.json_text import thawed_json
 from dfo._core.nearest import nearest
 from dfo._core.parse import (
     parse_notices,
@@ -77,6 +87,7 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     PriceBasis,
     Spec,
     UnsupportedPart,
@@ -106,6 +117,10 @@ if TYPE_CHECKING:
 
 RESOLVE_PATH = "/search/resolve"
 SCHEMA_VERSION = 1
+# The status of a source row that cannot answer the question.
+_GREYED = "greyed"
+# The status of a source row that can: the only one `follow` posts.
+_OFFERED = "offered"
 
 
 _DATA_METHODS = frozenset(
@@ -159,10 +174,16 @@ class AsyncAnswer:
     # The readings `fetch` builds, one per distinct spec of the answered parts
     # (those with no gap), computed once in `answer_from_body`.
     _readings: tuple[Reading, ...] = field(default=(), compare=False)
-    # The series code each part was asked by, in part order, for an answer to a
-    # search by codes; None for a question in words. The gaps check each
-    # reading against these, and `to_json` and `choose` carry them on.
-    _codes: tuple[str, ...] | None = field(default=None, compare=False)
+    # The series code each part's reading is checked against, in part order,
+    # None for a part checked against none; for an answer to a search by codes,
+    # or one a choice or follow carried codes into. None for a question in
+    # words, whose parts are checked against the codes their restatements name.
+    # The gaps check each reading against these, and `to_json`, `choose` and
+    # `follow` carry them on.
+    _codes: tuple[str | None, ...] | None = field(default=None, compare=False)
+    # The answer as `to_json` writes it, written when the answer is built, so
+    # an edit to `raw` changes none of it.
+    _json: str = field(compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
     # cannot import the client layer.
@@ -189,15 +210,16 @@ class AsyncAnswer:
 
         The JSON holds the question and Search's response cut to the members the
         client reads, so a web page can hold an answer and post it back with the
-        reader's choice. An answer to a search by codes is format 2 and also
-        holds the codes, one per part, so the answer read back checks each
-        reading against the code asked for, as the live answer does, and a
-        reader of format 1 alone refuses it.
+        reader's choice. An answer to a search by codes, or one a choice or
+        follow carried codes into, also holds the codes, one per part and null
+        for a part checked against none, so the answer read back checks each
+        reading against the code asked for, as the live answer does. Codes that
+        are distinct and none null are format 2, and codes with a null or one
+        code for two parts format 3, which development-finance 0.10.0 and
+        earlier refuse. The JSON is written when the answer is built, so an edit
+        to `raw` leaves it.
         """
-        return json.dumps(
-            answer_json(self.question, self.raw, self.trace_id, self._codes),
-            ensure_ascii=False,
-        )
+        return self._json
 
     @classmethod
     def from_json(cls, text: str | bytes, /, *, client: AsyncClient) -> AsyncAnswer:
@@ -206,8 +228,10 @@ class AsyncAnswer:
         The answer reads as a fresh Search response does, with the same checks,
         and holds no more than the JSON does: `choose` posts back each part's
         spec and identity and a place option's `data_query` as the JSON gives
-        them. JSON from a web page can therefore send any spec or parsed input to
-        Search and the build route through the client's key. With a public-tier
+        them, and `follow` posts a source row's `request` exactly as the JSON
+        gives it. JSON from a web page can therefore send any spec, parsed input
+        or `dataset_resubmit` input to Search and the build route through the
+        client's key. With a public-tier
         key that costs quota, so rate-limit the routes per visitor; with a key
         beyond the public tier, keep the JSON on the server, under a random id
         the page sends back, or sign it before it leaves.
@@ -249,7 +273,8 @@ class AsyncAnswer:
         The choice makes one Search request. The new answer, its sentence and
         its assumptions are Search's response. A choice in an answer to a search
         by codes keeps the codes, part for part, so the new answer checks each
-        reading against the code asked for.
+        reading against the code asked for; so does a choice in an answer to a
+        question in words, for each part whose restatement names a code.
 
         `choose(option)` picks in the only part that awaits a choice;
         `choose(option, part=part)` names the part. A part is named by its
@@ -275,7 +300,7 @@ class AsyncAnswer:
             request,
             question=self.question,
             timeout=CLIENT_TIMEOUT,
-            codes=self._codes,
+            codes=_carried(self._checks()),
         )
 
     def _choice_input(
@@ -303,6 +328,142 @@ class AsyncAnswer:
             for index, each in enumerate(self.parts)
         ]
         return {"kind": "dataset_resubmit", "entries": entries}
+
+    async def follow(
+        self, source: int | str, /, *, part: int | str | None = None
+    ) -> AsyncAnswer:
+        """Read a part from another of its sources, and return Search's new answer.
+
+        Each part lists the sources its answer can read from in `part.sources`.
+        Following an offered row posts the row's `request` to Search unchanged,
+        in one Search request and with no model call, and the new answer reads
+        that part from the row's source; the other parts keep their answers,
+        each checked against the series code it was checked against here.
+        In the new answer the part's rows list the same sources, with the
+        followed one `current`, so `follow` on it reads from another again.
+
+        `follow(source)` follows a row of the only part with a row to follow,
+        offered, not current and carrying a request; `follow(source,
+        part=part)` names the part by its index or its variable text. A row is
+        named by its `key`, such as "provenance/OECDDAC2A", its exact `label`,
+        or its index in `part.sources`. An index holds only within this
+        answer, since another answer can list the rows in another order, so a
+        script names the row by its key. The followed part is checked against
+        no code, also when this one answered a search by codes, since the
+        followed source can publish the quantity under another code.
+
+        Raises:
+            InvalidRequestError: `part` is None and no part, or more than one,
+                has a row to follow; a key is not an index or a string, or
+                names no part or row, or several rows; the part lists no
+                sources; or the row is the part's current source, has a status
+                other than `offered`, or carries no request (`choice_invalid`). No request is sent.
+            ContractError: Search answers with another number of parts than
+                the codes the answer carries (`contract_violation`).
+        """
+        with describing(self.trace_id):
+            index, request = self._source_request(source, part)
+        checks = list(self._checks())
+        checks[index] = None
+        return await resolve(
+            self._source,
+            request,
+            question=self.question,
+            timeout=CLIENT_TIMEOUT,
+            codes=_carried(checks),
+        )
+
+    def _checks(self) -> tuple[str | None, ...]:
+        """The series code each part's reading is checked against, in part order,
+        None for a part checked against none."""
+        if self._codes is not None:
+            return self._codes
+        return tuple(asked_code(part) for part in self.parts)
+
+    def _source_request(
+        self, source: int | str, part: int | str | None
+    ) -> tuple[int, Any]:
+        """The part `follow` reads again and the Search input it posts: a fresh
+        copy of the named row's `request`, whole."""
+        for key in (source,) if part is None else (source, part):
+            # A bool is an int, and a caller without a type checker can pass anything.
+            if isinstance(key, bool) or not isinstance(key, int | str):
+                raise client_error(CHOICE_INVALID, f"{key!r} is not an index or a key.")
+        index = self._sourced_part() if part is None else self._part_named(part)
+        rows = self.parts[index].sources
+        if not rows:
+            raise client_error(CHOICE_INVALID, f"Part {index} lists no sources.")
+        row = _source_row(index, rows, source)
+        # The current row and a row of any status but offered are refused
+        # whatever they carry, so a malformed row that holds a request beside
+        # such a state posts nothing.
+        named = cited(row.label or row.key)
+        if row.current:
+            raise client_error(
+                CHOICE_INVALID, f"{named} is already the source of part {index}."
+            )
+        if row.status == _GREYED:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{named} cannot answer part {index} ({row.reason or 'greyed'}).",
+            )
+        if row.status != _OFFERED:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{named} is not offered for part {index} (status "
+                f"{cited(row.status)}).",
+            )
+        if row.request is None:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{named} carries no request to follow in part {index}.",
+            )
+        return index, thawed_json(row.request)
+
+    def _part_named(self, key: int | str) -> int:
+        """The index of the part `key` names: its index, or its variable text. A
+        text that names no part is refused with the nearest name and the parts
+        that list sources."""
+        if isinstance(key, int):
+            return _part_index(self.parts, (), key)
+        named = [i for i, part in enumerate(self.parts) if part.variable_text == key]
+        if len(named) == 1:
+            return named[0]
+        if named:
+            raise client_error(
+                CHOICE_INVALID, f"{len(named)} parts are named {key!r}; use an index."
+            )
+        listed = [
+            (index, part.variable_text)
+            for index, part in enumerate(self.parts)
+            if part.sources and part.variable_text
+        ]
+        raise _unmatched(
+            f"No part is named {cited(key)}",
+            nearest(key, [name for _, name in listed], _label_fold),
+            "name a part by its index or its words",
+            ", ".join(f"{index} = {name}" for index, name in listed),
+        )
+
+    def _sourced_part(self) -> int:
+        """The index of the only part with a row to follow: offered, not
+        current and carrying a request."""
+        listed = _display.followable_parts(self.parts)
+        if len(listed) == 1:
+            return listed[0]
+        if not listed:
+            raise client_error(
+                CHOICE_INVALID, "No part of this answer has another source to follow."
+            )
+        raise client_error(
+            CHOICE_INVALID,
+            f"{len(listed)} parts of this answer have another source to follow; "
+            "name the part: answer.follow(source, part=part).\n  "
+            + ", ".join(
+                f"{index} = {self.parts[index].variable_text or index}"
+                for index in listed
+            ),
+        )
 
     async def fetch(
         self,
@@ -479,7 +640,7 @@ async def resolve(
     *,
     question: str | None,
     timeout: CallTimeout,
-    codes: Sequence[str] | None = None,
+    codes: Sequence[str | None] | None = None,
 ) -> AsyncAnswer:
     """Post one Search input and read the answer.
 
@@ -493,8 +654,9 @@ async def resolve(
             `CLIENT_TIMEOUT` takes the client's `timeout`, else `SEARCH_TIMEOUT`.
             In the synchronous client, platform name resolution can run past
             this bound; the asynchronous client can cancel it.
-        codes: The series code each part of `request` asks for, in part order,
-            for a search by codes or a choice in its answer; `answer_from_body`
+        codes: The series code each part of `request` is checked against, in
+            part order, None for a part checked against none, for a search by
+            codes or a choice or follow that carries codes; `answer_from_body`
             reads the answer by them.
 
     Raises:
@@ -534,15 +696,16 @@ def answer_from_body(
     question: str | None,
     source: SessionSource,
     trace_id: str | None = None,
-    codes: Sequence[str] | None = None,
+    codes: Sequence[str | None] | None = None,
 ) -> AsyncAnswer:
     """Read a decoded Search response into an answer.
 
     `trace_id` is the trace id of the response the body came from. `codes` are
-    the series codes a search by codes asked, one per part in order, and the
-    code a part asked is the authority whatever its restatement names. Without
-    them, as for a question in words, a part's code is the `source_code` of its
-    restatement. A definite part asked by a code whose reading is not that
+    the series codes each part is checked against, one per part in order and
+    None for a part checked against none, as a search by codes asked them or a
+    choice or follow carried them, and they are the authority whatever a
+    restatement names. Without them, as for a question in words, a part's code
+    is the `source_code` of its restatement. A definite part asked by a code whose reading is not that
     code's series alone is a gap of kind `no_data`, so `fetch` builds it only
     beside `partial=True`, and then leaves it out. A code part whose spec has no `resolved.stat_vars`, as in an
     answer development-finance 0.2.0 wrote, is such a gap too.
@@ -550,8 +713,9 @@ def answer_from_body(
     Raises:
         ContractError: The body is not an object, its kind is unknown, or a member
             the client acts on is missing; or, for a search by codes, the
-            parts do not match the codes one to one, or Search could not read
-            the years the client sent (`time_text_not_parsed`).
+            parts do not match the codes one to one, or, with no question,
+            Search could not read the years the client sent
+            (`time_text_not_parsed`).
     """
     if not isinstance(body, Mapping):
         raise client_error(CONTRACT_VIOLATION, "The Search response is not an object")
@@ -572,6 +736,7 @@ def answer_from_body(
             trace_id=trace_id,
             raw=body,
             _source=source,
+            _json=_saved(question, body, trace_id, None),
         )
     if kind is None:
         raise client_error(CONTRACT_VIOLATION, "The Search response names no kind")
@@ -585,7 +750,8 @@ def answer_from_body(
     sentence = body.get("rendered_sentence")
     parts = parse_parts(body)
     if codes is not None:
-        check_reply(parts, warnings, codes)
+        # Only a search by codes, which asks no question, sends years as text.
+        check_reply(parts, warnings, codes, years=question is None)
     sentence = (
         sentence
         if isinstance(sentence, str) and sentence
@@ -623,7 +789,24 @@ def answer_from_body(
         _source=source,
         _readings=readings,
         _codes=tuple(codes) if codes is not None else None,
+        _json=_saved(question, body, trace_id, codes),
     )
+
+
+def _saved(
+    question: str | None,
+    body: Mapping[str, Any],
+    trace_id: str | None,
+    codes: Sequence[str | None] | None,
+) -> str:
+    """The answer as `to_json` writes it."""
+    return json.dumps(answer_json(question, body, trace_id, codes), ensure_ascii=False)
+
+
+def _carried(codes: Sequence[str | None]) -> tuple[str | None, ...] | None:
+    """The codes a new answer is checked against, or None when no part has one,
+    so the new answer reads as one to a question in words."""
+    return None if all(code is None for code in codes) else tuple(codes)
 
 
 def _status(parts: Sequence[Part]) -> str:
@@ -762,6 +945,54 @@ def _pick(gap: Gap, key: int | str, *, mention: int | str | None) -> Candidate |
     )
 
 
+def _source_row(index: int, rows: Sequence[PartSource], key: int | str) -> PartSource:
+    """The row `key` names among a part's source rows: by index, else by `key`,
+    else by exact `label`."""
+    if isinstance(key, int):
+        if 0 <= key < len(rows):
+            return rows[key]
+        raise client_error(
+            CHOICE_INVALID,
+            f"Source {key} is out of range; part {index} lists {len(rows)}: "
+            f"{_source_list(rows)}.",
+        )
+    # The raw key and label, so a row whose key or label is not a string matches
+    # no caller's key.
+    for member in ("key", "label"):
+        found = [row for row in rows if row.raw.get(member) == key]
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{len(found)} sources of part {index} have the {member} {cited(key)}; "
+                f"name one by its key:\n  {_source_list(found, rows)}",
+            )
+    names = [name for row in rows for name in (row.key, row.label) if name]
+    raise _unmatched(
+        f"Part {index} lists no source {cited(key)}",
+        nearest(key, names, _label_fold),
+        "name it by its key or label",
+        _source_list(rows),
+    )
+
+
+def _source_list(
+    rows: Sequence[PartSource], every: Sequence[PartSource] | None = None
+) -> str:
+    """Source rows as a refusal lists them, each by its index among `every`
+    (the rows themselves by default), its key and its label, as
+    `0 = provenance/OECDDAC2A "OECD DAC2a" (current)`."""
+    listed = rows if every is None else every
+    at = {id(row): index for index, row in enumerate(listed)}
+    return ", ".join(
+        f"{at[id(row)]} = {row.key}"
+        + (f" {cited(row.label)}" if row.label else "")
+        + (" (current)" if row.current else "")
+        for row in rows
+    )
+
+
 def _names_of(gap: Gap) -> list[str]:
     """The words that name a gap's part: its variable text, then the words its
     options settle."""
@@ -817,20 +1048,40 @@ def _entry(
 ) -> dict[str, Any]:
     """The `dataset_resubmit` entry for one part, settled by `chosen` when given.
 
-    Only an answered part posts its reading's identity. A definite part with a
-    gap, whose reading is not its series code's alone, posts its restatement.
-    Search answers an identity entry with no restatement, so the code would be
-    lost and the inexact reading would come back without its gap.
+    A chosen candidate posts its ready entry, as `_picked_entry` gives it. A part
+    the choice leaves posts its `entry` unchanged, the entry Search built
+    to reproduce it, with its origin, what was asked and its window; a part
+    without one posts the entry built from the part. Only an answered part posts
+    its reading's identity. A definite part with a gap from its series code
+    posts its `entry` too: the client carries the code, so the new answer checks
+    the reading against it again.
     """
     if isinstance(chosen, Candidate):
-        return _identity_entry(part, chosen.raw)
+        return _picked_entry(part, chosen)
     if chosen is not None:
         return {"entry_kind": "parsed", "part": _option_part(chosen)}
+    built = part.raw.get("entry")
+    if isinstance(built, Mapping):
+        return dict(built)
     if answered and isinstance(part, DefinitePart):
         return _identity_entry(part, part.raw["spec"])
     if isinstance(part, CandidatesPart):
         return _candidates_entry(part)
     return _restated_entry(part)
+
+
+def _picked_entry(part: Part, chosen: Candidate) -> dict[str, Any]:
+    """The entry that picks `chosen`: the ready entry the part's `reading_entries`
+    holds under its spec id, unchanged, else its identity built from the part.
+
+    The ready entry carries what the question asked of the reading, its
+    exclusions and its window, which an identity built here would lose.
+    """
+    by_spec = part.raw.get("reading_entries")
+    ready = by_spec.get(chosen.spec.spec_id) if isinstance(by_spec, Mapping) else None
+    if isinstance(ready, Mapping):
+        return dict(ready)
+    return _identity_entry(part, chosen.raw)
 
 
 def _restated_entry(part: Part) -> dict[str, Any]:

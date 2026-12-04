@@ -23,6 +23,7 @@ COLUMN_ROLE_KEYS: Final[Mapping[str, str]] = {
     "creditor": "origin",
     "source": "origin",
     "financingProvider": "origin",
+    "financingExtender": "origin",
     "recipient": "destination",
     "debtor": "destination",
     "target": "destination",

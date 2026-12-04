@@ -5,6 +5,7 @@ it to an attribute or records that the class leaves it out.
 """
 
 from dataclasses import fields
+from typing import get_args, get_type_hints
 
 import pytest
 
@@ -27,14 +28,31 @@ PART_MEMBERS: dict[str, str | None] = {
     "departures": "departures",
     "assumptions": "assumptions",
     "status": "status",
+    "origin": None,
+    "entry": None,
 }
 COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
-    (_types.DefinitePart, _wire.DefinitePart, PART_MEMBERS | {"spec": "spec"}),
+    (
+        _types.DefinitePart,
+        _wire.DefinitePart,
+        PART_MEMBERS
+        | {
+            "spec": "spec",
+            "sources": "sources",
+            "excluded_sources": None,
+            "dataset_options": None,
+            "asked": None,
+        },
+    ),
     (
         _types.CandidatesPart,
         _wire.CandidatesPart,
         PART_MEMBERS
-        | {"candidates": "candidates", "reading_assumptions": "candidates"},
+        | {
+            "candidates": "candidates",
+            "reading_assumptions": "candidates",
+            "reading_entries": None,
+        },
     ),
     (
         _types.CandidatesPart,
@@ -46,7 +64,12 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "truncated": "truncated",
         },
     ),
-    (_types.NoDataPart, _wire.NoDataPart, PART_MEMBERS | {"no_data": "reason"}),
+    (
+        _types.NoDataPart,
+        _wire.NoDataPart,
+        PART_MEMBERS
+        | {"no_data": "reason", "sources": "sources", "dataset_options": None},
+    ),
     (
         _types.NoDataPart,
         _wire.NoData,
@@ -78,6 +101,24 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "mentions": "mentions",
             "data_query": "data_query",
             "entity_choice": "entity_choice",
+        },
+    ),
+    (
+        _types.PartSource,
+        _wire.PartSource,
+        {
+            "key": "key",
+            "label": "label",
+            "kind": "kind",
+            "status": "status",
+            "current": "current",
+            "reason": "reason",
+            "measure_label": "measure_label",
+            "measure_differs": "measure_differs",
+            "years": None,
+            "series": None,
+            "caveats": "caveats",
+            "request": "request",
         },
     ),
     (
@@ -138,6 +179,7 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "unserved_members": None,
             "withheld_members": None,
             "withheld_provenances": None,
+            "reporting_organisation_count": None,
         },
     ),
     (
@@ -207,3 +249,21 @@ def test_public_class_covers_its_wire_type(
     assert set(members) == wire_members
     attributes = {f.name for f in fields(public)}
     assert {a for a in members.values() if a is not None} <= attributes
+
+
+@pytest.mark.parametrize(
+    ("alias", "member"),
+    [
+        (_types.SourceKind, "kind"),
+        (_types.SourceStatus, "status"),
+        (_types.SourceReason, "reason"),
+    ],
+    ids=["kind", "status", "reason"],
+)
+def test_a_source_rows_known_values_are_the_wires(alias: object, member: str) -> None:
+    """`SourceKind`, `SourceStatus` and `SourceReason` list the values the served
+    `PartSource` gives its member, so a value the contract adds fails here."""
+    wire = get_type_hints(_wire.PartSource)[member]
+    known = [arg for arg in get_args(wire) if arg is not type(None)]
+    literal = known[0] if len(known) == 1 and get_args(known[0]) else wire
+    assert get_args(alias.__value__) == get_args(literal)  # type: ignore[attr-defined]

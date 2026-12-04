@@ -120,6 +120,41 @@ Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · Worl
 
 The choice searches again with that place pinned. Whether Search asks or picks a country for you depends on the wording, so a script that cannot stop to ask uses the full name, "GDP of the Democratic Republic of the Congo". [Look up a place code](../README.md#look-up-a-place-code) lists every place a name matches. A question can repeat a wording, as "aid from Congo to Congo" does, so each place `Option` carries `entity_choice`, the number of the wording it settles, and a menu groups options by it.
 
+## Read a part from another source
+
+A part's sources are the datasets that can answer that part. Each part lists the sources its answer can read from in `part.sources`, one `PartSource` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+
+```python
+answer = dfo.search("ODA to Kenya in 2022")
+for row in answer.parts[0].sources:
+    state = "current" if row.current else row.reason or row.status
+    measure = f", {row.measure_label}" if row.measure_label else ""
+    print(f"{row.key} {state}{measure}")
+```
+
+```text
+provenance/OECDCreditorReportingSystem offered, net disbursements
+provenance/OECDDAC1 role_not_published
+provenance/OECDDAC2A current, net disbursements (bilateral flows)
+provenance/OECDDAC2B no_counterpart
+dataset/InternationalAidTransparencyInitiative offered, disbursements
+```
+
+`print(answer)` names the other sources a part offers and the call that follows the first, as `Other sources: OECD Creditor Reporting System (CRS), IATI · answer.follow("provenance/OECDCreditorReportingSystem")`. `answer.follow(source)` reads the part from another offered source, named by its `key` or its exact `label`, and returns Search's answer:
+
+```python
+crs = answer.follow("provenance/OECDCreditorReportingSystem")
+print(crs.sentence)
+```
+
+```text
+Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
+```
+
+The follow posts the row's `request` to Search as it stands, in one request with no model call. The other parts keep their answers. An index into `part.sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", part="gross ODA")`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measure_label` names the measure that source shows, and `measure_differs` is True when it is not the measure of the part's first answer, as IATI's disbursements differ from net ODA. `caveats` holds codes for other differences, such as `overlapping_reporters`. `print(row)` shows both, as `PartSource("IATI", key="dataset/InternationalAidTransparencyInitiative", offered, measure differs: disbursements, 1 caveat)`.
+
+The current row and a greyed row carry no request. Following one raises `InvalidRequestError` with the code `choice_invalid` before any request, and a greyed row's `reason` says why its source cannot answer, such as `role_not_published`.
+
 ## Take the answered parts
 
 `fetch(partial=True)` builds the parts that have a reading and lists the rest in `data.missing`. In "debt service paid by Kenya and the price of tea in Kenya", Search finds no indicator for the price of tea:
@@ -223,7 +258,7 @@ data = restored.choose(1).fetch()
 print(data.sentence)
 ```
 
-An answer to a search by codes is written at `format_version` 2 with the codes, one per part, so the answer read back checks each reading against the code asked for. An answer to a question in words stays at format 1.
+An answer that carries series codes holds them, one per part, so the answer read back checks each reading against the code asked for. An answer to a search by codes, whose codes are distinct, is written at `format_version` 2. An answer whose codes hold a null, for a part checked against none such as a followed part, or one code for two parts is written at `format_version` 3, which development-finance 0.10.0 and the TypeScript client 0.10.0 refuse. An answer to a question in words that carries no codes stays at format 1. `from_json` reads all three. The answer reads its sources once, when it is built or read back: an edit to `answer.raw` changes neither `to_json()`, what the answer shows, nor what `follow` posts.
 
 A web app uses this to show the readings on one request and build the reader's choice on the next. The JSON is plain data, and a browser can edit it before posting it back, so the answer can carry any reading and its builds run on your key. With a public-tier key that costs quota, so rate-limit the routes per visitor. With a key beyond the public tier, keep the JSON on the server under a random id the page sends back, or sign it before it leaves. The TypeScript client reads the same JSON with `Answer.fromJSON`.
 
@@ -323,7 +358,7 @@ for part in answer.parts:
 - `UnsupportedPart(reason)` was understood and is outside what DFO answers.
 - `UnknownPart(status, raw)` has a status newer than this client. Upgrade `development-finance` to read it.
 
-Every part also carries `variable_text` (the question's words for it), `sentence`, `departures`, `operations`, `assumptions`, and `warnings`. Each `Assumption` is a choice Search made that the question left open, such as the aid type, with its `kind`, `binding_ref`, `text`, and `refs`. The sentence states them in its "Assumed: ..." clause.
+Every part also carries `variable_text` (the question's words for it), `sentence`, `departures`, `operations`, `assumptions`, `warnings`, and `sources`, the sources its answer can read from. Each `Assumption` is a choice Search made that the question left open, such as the aid type, with its `kind`, `binding_ref`, `text`, and `refs`. The sentence states them in its "Assumed: ..." clause.
 
 ## Next
 

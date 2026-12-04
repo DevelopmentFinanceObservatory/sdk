@@ -757,6 +757,283 @@ async def test_several_waiting_parts_name_the_keyword_that_picks_one() -> None:
     assert "answer.choose(option, part=part)" in str(caught.value)
 
 
+def sources_offered(index: int) -> dict[str, Any]:
+    """The Search response at `index` of `search-sources-offered`: 0 is a
+    one-part answer whose part 0 reads DAC2a and offers the CRS and IATI, 2 a
+    two-part answer whose parts both list sources."""
+    record = json.loads(
+        (CONTRACT / "scenarios/search-sources-offered.json").read_text()
+    )
+    return copy.deepcopy(record["exchanges"][index]["response"]["json"])
+
+
+def offered_row_without_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    del wire["parts"][0]["sources"][0]["request"]
+    return wire
+
+
+def current_row_with_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[2]["request"] = rows[0]["request"]
+    return wire
+
+
+def greyed_row_with_request() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[1]["request"] = rows[0]["request"]
+    return wire
+
+
+def row_of_an_unknown_status() -> dict[str, Any]:
+    """The CRS row, with its request, at a status this client does not know."""
+    wire = sources_offered(0)
+    wire["parts"][0]["sources"][0]["status"] = "pending"
+    return wire
+
+
+def rows_sharing_a_key() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[4]["key"] = rows[0]["key"]
+    return wire
+
+
+def rows_sharing_a_label() -> dict[str, Any]:
+    wire = sources_offered(0)
+    rows = wire["parts"][0]["sources"]
+    rows[4]["label"] = rows[0]["label"]
+    return wire
+
+
+CRS = "provenance/OECDCreditorReportingSystem"
+
+
+@pytest.mark.parametrize(
+    "source",
+    [0, CRS, "OECD Creditor Reporting System (CRS)"],
+    ids=["index", "key", "label"],
+)
+async def test_follow_posts_the_rows_request_unchanged(source: int | str) -> None:
+    first = sources_offered(0)
+    answer, server = await ask("ODA to Kenya in 2022", first, sources_offered(1))
+    rows = answer.parts[0].sources
+    assert [(row.key, row.status, row.current) for row in rows[:3]] == [
+        (CRS, "offered", False),
+        ("provenance/OECDDAC1", "greyed", False),
+        ("provenance/OECDDAC2A", "offered", True),
+    ]
+    assert rows[1].reason == "role_not_published"
+    followed = await answer.follow(source)
+    assert server.posted[1] == {
+        "schema_version": 1,
+        "input": first["parts"][0]["sources"][0]["request"],
+    }
+    assert [row.key for row in followed.parts[0].sources if row.current] == [CRS]
+    assert followed.question == "ODA to Kenya in 2022"
+
+
+@pytest.mark.parametrize(
+    ("body", "call"),
+    [
+        (lambda: sources_offered(0), (2, None)),
+        (lambda: sources_offered(0), ("provenance/OECDDAC2A", 0)),
+        (lambda: sources_offered(0), (1, None)),
+        (lambda: sources_offered(0), (5, None)),
+        (lambda: sources_offered(0), (-1, None)),
+        (lambda: sources_offered(0), ("provenance/Nope", None)),
+        (lambda: sources_offered(0), (True, None)),
+        (lambda: sources_offered(0), (None, None)),
+        (lambda: sources_offered(0), (0, True)),
+        (lambda: sources_offered(0), (0, 1)),
+        (lambda: sources_offered(2), (0, None)),
+        (lambda: load("search-1.json"), (0, None)),
+        (lambda: load("search-1.json"), (0, 0)),
+        (offered_row_without_request, (0, None)),
+        (rows_sharing_a_key, (CRS, None)),
+        (rows_sharing_a_label, ("OECD Creditor Reporting System (CRS)", None)),
+        (lambda: load_scenario_answer("choose-option-beside-definite"), (0, None)),
+        (current_row_with_request, (2, None)),
+        (greyed_row_with_request, (1, None)),
+        (row_of_an_unknown_status, (CRS, 0)),
+    ],
+    ids=[
+        "current-row",
+        "current-row-by-key",
+        "greyed-row",
+        "row-out-of-range",
+        "row-negative",
+        "no-such-key",
+        "row-key-a-boolean",
+        "row-key-none",
+        "part-key-a-boolean",
+        "part-out-of-range",
+        "several-parts-list-sources",
+        "no-part-lists-sources",
+        "part-lists-no-sources",
+        "row-without-request",
+        "rows-share-a-key",
+        "rows-share-a-label",
+        "no-part-has-a-row-to-follow",
+        "current-row-with-request",
+        "greyed-row-with-request",
+        "row-of-an-unknown-status-in-a-named-part",
+    ],
+)
+async def test_a_source_that_cannot_be_followed_raises_invalid_request(
+    body: Callable[[], dict[str, Any]], call: tuple[Any, Any]
+) -> None:
+    answer, server = await ask("q", body())
+    source, part = call
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(source, part=part)
+    assert caught.value.code == "choice_invalid"
+    assert caught.value.trace_id is None
+    assert len(server.posted) == 1
+
+
+async def test_a_choice_beside_a_followed_part_posts_its_entry_unchanged() -> None:
+    """The followed part's `entry` carries its `origin`, which an identity entry
+    built from the part would lose."""
+    record = json.loads(
+        (CONTRACT / "scenarios/choose-beside-followed-source.json").read_text()
+    )
+    bodies = [exchange["response"]["json"] for exchange in record["exchanges"]]
+    answer, server = await ask("q", *bodies)
+    followed = await answer.follow(CRS, part=1)
+    await followed.choose(0, part=0)
+    posted = server.posted[2]["input"]["entries"][1]
+    assert posted == bodies[1]["parts"][1]["entry"]
+    assert "origin" in posted
+
+
+async def test_a_part_word_that_names_no_part_lists_the_sourced_parts() -> None:
+    answer, _ = await ask("q", sources_offered(2))
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(0, part="gross OD")
+    assert caught.value.code == "choice_invalid"
+    assert message_of(caught.value) == (
+        'No part is named "gross OD"; did you mean "gross ODA"?'
+        "\n  0 = gross ODA, 1 = net ODA"
+    )
+
+
+async def test_a_key_that_names_no_row_lists_the_rows_and_the_nearest() -> None:
+    answer, _ = await ask("q", sources_offered(0))
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow("provenance/OECDDAC2")
+    assert message_of(caught.value) == (
+        'Part 0 lists no source "provenance/OECDDAC2"; did you mean '
+        '"provenance/OECDDAC1"?\n  0 = provenance/OECDCreditorReportingSystem '
+        '"OECD Creditor Reporting System (CRS)", 1 = provenance/OECDDAC1 "OECD DAC1", '
+        '2 = provenance/OECDDAC2A "OECD DAC2a" (current), '
+        '3 = provenance/OECDDAC2B "OECD DAC2b", '
+        '4 = dataset/InternationalAidTransparencyInitiative "IATI"'
+    )
+
+
+async def test_a_label_two_rows_share_lists_them_by_key_and_label() -> None:
+    answer, server = await ask("q", rows_sharing_a_label())
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow("OECD Creditor Reporting System (CRS)")
+    assert message_of(caught.value) == (
+        '2 sources of part 0 have the label "OECD Creditor Reporting System (CRS)"; '
+        "name one by its key:\n  0 = provenance/OECDCreditorReportingSystem "
+        '"OECD Creditor Reporting System (CRS)", '
+        "4 = dataset/InternationalAidTransparencyInitiative "
+        '"OECD Creditor Reporting System (CRS)"'
+    )
+    assert len(server.posted) == 1
+
+
+def load_scenario_answer(name: str) -> dict[str, Any]:
+    """The first Search response the scenario `name` records."""
+    record = json.loads((CONTRACT / f"scenarios/{name}.json").read_text())
+    return copy.deepcopy(record["exchanges"][0]["response"]["json"])
+
+
+async def test_follow_without_a_part_picks_the_only_part_with_a_row_to_follow() -> None:
+    """Part 0 lists only its current row, so the only row to follow is part
+    1's, though both parts list sources."""
+    first = sources_offered(2)
+    gross = first["parts"][0]
+    gross["sources"] = [row for row in gross["sources"] if row["current"]]
+    answer, server = await ask("q", first, sources_offered(3))
+    await answer.follow(CRS)
+    posted = server.posted[1]["input"]
+    assert posted == first["parts"][1]["sources"][0]["request"]
+
+
+async def test_several_parts_with_a_row_to_follow_are_listed() -> None:
+    answer, _ = await ask("q", sources_offered(2))
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(CRS)
+    assert message_of(caught.value) == (
+        "2 parts of this answer have another source to follow; name the part: "
+        "answer.follow(source, part=part).\n  0 = gross ODA, 1 = net ODA"
+    )
+
+
+async def test_a_rows_request_is_a_read_only_copy_and_follow_posts_it_whole() -> None:
+    first = sources_offered(0)
+    sent = copy.deepcopy(first["parts"][0]["sources"][0]["request"])
+    answer, server = await ask("q", first, sources_offered(1))
+    row = answer.parts[0].sources[0]
+    assert row.request is not None
+    with pytest.raises(TypeError):
+        row.request["kind"] = "tampered"  # type: ignore[index]  # the edit under test
+    entries = row.request["entries"]
+    with pytest.raises((TypeError, AttributeError)):
+        entries.append({})
+    # The decoded body is the client's own; an edit to it leaves the request.
+    answer.parts[0].raw["sources"][0]["request"]["kind"] = "tampered"
+    await answer.follow(CRS)
+    assert server.posted[1]["input"] == sent
+
+
+def swap_rows(rows: list[dict[str, Any]]) -> None:
+    """Swaps the CRS row and the IATI row of a part's sources."""
+    rows[0], rows[4] = rows[4], rows[0]
+
+
+def swap_keys(rows: list[dict[str, Any]]) -> None:
+    """Swaps the keys of the CRS row and the IATI row."""
+    rows[0]["key"], rows[4]["key"] = rows[4]["key"], rows[0]["key"]
+
+
+def edit_request(rows: list[dict[str, Any]]) -> None:
+    """Edits a nested member of the CRS row's request."""
+    rows[0]["request"]["entries"][0]["variable_text"] = "edited"
+
+
+@pytest.mark.parametrize("revived", [False, True], ids=["live", "revived"])
+@pytest.mark.parametrize(
+    "edit", [swap_rows, swap_keys, edit_request], ids=["rows", "keys", "request"]
+)
+@pytest.mark.parametrize("source", [0, CRS], ids=["index", "key"])
+async def test_an_answer_keeps_the_rows_it_shows_once_its_body_is_edited(
+    revived: bool,
+    edit: Callable[[list[dict[str, Any]]], None],
+    source: int | str,
+) -> None:
+    first = sources_offered(0)
+    sent = copy.deepcopy(first["parts"][0]["sources"][0]["request"])
+    answer, server = await ask("q", first, sources_offered(1))
+    if revived:
+        question, body, trace_id, _ = read_answer_json(answer.to_json())
+        answer = answer_from_body(
+            body, question=question, source=answer._source, trace_id=trace_id
+        )
+    assert answer.parts[0].sources[0].key == CRS
+    saved = answer.to_json()
+    edit(answer.raw["parts"][0]["sources"])
+    assert answer.to_json() == saved
+    await answer.follow(source)
+    assert server.posted[1]["input"] == sent
+
+
 async def test_a_resubmit_echoes_a_parts_separate_flag_and_operations() -> None:
     definite = load("search-1.json")["parts"][0]
     definite["separate"] = True
@@ -787,6 +1064,44 @@ async def test_a_resubmit_omits_a_candidate_sets_absent_ordering_and_truncated()
     assert entry["entry_kind"] == "candidates"
     assert "ordering" not in entry
     assert "truncated" not in entry
+
+
+REFUSED_SIBLING_ENTRY = {
+    "entry_kind": "placeholder",
+    "variable_text": "price of tea",
+    "status": "no_data",
+    "reason": "variable_not_resolved",
+    "restatement": {"variable_text": "price of tea", "entities": []},
+    "form": {"variable_text": "price of tea", "time_text": "since 2015"},
+    "bound_roles": ["observationAbout"],
+    "direction_readings": [{"Kenya": "destination"}],
+    "untold_groups": [["origin"]],
+}
+
+
+@pytest.mark.parametrize("ready", [True, False], ids=["ready", "none-for-the-pick"])
+async def test_a_pick_posts_its_ready_entry_and_every_other_part_its_entry(
+    ready: bool,
+) -> None:
+    """A pick posts the entry `reading_entries` holds for the picked spec, else
+    the identity built from the part; a refused sibling's placeholder entry goes
+    back whole, the members this client does not read included."""
+    wire = load("search-2.json")
+    part = wire["parts"][0]
+    specs = part["candidates"]["specs"]
+    ready_entry = identity_entry(
+        part, 1, asked={"window": "named", "excluded_datasets": ["IATI"]}
+    )
+    picked_spec = specs[1 if ready else 0]["spec_id"]
+    part["reading_entries"] = {picked_spec: ready_entry}
+    sibling = load("search-4.json")["parts"][1]
+    sibling["entry"] = REFUSED_SIBLING_ENTRY
+    wire["parts"].append(sibling)
+    wire["status"] = "mixed"
+    answer, server = await ask("q", wire, load("search-1.json"))
+    await answer.choose(1, part=0)
+    picked = ready_entry if ready else identity_entry(part, 1)
+    assert server.posted[1]["input"]["entries"] == [picked, REFUSED_SIBLING_ENTRY]
 
 
 def definite_with(member: str, value: object) -> dict[str, Any]:
@@ -1279,22 +1594,120 @@ async def test_a_live_code_part_without_stat_vars_is_a_gap() -> None:
     assert [gap.part_index for gap in answer.gaps] == [0, 1, 2]
 
 
-async def test_a_choice_beside_a_code_gap_posts_the_code_part_restated() -> None:
-    # Search answers an identity entry with no restatement, so posting the
-    # code-gapped part by its identity would lose its code and its gap. Posted
-    # restated, it comes back with its code, and the new answer checks it again.
+@pytest.mark.parametrize("entry", [False, True], ids=["no-entry", "beside-its-entry"])
+async def test_a_choice_beside_a_code_gap_keeps_the_code_part_gapped(
+    entry: bool,
+) -> None:
+    # A code-gapped part without an entry posts its restatement, which Search
+    # answers with its code. One with an entry posts the entry, which Search
+    # answers with no restatement, and the client carries the code itself.
     body = load("search-two-parts-candidates.json")
     body["parts"][0] = with_inexact_first_code(load("search-codes.json"))["parts"][0]
     reply = with_inexact_first_code(load("probe-resubmit-code-part.json"))
+    if entry:
+        body["parts"][0]["entry"] = {"entry_kind": "identity", "variable_text": "x"}
+        del reply["parts"][0]["restatement"]
     answer, server = await ask(TWO_PARTS, body, reply)
     assert [(gap.part_index, gap.kind) for gap in answer.gaps] == [
         (0, "no_data"),
         (1, "choice"),
     ]
     chosen = await answer.choose(0)
-    assert server.posted[1] == load("probe-resubmit-code-part.request.json")
+    expected = load("probe-resubmit-code-part.request.json")
+    if entry:
+        expected["input"]["entries"][0] = body["parts"][0]["entry"]
+    assert server.posted[1] == expected
     assert [(gap.part_index, gap.kind) for gap in chosen.gaps] == [(0, "no_data")]
     assert len(chosen.specs) == 1
+
+
+ENTRY = {"entry_kind": "identity", "variable_text": "posted"}
+
+
+def answered_by_entries(body: dict[str, Any]) -> dict[str, Any]:
+    """The reply as Search gives it to a `dataset_resubmit`: each part carries
+    an entry and no restatement, so no part names the code it was asked by."""
+    for part in body["parts"]:
+        part.pop("restatement", None)
+        part["entry"] = ENTRY
+    return body
+
+
+def offering_a_source(body: dict[str, Any]) -> dict[str, Any]:
+    """The reply with its first part listing its current source and one offered
+    row, whose request posts every part's entry."""
+    request = {"kind": "dataset_resubmit", "entries": [ENTRY] * len(body["parts"])}
+    body["parts"][0]["sources"] = [
+        {"key": "provenance/A", "status": "offered", "current": True},
+        {"key": "provenance/B", "status": "offered", "request": request},
+    ]
+    return body
+
+
+def with_inexact_second_code(body: dict[str, Any]) -> dict[str, Any]:
+    (entry,) = body["parts"][1]["spec"]["resolved"]["stat_vars"]["source_codes"]
+    entry["exact"] = False
+    return body
+
+
+def last_part_awaiting_a_choice(body: dict[str, Any]) -> dict[str, Any]:
+    candidates = load("search-two-parts-candidates.json")["parts"][1]
+    body["parts"][2] = {**candidates, "entry": ENTRY}
+    return body
+
+
+async def test_following_a_part_checks_only_the_other_parts_against_their_codes() -> (
+    None
+):
+    first = offering_a_source(with_inexact_second_code(load("search-codes.json")))
+    # The followed source reads part 0 from another series, and the reply
+    # restates no part, so only the codes the client carries keep part 1's gap.
+    followed_reply = last_part_awaiting_a_choice(
+        answered_by_entries(
+            with_inexact_first_code(with_inexact_second_code(load("search-codes.json")))
+        )
+    )
+    chosen_reply = answered_by_entries(
+        with_inexact_first_code(with_inexact_second_code(load("search-codes.json")))
+    )
+    answer, server = await ask_codes(first, followed_reply, chosen_reply, codes=CODES)
+    assert [gap.part_index for gap in answer.gaps] == [1, 2]
+
+    followed = await answer.follow(1)
+    assert server.posted[1]["input"] == first["parts"][0]["sources"][1]["request"]
+    assert [(gap.part_index, gap.kind) for gap in followed.gaps] == [
+        (1, "no_data"),
+        (2, "choice"),
+    ]
+    stored = json.loads(followed.to_json())
+    assert (stored["format_version"], stored["codes"]) == (3, [None, *CODES[1:]])
+    async with AsyncClient(base_url=BASE, api_key=False, cache=False) as client:
+        revived = AsyncAnswer.from_json(json.dumps(stored), client=client)
+    assert revived.gaps == followed.gaps
+
+    chosen = await followed.choose(0)
+    assert server.posted[2]["input"]["entries"][:2] == [ENTRY, ENTRY]
+    assert [(gap.part_index, gap.kind) for gap in chosen.gaps] == [
+        (1, "no_data"),
+        (2, "no_data"),
+    ]
+    assert [spec.spec_id for spec in chosen.specs] == [
+        chosen_reply["parts"][0]["spec"]["spec_id"]
+    ]
+
+
+async def test_following_a_part_of_a_question_keeps_the_codes_its_siblings_restate() -> (
+    None
+):
+    first = offering_a_source(with_inexact_second_code(load("search-codes.json")))
+    del first["parts"][2]
+    reply = answered_by_entries(with_inexact_second_code(load("search-codes.json")))
+    del reply["parts"][2]
+    answer, _ = await ask("debt service", first, reply)
+    assert [gap.part_index for gap in answer.gaps] == [1]
+    followed = await answer.follow(1)
+    assert [gap.part_index for gap in followed.gaps] == [1]
+    assert json.loads(followed.to_json())["codes"] == [None, CODES[1]]
 
 
 def with_candidates_second(body: dict[str, Any]) -> dict[str, Any]:

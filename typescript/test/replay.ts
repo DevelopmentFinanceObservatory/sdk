@@ -56,6 +56,7 @@ export type FetchStep = Narrowing & {
 export type Step =
   | { op: "search"; question: string }
   | { op: "choose"; part?: number | string; option: number | string }
+  | { op: "follow_source"; part: number; source: number | string }
   | FetchStep
   | { op: "newest_version"; spec: Spec }
   | { op: "mint"; spec: Spec; layout?: Layout; party_totals?: boolean }
@@ -90,6 +91,11 @@ export type AnswerSummary = StepSummary & {
   complete: boolean;
   specs: string[];
   gaps: { part: number; kind: string; options: number }[];
+  /** A follow_source step's: the key of the one row the followed part marks current, and the
+   *  other parts the click changed. */
+  followed?: { current_source: string | null; changed_parts: number[] };
+  /** A choose step's that posted: the other parts the choice changed. */
+  chosen?: { changed_parts: number[] };
 };
 
 /** How the client followed one long build: `poll_waits` in seconds. */

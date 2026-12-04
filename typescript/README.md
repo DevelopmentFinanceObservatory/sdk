@@ -90,7 +90,33 @@ console.log(facts.operations.map((item) => item.phrase));
 console.log(facts.warnings.map((item) => item.message));
 ```
 
-`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
+`assumptions` lists what Search assumed to read the part, and is undefined when the part holds no list. `departures` lists how the reading differs from the question, `operations` the computations the question asked for that Search does not run, and `warnings` the part's own. A candidates part also has `readingAssumptions`, a map from each reading's `spec_id` to its assumptions. Every part's facts also hold `sources`, the sources its answer can read from, as the next section shows. An item that lacks a required member is dropped. `partFacts(part)` reads a single part and gives the same result. A part in `answer.parts` types only the members the client checks, its `status` and the reading or refusal it names, and every other member as `unknown`. The schema types are in `@developmentfinance/client/wire`.
+
+## Read a part from another source
+
+A part's sources are the datasets that can answer that part. Each part lists the sources its answer can read from in `answer.facts[i].sources`, one `PartSource` each. "ODA to Kenya in 2022" reads OECD DAC2a, and the CRS and IATI publish the same quantity:
+
+```ts
+const oda = await client.search("ODA to Kenya in 2022");
+for (const row of oda.facts[0]!.sources) {
+  const state = row.current ? "current" : (row.reason ?? row.status);
+  console.log(`${row.key} ${state}${row.measureLabel ? `, ${row.measureLabel}` : ""}`);
+}
+
+const crs = await oda.follow("provenance/OECDCreditorReportingSystem");
+console.log(crs.sentence);
+```
+
+```text
+provenance/OECDCreditorReportingSystem offered, net disbursements
+provenance/OECDDAC1 role_not_published
+provenance/OECDDAC2A current, net disbursements (bilateral flows)
+provenance/OECDDAC2B no_counterpart
+dataset/InternationalAidTransparencyInitiative offered, disbursements
+Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
+```
+
+`follow` takes the row's `key` or its exact `label`, posts the row's `request` to Search as it stands, in one request with no model call, and returns Search's answer. The other parts keep their answers. An index into the part's `sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. `String(answer)` names the other sources a part offers and the call that follows the first, as `Other sources: OECD Creditor Reporting System (CRS), IATI · await answer.follow("provenance/OECDCreditorReportingSystem")`. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", { part: "gross ODA" })`. The new answer lists the same sources with the followed one `current`, so `follow` on it reads from another again. A row's `measureLabel` names the measure that source shows, `measureDiffers` is true when it is not the measure of the part's first answer, and `caveats` holds codes for other differences, such as `overlapping_reporters`. The current row and a greyed row carry no request, and following one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
 
 ## Narrow a fetch
 
@@ -315,6 +341,8 @@ console.log(String(revived));
 const data = await (await revived.choose(0)).fetch();
 console.log(data.sentence);
 ```
+
+An answer that carries series codes holds them, one per part. An answer to a search by codes, whose codes are distinct, is written at `format_version` 2. An answer whose codes hold a null, for a part checked against none such as a followed part, or one code for two parts is written at `format_version` 3, which `@developmentfinance/client` 0.10.0 and the Python client 0.10.0 refuse. An answer to a question in words that carries no codes stays at format 1. `fromJSON` reads all three, and holds a frozen copy of the value it reads, so an edit to that value afterwards changes neither the answer, `toJSON()` nor what `follow` posts.
 
 `fromJSON` checks that the JSON is well formed. It cannot tell whether it came from Search. `choose` and `fetch` post what the answer holds, so a forged answer can send any spec or parsed question to the API under your key. With a public-tier key that costs quota, as a question route does, so rate-limit both per visitor. With a key scoped beyond the public tier, keep the answer on the server under a random id and send the page the id. See [Use it in a web app](docs/web-apps.md) for the server-side version.
 

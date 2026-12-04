@@ -134,7 +134,10 @@ repos:
             .*\.lock|
             .*pnpm-lock\.yaml|
             .*\.parquet|
-            .*\.feather
+            .*\.feather|
+            python/src/dfo/_generated/.*|
+            typescript/src/generated/.*|
+            typescript/test/data/.*
           )$
 
   # ---------------------------------------------------------------------------

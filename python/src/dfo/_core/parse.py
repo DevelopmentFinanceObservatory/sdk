@@ -15,6 +15,7 @@ from typing import Any, Final
 
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import ContractError, client_error
+from dfo._core.json_text import frozen_object
 from dfo._core.types import (
     Assumption,
     Candidate,
@@ -28,6 +29,7 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     RequestedOperation,
     Spec,
     UnitConversion,
@@ -336,6 +338,39 @@ def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
     )
 
 
+def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
+    """A part's source rows, one per item of its `sources` list in order, so a
+    row's index is its index in the response. A list that is not one reads as
+    none, an item that is not an object reads as a row with no members, and a
+    member of another JSON type reads as absent: a `key`, `label`, `kind` or
+    `status` as "", and a `request` that is not an object as None. A row's
+    `raw` and `request` are read-only deep copies, so an edit to the decoded
+    body leaves the row `follow` matches and what it posts as the server sent
+    them."""
+    rows = []
+    for item in _list(sources):
+        row = frozen_object(_object(item))
+        request = row.get("request")
+        rows.append(
+            PartSource(
+                key=_text(row.get("key")),
+                label=_text(row.get("label")),
+                kind=_text(row.get("kind")),
+                status=_text(row.get("status")),
+                current=row.get("current") is True,
+                reason=_optional_text(row.get("reason")),
+                measure_label=_optional_text(row.get("measure_label")),
+                measure_differs=row.get("measure_differs") is True,
+                caveats=tuple(
+                    code for code in _list(row.get("caveats")) if isinstance(code, str)
+                ),
+                request=request if isinstance(request, Mapping) else None,
+                raw=row,
+            )
+        )
+    return tuple(rows)
+
+
 def parse_departures(departures: object, /) -> tuple[Departure, ...]:
     """A part's departures."""
     return tuple(
@@ -558,6 +593,7 @@ def _part_fields(part: Wire, status: str) -> dict[str, Any]:
         "departures": parse_departures(part.get("departures")),
         "operations": parse_operations(part.get("operations")),
         "assumptions": parse_assumptions(part.get("assumptions")),
+        "sources": parse_sources(part.get("sources")),
         "raw": part,
     }
 

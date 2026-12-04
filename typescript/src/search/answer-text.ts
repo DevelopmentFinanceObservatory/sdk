@@ -4,6 +4,7 @@
  */
 import type { Answer, Gap } from "./answer.ts";
 import { isAnswered, mentionsOf, optionLine, waitingGaps } from "./choices.ts";
+import { followable, followableParts } from "./sources.ts";
 import { askedCode } from "./structured.ts";
 import { partFacts } from "../core/parse.ts";
 import { definiteParts, partSentence, partText } from "../core/parts.ts";
@@ -62,14 +63,15 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
 /** The answer as a reader sees it: the sentence, its hints and the call that fetches it, what
  *  is missing, or why Search gave no readings and the call that lists what it holds. Each line
  *  passes through `inline`, so the server's text keeps to its line. `codes` are the series codes
- *  its parts were asked by, null for a question in words. */
-export function answerText(answer: Answer, codes: readonly string[] | null): string {
+ *  its parts are checked against, null for a question in words. */
+export function answerText(answer: Answer, codes: readonly (string | null)[] | null): string {
   if (answer.kind !== "resolution") return declinedText(answer.kind, answer.reason);
   if (answer.complete) {
     const hints = readingHints(answer, { departures: false });
     return [
       answer.sentence ?? "",
       ...hints.map((hint) => `  ${hint.line}`),
+      ...followLines(answer),
       "  Fetch: answer.fetch()",
     ]
       .map(inline)
@@ -93,7 +95,10 @@ export function declinedText(kind: string, reason: string | null): string {
 
 /** The `IncompleteAnswerError` message: every gap and the call that settles it. `codes` are as
  *  `answerText` takes them. */
-export function incompleteMessage(answer: Answer, codes: readonly string[] | null): string {
+export function incompleteMessage(
+  answer: Answer,
+  codes: readonly (string | null)[] | null,
+): string {
   return gapText(answer, "Search answered", codes);
 }
 
@@ -101,11 +106,11 @@ const quote = (value: string | null | undefined): string => JSON.stringify(value
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-/** What the parts ask for: series codes for an answer to a search by codes, or when each part's
- *  restatement names one, else parts of the question. */
-function asked(parts: readonly Part[], codes: readonly string[] | null): string {
-  if (codes !== null) return plural(parts.length, "series code");
-  if (parts.length > 0 && parts.every((part) => askedCode(part) !== null)) {
+/** What the parts ask for: series codes when each part is checked against one, by the codes the
+ *  answer carries or else by its restatement, else parts of the question. */
+function asked(parts: readonly Part[], codes: readonly (string | null)[] | null): string {
+  const checks = codes ?? parts.map(askedCode);
+  if (parts.length > 0 && checks.every((code) => code !== null)) {
     return plural(parts.length, "series code");
   }
   return `${plural(parts.length, "part")} of your question`;
@@ -113,7 +118,7 @@ function asked(parts: readonly Part[], codes: readonly string[] | null): string 
 
 /** An incomplete answer's text: how many parts it answered, each part with its gap and
  *  options, and the calls that settle the gaps. Each line passes through `inline`. */
-function gapText(answer: Answer, lead: string, codes: readonly string[] | null): string {
+function gapText(answer: Answer, lead: string, codes: readonly (string | null)[] | null): string {
   const gaps = new Map(answer.gaps.map((gap) => [gap.partIndex, gap]));
   const count = answer.parts.filter((_, index) => isAnswered(answer, index)).length;
   const lines = [`${lead} ${count} of ${asked(answer.parts, codes)}.`];
@@ -134,6 +139,7 @@ function gapText(answer: Answer, lead: string, codes: readonly string[] | null):
     const call = chooseCall(answer, gap, several);
     if (call !== null) lines.push(`  Choose: (await ${call}).fetch()`);
   }
+  lines.push(...followLines(answer));
   if (count > 0) {
     lines.push(
       `  Or take the answered ${count === 1 ? "part" : "parts"}: answer.fetch({ partial: true })`,
@@ -156,13 +162,31 @@ function chooseCall(answer: Answer, gap: Gap, several: boolean): string | null {
   return `answer.choose(${option}, { part: ${part} })`;
 }
 
+/** One line per part with a row to follow: the other sources it offers and the call that
+ *  follows the first, naming the part when several qualify. */
+function followLines(answer: Answer): string[] {
+  const listed = followableParts(answer);
+  return listed.map((index) => {
+    const rows = answer.facts[index]!.sources.filter(followable);
+    const names = rows.map((row) => row.label || row.key).join(", ");
+    const key = quote(rows[0]!.key);
+    if (listed.length === 1) return `  Other sources: ${names} · await answer.follow(${key})`;
+    const part = namedPart(answer, index);
+    return (
+      `  Other sources for ${quote(partText(answer.parts[index]!))}: ${names}` +
+      ` · await answer.follow(${key}, { part: ${part} })`
+    );
+  });
+}
+
+/** The gap's part's words when they name it alone, else its index. */
+const partKey = (answer: Answer, gap: Gap): string => namedPart(answer, gap.partIndex);
+
 /** The part's words when they name it alone, else its index. */
-function partKey(answer: Answer, gap: Gap): string {
-  const words = partText(gap.part);
+function namedPart(answer: Answer, index: number): string {
+  const words = partText(answer.parts[index]!);
   const named = answer.parts.filter((part) => partText(part) === words);
-  return words !== null && words !== "" && named.length === 1
-    ? quote(words)
-    : String(gap.partIndex);
+  return words !== null && words !== "" && named.length === 1 ? quote(words) : String(index);
 }
 
 /** The word the first option settles when it names the part alone, else the part's key. */

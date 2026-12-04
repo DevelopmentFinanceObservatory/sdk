@@ -2,10 +2,7 @@
   "format_version": 1,
   "question": "mortality in Kenya from 2013 to 2022, and GDP of sub-Saharan Africa",
   "answer": {
-    "diagnostics": {
-      "warnings": [],
-      "timed_out": false
-    },
+    "diagnostics": { "warnings": [], "timed_out": false },
     "kind": "resolution",
     "parts": [
       {
@@ -14,11 +11,7 @@
         "rendered_sentence": "2 readings. Kenya's deaths rate per 1,000 people. World Development Indicators · 2013 to 2022. Kenya's number of deaths. Kenya Census · 2018 to 2022.",
         "restatement": {
           "variable_text": "mortality",
-          "entities": [
-            {
-              "text": "Kenya"
-            }
-          ],
+          "entities": [{ "text": "Kenya" }],
           "time_text": "2013 to 2022",
           "sources": [],
           "operations": []
@@ -26,6 +19,91 @@
         "operations": [],
         "departures": [],
         "assumptions": [],
+        "entry": {
+          "entry_kind": "candidates",
+          "variable_text": "mortality",
+          "ordering": "intent_rank",
+          "truncated": false,
+          "candidates": [
+            {
+              "identity": {
+                "identity_version": "spec1",
+                "shape": {
+                  "kind": "statvar_schema",
+                  "population_type": "MortalityEvent",
+                  "measured_property": "count",
+                  "stat_type": "measuredValue",
+                  "measurement_denominator": { "ref": "Count_Person" }
+                },
+                "slots": [{ "property": "causeOfDeath", "binding": { "state": "unbound" } }],
+                "entities": { "observationAbout": ["country/KEN"] },
+                "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
+              },
+              "assumptions": [],
+              "asked": {
+                "measure": [
+                  { "axis": "populationType", "value": "MortalityEvent", "kind": "elected" },
+                  { "axis": "measuredProperty", "value": "count", "kind": "elected" }
+                ],
+                "window": "named",
+                "excluded_datasets": [],
+                "exclusions": [],
+                "warnings": [],
+                "question": {
+                  "members_in_words": true,
+                  "entity_words": { "Kenya": "Kenya", "Sub-Saharan Africa": "sub-Saharan Africa" },
+                  "named_sides": [],
+                  "whole_sides": [],
+                  "named_sets": [],
+                  "whole_named": []
+                }
+              }
+            },
+            {
+              "identity": {
+                "identity_version": "spec1",
+                "shape": {
+                  "kind": "statvar_schema",
+                  "population_type": "MortalityEvent",
+                  "measured_property": "count",
+                  "stat_type": "measuredValue"
+                },
+                "slots": [
+                  { "property": "age", "binding": { "state": "unbound" } },
+                  { "property": "ageGroupClassification", "binding": { "state": "unbound" } },
+                  { "property": "causeOfDeath", "binding": { "state": "unbound" } },
+                  { "property": "ethnicity", "binding": { "state": "unbound" } },
+                  { "property": "gender", "binding": { "state": "unbound" } },
+                  { "property": "incidentType", "binding": { "state": "unbound" } },
+                  { "property": "race", "binding": { "state": "unbound" } },
+                  { "property": "residentStatus", "binding": { "state": "unbound" } }
+                ],
+                "entities": { "observationAbout": ["country/KEN"] },
+                "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
+              },
+              "assumptions": [],
+              "asked": {
+                "measure": [
+                  { "axis": "populationType", "value": "MortalityEvent", "kind": "elected" },
+                  { "axis": "measuredProperty", "value": "count", "kind": "elected" }
+                ],
+                "window": "named",
+                "excluded_datasets": [],
+                "exclusions": [],
+                "warnings": [],
+                "question": {
+                  "members_in_words": true,
+                  "entity_words": { "Kenya": "Kenya", "Sub-Saharan Africa": "sub-Saharan Africa" },
+                  "named_sides": [],
+                  "whole_sides": [],
+                  "named_sets": [],
+                  "whole_named": []
+                }
+              }
+            }
+          ],
+          "operations": []
+        },
         "status": "candidates",
         "candidates": {
           "ordering": "intent_rank",
@@ -42,108 +120,41 @@
                     "population_type": "MortalityEvent",
                     "measured_property": "count",
                     "stat_type": "measuredValue",
-                    "measurement_denominator": {
-                      "ref": "Count_Person"
-                    }
+                    "measurement_denominator": { "ref": "Count_Person" }
                   },
-                  "slots": [
-                    {
-                      "property": "causeOfDeath",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    }
-                  ],
-                  "entities": {
-                    "observationAbout": ["country/KEN"]
-                  },
-                  "requested_window": {
-                    "kind": "range",
-                    "start_year": 2013,
-                    "end_year": 2022
-                  }
+                  "slots": [{ "property": "causeOfDeath", "binding": { "state": "unbound" } }],
+                  "entities": { "observationAbout": ["country/KEN"] },
+                  "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
                 }
               },
               "resolved": {
                 "stat_vars": {},
-                "facets": {
-                  "provenance": {
-                    "label": "World Development Indicators"
-                  }
-                },
+                "facets": { "provenance": { "label": "World Development Indicators" } },
                 "rendered_sentence": "Kenya's deaths rate per 1,000 people, 2013 to 2022. World Development Indicators.",
                 "sentence_plan": [
-                  {
-                    "kind": "slot",
-                    "text": "Kenya",
-                    "axis": "where",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": "'s",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": " ",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "deaths rate",
-                    "axis": "what",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": " ",
-                    "segment": "heading"
-                  },
+                  { "kind": "slot", "text": "Kenya", "axis": "where", "segment": "heading" },
+                  { "kind": "text", "text": "'s", "segment": "heading" },
+                  { "kind": "text", "text": " ", "segment": "heading" },
+                  { "kind": "slot", "text": "deaths rate", "axis": "what", "segment": "heading" },
+                  { "kind": "text", "text": " ", "segment": "heading" },
                   {
                     "kind": "slot",
                     "text": "per 1,000 people",
                     "axis": "unit",
                     "segment": "heading"
                   },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": ", ",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "2013 to 2022",
-                    "axis": "when",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": ".",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": " ",
-                    "segment": "byline"
-                  },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "text", "text": ", ", "segment": "heading" },
+                  { "kind": "slot", "text": "2013 to 2022", "axis": "when", "segment": "heading" },
+                  { "kind": "text", "text": ".", "segment": "heading" },
+                  { "kind": "text", "text": " ", "segment": "byline" },
                   {
                     "kind": "slot",
                     "text": "World Development Indicators",
                     "axis": "source",
                     "segment": "byline"
                   },
-                  {
-                    "kind": "text",
-                    "text": ".",
-                    "segment": "byline"
-                  }
+                  { "kind": "text", "text": ".", "segment": "byline" }
                 ]
               }
             },
@@ -161,176 +172,47 @@
                     "stat_type": "measuredValue"
                   },
                   "slots": [
-                    {
-                      "property": "age",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "ageGroupClassification",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "causeOfDeath",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "ethnicity",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "gender",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "incidentType",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "race",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    },
-                    {
-                      "property": "residentStatus",
-                      "binding": {
-                        "state": "unbound"
-                      }
-                    }
+                    { "property": "age", "binding": { "state": "unbound" } },
+                    { "property": "ageGroupClassification", "binding": { "state": "unbound" } },
+                    { "property": "causeOfDeath", "binding": { "state": "unbound" } },
+                    { "property": "ethnicity", "binding": { "state": "unbound" } },
+                    { "property": "gender", "binding": { "state": "unbound" } },
+                    { "property": "incidentType", "binding": { "state": "unbound" } },
+                    { "property": "race", "binding": { "state": "unbound" } },
+                    { "property": "residentStatus", "binding": { "state": "unbound" } }
                   ],
-                  "entities": {
-                    "observationAbout": ["country/KEN"]
-                  },
-                  "requested_window": {
-                    "kind": "range",
-                    "start_year": 2013,
-                    "end_year": 2022
-                  }
+                  "entities": { "observationAbout": ["country/KEN"] },
+                  "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
                 }
               },
               "resolved": {
                 "stat_vars": {},
-                "facets": {
-                  "provenance": {
-                    "label": "Kenya Census"
-                  }
-                },
+                "facets": { "provenance": { "label": "Kenya Census" } },
                 "rendered_sentence": "Kenya's number of deaths, 2018 to 2022. Kenya Census.",
                 "sentence_plan": [
-                  {
-                    "kind": "slot",
-                    "text": "Kenya",
-                    "axis": "where",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": "'s",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": " ",
-                    "segment": "heading"
-                  },
+                  { "kind": "slot", "text": "Kenya", "axis": "where", "segment": "heading" },
+                  { "kind": "text", "text": "'s", "segment": "heading" },
+                  { "kind": "text", "text": " ", "segment": "heading" },
                   {
                     "kind": "slot",
                     "text": "number of deaths",
                     "axis": "what",
                     "segment": "heading"
                   },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "",
-                    "axis": "how",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": ", ",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "2018 to 2022",
-                    "axis": "when",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": ".",
-                    "segment": "heading"
-                  },
-                  {
-                    "kind": "text",
-                    "text": " ",
-                    "segment": "byline"
-                  },
-                  {
-                    "kind": "slot",
-                    "text": "Kenya Census",
-                    "axis": "source",
-                    "segment": "byline"
-                  },
-                  {
-                    "kind": "text",
-                    "text": ".",
-                    "segment": "byline"
-                  }
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+                  { "kind": "text", "text": ", ", "segment": "heading" },
+                  { "kind": "slot", "text": "2018 to 2022", "axis": "when", "segment": "heading" },
+                  { "kind": "text", "text": ".", "segment": "heading" },
+                  { "kind": "text", "text": " ", "segment": "byline" },
+                  { "kind": "slot", "text": "Kenya Census", "axis": "source", "segment": "byline" },
+                  { "kind": "text", "text": ".", "segment": "byline" }
                 ]
               }
             }
@@ -340,6 +222,90 @@
         "reading_assumptions": {
           "spec_10bf62f9687154286b463d206f03a086": [],
           "spec_7923e67e0706d6d9738c78cb374ee8fb": []
+        },
+        "reading_entries": {
+          "spec_10bf62f9687154286b463d206f03a086": {
+            "entry_kind": "identity",
+            "variable_text": "mortality",
+            "identity": {
+              "identity_version": "spec1",
+              "shape": {
+                "kind": "statvar_schema",
+                "population_type": "MortalityEvent",
+                "measured_property": "count",
+                "stat_type": "measuredValue",
+                "measurement_denominator": { "ref": "Count_Person" }
+              },
+              "slots": [{ "property": "causeOfDeath", "binding": { "state": "unbound" } }],
+              "entities": { "observationAbout": ["country/KEN"] },
+              "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
+            },
+            "operations": [],
+            "assumptions": [],
+            "asked": {
+              "measure": [
+                { "axis": "populationType", "value": "MortalityEvent", "kind": "elected" },
+                { "axis": "measuredProperty", "value": "count", "kind": "elected" }
+              ],
+              "window": "named",
+              "excluded_datasets": [],
+              "exclusions": [],
+              "warnings": [],
+              "question": {
+                "members_in_words": true,
+                "entity_words": { "Kenya": "Kenya", "Sub-Saharan Africa": "sub-Saharan Africa" },
+                "named_sides": [],
+                "whole_sides": [],
+                "named_sets": [],
+                "whole_named": []
+              }
+            }
+          },
+          "spec_7923e67e0706d6d9738c78cb374ee8fb": {
+            "entry_kind": "identity",
+            "variable_text": "mortality",
+            "identity": {
+              "identity_version": "spec1",
+              "shape": {
+                "kind": "statvar_schema",
+                "population_type": "MortalityEvent",
+                "measured_property": "count",
+                "stat_type": "measuredValue"
+              },
+              "slots": [
+                { "property": "age", "binding": { "state": "unbound" } },
+                { "property": "ageGroupClassification", "binding": { "state": "unbound" } },
+                { "property": "causeOfDeath", "binding": { "state": "unbound" } },
+                { "property": "ethnicity", "binding": { "state": "unbound" } },
+                { "property": "gender", "binding": { "state": "unbound" } },
+                { "property": "incidentType", "binding": { "state": "unbound" } },
+                { "property": "race", "binding": { "state": "unbound" } },
+                { "property": "residentStatus", "binding": { "state": "unbound" } }
+              ],
+              "entities": { "observationAbout": ["country/KEN"] },
+              "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 }
+            },
+            "operations": [],
+            "assumptions": [],
+            "asked": {
+              "measure": [
+                { "axis": "populationType", "value": "MortalityEvent", "kind": "elected" },
+                { "axis": "measuredProperty", "value": "count", "kind": "elected" }
+              ],
+              "window": "named",
+              "excluded_datasets": [],
+              "exclusions": [],
+              "warnings": [],
+              "question": {
+                "members_in_words": true,
+                "entity_words": { "Kenya": "Kenya", "Sub-Saharan Africa": "sub-Saharan Africa" },
+                "named_sides": [],
+                "whole_sides": [],
+                "named_sets": [],
+                "whole_named": []
+              }
+            }
+          }
         }
       },
       {
@@ -347,11 +313,7 @@
         "warnings": [],
         "restatement": {
           "variable_text": "GDP",
-          "entities": [
-            {
-              "text": "Sub-Saharan Africa"
-            }
-          ],
+          "entities": [{ "text": "Sub-Saharan Africa" }],
           "time_text": "2013 to 2022",
           "sources": [],
           "operations": []
@@ -372,6 +334,175 @@
           }
         ],
         "assumptions": [],
+        "entry": {
+          "entry_kind": "identity",
+          "variable_text": "GDP",
+          "identity": {
+            "identity_version": "spec1",
+            "shape": {
+              "kind": "statvar_schema",
+              "population_type": "EconomicActivity",
+              "measured_property": "amount",
+              "stat_type": "measuredValue",
+              "measurement_qualifier": "Nominal"
+            },
+            "slots": [
+              {
+                "property": "activitySource",
+                "binding": { "state": "value", "ref": "GrossDomesticProduction" }
+              },
+              { "property": "economicSector", "binding": { "state": "unbound" } },
+              { "property": "naics", "binding": { "state": "unbound" } },
+              { "property": "schoolGradeLevel", "binding": { "state": "unbound" } }
+            ],
+            "entities": {
+              "observationAbout": [
+                "country/AGO",
+                "country/BDI",
+                "country/BEN",
+                "country/BFA",
+                "country/BWA",
+                "country/CAF",
+                "country/CIV",
+                "country/CMR",
+                "country/COD",
+                "country/COG",
+                "country/COM",
+                "country/CPV",
+                "country/DJI",
+                "country/ERI",
+                "country/ETH",
+                "country/GAB",
+                "country/GHA",
+                "country/GIN",
+                "country/GMB",
+                "country/GNB",
+                "country/GNQ",
+                "country/KEN",
+                "country/LBR",
+                "country/LSO",
+                "country/MDG",
+                "country/MLI",
+                "country/MOZ",
+                "country/MRT",
+                "country/MUS",
+                "country/MWI",
+                "country/NAM",
+                "country/NER",
+                "country/NGA",
+                "country/RWA",
+                "country/SEN",
+                "country/SLE",
+                "country/SOM",
+                "country/SSD",
+                "country/STP",
+                "country/SWZ",
+                "country/SYC",
+                "country/TCD",
+                "country/TGO",
+                "country/TZA",
+                "country/UGA",
+                "country/ZAF",
+                "country/ZMB",
+                "country/ZWE"
+              ]
+            },
+            "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 },
+            "facets": { "unit": { "state": "value", "ref": "USDollar" } }
+          },
+          "entity_groups": {
+            "observationAbout": {
+              "ref": "SubSaharanAfrica",
+              "label": "Sub-Saharan Africa",
+              "entity_type": "UNGeoRegion"
+            }
+          },
+          "operations": [],
+          "assumptions": [],
+          "asked": {
+            "measure": [
+              { "axis": "populationType", "value": "EconomicActivity", "kind": "elected" },
+              { "axis": "measuredProperty", "value": "amount", "kind": "elected" },
+              { "axis": "measurementQualifier", "value": "Nominal", "kind": "elected" }
+            ],
+            "window": "named",
+            "excluded_datasets": [],
+            "exclusions": [],
+            "warnings": [],
+            "question": {
+              "members_in_words": true,
+              "entity_words": {
+                "Sub-Saharan Africa": "sub-Saharan Africa",
+                "Kenya": "Kenya",
+                "South of Sahara (DAC)": "sub-Saharan Africa"
+              },
+              "named_sides": [],
+              "whole_sides": [],
+              "named_sets": [
+                {
+                  "role": "observationAbout",
+                  "group": {
+                    "ref": "SubSaharanAfrica",
+                    "label": "Sub-Saharan Africa",
+                    "entity_type": "UNGeoRegion"
+                  },
+                  "members": [
+                    "country/AGO",
+                    "country/BDI",
+                    "country/BEN",
+                    "country/BFA",
+                    "country/BWA",
+                    "country/CAF",
+                    "country/CIV",
+                    "country/CMR",
+                    "country/COD",
+                    "country/COG",
+                    "country/COM",
+                    "country/CPV",
+                    "country/DJI",
+                    "country/ERI",
+                    "country/ETH",
+                    "country/GAB",
+                    "country/GHA",
+                    "country/GIN",
+                    "country/GMB",
+                    "country/GNB",
+                    "country/GNQ",
+                    "country/KEN",
+                    "country/LBR",
+                    "country/LSO",
+                    "country/MDG",
+                    "country/MLI",
+                    "country/MOZ",
+                    "country/MRT",
+                    "country/MUS",
+                    "country/MWI",
+                    "country/NAM",
+                    "country/NER",
+                    "country/NGA",
+                    "country/RWA",
+                    "country/SEN",
+                    "country/SLE",
+                    "country/SOM",
+                    "country/SSD",
+                    "country/STP",
+                    "country/SWZ",
+                    "country/SYC",
+                    "country/TCD",
+                    "country/TGO",
+                    "country/TZA",
+                    "country/UGA",
+                    "country/ZAF",
+                    "country/ZMB",
+                    "country/ZWE"
+                  ],
+                  "named_alone": []
+                }
+              ],
+              "whole_named": []
+            }
+          }
+        },
         "status": "definite",
         "spec": {
           "spec_id": "spec_310c03c5f99c73c41d12226098714f81",
@@ -390,29 +521,11 @@
               "slots": [
                 {
                   "property": "activitySource",
-                  "binding": {
-                    "state": "value",
-                    "ref": "GrossDomesticProduction"
-                  }
+                  "binding": { "state": "value", "ref": "GrossDomesticProduction" }
                 },
-                {
-                  "property": "economicSector",
-                  "binding": {
-                    "state": "unbound"
-                  }
-                },
-                {
-                  "property": "naics",
-                  "binding": {
-                    "state": "unbound"
-                  }
-                },
-                {
-                  "property": "schoolGradeLevel",
-                  "binding": {
-                    "state": "unbound"
-                  }
-                }
+                { "property": "economicSector", "binding": { "state": "unbound" } },
+                { "property": "naics", "binding": { "state": "unbound" } },
+                { "property": "schoolGradeLevel", "binding": { "state": "unbound" } }
               ],
               "entities": {
                 "observationAbout": [
@@ -466,17 +579,8 @@
                   "country/ZWE"
                 ]
               },
-              "requested_window": {
-                "kind": "range",
-                "start_year": 2013,
-                "end_year": 2022
-              },
-              "facets": {
-                "unit": {
-                  "state": "value",
-                  "ref": "USDollar"
-                }
-              }
+              "requested_window": { "kind": "range", "start_year": 2013, "end_year": 2022 },
+              "facets": { "unit": { "state": "value", "ref": "USDollar" } }
             }
           },
           "resolved": {
@@ -488,104 +592,51 @@
                 "entity_type": "UNGeoRegion"
               }
             },
-            "facets": {
-              "provenance": {
-                "label": "World Development Indicators"
-              }
-            },
+            "facets": { "provenance": { "label": "World Development Indicators" } },
             "rendered_sentence": "GDP in the 48 countries in Sub-Saharan Africa, 2013 to 2022. Current US dollars · World Development Indicators.",
             "sentence_plan": [
-              {
-                "kind": "slot",
-                "text": "GDP",
-                "axis": "what",
-                "segment": "heading"
-              },
-              {
-                "kind": "slot",
-                "text": "",
-                "axis": "how",
-                "segment": "heading"
-              },
-              {
-                "kind": "slot",
-                "text": "",
-                "axis": "how",
-                "segment": "heading"
-              },
-              {
-                "kind": "slot",
-                "text": "",
-                "axis": "how",
-                "segment": "heading"
-              },
-              {
-                "kind": "slot",
-                "text": "",
-                "axis": "how",
-                "segment": "heading"
-              },
-              {
-                "kind": "text",
-                "text": " in ",
-                "segment": "heading"
-              },
+              { "kind": "slot", "text": "GDP", "axis": "what", "segment": "heading" },
+              { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+              { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+              { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+              { "kind": "slot", "text": "", "axis": "how", "segment": "heading" },
+              { "kind": "text", "text": " in ", "segment": "heading" },
               {
                 "kind": "slot",
                 "text": "the 48 countries in Sub-Saharan Africa",
                 "axis": "where",
                 "segment": "heading"
               },
-              {
-                "kind": "text",
-                "text": ", ",
-                "segment": "heading"
-              },
-              {
-                "kind": "slot",
-                "text": "2013 to 2022",
-                "axis": "when",
-                "segment": "heading"
-              },
-              {
-                "kind": "text",
-                "text": ".",
-                "segment": "heading"
-              },
-              {
-                "kind": "text",
-                "text": " ",
-                "segment": "byline"
-              },
-              {
-                "kind": "slot",
-                "text": "Current US dollars",
-                "axis": "unit",
-                "segment": "byline"
-              },
-              {
-                "kind": "text",
-                "text": " · ",
-                "segment": "byline"
-              },
+              { "kind": "text", "text": ", ", "segment": "heading" },
+              { "kind": "slot", "text": "2013 to 2022", "axis": "when", "segment": "heading" },
+              { "kind": "text", "text": ".", "segment": "heading" },
+              { "kind": "text", "text": " ", "segment": "byline" },
+              { "kind": "slot", "text": "Current US dollars", "axis": "unit", "segment": "byline" },
+              { "kind": "text", "text": " · ", "segment": "byline" },
               {
                 "kind": "slot",
                 "text": "World Development Indicators",
                 "axis": "source",
                 "segment": "byline"
               },
-              {
-                "kind": "text",
-                "text": ".",
-                "segment": "byline"
-              }
+              { "kind": "text", "text": ".", "segment": "byline" }
             ]
           }
-        }
+        },
+        "sources": [
+          {
+            "key": "dc/base/WorldDevelopmentIndicators",
+            "label": "World Development Indicators",
+            "kind": "same_series",
+            "current": true,
+            "status": "offered",
+            "measure_differs": false
+          }
+        ]
       }
     ],
     "rendered_sentence": "Answered 1 of 2 parts. Mortality has 2 readings. Kenya's deaths rate per 1,000 people. World Development Indicators · 2013 to 2022. Kenya's number of deaths. Kenya Census · 2018 to 2022. GDP in the 48 countries in Sub-Saharan Africa, 2013 to 2022. Current US dollars · World Development Indicators. The data holds no values for 1 of the 48 countries in Sub-Saharan Africa. You asked for sub-Saharan Africa. This shows the countries in it, each on its own.",
     "status": "mixed",
-    "trace_id": "40f89003d7464c898f286e421cc39cb6"
+    "trace_id": "c4198f69015b453d9aa5cc7fb25511f0"
   }
 }

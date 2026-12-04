@@ -21,6 +21,7 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     option_line,
 )
 from dfo._datasets.progress import progress_mode
@@ -102,20 +103,26 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     return [(code, line) for line, code in found.items()]
 
 
-def answer_text(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def answer_text(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
     """The answer as a reader sees it: the sentence, or what is missing. `codes`
-    are the series codes its parts were asked by, None for a question in words."""
+    are the series codes its parts are checked against, None for a question in
+    words."""
     if answer.kind != "resolution":
         return declined_text(answer.kind, answer.reason)
     if answer.complete:
         lines = [line for _, line in hints(answer, departures=False)]
         return _text_lines(
-            [answer.sentence or "", *(f"  {line}" for line in lines), _FETCH_LINE]
+            [
+                answer.sentence or "",
+                *(f"  {line}" for line in lines),
+                *_follow_lines(answer),
+                _FETCH_LINE,
+            ]
         )
     return _incomplete(answer, lead="Answered", codes=codes)
 
 
-def answer_html(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def answer_html(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
     """The answer for a notebook, with every server string escaped."""
     head, _, rest = answer_text(answer, codes=codes).partition("\n")
     body = f"<pre>{html.escape(rest)}</pre>" if rest else ""
@@ -138,7 +145,9 @@ def declined_text(kind: str, reason: str | None, /) -> str:
     return single_line(f"Search answered with kind {kind!r}, which holds no readings.")
 
 
-def incomplete_message(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def incomplete_message(
+    answer: AnswerView, /, *, codes: Sequence[str | None] | None
+) -> str:
     """The `IncompleteAnswerError` message: every gap and the line that settles it.
     `codes` are as `answer_text` takes them."""
     return _incomplete(answer, lead="Search answered", codes=codes)
@@ -184,7 +193,9 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _incomplete(answer: AnswerView, *, lead: str, codes: Sequence[str] | None) -> str:
+def _incomplete(
+    answer: AnswerView, *, lead: str, codes: Sequence[str | None] | None
+) -> str:
     """What is answered and what is missing, with the calls that settle each gap."""
     gaps = {gap.part_index: gap for gap in answer.gaps}
     count = len(answered(answer.parts, answer.gaps))
@@ -206,18 +217,63 @@ def _incomplete(answer: AnswerView, *, lead: str, codes: Sequence[str] | None) -
         for gap in answer.gaps
         if (call := _choose_call(answer, gap, several=several)) is not None
     )
+    lines.extend(_follow_lines(answer))
     if count:
         noun = "part" if count == 1 else "parts"
         lines.append(f"  Or take the answered {noun}: answer.fetch(partial=True)")
     return _text_lines(lines)
 
 
-def _asked(parts: Sequence[Part], codes: Sequence[str] | None) -> str:
-    """What the parts ask for: series codes for an answer to a search by codes, or
-    when each part's restatement names one, else parts of the question."""
-    if codes is not None:
-        return _plural(len(parts), "series code")
-    if parts and all(asked_code(part) is not None for part in parts):
+def followable(row: PartSource, /) -> bool:
+    """Whether `follow` can read a part from `row`: offered, not current and
+    carrying a request."""
+    return row.status == "offered" and not row.current and row.request is not None
+
+
+def followable_parts(parts: Sequence[Part], /) -> list[int]:
+    """The indices of the parts with a row to follow, which `follow` without
+    `part` picks among."""
+    return [
+        index
+        for index, part in enumerate(parts)
+        if any(followable(row) for row in part.sources)
+    ]
+
+
+def _follow_lines(answer: AnswerView) -> list[str]:
+    """One line per part with a row to follow: the other sources it offers and
+    the call that follows the first, naming the part when several qualify."""
+    listed = followable_parts(answer.parts)
+    lines = []
+    for index in listed:
+        rows = [row for row in answer.parts[index].sources if followable(row)]
+        names = ", ".join(row.label or row.key for row in rows)
+        if len(listed) == 1:
+            lines.append(
+                f"  Other sources: {names} · answer.follow({_quote(rows[0].key)})"
+            )
+            continue
+        part = _named_part(answer, index)
+        lines.append(
+            f"  Other sources for {_quote(answer.parts[index].variable_text)}: {names}"
+            f" · answer.follow({_quote(rows[0].key)}, part={part})"
+        )
+    return lines
+
+
+def _named_part(answer: AnswerView, index: int) -> str:
+    """The part's words when they name it alone, else its index."""
+    text = answer.parts[index].variable_text
+    named = [part for part in answer.parts if part.variable_text == text]
+    return _quote(text) if text and len(named) == 1 else str(index)
+
+
+def _asked(parts: Sequence[Part], codes: Sequence[str | None] | None) -> str:
+    """What the parts ask for: series codes when each part is checked against one,
+    by the codes the answer carries or else by its restatement, else parts of the
+    question."""
+    checks = codes if codes is not None else [asked_code(part) for part in parts]
+    if parts and all(code is not None for code in checks):
         return _plural(len(parts), "series code")
     return f"{_plural(len(parts), 'part')} of your question"
 
@@ -252,10 +308,8 @@ def _choose_call(answer: AnswerView, gap: Gap, *, several: bool) -> str | None:
 
 
 def _part_key(answer: AnswerView, gap: Gap) -> str:
-    """The part's words when they name it alone, else its index."""
-    text = gap.part.variable_text
-    named = [part for part in answer.parts if part.variable_text == text]
-    return _quote(text) if text and len(named) == 1 else str(gap.part_index)
+    """The gap's part's words when they name it alone, else its index."""
+    return _named_part(answer, gap.part_index)
 
 
 def _option_key(answer: AnswerView, option: Option, gap: Gap) -> str:

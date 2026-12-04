@@ -6,8 +6,12 @@
 // process does, with no warning emitted.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 
 import { Answer, SearchWarning } from "../src/search/answer.ts";
+import { gapNamed, onlyChoice } from "../src/search/choices.ts";
+import type { ChoiceKey } from "../src/search/choices.ts";
+import { askedCode } from "../src/search/structured.ts";
 import { clientOver } from "../src/client.ts";
 import type { Client } from "../src/client.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
@@ -20,6 +24,7 @@ import type { StoredTarget } from "../src/datasets/stored-versions.ts";
 import type { FetchOptions, Narrowing } from "../src/datasets/fetch.ts";
 import type { LongBuild } from "../src/datasets/operation.ts";
 import { DatasetRef } from "../src/core/ref.ts";
+import { isRecord, list } from "../src/core/json.ts";
 import type { Transport } from "../src/http/transport.ts";
 import { DfoError, isDfoError, VersionUnavailableError } from "../src/core/errors.ts";
 import { CLIENT_CODE_CLASSES } from "../src/generated/client-codes.ts";
@@ -27,7 +32,14 @@ import { DataWarning, DfoWarning, forgetEmittedWarnings } from "../src/core/warn
 import { mint, resume } from "./builds.ts";
 import type { StartedBuild } from "./builds.ts";
 import { recordedBaseUrl, replay, REPLAY_BASE_URLS, scenarios } from "./replay.ts";
-import type { LongBuildSummary, Outcome, Scenario, Step, StoredTargetJson } from "./replay.ts";
+import type {
+  AnswerSummary,
+  LongBuildSummary,
+  Outcome,
+  Scenario,
+  Step,
+  StoredTargetJson,
+} from "./replay.ts";
 
 const all = await scenarios();
 
@@ -84,7 +96,121 @@ type Observed = {
   retryWaits: number[];
   pendingWaits: number[];
   body?: unknown;
+  /** A follow_source step's `followed`, which no other step gives. */
+  followed?: AnswerSummary["followed"];
+  /** A choose step's `chosen`, which no other step gives. */
+  chosen?: AnswerSummary["chosen"];
 };
+
+type RawPart = Readonly<Record<string, unknown>>;
+
+/** A member of `holder` as an object, or an empty one. */
+const objectOf = (holder: unknown, name: string): RawPart => {
+  const value = isRecord(holder) ? holder[name] : undefined;
+  return isRecord(value) ? value : {};
+};
+
+/** What a sibling's choice or click leaves a part holding: its `status`, `spec_id`, `asked`,
+ *  `origin`, source rows without their `request`, candidate set (spec_ids in order, `ordering`
+ *  and `truncated`) and option keys (each no_data option's `label`, `mentions`, `entity_choice`
+ *  and `data_query`). An absent member reads as null. */
+function partReading(part: RawPart): unknown[] {
+  const candidates = objectOf(part, "candidates");
+  const rows = part["sources"];
+  const specs = candidates["specs"];
+  const options = objectOf(part, "no_data")["options"];
+  return [
+    part["status"] ?? null,
+    objectOf(part, "spec")["spec_id"] ?? null,
+    part["asked"] ?? null,
+    part["origin"] ?? null,
+    Array.isArray(rows)
+      ? rows.map((row: unknown) => {
+          if (!isRecord(row)) return row;
+          return Object.fromEntries(Object.entries(row).filter(([key]) => key !== "request"));
+        })
+      : (rows ?? null),
+    (Array.isArray(specs) ? specs : []).map((item: unknown) =>
+      isRecord(item) ? (item["spec_id"] ?? null) : item,
+    ),
+    candidates["ordering"] ?? null,
+    candidates["truncated"] ?? null,
+    (Array.isArray(options) ? options : [])
+      .filter(isRecord)
+      .map((option) =>
+        Object.fromEntries(
+          ["label", "mentions", "entity_choice", "data_query"].map((key) => [
+            key,
+            option[key] ?? null,
+          ]),
+        ),
+      ),
+  ];
+}
+
+/** The `asked` of each ready entry a candidates part serves, by spec_id. */
+const readingAsks = (part: RawPart): Map<string, unknown> =>
+  new Map(
+    Object.entries(objectOf(part, "reading_entries")).flatMap(([specId, entry]) =>
+      isRecord(entry) ? [[specId, entry["asked"] ?? null]] : [],
+    ),
+  );
+
+/** The series code each part of `answer` is checked against: the codes a choice or follow
+ *  carried into it, else each part's asked code. */
+const checks = (answer: Answer): readonly (string | null)[] => {
+  const written = answer.toJSON();
+  return "codes" in written ? written.codes : answer.parts.map(askedCode);
+};
+
+/** The index of each part other than `part` whose reading (`partReading`), ready entries'
+ *  `asked` or series code differs between the two answers, or that only one of them holds, as
+ *  spec-kit's `tools/validate_client_contract.py` `changed_parts` gives it. The series codes are
+ *  those each answer checks its parts against, so the client's own carried codes are compared. */
+function changedParts(before: Answer, after: Answer, part: number): number[] {
+  const held = checks(before);
+  const codes = checks(after);
+  const count = Math.max(before.parts.length, after.parts.length);
+  return Array.from({ length: count }, (_, index) => index).filter((index) => {
+    if (index === part) return false;
+    const was = before.parts[index];
+    const is = after.parts[index];
+    if (was === undefined || is === undefined) return true;
+    const asks = readingAsks(was);
+    const kept = readingAsks(is);
+    return (
+      !isDeepStrictEqual(partReading(was), partReading(is)) ||
+      [...asks.keys()].some(
+        (specId) => kept.has(specId) && !isDeepStrictEqual(asks.get(specId), kept.get(specId)),
+      ) ||
+      held[index] !== codes[index]
+    );
+  });
+}
+
+/** What a click on a row of part `part` of `before` made of `after`: the key of the one row the
+ *  followed part marks current, or null when none or several are, and `changedParts`. */
+function followed(before: Answer, after: Answer, part: number): AnswerSummary["followed"] {
+  const marked = (after.facts[part]?.sources ?? []).flatMap((row, index) =>
+    row.current ? [list(after.parts[part]!["sources"])[index]] : [],
+  );
+  const key = marked.length === 1 && isRecord(marked[0]) ? marked[0]["key"] : undefined;
+  return {
+    current_source: typeof key === "string" ? key : null,
+    changed_parts: changedParts(before, after, part),
+  };
+}
+
+/** What a choice on `before`, naming `part` or none, made of `after`: `changedParts` beside
+ *  the part whose gap it settled. */
+function chosen(
+  before: Answer,
+  after: Answer,
+  part: ChoiceKey | undefined,
+): AnswerSummary["chosen"] {
+  const gap = part === undefined ? onlyChoice(before) : gapNamed(before, part);
+  return { changed_parts: changedParts(before, after, gap.partIndex) };
+}
 
 /** A long build as the contract states it, its waits in seconds. */
 const longBuildSummary = (build: LongBuild): LongBuildSummary => ({
@@ -106,6 +232,9 @@ async function run(
     case "choose":
       assert.ok(previous instanceof Answer, "a choice follows an answer");
       return previous.choose(step.option, step.part === undefined ? {} : { part: step.part });
+    case "follow_source":
+      assert.ok(previous instanceof Answer, "a click on a source row follows an answer");
+      return previous.follow(step.source, { part: step.part });
     case "fetch": {
       const { spec, ref, ...rest } = step;
       const options = callOptions(rest) as FetchOptions;
@@ -219,9 +348,17 @@ function checkAnswer(
         kind: gap.kind,
         options: gap.options.length,
       })),
+      ...(observed.followed === undefined ? {} : { followed: observed.followed }),
+      ...(observed.chosen === undefined ? {} : { chosen: observed.chosen }),
     },
     observed,
   );
+  assert.equal(
+    observed.followed === undefined,
+    expected["followed"] === undefined,
+    `${name}: followed`,
+  );
+  assert.equal(observed.chosen === undefined, expected["chosen"] === undefined, `${name}: chosen`);
 }
 
 /** Checks a dataset, its decoded rows included. */
@@ -423,6 +560,9 @@ async function replayScenario(record: Scenario, baseUrl?: string, revive = false
     observed.longBuilds.length = 0;
     const retriesBefore = retryWaits.length;
     const pendingBefore = pendingWaits.length;
+    // The answer as Search gave it: the answer format cuts members such as `asked` and
+    // `origin`, which `changedParts` compares.
+    const before = previous;
     if (revive && previous instanceof Answer) {
       previous = Answer.fromJSON(JSON.stringify(previous), client);
     }
@@ -440,6 +580,14 @@ async function replayScenario(record: Scenario, baseUrl?: string, revive = false
     observed.retryWaits = retryWaits.slice(retriesBefore).map((ms) => ms / 1000);
     observed.pendingWaits = pendingWaits.slice(pendingBefore).map((ms) => ms / 1000);
     observed.body = lastJson();
+    observed.followed =
+      step.op === "follow_source" && before instanceof Answer && reached instanceof Answer
+        ? followed(before, reached, step.part)
+        : undefined;
+    observed.chosen =
+      step.op === "choose" && before instanceof Answer && reached instanceof Answer
+        ? chosen(before, reached, step.part)
+        : undefined;
     assert.ok(!("error" in expected), `${name}: expected ${JSON.stringify(expected)}`);
     await checkOutcome(reached, expected, name, observed);
     previous = reached;
@@ -456,15 +604,24 @@ describe("every contract scenario", () => {
   }
 });
 
-// An answer revived from its JSON chooses and fetches as the original does: the replay checks
-// every request it posts against the recorded one, and every outcome against the expected one.
+// An answer revived from its JSON chooses, follows a source and fetches as the original does: the
+// replay checks every request it posts against the recorded one, and every outcome against the
+// expected one.
 describe("an answer revived from JSON replays every scenario that reads an answer", () => {
   const reading = all.filter((record) =>
     record.call.some(
-      (step) => step.op === "choose" || (step.op === "fetch" && !step.spec && !step.ref),
+      (step) =>
+        step.op === "choose" ||
+        step.op === "follow_source" ||
+        (step.op === "fetch" && !step.spec && !step.ref),
     ),
   );
-  assert.ok(reading.length > 0, "a scenario reads an answer");
+  for (const op of ["choose", "follow_source"]) {
+    assert.ok(
+      reading.some((record) => record.call.some((step) => step.op === op)),
+      `a scenario that reads an answer has a ${op} step`,
+    );
+  }
   for (const record of reading) {
     test(record.name, () => replayScenario(record, undefined, true));
   }

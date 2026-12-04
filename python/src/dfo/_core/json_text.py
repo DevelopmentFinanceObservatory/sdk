@@ -19,9 +19,11 @@ contract orders unit objects by.
 
 import json
 import re
+from collections.abc import Mapping
 from decimal import Decimal
 from itertools import accumulate
 from math import isfinite
+from types import MappingProxyType
 from typing import Any, Never
 
 # The deepest response body recorded under contract/scenarios nests 14 levels, so
@@ -69,6 +71,32 @@ def loads(text: str | bytes, /) -> Any:
     if too_deep(text):
         raise ValueError(f"nested deeper than {JSON_MAX_DEPTH} levels")
     return json.loads(decoded, parse_constant=_no_constant)
+
+
+def frozen_json(value: object, /) -> object:
+    """A read-only deep copy of `value`, decoded JSON: each object a
+    `MappingProxyType` over a new dict and each array a tuple, so no edit
+    through the copy, or to `value`, reaches the other."""
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: frozen_json(item) for key, item in value.items()})
+    if isinstance(value, list | tuple):
+        return tuple(frozen_json(item) for item in value)
+    return value
+
+
+def frozen_object(value: Mapping[str, Any], /) -> Mapping[str, Any]:
+    """`frozen_json` of a decoded JSON object."""
+    return MappingProxyType({key: frozen_json(item) for key, item in value.items()})
+
+
+def thawed_json(value: object, /) -> object:
+    """A plain deep copy of decoded JSON that `frozen_json` may have frozen: each
+    object a new dict and each array a new list, ready to post."""
+    if isinstance(value, Mapping):
+        return {key: thawed_json(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [thawed_json(item) for item in value]
+    return value
 
 
 def jcs_text(value: object, /) -> str:

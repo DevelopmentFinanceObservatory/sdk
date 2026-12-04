@@ -11,6 +11,7 @@ export type {
   AnswerStatus,
   Candidate,
   ChooseOptions,
+  FollowOptions,
   Gap,
   GapKind,
   Option,
@@ -18,6 +19,7 @@ export type {
 } from "./search/answer.ts";
 export type { AnswerJson } from "./search/answer-json.ts";
 export type { ChoiceKey } from "./search/choices.ts";
+export type { SourceKey } from "./search/sources.ts";
 export type { CodeSearchOptions } from "./search/structured.ts";
 export type { RawRequestOptions } from "./client.ts";
 export type {
@@ -25,6 +27,7 @@ export type {
   AssumptionKind,
   CatalogueResponse,
   CodeRegistryEntry,
+  DatasetResubmitInput,
   DeclinedReason,
   Departure,
   DepartureCode,
@@ -113,7 +116,14 @@ export type { GraphNode } from "./search/lookup-results.ts";
 export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operation.ts";
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
-export type { PartFacts } from "./core/parse.ts";
+export type {
+  PartFacts,
+  PartSource,
+  SourceKind,
+  SourceReason,
+  SourceStatus,
+} from "./core/parse.ts";
+export type { Frozen } from "./core/json.ts";
 export { isKnownPart, PART_STATUSES } from "./core/parts.ts";
 export type {
   CandidatesPart,

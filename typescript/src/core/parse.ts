@@ -8,9 +8,11 @@
  * read forms. The strict check (`strict.ts`) owns the strict members and raises `ContractError`
  * at their pointer.
  */
-import { isRecord, objects, present, strings, text } from "./json.ts";
+import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
+import type { Frozen } from "./json.ts";
 import type {
   Assumption,
+  DatasetResubmitInput,
   Departure,
   ParsedInput,
   ParsedPart,
@@ -18,6 +20,61 @@ import type {
   Warning,
   WarningModel,
 } from "../wire.ts";
+
+/**
+ * One source a part's answer can read from, as Search lists it in the part's `sources`. Follow an
+ * offered row with `answer.follow`, which posts its `request` to Search and returns the answer
+ * from that source. The current row and a greyed row carry no request.
+ */
+/** What a source row stands for: the row back to the part's first answer (`default`), a dataset
+ *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
+ *  (`same_series`); another string from a newer server. */
+export type SourceKind = "default" | "equivalent" | "same_series" | (string & {});
+
+/** Whether a source row can answer the question: `offered` or `greyed`; another string from a
+ *  newer server. */
+export type SourceStatus = "offered" | "greyed" | (string & {});
+
+/** Why a greyed source row cannot answer the question; another string from a newer server. */
+export type SourceReason =
+  | "source_excluded"
+  | "role_not_published"
+  | "no_counterpart"
+  | "not_declared"
+  | "measure_not_published"
+  | "facet_not_available"
+  | "no_data"
+  | "mint_failed"
+  | (string & {});
+
+export type PartSource = {
+  /** The source's ref, unique within the part's rows, such as `provenance/OECDDAC2A`; `default`
+   *  for the row back to the part's first answer. */
+  readonly key: string;
+  /** The source's name, such as "OECD DAC2a". */
+  readonly label: string;
+  /** `default`, `equivalent` (a dataset that publishes the same quantity, whose series can
+   *  differ) or `same_series` (another publisher of the answer's own series). */
+  readonly kind: SourceKind;
+  /** `offered` when the row is current or can be followed, `greyed` when the source cannot answer
+   *  the question. */
+  readonly status: SourceStatus;
+  /** Whether the part's answer reads from this source. */
+  readonly current: boolean;
+  /** Why a greyed row cannot answer, such as `role_not_published`; null on an offered row. */
+  readonly reason: SourceReason | null;
+  /** The measure an answer from this source shows, such as "gross disbursements"; null on a
+   *  greyed row. */
+  readonly measureLabel: string | null;
+  /** Whether that measure differs from the part's first answer's. */
+  readonly measureDiffers: boolean;
+  /** Codes for how the source's figures differ from the first answer's beyond the measure, such
+   *  as `concept_narrower`. */
+  readonly caveats: readonly string[];
+  /** The Search input `answer.follow` posts, a frozen copy of the one the server sent, readonly
+   *  to its leaves; null on the current row and on a greyed row. */
+  readonly request: Frozen<DatasetResubmitInput> | null;
+};
 
 /** What one part states beside its reading, as `Answer.facts` and `partFacts` give it. */
 export type PartFacts = {
@@ -28,6 +85,9 @@ export type PartFacts = {
   readonly departures: readonly Departure[];
   readonly operations: readonly RequestedOperation[];
   readonly warnings: readonly Warning[];
+  /** The sources the part's answer can read from, one per item of its `sources` in order, so a
+   *  row's index is its index in the response; empty when Search lists none. */
+  readonly sources: readonly PartSource[];
 };
 
 /** A part's facts, read afresh on each call. `answer.facts[i]` is `partFacts(answer.parts[i])`. */
@@ -46,7 +106,33 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
     departures: itemsOf(part["departures"], departureOf),
     operations: operationsOf(part["operations"]),
     warnings: warningsOf(part["warnings"]),
+    sources: sourcesOf(part["sources"]),
   });
+}
+
+/** A part's source rows, one per item of the list. An item that is not an object reads as a row
+ *  with no members, and a member of another JSON type as absent: `key`, `label`, `kind` and
+ *  `status` as "", and a `request` that is not an object as null. */
+export function sourcesOf(value: unknown): readonly PartSource[] {
+  return Object.freeze(
+    list(value).map((item): PartSource => {
+      const row = isRecord(item) ? item : {};
+      const request = row["request"];
+      return Object.freeze({
+        key: text(row["key"]) ?? "",
+        label: text(row["label"]) ?? "",
+        kind: text(row["kind"]) ?? "",
+        status: text(row["status"]) ?? "",
+        current: row["current"] === true,
+        reason: text(row["reason"]),
+        measureLabel: text(row["measure_label"]),
+        measureDiffers: row["measure_differs"] === true,
+        caveats: Object.freeze(strings(row["caveats"])),
+        // Posted back verbatim, so a caller's edit to the part cannot change it; Search checks it.
+        request: isRecord(request) ? frozenJson(request as DatasetResubmitInput) : null,
+      });
+    }),
+  );
 }
 
 /** The items of a JSON array that `readItem` reads, frozen; empty when the value is no array. */

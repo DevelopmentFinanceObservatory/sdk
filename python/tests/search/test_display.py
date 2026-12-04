@@ -1,5 +1,6 @@
 """Tests for how an answer reads: its text, its notebook HTML and its status line."""
 
+import json
 import sys
 import types
 from typing import Any
@@ -9,7 +10,7 @@ import pytest
 from dfo._datasets.fetch import Session
 from dfo._search import display as _display
 from dfo._search.answer import AsyncAnswer, answer_from_body
-from tests._data import load
+from tests._data import CONTRACT, load
 
 
 def no_session() -> Session:
@@ -52,6 +53,34 @@ def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:
         '  missing  "price of tea": Could not match "price of tea" to a supported '
         "indicator. Try a different wording or a related indicator.",
         "  Or take the answered part: answer.fetch(partial=True)",
+    ]
+
+
+def sources_offered(index: int) -> dict[str, Any]:
+    """The Search response at `index` of `search-sources-offered`."""
+    record = json.loads(
+        (CONTRACT / "scenarios/search-sources-offered.json").read_text()
+    )
+    return record["exchanges"][index]["response"]["json"]
+
+
+def test_a_part_with_other_sources_names_them_and_the_call_that_follows() -> None:
+    lines = repr(read(sources_offered(0))).splitlines()
+    assert lines[1:] == [
+        "  Other sources: OECD Creditor Reporting System (CRS), IATI · "
+        'answer.follow("provenance/OECDCreditorReportingSystem")',
+        "  Fetch: answer.fetch()",
+    ]
+
+
+def test_several_parts_with_other_sources_name_each_part() -> None:
+    lines = repr(read(sources_offered(2))).splitlines()
+    assert lines[-3:] == [
+        '  Other sources for "gross ODA": OECD DAC2a, IATI · '
+        'answer.follow("provenance/OECDDAC2A", part="gross ODA")',
+        '  Other sources for "net ODA": OECD Creditor Reporting System (CRS) · '
+        'answer.follow("provenance/OECDCreditorReportingSystem", part="net ODA")',
+        "  Fetch: answer.fetch()",
     ]
 
 

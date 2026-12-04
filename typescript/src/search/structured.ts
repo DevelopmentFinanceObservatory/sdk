@@ -122,16 +122,18 @@ export function checkedCodes(codes: unknown): string[] {
 }
 
 /**
- * Refuses an answer to a search by codes that the client cannot read part by part: one whose
- * parts do not match the codes one to one, or that could not read the years the client sent.
+ * Refuses an answer checked against codes that the client cannot read part by part: one whose
+ * parts do not match the codes one to one, or, when `years` says the client sent years as text,
+ * that could not read them.
  *
  * @throws {ContractError} Search answered with another number of parts than codes, or warned
- *   `time_text_not_parsed` (`contract_violation`).
+ *   `time_text_not_parsed` with `years` true (`contract_violation`).
  */
 export function checkReply(
   parts: readonly Part[],
   warnings: readonly Notice[],
-  codes: readonly string[],
+  codes: readonly (string | null)[],
+  years: boolean,
 ): void {
   if (parts.length !== codes.length) {
     throw clientError("contract_violation", {
@@ -140,6 +142,7 @@ export function checkReply(
         "codes reads one part per code.",
     });
   }
+  if (!years) return;
   const notices = [...warnings, ...parts.flatMap((part) => partFacts(part).warnings)];
   if (notices.some((notice) => notice.code === TIME_TEXT_NOT_PARSED)) {
     throw clientError("contract_violation", {
@@ -277,7 +280,8 @@ function openRolesOf(openRoles: unknown): string[] {
   return openRoles.map((key: unknown) => roleKey("openRoles", key, FLOW_KEYS));
 }
 
-function shown(value: unknown): string {
+/** A value as a refusal names it: a string quoted, an array or object by its kind. */
+export function shown(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value);
   if (Array.isArray(value)) return "an array";
   if (value === null || typeof value !== "object") return String(value);

@@ -2,14 +2,18 @@
 `Answer.from_json` reads, the same in every DFO client.
 
 An answer to a question in words is `{"format_version": 1, "question": ...,
-"answer": ...}`. An answer to a search by codes is `{"format_version": 2, ...}`
-with `"codes": [...]` beside the same members, so a reader that knows only
-format 1 refuses it. `question` is the question asked, or null. `answer` is the
-Search response body cut to the members a client reads, which `KEPT` lists, with
-the answer's trace id as its `trace_id` when it has one. `codes` holds the series
-code each part was asked by, one per part in part order, read as
-`search(codes=...)` reads them, so an answer read back checks each reading
-against the code the caller asked for. The cut drops what no read rule names,
+"answer": ...}`. An answer that carries codes holds `"codes": [...]` beside the
+same members: the series code each part's reading is checked against, one per
+part in part order, each trimmed as `search(codes=...)` trims it, so an answer
+read back checks each reading against the code the caller asked for. Codes that
+`search(codes=...)` takes, distinct and none null, as an answer to a search by
+codes holds them, are format 2. Codes with a null, for a part checked against
+none, or with one code for two parts, as a choice or follow can carry them, are
+format 3, which a reader of formats 1 and 2 alone refuses. The writer uses the
+lowest format that holds the answer. `question` is the question asked, or null.
+`answer` is the Search response body cut to the members a client reads, which
+`KEPT` lists, with the answer's trace id as its `trace_id` when it has one. The
+cut drops what no read rule names,
 such as each spec's `resolved.trace` and slots, the sentence-plan tokens'
 references, part timings, and the diagnostics beyond `timed_out` and `warnings`.
 A member the cut keeps holds the value the response held, malformed or not, so
@@ -21,13 +25,16 @@ from typing import Any, Final, Literal
 
 from dfo._core.base_error import message_of
 from dfo._core.errors import InvalidRequestError
-from dfo._core.text import is_token
+from dfo._core.text import WHITESPACE, cited, is_token
 from dfo._core.types import FormatError, check_keys, decode, is_integer
 from dfo._search.structured import checked_codes
 
 FORMAT_VERSION: Final = 1
-# The format of an answer to a search by codes, which holds `codes`.
+# The format of an answer whose codes `search(codes=...)` takes: distinct, none
+# null.
 CODES_FORMAT_VERSION: Final = 2
+# The format of an answer whose codes hold a null or one code for two parts.
+PART_CODES_FORMAT_VERSION: Final = 3
 
 # The members a cut keeps under one object: True keeps the member's value whole,
 # and a nested table keeps only its members, of the object the member holds or of
@@ -58,6 +65,9 @@ _PART: Kept = {
     "reading_assumptions": True,
     "departures": True,
     "warnings": True,
+    "sources": True,
+    "entry": True,
+    "reading_entries": True,
     "spec": _SPEC,
     "candidates": {"specs": _SPEC, "ordering": True, "truncated": True},
     "no_data": {
@@ -102,12 +112,12 @@ def answer_json(
     question: str | None,
     body: Mapping[str, Any],
     trace_id: str | None,
-    codes: Sequence[str] | None,
+    codes: Sequence[str | None] | None,
     /,
 ) -> dict[str, Any]:
     """A Search response body in the answer format, its trace id `trace_id`, and
-    `codes` the series code each part was asked by, or None for a question in
-    words."""
+    `codes` the series code each part is checked against, or None for a question
+    in words."""
     answer = cut(body, KEPT)
     assert isinstance(answer, dict)
     if trace_id is not None:
@@ -119,16 +129,27 @@ def answer_json(
             "answer": answer,
         }
     return {
-        "format_version": CODES_FORMAT_VERSION,
+        "format_version": CODES_FORMAT_VERSION
+        if _searchable(codes)
+        else PART_CODES_FORMAT_VERSION,
         "question": question,
         "answer": answer,
         _CODES: list(codes),
     }
 
 
+def _searchable(codes: Sequence[str | None]) -> bool:
+    """Whether `search(codes=...)` takes the codes, as format 2 holds them."""
+    try:
+        checked_codes(list(codes))
+    except InvalidRequestError:
+        return False
+    return True
+
+
 def read_answer_json(
     text: str | bytes, /
-) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str, ...] | None]:
+) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None]:
     """The question, the body, its trace id and the codes its parts were asked by,
     from text in the answer format. The codes are None when the text holds none.
 
@@ -136,22 +157,24 @@ def read_answer_json(
 
     Raises:
         FormatError: The text is not JSON or not an object, lacks a member of the
-            format or holds another, its `format_version` is not 1 or 2, it
-            holds `codes` at format 1 or lacks them at format 2, its `question`
-            is not a string or null, its `answer` is not an object, or its
-            `codes` break the rule `search(codes=...)` holds them to or do not
-            hold one code per part of the answer (`format_invalid`).
+            format or holds another, its `format_version` is not 1, 2 or 3, it
+            holds `codes` at format 1 or lacks them at format 2 or 3, its
+            `question` is not a string or null, its `answer` is not an object,
+            or its `codes` do not hold one per part of the answer: at format 2
+            codes `search(codes=...)` takes, distinct and none null, and at
+            format 3 non-blank strings or nulls (`format_invalid`).
     """
     obj = decode(text)
     check_keys(obj, "", required=_MEMBERS, allowed=(_CODES,))
     version = obj["format_version"]
-    if not is_integer(version) or version not in (FORMAT_VERSION, CODES_FORMAT_VERSION):
+    if not is_integer(version) or version not in _VERSIONS:
         raise FormatError(
             "format_invalid",
             "/format_version",
-            f"not {FORMAT_VERSION} or {CODES_FORMAT_VERSION}",
+            f"not {FORMAT_VERSION}, {CODES_FORMAT_VERSION} or "
+            f"{PART_CODES_FORMAT_VERSION}",
         )
-    if version == CODES_FORMAT_VERSION and _CODES not in obj:
+    if version != FORMAT_VERSION and _CODES not in obj:
         raise FormatError("format_invalid", f"/{_CODES}", "missing")
     if version == FORMAT_VERSION and _CODES in obj:
         raise FormatError(
@@ -166,24 +189,58 @@ def read_answer_json(
     trace_id = body.get("trace_id")
     if not isinstance(trace_id, str) or not is_token(trace_id):
         trace_id = None
-    codes = _read_codes(obj[_CODES], body) if _CODES in obj else None
+    codes = (
+        None
+        if _CODES not in obj
+        else _read_search_codes(obj[_CODES], body)
+        if version == CODES_FORMAT_VERSION
+        else _read_part_codes(obj[_CODES], body)
+    )
     return question, body, trace_id, codes
 
 
-def _read_codes(value: object, body: Mapping[str, Any]) -> tuple[str, ...]:
-    """The `codes` member, read as `search(codes=...)` reads codes, one per part
-    of `body`."""
-    pointer = f"/{_CODES}"
+_VERSIONS: Final = (FORMAT_VERSION, CODES_FORMAT_VERSION, PART_CODES_FORMAT_VERSION)
+
+
+def _read_search_codes(value: object, body: Mapping[str, Any]) -> tuple[str, ...]:
+    """Format 2's `codes` member, read as `search(codes=...)` reads codes, one
+    per part of `body`."""
     try:
         codes = checked_codes(value)
     except InvalidRequestError as error:
-        raise FormatError("format_invalid", pointer, message_of(error)) from error
+        raise FormatError("format_invalid", f"/{_CODES}", message_of(error)) from error
+    return _per_part(tuple(codes), body)
+
+
+def _read_part_codes(value: object, body: Mapping[str, Any]) -> tuple[str | None, ...]:
+    """Format 3's `codes` member, one per part of `body`: each code trimmed as
+    `search(codes=...)` trims it, or None."""
+    pointer = f"/{_CODES}"
+    if not isinstance(value, list):
+        raise FormatError("format_invalid", pointer, f"not a list: {cited(value)}")
+    codes: list[str | None] = []
+    for given in value:
+        code = given.strip(WHITESPACE) if isinstance(given, str) else None
+        if given is not None and not code:
+            raise FormatError(
+                "format_invalid",
+                pointer,
+                f"holds {cited(given)}; each code is a non-empty string or null",
+            )
+        codes.append(code)
+    return _per_part(tuple(codes), body)
+
+
+def _per_part[T: str | None](
+    codes: tuple[T, ...], body: Mapping[str, Any]
+) -> tuple[T, ...]:
+    """The codes, refused unless they are one per part of `body`."""
     parts = body.get("parts")
     count = len(parts) if isinstance(parts, list) else 0
     if count != len(codes):
         raise FormatError(
             "format_invalid",
-            pointer,
+            f"/{_CODES}",
             f"holds {len(codes)} codes for {count} parts; it holds one per part",
         )
-    return tuple(codes)
+    return codes

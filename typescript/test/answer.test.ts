@@ -6,6 +6,7 @@ import { parquetMetadata } from "hyparquet";
 
 import { Answer, answerFromBody, SearchWarning } from "../src/search/answer.ts";
 import { partFacts } from "../src/core/parse.ts";
+import { isRecord } from "../src/core/json.ts";
 import { optionLine } from "../src/search/choices.ts";
 import type { AnswerContext, Candidate, Gap, Option } from "../src/search/answer.ts";
 import {
@@ -398,11 +399,66 @@ describe("choose", () => {
     });
   });
 
+  const refusedSiblingEntry = {
+    entry_kind: "placeholder",
+    variable_text: "savings",
+    status: "no_data",
+    reason: "variable_not_resolved",
+    restatement: { variable_text: "savings", entities: [] },
+    form: { variable_text: "savings", time_text: "since 2015" },
+    bound_roles: ["observationAbout"],
+    direction_readings: [{ Kenya: "destination" }],
+    untold_groups: [["origin"]],
+  };
+  for (const ready of [true, false]) {
+    test(`a pick posts ${ready ? "its ready entry" : "its identity when no ready entry names it"}, and a refused sibling its entry whole`, async () => {
+      const resolution = body("resubmit-placeholder-without-restatement");
+      const [candidates, refused] = resolution["parts"] as [
+        CandidatesPart,
+        Record<string, unknown>,
+      ];
+      const chosen = candidates.candidates.specs[1]!;
+      const readyEntry = {
+        entry_kind: "identity",
+        variable_text: candidates.variable_text,
+        identity: chosen.definition.identity,
+        asked: { window: "named", excluded_datasets: ["IATI"] },
+      };
+      const keyedBy = candidates.candidates.specs[ready ? 1 : 0]!.spec_id;
+      (candidates as Record<string, unknown>)["reading_entries"] = { [keyedBy]: readyEntry };
+      refused["entry"] = refusedSiblingEntry;
+      const { fetch, seen } = mockFetch(json(body("answer-definite-fetch")));
+      const answer = answerFromBody(resolution, offline(fetch), null);
+
+      await answer.choose(1, { part: 0 });
+
+      const posted = JSON.parse(seen[0]!.body!) as { input: { entries: unknown[] } };
+      const picked = ready
+        ? readyEntry
+        : {
+            variable_text: candidates.variable_text,
+            entry_kind: "identity",
+            identity: chosen.definition.identity,
+            ...(chosen.resolved.entity_groups
+              ? { entity_groups: chosen.resolved.entity_groups }
+              : {}),
+            ...(candidates.reading_assumptions?.[chosen.spec_id]
+              ? { assumptions: candidates.reading_assumptions[chosen.spec_id] }
+              : {}),
+          };
+      assert.deepEqual(posted.input.entries, [picked, refusedSiblingEntry]);
+    });
+  }
+
   test("a several-part choice of a candidate posts identities for the definite and the chosen part", async () => {
     const definite = (body("answer-definite-fetch")["parts"] as DefinitePart[])[0]!;
     const groups = { origin: { label: "Germany", ref: "country/DEU" } };
     definite.spec.resolved.entity_groups = groups;
+    // A part without the entry Search built posts the identity built from its spec.
+    delete definite["entry"];
     const candidates = (body("answer-candidates-choose-fetch")["parts"] as CandidatesPart[])[0]!;
+    // A part without the ready entry for the pick posts the identity built from the candidate.
+    delete candidates.reading_entries;
     const chosen = candidates.candidates.specs[1]!;
     const resolution = {
       ...body("answer-definite-fetch"),
@@ -436,6 +492,320 @@ describe("choose", () => {
         },
       ],
     });
+  });
+});
+
+describe("follow", () => {
+  const CRS = "provenance/OECDCreditorReportingSystem";
+  /** The Search response at `index` of `search-sources-offered`: 0 is a one-part answer whose
+   *  part reads DAC2a and offers the CRS and IATI, 2 a two-part answer whose parts both list
+   *  sources. */
+  const offered = (index: number): Record<string, unknown> =>
+    structuredClone(record("search-sources-offered").exchanges[index]!.response.json) as Record<
+      string,
+      unknown
+    >;
+  const rowsOf = (wire: Record<string, unknown>): Record<string, unknown>[] =>
+    (wire["parts"] as { sources: Record<string, unknown>[] }[])[0]!.sources;
+
+  const CRS_LABEL = "OECD Creditor Reporting System (CRS)";
+  const sharingALabel = (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[4]!["label"] = rows[0]!["label"];
+    return wire;
+  };
+
+  for (const [by, source] of [
+    ["index", 0],
+    ["key", CRS],
+    ["label", CRS_LABEL],
+  ] as const) {
+    test(`posts the row's request unchanged, the row named by its ${by}`, async () => {
+      const scenario = record("search-sources-offered");
+      const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+      const answer = answerFromBody(offered(0), { ...offline(), transport }, "ODA to Kenya");
+      const rows = answer.facts[0]!.sources;
+      assert.deepEqual(
+        rows.slice(0, 3).map((row) => [row.key, row.status, row.current, row.reason]),
+        [
+          [CRS, "offered", false, null],
+          ["provenance/OECDDAC1", "greyed", false, "role_not_published"],
+          ["provenance/OECDDAC2A", "offered", true, null],
+        ],
+      );
+      const followed = await answer.follow(source);
+      assert.deepEqual(
+        followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+        [CRS],
+      );
+      assert.equal(followed.question, "ODA to Kenya");
+    });
+  }
+
+  const withoutRequest = (): Record<string, unknown> => {
+    const wire = offered(0);
+    delete rowsOf(wire)[0]!["request"];
+    return wire;
+  };
+  /** Part 0 of the one-part answer with row `at` given row 0's request. */
+  const withRequestOn = (at: number) => (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[at]!["request"] = rows[0]!["request"];
+    return wire;
+  };
+  /** The CRS row, with its request, at a status this client does not know. */
+  const unknownStatus = (): Record<string, unknown> => {
+    const wire = offered(0);
+    rowsOf(wire)[0]!["status"] = "pending";
+    return wire;
+  };
+  const sharingAKey = (): Record<string, unknown> => {
+    const wire = offered(0);
+    const rows = rowsOf(wire);
+    rows[4]!["key"] = rows[0]!["key"];
+    return wire;
+  };
+  const refused: [string, () => Record<string, unknown>, unknown, unknown][] = [
+    ["the current row", () => offered(0), 2, undefined],
+    ["the current row by key", () => offered(0), "provenance/OECDDAC2A", 0],
+    ["a greyed row", () => offered(0), 1, undefined],
+    ["a row out of range", () => offered(0), 5, undefined],
+    ["a negative row", () => offered(0), -1, undefined],
+    ["a key no row has", () => offered(0), "provenance/Nope", undefined],
+    ["a boolean row key", () => offered(0), true, undefined],
+    ["a row key of null", () => offered(0), null, undefined],
+    ["a boolean part key", () => offered(0), 0, true],
+    ["a part out of range", () => offered(0), 0, 1],
+    ["no part when several list sources", () => offered(2), 0, undefined],
+    ["no part when none lists sources", () => body("answer-candidates-choose-fetch"), 0, undefined],
+    ["a part that lists no sources", () => body("answer-mixed-fetch-raises"), 0, 1],
+    ["an offered row without a request", withoutRequest, 0, undefined],
+    ["a key two rows share", sharingAKey, CRS, undefined],
+    ["a label two rows share", sharingALabel, CRS_LABEL, undefined],
+    [
+      "no part when no part has a row to follow",
+      () => body("choose-option-beside-definite"),
+      0,
+      undefined,
+    ],
+    ["the current row though it carries a request", withRequestOn(2), 2, undefined],
+    ["a greyed row though it carries a request", withRequestOn(1), 1, undefined],
+    ["a row of an unknown status in a named part", unknownStatus, CRS, 0],
+  ];
+  for (const [name, wire, source, part] of refused) {
+    test(`refuses ${name}, with no request`, async () => {
+      const answer = answerFromBody(wire(), offline(), null);
+      const untyped = answer as unknown as {
+        follow(source: unknown, options: { part?: unknown }): Promise<Answer>;
+      };
+      const error = await rejection(untyped.follow(source, part === undefined ? {} : { part }));
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.code, "choice_invalid");
+      assert.equal(error.traceId, null);
+    });
+  }
+
+  test("a choice beside a followed part posts the part's entry unchanged", async () => {
+    const scenario = record("choose-beside-followed-source");
+    const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1) });
+    const first = structuredClone(scenario.exchanges[0]!.response.json) as Record<string, unknown>;
+    const followed = await answerFromBody(first, { ...offline(), transport }, null).follow(CRS, {
+      part: 1,
+    });
+    const { entry } = followed.parts[1]!;
+    assert.ok(isRecord(entry) && "origin" in entry);
+    // The replay refuses a request whose body differs from the recorded one, which posts it.
+    await followed.choose(0, { part: 0 });
+    const posted = scenario.exchanges[2]!.request.json as { input: { entries: unknown[] } };
+    assert.deepEqual(posted.input.entries[1], entry);
+  });
+
+  /** Swaps the CRS row and the IATI row of a part's `sources`. */
+  const swapRows = (rows: unknown[]): void => {
+    [rows[0], rows[4]] = [rows[4], rows[0]];
+  };
+  const swaps: [string, (answer: Answer) => void][] = [
+    [
+      "in its exported JSON",
+      (answer) => {
+        const { answer: body } = answer.toJSON() as unknown as {
+          answer: { parts: { sources: unknown[] }[] };
+        };
+        swapRows(body.parts[0]!.sources);
+      },
+    ],
+    [
+      "in the part it holds, which refuses the edit",
+      (answer) => {
+        assert.throws(() => {
+          swapRows(answer.parts[0]!["sources"] as unknown[]);
+        }, TypeError);
+      },
+    ],
+  ];
+  for (const [name, swap] of swaps) {
+    test(`follows the row a key names after its rows are swapped ${name}`, async () => {
+      const scenario = record("search-sources-offered");
+      // The replay refuses a request whose body differs from the recorded CRS request.
+      const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+      const answer = answerFromBody(offered(0), { ...offline(), transport }, null);
+      assert.equal(answer.facts[0]!.sources.length, 5);
+      swap(answer);
+      const followed = await answer.follow(CRS);
+      assert.deepEqual(
+        followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+        [CRS],
+      );
+    });
+  }
+
+  /** The CRS row's request with its first entry's words edited. */
+  const editRequest = (rows: Record<string, unknown>[]): void => {
+    const request = rows[0]!["request"] as { entries: { variable_text: string }[] };
+    request.entries[0]!.variable_text = "edited";
+  };
+  const edits: [string, (rows: Record<string, unknown>[]) => void][] = [
+    ["its rows swapped", swapRows],
+    ["a request edited", editRequest],
+  ];
+  /** An answer read from a caller-owned value, and that value's first part's rows. */
+  const reads: [
+    string,
+    (context: Context) => { answer: Answer; rows: Record<string, unknown>[] },
+  ][] = [
+    [
+      "revived from a parsed value",
+      (context) => {
+        const saved = answerFromBody(offered(0), offline(), null).toJSON() as unknown as {
+          answer: Record<string, unknown>;
+        };
+        const answer = Answer.fromJSON(saved, clientOver(context.transport));
+        return { answer, rows: rowsOf(saved.answer) };
+      },
+    ],
+    [
+      "read live from a body",
+      (context) => {
+        const wire = offered(0);
+        return { answer: answerFromBody(wire, context, null), rows: rowsOf(wire) };
+      },
+    ],
+  ];
+  for (const [read, from] of reads) {
+    for (const [name, edit] of edits) {
+      test(`an answer ${read} keeps the rows it shows once its input has ${name}`, async () => {
+        const scenario = record("search-sources-offered");
+        // The replay refuses a request whose body differs from the recorded CRS request.
+        const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+        const { answer, rows } = from({ ...offline(), transport });
+        assert.equal(answer.facts[0]!.sources[0]!.key, CRS);
+        const saved = JSON.stringify(answer);
+        edit(rows);
+        assert.equal(JSON.stringify(answer), saved);
+        const followed = await answer.follow(0);
+        assert.deepEqual(
+          followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+          [CRS],
+        );
+      });
+    }
+  }
+
+  test("refuses a part word that names no part with the nearest and the sourced parts", async () => {
+    const error = await rejection(
+      answerFromBody(offered(2), offline(), null).follow(0, { part: "gross OD" }),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      'No part is named "gross OD"; did you mean "gross ODA"?',
+      "  0 = gross ODA, 1 = net ODA",
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("holds each row's request frozen, apart from the part it was read from", () => {
+    const wire = offered(0);
+    const answer = answerFromBody(wire, offline(), null);
+    const { request } = answer.facts[0]!.sources[0]!;
+    assert.ok(request !== null);
+    const [entry] = request.entries;
+    assert.throws(() => {
+      (entry as { variable_text: string }).variable_text = "edited";
+    }, TypeError);
+    (rowsOf(wire)[0]!["request"] as { kind: string }).kind = "edited";
+    assert.equal(request.kind, "dataset_resubmit");
+  });
+
+  test("refuses a key no row has with the nearest key and the rows", async () => {
+    const error = await rejection(
+      answerFromBody(offered(0), offline(), null).follow("provenance/OECDDAC2"),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      'Part 0 lists no source "provenance/OECDDAC2"; did you mean "provenance/OECDDAC1"?',
+      '  0 = provenance/OECDCreditorReportingSystem "OECD Creditor Reporting System (CRS)", ' +
+        '1 = provenance/OECDDAC1 "OECD DAC1", 2 = provenance/OECDDAC2A "OECD DAC2a" (current), ' +
+        '3 = provenance/OECDDAC2B "OECD DAC2b", ' +
+        '4 = dataset/InternationalAidTransparencyInitiative "IATI"',
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("refuses a label two rows share, listing them by key and label", async () => {
+    const error = await rejection(
+      answerFromBody(sharingALabel(), offline(), null).follow(CRS_LABEL),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      `2 sources of part 0 have the label "${CRS_LABEL}"; name one by its key:`,
+      `  0 = provenance/OECDCreditorReportingSystem "${CRS_LABEL}", ` +
+        `4 = dataset/InternationalAidTransparencyInitiative "${CRS_LABEL}"`,
+      "[choice_invalid]",
+    ]);
+  });
+
+  test("without a part follows the only part with a row to follow", async () => {
+    // Part 0 lists only its current row, so part 1 holds the only row to follow.
+    const first = offered(2);
+    const gross = (first["parts"] as { sources: Record<string, unknown>[] }[])[0]!;
+    gross.sources = gross.sources.filter((row) => row["current"] === true);
+    const { fetch, seen } = mockFetch(json(offered(3)));
+    await answerFromBody(first, offline(fetch), null).follow(CRS);
+    const posted = JSON.parse(seen[0]!.body!) as { input: unknown };
+    const net = (first["parts"] as { sources: { request: unknown }[] }[])[1]!;
+    assert.deepEqual(posted.input, net.sources[0]!.request);
+  });
+
+  test("the answer text names the other sources and the call that follows the first", () => {
+    const lines = String(answerFromBody(offered(0), offline(), null)).split("\n");
+    assert.deepEqual(lines.slice(1), [
+      `  Other sources: ${CRS_LABEL}, IATI · await answer.follow("${CRS}")`,
+      "  Fetch: answer.fetch()",
+    ]);
+  });
+
+  test("the answer text names each part with other sources", () => {
+    const lines = String(answerFromBody(offered(2), offline(), null)).split("\n");
+    assert.deepEqual(lines.slice(-3), [
+      '  Other sources for "gross ODA": OECD DAC2a, IATI · ' +
+        'await answer.follow("provenance/OECDDAC2A", { part: "gross ODA" })',
+      `  Other sources for "net ODA": ${CRS_LABEL} · ` +
+        `await answer.follow("${CRS}", { part: "net ODA" })`,
+      "  Fetch: answer.fetch()",
+    ]);
+  });
+
+  test("without a part lists the parts that have a row to follow", async () => {
+    const error = await rejection(answerFromBody(offered(2), offline(), null).follow(CRS));
+    assert.ok(error instanceof InvalidRequestError);
+    assert.deepEqual(error.message.split("\n"), [
+      "2 parts of this answer have another source to follow; name the part: " +
+        "answer.follow(source, { part }).",
+      "  0 = gross ODA, 1 = net ODA",
+      "[choice_invalid]",
+    ]);
   });
 });
 
@@ -528,10 +898,14 @@ describe("candidates", () => {
     const offered = (search!.response.json as { parts: Record<string, unknown>[] }).parts[0]!;
     const specId = (offered as CandidatesPart).candidates.specs[0]!.spec_id;
     offered["reading_assumptions"] = { [specId]: listed };
+    // The echo is the built identity's; a ready entry would post as Search sent it.
+    delete offered["reading_entries"];
     (resubmit!.response.json as { parts: Record<string, unknown>[] }).parts[0]!["assumptions"] =
       listed;
-    const posted = resubmit!.request.json as { input: { entries: { assumptions: unknown }[] } };
-    posted.input.entries[0]!.assumptions = [assumed];
+    // The pick posts the identity built from the part, with the items the client read.
+    const posted = resubmit!.request.json as { input: { entries: Record<string, unknown>[] } };
+    const { entry_kind, variable_text, identity } = posted.input.entries[0]!;
+    posted.input.entries[0] = { entry_kind, variable_text, identity, assumptions: [assumed] };
     const { transport, remaining } = replay(scenario);
 
     const answer = await clientOver(transport).search(stepOf(scenario, 0, "search").question);
@@ -1008,7 +1382,11 @@ describe("reading a Search response", () => {
     [
       "a restatement that is not an object posts a placeholder",
       "choose-place-two-parts",
-      (_, p) => (p[1]!["restatement"] = "ODA disbursements"),
+      // A part without the entry Search built posts the entry built from the part.
+      (_, p) => {
+        delete p[1]!["entry"];
+        p[1]!["restatement"] = "ODA disbursements";
+      },
       (entries) => {
         assert.deepEqual(entries[1], {
           entry_kind: "placeholder",
@@ -1021,7 +1399,10 @@ describe("reading a Search response", () => {
     [
       "assumptions that are not an array post none",
       "choose-candidate-echoes-assumptions",
-      (_, p) => (p[1]!["assumptions"] = {}),
+      (_, p) => {
+        delete p[1]!["entry"];
+        p[1]!["assumptions"] = {};
+      },
       (entries) => {
         assert.equal("assumptions" in entries[1]!, false);
       },

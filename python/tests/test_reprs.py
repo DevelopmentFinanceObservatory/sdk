@@ -38,6 +38,7 @@ from dfo._core.types import (
     NoDataPart,
     Notice,
     Option,
+    PartSource,
     Rendering,
     RequestedOperation,
     Spec,
@@ -524,6 +525,21 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         "series-left-out-warning",
         lambda: SeriesLeftOutWarning("3 series left out."),
         "SeriesLeftOutWarning('3 series left out.')",
+        True,
+    ),
+    (
+        "source-row",
+        lambda: PartSource(
+            key="dataset/InternationalAidTransparencyInitiative",
+            label="IATI",
+            kind="equivalent",
+            status="offered",
+            measure_label="disbursements",
+            measure_differs=True,
+            caveats=("overlapping_reporters",),
+        ),
+        'PartSource("IATI", key="dataset/InternationalAidTransparencyInitiative", '
+        "offered, measure differs: disbursements, 1 caveat)",
         True,
     ),
     (
