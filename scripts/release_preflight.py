@@ -31,6 +31,9 @@ with no key:
    largest total in 2023, and every donor tied with the second. A refusal, or a
    server that ignores `partition_by` or `limit`, means production does not rank
    per partition.
+6. The StatVar list. `lookup.stat_vars()` must return a complete list with rows,
+   and a filter on a source its first row names must return rows. A failure
+   means production does not serve `GET /graph/variables/table` anonymously.
 
     cd python && uv run python ../scripts/release_preflight.py [--base-url URL]
 
@@ -81,6 +84,7 @@ RANK_FAILED = (
     "preflight stopped: the control rank failed, so the partitioned rank has no verdict"
 )
 PER_REFUSED = "production does not rank per partition"
+STAT_VARS_REFUSED = "production does not serve the StatVar table"
 
 
 class PreflightError(Exception):
@@ -262,6 +266,30 @@ def check_rank_per(client: Client) -> None:
     )
 
 
+def check_stat_vars(client: Client) -> None:
+    """List every StatVar, then the StatVars of one source the list names."""
+    try:
+        listed = client.lookup.stat_vars()
+        table = listed.to_arrow()
+        if not listed.complete or table.num_rows == 0:
+            raise PreflightError(
+                f"{STAT_VARS_REFUSED}: {table.num_rows} rows,"
+                f" complete {listed.complete}"
+            )
+        source = table.column("sources")[0].as_py()[0]
+        rows = client.lookup.stat_vars(source=source).to_arrow().num_rows
+    except DfoError as error:
+        raise PreflightError(
+            f"{STAT_VARS_REFUSED}: {type(error).__name__}: {error}"
+        ) from error
+    if rows == 0:
+        raise PreflightError(f"{STAT_VARS_REFUSED}: {source} lists no StatVars")
+    print(
+        f"production serves the StatVar table: {table.num_rows} StatVars,"
+        f" {rows} under {source}"
+    )
+
+
 def expected_donors(
     table: pa.Table, *, window: tuple[int, int], limit: int
 ) -> dict[str, set[str]]:
@@ -335,6 +363,7 @@ def main() -> int:
             check_structured_search(client)
             check_file_route(client, member, rows, headers)
             check_rank_per(client)
+            check_stat_vars(client)
         except PreflightError as error:
             print(error, file=sys.stderr)
             return 1
