@@ -164,7 +164,13 @@ async def _request_stat_var_table(
             `ETag` naming a sha256 digest, or a 304 to a request that named no
             table (`unexpected_response`).
     """
-    held = () if cache is None else await async_offload(cache.stat_var_tables)
+    held = (
+        ()
+        if cache is None
+        else await _offload_within(
+            transport, deadline, "the cache was read", cache.stat_var_tables
+        )
+    )
     conditional = bool(held)
     mismatched = False
     while True:
@@ -186,9 +192,21 @@ async def _request_stat_var_table(
             # A 304 counts only for a table the request named. An older one the
             # cache still holds on disk is not current.
             if cache is not None and digest is not None and digest in held:
-                data = await async_offload(cache.get_bytes, digest)
+                data = await _offload_within(
+                    transport,
+                    deadline,
+                    "the cached StatVar table was read",
+                    cache.get_bytes,
+                    digest,
+                )
                 if data is not None:
-                    await async_offload(cache.note_stat_var_table, digest)
+                    await _offload_within(
+                        transport,
+                        deadline,
+                        "the StatVar table was recorded",
+                        cache.note_stat_var_table,
+                        digest,
+                    )
                     return data
             conditional = False
             continue
@@ -203,16 +221,31 @@ async def _request_stat_var_table(
                 trace_id=trace_id_of(response),
             )
         data = response.content
-        found = await async_offload(sha256_digest, data)
+        found = await _offload_within(
+            transport, deadline, "the StatVar table was hashed", sha256_digest, data
+        )
         if found == digest:
             if cache is not None:
-                await async_offload(
-                    cache.put_bytes, digest, data, fetched_at=fetch_time()
+                # `put_bytes` writes through a temporary file and renames it, so
+                # a call cut off here leaves a whole entry or none, and the
+                # digest is recorded only after the entry is stored.
+                await _offload_within(
+                    transport,
+                    deadline,
+                    "the StatVar table was stored",
+                    cache.put_bytes,
+                    digest,
+                    data,
+                    fetched_at=fetch_time(),
                 )
-                await async_offload(cache.note_stat_var_table, digest)
-            _check_deadline(transport, deadline, "the StatVar table was hashed")
+                await _offload_within(
+                    transport,
+                    deadline,
+                    "the StatVar table was recorded",
+                    cache.note_stat_var_table,
+                    digest,
+                )
             return data
-        _check_deadline(transport, deadline, "the StatVar table was hashed")
         if mismatched:
             raise client_error(
                 DIGEST_MISMATCH,

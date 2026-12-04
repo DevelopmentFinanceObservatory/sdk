@@ -257,12 +257,6 @@ async def test_a_deadline_that_passes_while_the_table_is_read_raises(
         with pytest.raises(DfoTimeoutError) as caught:
             await client.lookup.stat_vars(timeout=5)
     assert caught.value.code == "deadline_exceeded"
-    if step == "hash":
-        # The verified table is stored, so the next call names its digest.
-        server.responses.append(not_modified(etag_of(TABLE)))
-        async with client_over(server, cache, clock=clock) as client:
-            await client.lookup.stat_vars()
-        assert asked(server)[-1] == etag_of(TABLE)
 
 
 @pytest.mark.parametrize(
