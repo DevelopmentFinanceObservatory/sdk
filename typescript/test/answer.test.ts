@@ -543,6 +543,43 @@ describe("follow", () => {
     assert.deepEqual(posted.input.entries[1], entry);
   });
 
+  /** Swaps the CRS row and the IATI row of a part's `sources`. */
+  const swapRows = (rows: unknown[]): void => {
+    [rows[0], rows[4]] = [rows[4], rows[0]];
+  };
+  const swaps: [string, (answer: Answer) => void][] = [
+    [
+      "in its exported JSON",
+      (answer) => {
+        const { answer: body } = answer.toJSON() as unknown as {
+          answer: { parts: { sources: unknown[] }[] };
+        };
+        swapRows(body.parts[0]!.sources);
+      },
+    ],
+    [
+      "in the part it holds",
+      (answer) => {
+        swapRows(answer.parts[0]!["sources"] as unknown[]);
+      },
+    ],
+  ];
+  for (const [name, swap] of swaps) {
+    test(`follows the row a key names after its rows are swapped ${name}`, async () => {
+      const scenario = record("search-sources-offered");
+      // The replay refuses a request whose body differs from the recorded CRS request.
+      const { transport } = replay({ ...scenario, exchanges: scenario.exchanges.slice(1, 2) });
+      const answer = answerFromBody(offered(0), { ...offline(), transport }, null);
+      assert.equal(answer.facts[0]!.sources.length, 5);
+      swap(answer);
+      const followed = await answer.follow(CRS);
+      assert.deepEqual(
+        followed.facts[0]!.sources.filter((row) => row.current).map((row) => row.key),
+        [CRS],
+      );
+    });
+  }
+
   test("refuses a part word that names no part with the nearest and the sourced parts", async () => {
     const error = await rejection(
       answerFromBody(offered(2), offline(), null).follow(0, { part: "gross OD" }),

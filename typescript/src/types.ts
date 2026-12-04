@@ -115,6 +115,7 @@ export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operat
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
 export type { PartFacts, SourceRow } from "./core/parse.ts";
+export type { Frozen } from "./core/json.ts";
 export { isKnownPart, PART_STATUSES } from "./core/parts.ts";
 export type {
   CandidatesPart,

@@ -8,6 +8,7 @@ import { Answer } from "../src/search/answer.ts";
 import { answerJson } from "../src/search/answer-json.ts";
 import { clientOver } from "../src/client.ts";
 import { FormatError } from "../src/core/ref.ts";
+import { isRecord } from "../src/core/json.ts";
 import { IncompleteAnswerError } from "../src/core/errors.ts";
 import { replay, scenario, stepOf } from "./replay.ts";
 import type { Scenario } from "./replay.ts";
@@ -84,12 +85,35 @@ describe("the answer format", () => {
     codes,
   });
 
-  test("reads codes as a search by codes reads them", () => {
-    const value = withCodes([" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"]);
-    const revived = Answer.fromJSON(JSON.stringify(value), clientFrom(1).client);
-    const written = revived.toJSON();
-    assert.equal(written.format_version, 2);
-    assert.deepEqual(written.codes, ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]);
+  const accepted: [string, unknown[], (string | null)[]][] = [
+    ["trimmed", [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]],
+    ["null for a part checked against none", [null, "DT.TDS.BLAT.CD"], [null, "DT.TDS.BLAT.CD"]],
+    [
+      "one code for two parts",
+      ["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"],
+      ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"],
+    ],
+  ];
+  for (const [name, codes, read] of accepted) {
+    test(`reads codes back one per part, ${name}`, () => {
+      const revived = Answer.fromJSON(JSON.stringify(withCodes(codes)), clientFrom(1).client);
+      const written = revived.toJSON();
+      assert.equal(written.format_version, 2);
+      assert.deepEqual("codes" in written ? written.codes : undefined, read);
+    });
+  }
+
+  test("writes JSON that a change leaves the answer apart from", () => {
+    const revived = Answer.fromJSON(fixture, clientFrom(1).client);
+    const before = JSON.stringify(revived.raw);
+    const written = revived.toJSON() as unknown as { answer: { parts: Record<string, unknown>[] } };
+    for (const part of written.answer.parts) {
+      for (const value of Object.values(part)) {
+        if (isRecord(value)) value["edited"] = true;
+        if (Array.isArray(value)) value.reverse();
+      }
+    }
+    assert.equal(JSON.stringify(revived.raw), before);
   });
 
   const refusals: [string, () => unknown, string][] = [
@@ -105,7 +129,6 @@ describe("the answer format", () => {
     ["a blank code", () => withCodes(["DT.TDS.MLAT.CD", " "]), "/codes"],
     ["a code only a byte order mark", () => withCodes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"],
     ["a code that is not a string", () => withCodes([1, "DT.TDS.MLAT.CD"]), "/codes"],
-    ["a code twice", () => withCodes(["DT.TDS.MLAT.CD", " dt.tds.mlat.cd"]), "/codes"],
     ["codes in format 1", () => withCodes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], 1), "/codes"],
     ["format 2 without codes", () => ({ ...parsed(), format_version: 2 }), "/codes"],
   ];

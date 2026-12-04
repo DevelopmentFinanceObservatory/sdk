@@ -59,6 +59,7 @@ import type {
 } from "../wire.ts";
 import type { Spec } from "../core/ref.ts";
 import { isRecord, list, text } from "../core/json.ts";
+import type { Frozen } from "../core/json.ts";
 
 export { SearchWarning } from "../core/warnings.ts";
 
@@ -225,8 +226,9 @@ type AnswerInit = {
   traceId?: string | null;
   raw: Readonly<Record<string, unknown>>;
   context: AnswerContext;
-  /** The series code each part was asked by, for a search by codes. */
-  codes?: readonly string[] | undefined;
+  /** The series code each part's reading is checked against, null for a part checked against
+   *  none, for a search by codes or an answer a choice or follow carried codes into. */
+  codes?: readonly (string | null)[] | undefined;
 };
 
 /** The context each client's answers use, for `Answer.fromJSON`. */
@@ -277,10 +279,12 @@ export class Answer {
    *  body it held. */
   readonly raw: Readonly<Record<string, unknown>>;
   readonly #context: AnswerContext;
-  /** The series code each part was asked by, in part order, for an answer to a search by codes;
-   *  null for a question in words. The gaps check each reading against these, and `toJSON`,
-   *  `choose` and the text carry them on. */
-  readonly #codes: readonly string[] | null;
+  /** The series code each part's reading is checked against, in part order, null for a part
+   *  checked against none; for an answer to a search by codes, or one a choice or follow carried
+   *  codes into. Null for a question in words, whose parts are checked against the codes their
+   *  restatements name. The gaps check each reading against these, and `toJSON`, `choose`,
+   *  `follow` and the text carry them on. */
+  readonly #codes: readonly (string | null)[] | null;
   #facts: readonly PartFacts[] | undefined;
   /** The members `fetch` builds, one per distinct spec. */
   readonly #members: readonly MemberRequest[];
@@ -303,7 +307,8 @@ export class Answer {
     this.#codes = codes;
     this.gaps = this.parts.flatMap((part, index) => {
       const gap =
-        gapFor(index, part) ?? codeGap(index, part, codes ? codes[index]! : askedCode(part));
+        gapFor(index, part) ??
+        codeGap(index, part, codes ? (codes[index] ?? null) : askedCode(part));
       return gap === null ? [] : [gap];
     });
     this.complete = this.kind === "resolution" && this.gaps.length === 0;
@@ -334,7 +339,8 @@ export class Answer {
    * needed only when several parts await a choice: `answer.choose(0, { part: "GDP" })`. The
    * chosen answer's sentence and assumptions are Search's. A choice in an answer to a search by
    * codes keeps the codes, part for part, so the new answer checks each reading against the code
-   * asked for.
+   * asked for; so does a choice in an answer to a question in words, for each part whose
+   * restatement names a code.
    *
    * @throws {InvalidRequestError} No part, or more than one, awaits a choice and `part` is not
    *   given; the part or option is unknown; the part offers no options; or a part cannot be
@@ -354,8 +360,14 @@ export class Answer {
     return resolveAnswer(this.#context, input, {
       ...request,
       question: this.question,
-      ...(this.#codes === null ? {} : { codes: this.#codes }),
+      ...carried(this.#checks()),
     });
+  }
+
+  /** The series code each part's reading is checked against, in part order, null for a part
+   *  checked against none. */
+  #checks(): (string | null)[] {
+    return this.#codes === null ? this.parts.map(askedCode) : [...this.#codes];
   }
 
   /**
@@ -363,14 +375,15 @@ export class Answer {
    * with no model call. Each part lists the sources its answer can read from in
    * `answer.facts[i].sources`. Following an offered row posts the row's `request` to Search
    * unchanged, and the new answer reads that part from the row's source; the other parts keep
-   * their answers. In the new answer the part's rows list the same sources, with the followed one
+   * their answers, each checked against the series code it was checked against here. In the new
+   * answer the part's rows list the same sources, with the followed one
    * `current`, so `follow` on it reads from another again.
    *
    * The row is named by its index in the part's `sources` or its `key`, such as
    * `"provenance/OECDDAC2A"`. `part` names the part by its index or its variable text, and is
    * needed only when several parts list sources: `answer.follow(0, { part: "gross ODA" })`. The
-   * new answer reads as an answer to a question in words, also when this one answered a search by
-   * codes, since the followed source can publish the quantity under another code.
+   * followed part is checked against no code, also when this one answered a search by codes,
+   * since the followed source can publish the quantity under another code.
    *
    * @throws {InvalidRequestError} `part` is not given and no part, or more than one, lists
    *   sources; a key is not an index or a string, or names no part or row, or several rows; the
@@ -380,8 +393,14 @@ export class Answer {
    */
   async follow(source: SourceKey, options: FollowOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(FOLLOW_OPTIONS, options);
-    const input = describing(this.traceId, () => sourceRequest(this, source, part));
-    return resolveAnswer(this.#context, input, { ...request, question: this.question });
+    const { index, input } = describing(this.traceId, () => sourceRequest(this, source, part));
+    const checks = this.#checks();
+    checks[index] = null;
+    return resolveAnswer(this.#context, input, {
+      ...request,
+      question: this.question,
+      ...carried(checks),
+    });
   }
 
   /**
@@ -466,8 +485,10 @@ export class Answer {
   /**
    * The answer in the answer format, `{format_version: 1, question, answer}`, which every DFO
    * client reads. `answer` is the Search response cut to the members a client reads, with the
-   * answer's trace id. An answer to a search by codes also holds `codes`, one per part, so the
-   * answer read back checks each reading against the code asked for, as the live answer does.
+   * answer's trace id, and holds no object the answer holds. An answer to a search by codes, or
+   * one a choice or follow carried codes into, also holds `codes`, one per part and null for a
+   * part checked against none, so the answer read back checks each reading against the code
+   * asked for, as the live answer does.
    * `JSON.stringify(answer)` and `Response.json({ answer })` write it.
    */
   toJSON(): AnswerJson {
@@ -490,7 +511,7 @@ export class Answer {
    * page sends back, or sign it before it leaves.
    *
    * @throws {FormatError} The value is not JSON in the answer format, or its `codes` is not one
-   *   non-blank string per part (`format_invalid`).
+   *   non-blank string or null per part (`format_invalid`).
    * @throws {InvalidRequestError} `client` is not a `Client` (`invalid_argument`).
    * @throws {DfoError} The body is a problem document, as a Search response would raise it.
    * @throws {ContractError} The body lacks a member the client acts on, as a Search response
@@ -514,8 +535,8 @@ export class Answer {
 /** Posts one Search input and reads the answer. */
 export async function resolveAnswer(
   context: AnswerContext,
-  input: RawTextInput | ParsedInput | DatasetResubmitInput,
-  options: SearchOptions & { question: string | null; codes?: readonly string[] },
+  input: RawTextInput | ParsedInput | Frozen<DatasetResubmitInput>,
+  options: SearchOptions & { question: string | null; codes?: readonly (string | null)[] },
 ): Promise<Answer> {
   const { transport } = context;
   const response = await transport.request({
@@ -533,9 +554,10 @@ export async function resolveAnswer(
 
 /**
  * Reads a decoded Search response into an answer. `traceId` is the trace id of the response
- * the body came from. `codes` are the series codes a search by codes asked, one per part in
- * order, and the code a part asked is the authority whatever its restatement names. Without
- * them, as for a question in words, a part's code is the `source_code` of its restatement. A
+ * the body came from. `codes` are the series codes each part is checked against, one per part in
+ * order and null for a part checked against none, as a search by codes asked them or a choice or
+ * follow carried them, and they are the authority whatever a restatement names. Without them, as
+ * for a question in words, a part's code is the `source_code` of its restatement. A
  * definite part asked by a code whose reading is not that code's series alone is a gap of kind
  * `no_data`, so `fetch` builds it only beside `partial: true`, and then leaves it out. A code
  * part whose spec has no `resolved.stat_vars`, as in an answer `@developmentfinance/client`
@@ -554,7 +576,7 @@ export function answerFromBody(
   context: AnswerContext,
   question: string | null,
   traceId: string | null = null,
-  codes?: readonly string[],
+  codes?: readonly (string | null)[],
 ): Answer {
   if (!isRecord(body)) {
     throw clientError("contract_violation", {
@@ -597,7 +619,8 @@ export function answerFromBody(
     });
   }
   const typed = parts.map(readPart);
-  if (codes !== undefined) checkReply(typed, warnings, codes);
+  // Only a search by codes, which asks no question, sends years as text.
+  if (codes !== undefined) checkReply(typed, warnings, codes, question === null);
   const sentence = text(body["rendered_sentence"]);
   const status = text(body["status"]);
   return new Answer({
@@ -663,6 +686,12 @@ function checkSpec(spec: unknown, pointer: string): void {
       pointer: `${pointer}/definition/spec_id`,
     });
   }
+}
+
+/** The codes option a new answer is checked against: none when no part has a code, so the new
+ *  answer reads as one to a question in words. */
+function carried(codes: readonly (string | null)[]): { codes?: readonly (string | null)[] } {
+  return codes.every((code) => code === null) ? {} : { codes };
 }
 
 function sharedStatus(parts: readonly Part[]): string {

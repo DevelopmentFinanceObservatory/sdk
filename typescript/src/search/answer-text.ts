@@ -62,8 +62,8 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
 /** The answer as a reader sees it: the sentence, its hints and the call that fetches it, what
  *  is missing, or why Search gave no readings and the call that lists what it holds. Each line
  *  passes through `inline`, so the server's text keeps to its line. `codes` are the series codes
- *  its parts were asked by, null for a question in words. */
-export function answerText(answer: Answer, codes: readonly string[] | null): string {
+ *  its parts are checked against, null for a question in words. */
+export function answerText(answer: Answer, codes: readonly (string | null)[] | null): string {
   if (answer.kind !== "resolution") return declinedText(answer.kind, answer.reason);
   if (answer.complete) {
     const hints = readingHints(answer, { departures: false });
@@ -93,7 +93,10 @@ export function declinedText(kind: string, reason: string | null): string {
 
 /** The `IncompleteAnswerError` message: every gap and the call that settles it. `codes` are as
  *  `answerText` takes them. */
-export function incompleteMessage(answer: Answer, codes: readonly string[] | null): string {
+export function incompleteMessage(
+  answer: Answer,
+  codes: readonly (string | null)[] | null,
+): string {
   return gapText(answer, "Search answered", codes);
 }
 
@@ -101,11 +104,11 @@ const quote = (value: string | null | undefined): string => JSON.stringify(value
 
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
-/** What the parts ask for: series codes for an answer to a search by codes, or when each part's
- *  restatement names one, else parts of the question. */
-function asked(parts: readonly Part[], codes: readonly string[] | null): string {
-  if (codes !== null) return plural(parts.length, "series code");
-  if (parts.length > 0 && parts.every((part) => askedCode(part) !== null)) {
+/** What the parts ask for: series codes when each part is checked against one, by the codes the
+ *  answer carries or else by its restatement, else parts of the question. */
+function asked(parts: readonly Part[], codes: readonly (string | null)[] | null): string {
+  const checks = codes ?? parts.map(askedCode);
+  if (parts.length > 0 && checks.every((code) => code !== null)) {
     return plural(parts.length, "series code");
   }
   return `${plural(parts.length, "part")} of your question`;
@@ -113,7 +116,7 @@ function asked(parts: readonly Part[], codes: readonly string[] | null): string 
 
 /** An incomplete answer's text: how many parts it answered, each part with its gap and
  *  options, and the calls that settle the gaps. Each line passes through `inline`. */
-function gapText(answer: Answer, lead: string, codes: readonly string[] | null): string {
+function gapText(answer: Answer, lead: string, codes: readonly (string | null)[] | null): string {
   const gaps = new Map(answer.gaps.map((gap) => [gap.partIndex, gap]));
   const count = answer.parts.filter((_, index) => isAnswered(answer, index)).length;
   const lines = [`${lead} ${count} of ${asked(answer.parts, codes)}.`];

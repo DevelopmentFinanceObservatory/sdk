@@ -3,21 +3,23 @@
  * reads, the same in every DFO client.
  *
  * The format is `{"format_version": 1, "question": …, "answer": …}`. An answer to a search by
- * codes is `format_version` 2 with `"codes": […]` beside the same members. `question` is the
- * question asked, or null. `answer` is the Search response body cut to the members a client
- * reads, which `KEPT` lists, with the answer's trace id as its `trace_id` when it has one.
- * `codes` holds the series code each part was asked by, one per part in part order, so an
- * answer read back checks each reading against the code the caller asked for. An answer to a
- * question in words holds no `codes`. The cut drops what no rule reads, such as each spec's
+ * codes, or one a choice or follow carried codes into, is `format_version` 2 with
+ * `"codes": […]` beside the same members. `question` is the question asked, or null. `answer` is
+ * the Search response body cut to the members a client reads, which `KEPT` lists, with the
+ * answer's trace id as its `trace_id` when it has one. `codes` holds the series code each part's
+ * reading is checked against, one per part in part order, each trimmed, or null for a part
+ * checked against none, so an answer read back checks each reading against the code the caller
+ * asked for. Two parts can be checked against one code. An answer to a question in words that
+ * carries no codes holds no `codes`. The cut drops what no rule reads, such as each spec's
  * `resolved.trace` and slots, the sentence-plan tokens' references, and the diagnostics beyond
- * `timed_out` and `warnings`. A member the cut keeps holds the value the response held,
- * malformed or not, so the body reads back exactly as the response read.
+ * `timed_out` and `warnings`. A member the cut keeps holds a copy of the value the response held,
+ * malformed or not, so the body reads back exactly as the response read, and a change to the
+ * written JSON leaves the answer it came from as it was.
  */
-import { InvalidRequestError } from "../core/errors.ts";
 import { FormatError } from "../core/ref.ts";
 import { isRecord, parseJson } from "../core/json.ts";
 import { traceIdFrom } from "../core/trace.ts";
-import { checkedCodes } from "./structured.ts";
+import { shown } from "./structured.ts";
 
 /** The members a cut keeps under one object: `true` keeps the member's value whole, and a nested
  *  table keeps only its members, of the object the member holds or of each object item of the
@@ -50,6 +52,7 @@ const PART: Kept = {
   warnings: true,
   sources: true,
   entry: true,
+  reading_entries: true,
   spec: SPEC,
   candidates: { specs: SPEC, ordering: true, truncated: true },
   no_data: {
@@ -75,7 +78,8 @@ export const ANSWER_FORMAT_VERSION = 1;
 export const CODES_FORMAT_VERSION = 2;
 
 /** An answer as JSON, in the answer format: format 1 for an answer to a question in words, and
- *  format 2, with the series code each part was asked by, for an answer to a search by codes. */
+ *  format 2, with the series code each part is checked against, for an answer that carries
+ *  codes. */
 export type AnswerJson =
   | {
       format_version: 1;
@@ -86,11 +90,11 @@ export type AnswerJson =
       format_version: 2;
       question: string | null;
       answer: Readonly<Record<string, unknown>>;
-      codes: string[];
+      codes: (string | null)[];
     };
 
-/** The value with only the members `kept` names: an object's, or each object item's of an
- *  array. Any other value stays as it is. */
+/** A copy of the value with only the members `kept` names: an object's, or each object item's of
+ *  an array. Any other value is copied whole. */
 function cut(value: unknown, kept: Kept): unknown {
   if (Array.isArray(value)) return value.map((item) => cut(item, kept));
   if (!isRecord(value)) return value;
@@ -98,18 +102,18 @@ function cut(value: unknown, kept: Kept): unknown {
   for (const [member, child] of Object.entries(value)) {
     const rule = Object.hasOwn(kept, member) ? kept[member] : undefined;
     if (rule === undefined || child === undefined) continue;
-    out[member] = rule === true ? child : cut(child, rule);
+    out[member] = rule === true ? structuredClone(child) : cut(child, rule);
   }
   return out;
 }
 
 /** A Search response body in the answer format, its trace id set to `traceId`, and `codes` the
- *  series code each part was asked by, or null for a question in words. */
+ *  series code each part is checked against, or null for a question in words. */
 export function answerJson(
   question: string | null,
   body: Readonly<Record<string, unknown>>,
   traceId: string | null,
-  codes: readonly string[] | null,
+  codes: readonly (string | null)[] | null,
 ): AnswerJson {
   const cutBody = cut(body, KEPT) as Record<string, unknown>;
   const answer = traceId === null ? cutBody : { ...cutBody, trace_id: traceId };
@@ -128,14 +132,14 @@ const invalid = (pointer: string, detail: string): FormatError =>
  * @throws {FormatError} The value is not JSON, not an object, has a member the format does not
  *   name or lacks one, its `format_version` is not 1 or 2, it holds `codes` at format 1 or lacks
  *   them at format 2, its `question` is not a string or null, its `answer` is not an object, or
- *   its `codes` break the rule `client.search({ codes })` holds them to or do not hold one code
- *   per part of the answer (`format_invalid`).
+ *   its `codes` are not an array of non-blank strings or nulls, one per part of the answer
+ *   (`format_invalid`).
  */
 export function readAnswerJson(value: unknown): {
   question: string | null;
   body: Record<string, unknown>;
   traceId: string | null;
-  codes: readonly string[] | null;
+  codes: readonly (string | null)[] | null;
 } {
   let parsed: unknown = value;
   if (typeof value === "string") {
@@ -175,16 +179,22 @@ export function readAnswerJson(value: unknown): {
 
 const CODES = "codes";
 
-/** The `codes` member, read as `client.search({ codes })` reads codes, one per part of `body`. */
-function readCodes(value: unknown, body: Readonly<Record<string, unknown>>): readonly string[] {
+/** The `codes` member, one per part of `body`: each code trimmed as `client.search({ codes })`
+ *  trims it, or null. */
+function readCodes(
+  value: unknown,
+  body: Readonly<Record<string, unknown>>,
+): readonly (string | null)[] {
   const pointer = `/${CODES}`;
-  let codes: string[];
-  try {
-    codes = checkedCodes(value);
-  } catch (error) {
-    if (!(error instanceof InvalidRequestError)) throw error;
-    throw Object.assign(invalid(pointer, error.detail), { cause: error });
-  }
+  if (!Array.isArray(value)) throw invalid(pointer, "not an array");
+  const codes = value.map((given: unknown) => {
+    if (given === null) return null;
+    const code = typeof given === "string" ? given.trim() : "";
+    if (code === "") {
+      throw invalid(pointer, `holds ${shown(given)}; each code is a non-empty string or null`);
+    }
+    return code;
+  });
   const parts = body["parts"];
   const count = Array.isArray(parts) ? parts.length : 0;
   if (count !== codes.length) {

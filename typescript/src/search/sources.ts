@@ -14,8 +14,10 @@ import type { ChoiceKey } from "./choices.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
 import { isRecord, list } from "../core/json.ts";
+import type { Frozen } from "../core/json.ts";
 import { partText } from "../core/parts.ts";
 import { nearest } from "../core/nearest.ts";
+import { sourcesOf } from "../core/parse.ts";
 import type { SourceRow } from "../core/parse.ts";
 import type { DatasetResubmitInput } from "../wire.ts";
 
@@ -27,19 +29,22 @@ const refuse = (detail: string): InvalidRequestError => clientError("choice_inva
 const isKey = (key: unknown): key is number | string =>
   typeof key === "string" || (typeof key === "number" && Number.isInteger(key));
 
-/** The Search input a click on a row posts: the named row's `request`, whole. */
+/** The part a click on a row reads again, and the Search input it posts: the named row's
+ *  `request`, whole. The rows and the keys they match are read from one snapshot of the part's
+ *  `sources`, so the key a row matches and the request it posts are the same item's. */
 export function sourceRequest(
   answer: Answer,
   source: SourceKey,
   part: ChoiceKey | undefined,
-): DatasetResubmitInput {
+): { index: number; input: Frozen<DatasetResubmitInput> } {
   for (const key of part === undefined ? [source] : [source, part]) {
     if (!isKey(key)) throw refuse(`${String(key)} is not an index or a key.`);
   }
   const index = part === undefined ? sourcedPart(answer) : sourcedPartNamed(answer, part);
-  const rows = answer.facts[index]!.sources;
+  const raw = list(answer.parts[index]!["sources"]);
+  const rows = sourcesOf(raw);
   if (rows.length === 0) throw refuse(`Part ${index} lists no sources.`);
-  const row = sourceRow(index, rows, list(answer.parts[index]!["sources"]), source);
+  const row = sourceRow(index, rows, raw, source);
   // The current and greyed rows are refused whatever they carry, so a malformed row that holds
   // a request beside either state posts nothing.
   const named = JSON.stringify(row.label || row.key);
@@ -50,7 +55,7 @@ export function sourceRequest(
   if (row.request === null) {
     throw refuse(`${named} carries no request to follow in part ${index}.`);
   }
-  return row.request;
+  return { index, input: row.request };
 }
 
 /** The index of the part a key names: its index, or its variable text. A text that names no

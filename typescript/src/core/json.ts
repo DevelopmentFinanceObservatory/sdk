@@ -17,6 +17,13 @@ export const strings = (value: unknown): string[] =>
 /** A JSON string, or null when the value is not one. */
 export const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
+/** A JSON value readonly to its leaves, as `frozenJson` returns it. */
+export type Frozen<T> = T extends (infer Item)[]
+  ? readonly Frozen<Item>[]
+  : T extends object
+    ? { readonly [Key in keyof T]: Frozen<T[Key]> }
+    : T;
+
 /** A deep copy of a decoded JSON value, frozen at every level, so a change to the value it was
  *  copied from, or through the copy, reaches neither. */
 export function frozenJson<T>(value: T): T {

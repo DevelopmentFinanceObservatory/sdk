@@ -1431,27 +1431,119 @@ async def test_a_live_code_part_without_stat_vars_is_a_gap() -> None:
 
 
 @pytest.mark.parametrize("entry", [False, True], ids=["no-entry", "beside-its-entry"])
-async def test_a_choice_beside_a_code_gap_posts_the_code_part_restated(
+async def test_a_choice_beside_a_code_gap_keeps_the_code_part_gapped(
     entry: bool,
 ) -> None:
-    # Search answers an identity entry with no restatement, so posting the
-    # code-gapped part by its identity would lose its code and its gap. Posted
-    # restated, it comes back with its code, and the new answer checks it again,
-    # also when the part carries the identity entry Search built for it.
+    # A code-gapped part without an entry posts its restatement, which Search
+    # answers with its code. One with an entry posts the entry, which Search
+    # answers with no restatement, and the client carries the code itself.
     body = load("search-two-parts-candidates.json")
     body["parts"][0] = with_inexact_first_code(load("search-codes.json"))["parts"][0]
+    reply = with_inexact_first_code(load("probe-resubmit-code-part.json"))
     if entry:
         body["parts"][0]["entry"] = {"entry_kind": "identity", "variable_text": "x"}
-    reply = with_inexact_first_code(load("probe-resubmit-code-part.json"))
+        del reply["parts"][0]["restatement"]
     answer, server = await ask(TWO_PARTS, body, reply)
     assert [(gap.part_index, gap.kind) for gap in answer.gaps] == [
         (0, "no_data"),
         (1, "choice"),
     ]
     chosen = await answer.choose(0)
-    assert server.posted[1] == load("probe-resubmit-code-part.request.json")
+    expected = load("probe-resubmit-code-part.request.json")
+    if entry:
+        expected["input"]["entries"][0] = body["parts"][0]["entry"]
+    assert server.posted[1] == expected
     assert [(gap.part_index, gap.kind) for gap in chosen.gaps] == [(0, "no_data")]
     assert len(chosen.specs) == 1
+
+
+ENTRY = {"entry_kind": "identity", "variable_text": "posted"}
+
+
+def answered_by_entries(body: dict[str, Any]) -> dict[str, Any]:
+    """The reply as Search gives it to a `dataset_resubmit`: each part carries
+    an entry and no restatement, so no part names the code it was asked by."""
+    for part in body["parts"]:
+        part.pop("restatement", None)
+        part["entry"] = ENTRY
+    return body
+
+
+def offering_a_source(body: dict[str, Any]) -> dict[str, Any]:
+    """The reply with its first part listing its current source and one offered
+    row, whose request posts every part's entry."""
+    request = {"kind": "dataset_resubmit", "entries": [ENTRY] * len(body["parts"])}
+    body["parts"][0]["sources"] = [
+        {"key": "provenance/A", "status": "offered", "current": True},
+        {"key": "provenance/B", "status": "offered", "request": request},
+    ]
+    return body
+
+
+def with_inexact_second_code(body: dict[str, Any]) -> dict[str, Any]:
+    (entry,) = body["parts"][1]["spec"]["resolved"]["stat_vars"]["source_codes"]
+    entry["exact"] = False
+    return body
+
+
+def last_part_awaiting_a_choice(body: dict[str, Any]) -> dict[str, Any]:
+    candidates = load("search-two-parts-candidates.json")["parts"][1]
+    body["parts"][2] = {**candidates, "entry": ENTRY}
+    return body
+
+
+async def test_following_a_part_checks_only_the_other_parts_against_their_codes() -> (
+    None
+):
+    first = offering_a_source(with_inexact_second_code(load("search-codes.json")))
+    # The followed source reads part 0 from another series, and the reply
+    # restates no part, so only the codes the client carries keep part 1's gap.
+    followed_reply = last_part_awaiting_a_choice(
+        answered_by_entries(
+            with_inexact_first_code(with_inexact_second_code(load("search-codes.json")))
+        )
+    )
+    chosen_reply = answered_by_entries(
+        with_inexact_first_code(with_inexact_second_code(load("search-codes.json")))
+    )
+    answer, server = await ask_codes(first, followed_reply, chosen_reply, codes=CODES)
+    assert [gap.part_index for gap in answer.gaps] == [1, 2]
+
+    followed = await answer.follow(1)
+    assert server.posted[1]["input"] == first["parts"][0]["sources"][1]["request"]
+    assert [(gap.part_index, gap.kind) for gap in followed.gaps] == [
+        (1, "no_data"),
+        (2, "choice"),
+    ]
+    stored = json.loads(followed.to_json())
+    assert (stored["format_version"], stored["codes"]) == (2, [None, *CODES[1:]])
+    async with AsyncClient(base_url=BASE, api_key=False, cache=False) as client:
+        revived = AsyncAnswer.from_json(json.dumps(stored), client=client)
+    assert revived.gaps == followed.gaps
+
+    chosen = await followed.choose(0)
+    assert server.posted[2]["input"]["entries"][:2] == [ENTRY, ENTRY]
+    assert [(gap.part_index, gap.kind) for gap in chosen.gaps] == [
+        (1, "no_data"),
+        (2, "no_data"),
+    ]
+    assert [spec.spec_id for spec in chosen.specs] == [
+        chosen_reply["parts"][0]["spec"]["spec_id"]
+    ]
+
+
+async def test_following_a_part_of_a_question_keeps_the_codes_its_siblings_restate() -> (
+    None
+):
+    first = offering_a_source(with_inexact_second_code(load("search-codes.json")))
+    del first["parts"][2]
+    reply = answered_by_entries(with_inexact_second_code(load("search-codes.json")))
+    del reply["parts"][2]
+    answer, _ = await ask("debt service", first, reply)
+    assert [gap.part_index for gap in answer.gaps] == [1]
+    followed = await answer.follow(1)
+    assert [gap.part_index for gap in followed.gaps] == [1]
+    assert json.loads(followed.to_json())["codes"] == [None, CODES[1]]
 
 
 def with_candidates_second(body: dict[str, Any]) -> dict[str, Any]:

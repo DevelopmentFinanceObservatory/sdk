@@ -106,15 +106,20 @@ def checked_codes(codes: object) -> list[str]:
 
 
 def check_reply(
-    parts: Sequence[Part], warnings: Sequence[Notice], codes: Sequence[str]
+    parts: Sequence[Part],
+    warnings: Sequence[Notice],
+    codes: Sequence[str | None],
+    *,
+    years: bool,
 ) -> None:
-    """Refuse an answer to a search by codes that the client cannot read part by
-    part: one whose parts do not match the codes one to one, or that could not
-    read the years the client sent.
+    """Refuse an answer checked against codes that the client cannot read part by
+    part: one whose parts do not match the codes one to one, or, when `years`
+    says the client sent years as text, that could not read them.
 
     Raises:
         ContractError: Search answered with another number of parts than codes,
-            or warned `time_text_not_parsed` (`contract_violation`).
+            or warned `time_text_not_parsed` with `years` true
+            (`contract_violation`).
     """
     if len(parts) != len(codes):
         raise client_error(
@@ -122,6 +127,8 @@ def check_reply(
             f"Search answered {len(codes)} series codes with {len(parts)} parts; "
             "a search by codes reads one part per code",
         )
+    if not years:
+        return
     notices = [*warnings, *(notice for part in parts for notice in part.warnings)]
     if any(notice.code == _TIME_TEXT_NOT_PARSED for notice in notices):
         raise client_error(

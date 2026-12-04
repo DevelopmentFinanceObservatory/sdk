@@ -176,6 +176,7 @@ test("each entry point exports these names and no others", async () => {
       "FilterOptions",
       "FollowOptions",
       "Freshness",
+      "Frozen",
       "Gap",
       "GapKind",
       "GraphNode",

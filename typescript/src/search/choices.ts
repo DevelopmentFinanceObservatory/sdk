@@ -14,12 +14,13 @@
  * - a candidates part left alone posts its candidate set in the server's order, with `ordering`
  *   and `truncated` echoed, since Search cannot recompute that order from a restatement;
  * - any other part posts its `restatement`, which Search resolves again and so keeps its message
- *   and its choices, or a placeholder of its refusal when it has none. A definite part with a gap
- *   from its series code is one, so Search resolves it again.
+ *   and its choices, or a placeholder of its refusal when it has none.
  *
- * Every entry stands for its part, in part order, so the new answer to a search by codes keeps
- * the codes part for part and checks each reading against its code again. A reply with another
- * number of parts than codes breaks the contract.
+ * Every entry stands for its part, in part order, so the new answer keeps the code each part's
+ * reading is checked against, part for part, and checks each reading against it again. A part's
+ * code is the one a search by codes asked, else the `source_code` its restatement names. Search
+ * answers an entry with no restatement, so the client carries the codes itself. A reply with
+ * another number of parts than codes breaks the contract.
  *
  * Each identity echoes its reading's assumptions: a picked or listed candidate its part's
  * `reading_assumptions` under its `spec_id`, a definite part its own `assumptions`. Each list,
@@ -263,13 +264,12 @@ function chosenEntry(part: Part, chosen: Candidate | Option): Entry {
 
 /** The entry a part the choice leaves posts: its `entry` unchanged, the entry Search built to
  *  reproduce it, with its origin, what was asked and its window, else the entry built from the
- *  part. A definite part with a gap, whose reading is not its series code's alone, posts its
- *  restatement even beside an `entry`, since an identity entry would lose the code. */
+ *  part. A definite part with a gap from its series code posts its `entry` too: the client
+ *  carries the code, so the new answer checks the reading against it again. */
 function entry(part: Part, answered: boolean): Entry {
   const built: unknown = part["entry"];
-  const codeGap = !answered && isKnownPart(part) && part.status === "definite";
   // Posted as Search sent it; Search checks it.
-  if (isRecord(built) && !codeGap) return built as Entry;
+  if (isRecord(built)) return built as Entry;
   if (answered && isKnownPart(part) && part.status === "definite") {
     return identityEntry(part, part.spec);
   }

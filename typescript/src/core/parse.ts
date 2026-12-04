@@ -9,6 +9,7 @@
  * at their pointer.
  */
 import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
+import type { Frozen } from "./json.ts";
 import type {
   Assumption,
   DatasetResubmitInput,
@@ -50,9 +51,9 @@ export type SourceRow = {
   /** Codes for how the source's figures differ from the first answer's beyond the measure, such
    *  as `concept_narrower`. */
   readonly caveats: readonly string[];
-  /** The Search input `answer.follow` posts, a frozen copy of the one the server sent; null on
-   *  the current row and on a greyed row. */
-  readonly request: DatasetResubmitInput | null;
+  /** The Search input `answer.follow` posts, a frozen copy of the one the server sent, readonly
+   *  to its leaves; null on the current row and on a greyed row. */
+  readonly request: Frozen<DatasetResubmitInput> | null;
 };
 
 /** What one part states beside its reading, as `Answer.facts` and `partFacts` give it. */
@@ -92,7 +93,7 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
 /** A part's source rows, one per item of the list. An item that is not an object reads as a row
  *  with no members, and a member of another JSON type as absent: `key`, `label`, `kind` and
  *  `status` as "", and a `request` that is not an object as null. */
-function sourcesOf(value: unknown): readonly SourceRow[] {
+export function sourcesOf(value: unknown): readonly SourceRow[] {
   return Object.freeze(
     list(value).map((item): SourceRow => {
       const row = isRecord(item) ? item : {};

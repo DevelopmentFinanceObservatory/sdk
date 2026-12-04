@@ -102,9 +102,10 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     return [(code, line) for line, code in found.items()]
 
 
-def answer_text(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def answer_text(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
     """The answer as a reader sees it: the sentence, or what is missing. `codes`
-    are the series codes its parts were asked by, None for a question in words."""
+    are the series codes its parts are checked against, None for a question in
+    words."""
     if answer.kind != "resolution":
         return declined_text(answer.kind, answer.reason)
     if answer.complete:
@@ -115,7 +116,7 @@ def answer_text(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
     return _incomplete(answer, lead="Answered", codes=codes)
 
 
-def answer_html(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def answer_html(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
     """The answer for a notebook, with every server string escaped."""
     head, _, rest = answer_text(answer, codes=codes).partition("\n")
     body = f"<pre>{html.escape(rest)}</pre>" if rest else ""
@@ -138,7 +139,9 @@ def declined_text(kind: str, reason: str | None, /) -> str:
     return single_line(f"Search answered with kind {kind!r}, which holds no readings.")
 
 
-def incomplete_message(answer: AnswerView, /, *, codes: Sequence[str] | None) -> str:
+def incomplete_message(
+    answer: AnswerView, /, *, codes: Sequence[str | None] | None
+) -> str:
     """The `IncompleteAnswerError` message: every gap and the line that settles it.
     `codes` are as `answer_text` takes them."""
     return _incomplete(answer, lead="Search answered", codes=codes)
@@ -184,7 +187,9 @@ def _plural(count: int, noun: str) -> str:
     return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
-def _incomplete(answer: AnswerView, *, lead: str, codes: Sequence[str] | None) -> str:
+def _incomplete(
+    answer: AnswerView, *, lead: str, codes: Sequence[str | None] | None
+) -> str:
     """What is answered and what is missing, with the calls that settle each gap."""
     gaps = {gap.part_index: gap for gap in answer.gaps}
     count = len(answered(answer.parts, answer.gaps))
@@ -212,12 +217,12 @@ def _incomplete(answer: AnswerView, *, lead: str, codes: Sequence[str] | None) -
     return _text_lines(lines)
 
 
-def _asked(parts: Sequence[Part], codes: Sequence[str] | None) -> str:
-    """What the parts ask for: series codes for an answer to a search by codes, or
-    when each part's restatement names one, else parts of the question."""
-    if codes is not None:
-        return _plural(len(parts), "series code")
-    if parts and all(asked_code(part) is not None for part in parts):
+def _asked(parts: Sequence[Part], codes: Sequence[str | None] | None) -> str:
+    """What the parts ask for: series codes when each part is checked against one,
+    by the codes the answer carries or else by its restatement, else parts of the
+    question."""
+    checks = codes if codes is not None else [asked_code(part) for part in parts]
+    if parts and all(code is not None for code in checks):
         return _plural(len(parts), "series code")
     return f"{_plural(len(parts), 'part')} of your question"
 

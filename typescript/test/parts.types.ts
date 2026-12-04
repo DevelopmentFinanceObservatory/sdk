@@ -2,6 +2,7 @@
 // and leaves every other wire member `unknown`, so each `@ts-expect-error` line reads an unchecked
 // member as its wire type and the check fails if the part types ever claim it again.
 import type {
+  SourceRow,
   CandidatesPart,
   DefinitePart,
   NoDataPart,
@@ -110,3 +111,12 @@ export function nested(part: CandidatesPart | NoDataPart | UnsupportedPart): unk
 // The wire types keep their schema types for those who read the raw response.
 export const wireAssumptions = (part: Wire.DefinitePart): Wire.Assumption[] | undefined =>
   part.assumptions;
+
+// A row's request is frozen to its leaves, so an edit to it does not typecheck.
+export function editsARequest(row: SourceRow): void {
+  if (row.request === null) return;
+  // @ts-expect-error The entries are readonly, so no entry can be added or replaced.
+  row.request.entries[0] = row.request.entries[0]!;
+  // @ts-expect-error The request's members are readonly.
+  row.request.kind = "dataset_resubmit";
+}

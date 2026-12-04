@@ -148,19 +148,29 @@ def with_codes(codes: object, *, version: int = 2) -> str:
     return edited(lambda value: value.update(format_version=version, codes=codes))
 
 
+@pytest.mark.parametrize(
+    ("codes", "read"),
+    [
+        (
+            [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"],
+            ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+        ),
+        ([None, "DT.TDS.BLAT.CD"], [None, "DT.TDS.BLAT.CD"]),
+        (["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"]),
+    ],
+    ids=["trimmed", "a-part-checked-against-none", "two-parts-checked-against-one"],
+)
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_codes_read_as_a_search_by_codes_reads_them(
-    flavour: str, monkeypatch: pytest.MonkeyPatch
+def test_codes_read_back_trimmed_one_per_part(
+    flavour: str,
+    codes: list[str | None],
+    read: list[str | None],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     client, _ = serving(flavour, monkeypatch, 1)
-    revived = revive(
-        flavour, with_codes([" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"]), client
-    )
+    revived = revive(flavour, with_codes(codes), client)
     written = json.loads(revived.to_json())
-    assert (written["format_version"], written["codes"]) == (
-        2,
-        ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-    )
+    assert (written["format_version"], written["codes"]) == (2, read)
 
 
 @pytest.mark.parametrize(
@@ -179,7 +189,6 @@ def test_codes_read_as_a_search_by_codes_reads_them(
         (with_codes(["DT.TDS.MLAT.CD", " "]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"),
         (with_codes([1, "DT.TDS.MLAT.CD"]), "/codes"),
-        (with_codes(["DT.TDS.MLAT.CD", " dt.tds.mlat.cd"]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], version=1), "/codes"),
         (edited(lambda value: value.update(format_version=2)), "/codes"),
     ],
@@ -197,7 +206,6 @@ def test_codes_read_as_a_search_by_codes_reads_them(
         "a-blank-code",
         "a-code-only-a-byte-order-mark",
         "a-code-that-is-not-a-string",
-        "a-code-twice",
         "codes-in-format-1",
         "format-2-without-codes",
     ],

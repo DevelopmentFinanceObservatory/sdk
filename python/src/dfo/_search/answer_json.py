@@ -4,12 +4,14 @@
 An answer to a question in words is `{"format_version": 1, "question": ...,
 "answer": ...}`. An answer to a search by codes is `{"format_version": 2, ...}`
 with `"codes": [...]` beside the same members, so a reader that knows only
-format 1 refuses it. `question` is the question asked, or null. `answer` is the
-Search response body cut to the members a client reads, which `KEPT` lists, with
-the answer's trace id as its `trace_id` when it has one. `codes` holds the series
-code each part was asked by, one per part in part order, read as
-`search(codes=...)` reads them, so an answer read back checks each reading
-against the code the caller asked for. The cut drops what no read rule names,
+format 1 refuses it; so is an answer a choice or follow carried codes into.
+`question` is the question asked, or null. `answer` is the Search response body
+cut to the members a client reads, which `KEPT` lists, with the answer's trace id
+as its `trace_id` when it has one. `codes` holds the series code each part's
+reading is checked against, one per part in part order, each trimmed as
+`search(codes=...)` trims it, or null for a part checked against none, so an
+answer read back checks each reading against the code the caller asked for. Two
+parts can be checked against one code. The cut drops what no read rule names,
 such as each spec's `resolved.trace` and slots, the sentence-plan tokens'
 references, part timings, and the diagnostics beyond `timed_out` and `warnings`.
 A member the cut keeps holds the value the response held, malformed or not, so
@@ -19,11 +21,8 @@ the body reads back as the response read.
 from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal
 
-from dfo._core.base_error import message_of
-from dfo._core.errors import InvalidRequestError
-from dfo._core.text import is_token
+from dfo._core.text import WHITESPACE, cited, is_token
 from dfo._core.types import FormatError, check_keys, decode, is_integer
-from dfo._search.structured import checked_codes
 
 FORMAT_VERSION: Final = 1
 # The format of an answer to a search by codes, which holds `codes`.
@@ -60,6 +59,7 @@ _PART: Kept = {
     "warnings": True,
     "sources": True,
     "entry": True,
+    "reading_entries": True,
     "spec": _SPEC,
     "candidates": {"specs": _SPEC, "ordering": True, "truncated": True},
     "no_data": {
@@ -104,12 +104,12 @@ def answer_json(
     question: str | None,
     body: Mapping[str, Any],
     trace_id: str | None,
-    codes: Sequence[str] | None,
+    codes: Sequence[str | None] | None,
     /,
 ) -> dict[str, Any]:
     """A Search response body in the answer format, its trace id `trace_id`, and
-    `codes` the series code each part was asked by, or None for a question in
-    words."""
+    `codes` the series code each part is checked against, or None for a question
+    in words."""
     answer = cut(body, KEPT)
     assert isinstance(answer, dict)
     if trace_id is not None:
@@ -130,7 +130,7 @@ def answer_json(
 
 def read_answer_json(
     text: str | bytes, /
-) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str, ...] | None]:
+) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None]:
     """The question, the body, its trace id and the codes its parts were asked by,
     from text in the answer format. The codes are None when the text holds none.
 
@@ -141,8 +141,8 @@ def read_answer_json(
             format or holds another, its `format_version` is not 1 or 2, it
             holds `codes` at format 1 or lacks them at format 2, its `question`
             is not a string or null, its `answer` is not an object, or its
-            `codes` break the rule `search(codes=...)` holds them to or do not
-            hold one code per part of the answer (`format_invalid`).
+            `codes` are not a list of non-blank strings or nulls, one per part
+            of the answer (`format_invalid`).
     """
     obj = decode(text)
     check_keys(obj, "", required=_MEMBERS, allowed=(_CODES,))
@@ -172,14 +172,22 @@ def read_answer_json(
     return question, body, trace_id, codes
 
 
-def _read_codes(value: object, body: Mapping[str, Any]) -> tuple[str, ...]:
-    """The `codes` member, read as `search(codes=...)` reads codes, one per part
-    of `body`."""
+def _read_codes(value: object, body: Mapping[str, Any]) -> tuple[str | None, ...]:
+    """The `codes` member, one per part of `body`: each code trimmed as
+    `search(codes=...)` trims it, or None."""
     pointer = f"/{_CODES}"
-    try:
-        codes = checked_codes(value)
-    except InvalidRequestError as error:
-        raise FormatError("format_invalid", pointer, message_of(error)) from error
+    if not isinstance(value, list):
+        raise FormatError("format_invalid", pointer, f"not a list: {cited(value)}")
+    codes: list[str | None] = []
+    for given in value:
+        code = given.strip(WHITESPACE) if isinstance(given, str) else None
+        if given is not None and not code:
+            raise FormatError(
+                "format_invalid",
+                pointer,
+                f"holds {cited(given)}; each code is a non-empty string or null",
+            )
+        codes.append(code)
     parts = body.get("parts")
     count = len(parts) if isinstance(parts, list) else 0
     if count != len(codes):

@@ -486,6 +486,151 @@
         "reading_assumptions": {
           "spec_10bf62f9687154286b463d206f03a086": [],
           "spec_7923e67e0706d6d9738c78cb374ee8fb": []
+        },
+        "reading_entries": {
+          "spec_10bf62f9687154286b463d206f03a086": {
+            "entry_kind": "identity",
+            "variable_text": "mortality",
+            "identity": {
+              "identity_version": "spec1",
+              "shape": {
+                "kind": "statvar_schema",
+                "population_type": "MortalityEvent",
+                "measured_property": "count",
+                "stat_type": "measuredValue",
+                "measurement_denominator": {
+                  "ref": "Count_Person"
+                }
+              },
+              "slots": [
+                {
+                  "property": "causeOfDeath",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                }
+              ],
+              "entities": {
+                "observationAbout": ["country/KEN"]
+              },
+              "requested_window": {
+                "kind": "range",
+                "start_year": 2013,
+                "end_year": 2022
+              }
+            },
+            "operations": [],
+            "assumptions": [],
+            "asked": {
+              "measure": [
+                {
+                  "axis": "populationType",
+                  "value": "MortalityEvent",
+                  "kind": "elected"
+                },
+                {
+                  "axis": "measuredProperty",
+                  "value": "count",
+                  "kind": "elected"
+                }
+              ],
+              "window": "named",
+              "excluded_datasets": [],
+              "exclusions": [],
+              "warnings": []
+            }
+          },
+          "spec_7923e67e0706d6d9738c78cb374ee8fb": {
+            "entry_kind": "identity",
+            "variable_text": "mortality",
+            "identity": {
+              "identity_version": "spec1",
+              "shape": {
+                "kind": "statvar_schema",
+                "population_type": "MortalityEvent",
+                "measured_property": "count",
+                "stat_type": "measuredValue"
+              },
+              "slots": [
+                {
+                  "property": "age",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "ageGroupClassification",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "causeOfDeath",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "ethnicity",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "gender",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "incidentType",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "race",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                },
+                {
+                  "property": "residentStatus",
+                  "binding": {
+                    "state": "unbound"
+                  }
+                }
+              ],
+              "entities": {
+                "observationAbout": ["country/KEN"]
+              },
+              "requested_window": {
+                "kind": "range",
+                "start_year": 2013,
+                "end_year": 2022
+              }
+            },
+            "operations": [],
+            "assumptions": [],
+            "asked": {
+              "measure": [
+                {
+                  "axis": "populationType",
+                  "value": "MortalityEvent",
+                  "kind": "elected"
+                },
+                {
+                  "axis": "measuredProperty",
+                  "value": "count",
+                  "kind": "elected"
+                }
+              ],
+              "window": "named",
+              "excluded_datasets": [],
+              "exclusions": [],
+              "warnings": []
+            }
+          }
         }
       },
       {

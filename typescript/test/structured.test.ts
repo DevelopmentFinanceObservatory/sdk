@@ -451,33 +451,145 @@ describe("a search by codes", () => {
     );
   });
 
-  test("posts a code-gapped part restated beside a choice", async () => {
-    // Search answers an identity entry with no restatement, so posting the code-gapped part by
-    // its identity would lose its code and its gap. Posted restated, it comes back with its
-    // code, and the new answer checks it again.
-    const body = await recordedJson<Body>("search-two-parts-candidates.json");
-    body.parts[0] = (await held([{ ...MLAT, exact: false }])).parts[0]!;
-    const chosenReply = await recordedJson<Body>("probe-resubmit-code-part.json");
-    chosenReply.parts[0]!.spec!.resolved.stat_vars.source_codes = [{ ...MLAT, exact: false }];
-    const { context, posted } = serving(body, chosenReply);
-    const answer = await search(context, "Germany's ODA and GNI from 2015 to 2022");
+  for (const withEntry of [false, true]) {
+    test(`keeps a code-gapped part gapped beside a choice, ${withEntry ? "beside its entry" : "with no entry"}`, async () => {
+      // A code-gapped part without an entry posts its restatement, which Search answers with its
+      // code. One with an entry posts the entry, which Search answers with no restatement, and
+      // the client carries the code itself.
+      const body = await recordedJson<Body>("search-two-parts-candidates.json");
+      body.parts[0] = (await held([{ ...MLAT, exact: false }])).parts[0]!;
+      const chosenReply = await recordedJson<Body>("probe-resubmit-code-part.json");
+      chosenReply.parts[0]!.spec!.resolved.stat_vars.source_codes = [{ ...MLAT, exact: false }];
+      const entry = { entry_kind: "identity", variable_text: "x" };
+      if (withEntry) {
+        (body.parts[0] as Record<string, unknown>)["entry"] = entry;
+        delete (chosenReply.parts[0] as Partial<Body["parts"][number]>).restatement;
+      }
+      const { context, posted } = serving(body, chosenReply);
+      const answer = await search(context, "Germany's ODA and GNI from 2015 to 2022");
+      assert.deepEqual(
+        answer.gaps.map((gap) => [gap.partIndex, gap.kind]),
+        [
+          [0, "no_data"],
+          [1, "choice"],
+        ],
+      );
+      const chosen = await answer.choose(0);
+      const expected = await recordedJson<{ input: { entries: unknown[] } }>(
+        "probe-resubmit-code-part.request.json",
+      );
+      if (withEntry) expected.input.entries[0] = entry;
+      assert.deepEqual(posted()[1], expected);
+      assert.deepEqual(
+        chosen.gaps.map((gap) => [gap.partIndex, gap.kind]),
+        [[0, "no_data"]],
+      );
+      assert.equal(chosen.specs.length, 1);
+    });
+  }
+
+  const ENTRY = { entry_kind: "identity", variable_text: "posted" };
+  type Wire = Record<string, unknown> & { parts: Record<string, unknown>[] };
+  const wire = (body: Body): Wire => body;
+  /** The reply as Search gives it to a `dataset_resubmit`: each part carries an entry and no
+   *  restatement, so no part names the code it was asked by. */
+  const answeredByEntries = (body: Body): Body => {
+    for (const part of wire(body).parts) {
+      delete part["restatement"];
+      part["entry"] = ENTRY;
+    }
+    return body;
+  };
+  /** The reply with its first part listing its current source and one offered row. */
+  const offeringASource = (body: Body): Body => {
+    const request = { kind: "dataset_resubmit", entries: body.parts.map(() => ENTRY) };
+    wire(body).parts[0]!["sources"] = [
+      { key: "provenance/A", status: "offered", current: true },
+      { key: "provenance/B", status: "offered", request },
+    ];
+    return body;
+  };
+  const inexact = (body: Body, index: number): Body => {
+    const [entry] = body.parts[index]!.spec!.resolved.stat_vars.source_codes as {
+      exact: boolean;
+    }[];
+    entry!.exact = false;
+    return body;
+  };
+
+  test("follows a part and checks only the other parts against their codes", async () => {
+    const first = offeringASource(inexact(await reply(), 1));
+    // The followed source reads part 0 from another series, and the reply restates no part,
+    // so only the codes the client carries keep part 1's gap.
+    const followedReply = answeredByEntries(inexact(inexact(await reply(), 0), 1));
+    const candidates = await recordedJson<Wire>("search-two-parts-candidates.json");
+    wire(followedReply).parts[2] = { ...candidates.parts[1]!, entry: ENTRY };
+    const chosenReply = answeredByEntries(inexact(inexact(await reply(), 0), 1));
+    const { context, posted } = serving(first, followedReply, chosenReply);
+    const answer = await search(context, { codes: CODES });
     assert.deepEqual(
-      answer.gaps.map((gap) => [gap.partIndex, gap.kind]),
+      answer.gaps.map((gap) => gap.partIndex),
+      [1, 2],
+    );
+
+    const followed = await answer.follow(1);
+    assert.deepEqual(
+      (posted()[1] as { input: unknown }).input,
+      (wire(first).parts[0]!["sources"] as { request?: unknown }[])[1]!.request,
+    );
+    assert.deepEqual(
+      followed.gaps.map((gap) => [gap.partIndex, gap.kind]),
       [
-        [0, "no_data"],
-        [1, "choice"],
+        [1, "no_data"],
+        [2, "choice"],
       ],
     );
-    const chosen = await answer.choose(0);
+    const stored = JSON.parse(JSON.stringify(followed)) as {
+      format_version: number;
+      codes: unknown;
+    };
+    assert.deepEqual([stored.format_version, stored.codes], [2, [null, ...CODES.slice(1)]]);
+    const client = new Client({ baseUrl: "https://api.example.org/api", apiKey: false });
+    const revived = Answer.fromJSON(stored, client);
     assert.deepEqual(
-      posted()[1],
-      await recordedJson<unknown>("probe-resubmit-code-part.request.json"),
+      revived.gaps.map((gap) => [gap.partIndex, gap.kind]),
+      followed.gaps.map((gap) => [gap.partIndex, gap.kind]),
     );
+
+    const chosen = await followed.choose(0);
+    const entries = (posted()[2] as { input: { entries: unknown[] } }).input.entries;
+    assert.deepEqual(entries.slice(0, 2), [ENTRY, ENTRY]);
     assert.deepEqual(
       chosen.gaps.map((gap) => [gap.partIndex, gap.kind]),
-      [[0, "no_data"]],
+      [
+        [1, "no_data"],
+        [2, "no_data"],
+      ],
     );
     assert.equal(chosen.specs.length, 1);
+  });
+
+  test("follows a part of a question and keeps the codes its siblings restate", async () => {
+    const first = offeringASource(inexact(await reply(), 1));
+    first.parts.pop();
+    const followedReply = answeredByEntries(inexact(await reply(), 1));
+    followedReply.parts.pop();
+    const { context } = serving(first, followedReply);
+    const answer = await search(context, "debt service");
+    assert.deepEqual(
+      answer.gaps.map((gap) => gap.partIndex),
+      [1],
+    );
+    const followed = await answer.follow(1);
+    assert.deepEqual(
+      followed.gaps.map((gap) => gap.partIndex),
+      [1],
+    );
+    const stored = followed.toJSON();
+    assert.deepEqual(
+      [stored.format_version, "codes" in stored ? stored.codes : undefined],
+      [2, [null, CODES[1]]],
+    );
   });
 
   test("reads a part without a code in its restatement as before", async () => {
