@@ -327,10 +327,12 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     Raises:
         ContractError: `data` is not Parquet, lacks a column, holds it
             twice or as another type, has a null `stat_var`, `origins`,
-            `datasets` or `sources`, or a null item in one of the last three, or its
-            metadata lacks `built_from`, `gaps`, `origins_served` or a
-            `complete` of `true` or `false`, or holds one, or `sources_held`
-            or `datasets_held`, as another JSON type (`contract_violation`).
+            `datasets` or `sources`, or a null item in one of the last three, or
+            a row naming a dataset or source its `datasets_held` or
+            `sources_held` lacks, or its metadata lacks `built_from`, `gaps`,
+            `origins_served` or a `complete` of `true` or `false`, or holds
+            one, or `sources_held` or `datasets_held`, as another JSON type
+            (`contract_violation`).
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
@@ -377,6 +379,9 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
     sources_held = _strings(metadata, "sources_held", required=False)
     datasets_held = _strings(metadata, "datasets_held", required=False)
     assert gaps is not None and origins_served is not None
+    for name, held in (("datasets", datasets_held), ("sources", sources_held)):
+        if held is not None:
+            _check_rows_held(table.column(name), name, held)
     return StatVarTable(
         table=table,
         built_from=MappingProxyType(built_from),
@@ -386,6 +391,26 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
         sources_held=None if sources_held is None else frozenset(sources_held),
         datasets_held=None if datasets_held is None else frozenset(datasets_held),
     )
+
+
+def _check_rows_held(column: pa.ChunkedArray, name: str, held: Iterable[str]) -> None:
+    """Refuse a row's `name` list that holds a ref outside `held`.
+
+    Arrow finds the distinct refs, a few thousand in a table of 200,000 rows,
+    and Python checks only those. A lookup array built with `pa.array` would
+    import pandas, as `_string_scalar` explains.
+
+    Raises:
+        ContractError: A row names a ref the table's `{name}_held` lacks.
+    """
+    import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
+
+    refs = pc.call_function("unique", [pc.call_function("list_flatten", [column])])
+    stray = sorted(set(refs.to_pylist()) - set(held))
+    if stray:
+        raise _refused(
+            f"has a row naming {cited(stray[0])} in {name}, which its {name}_held lacks"
+        )
 
 
 def _meta[T](metadata: Mapping[bytes, bytes], key: str, kind: type[T]) -> T | None:

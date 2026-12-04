@@ -16,7 +16,7 @@ _TABLE = (
     / "data"
     / "stat-var-table.parquet"
 )
-_DIGEST = "191de5079e4398bd3fee385446e8e0c68fec7a3f91241544a38c12a4af7bbe7e"
+_DIGEST = "dacd395a9025dd536cd0f194cbca6d2d75e84c52cc749f796b8461c48afd22c9"
 
 
 @pytest.fixture(scope="module")
@@ -77,6 +77,7 @@ def test_the_api_writers_table_reads_with_its_rows_and_metadata(data: bytes) -> 
         "origin_catalogue": "cat-fixture",
         "coverage_index": "cov-fixture",
         "code_index": "idx-fixture",
+        "graph_release": "rel-fixture",
     }
     assert held.complete
 

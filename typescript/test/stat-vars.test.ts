@@ -440,6 +440,41 @@ describe("lookup.statVars", () => {
     assert.equal((await lookup.statVars({ timeout: 1_000 })).total, 4);
   });
 
+  test("a load whose hashing runs past the client's timeout fails and holds no table", async () => {
+    let clock = 1_000_000;
+    const { fetch, seen } = mockFetch(file(BYTES), file(BYTES), file(BYTES));
+    const transport = new Transport({
+      baseUrl: BASE,
+      apiKey: "dfo_k_test",
+      env: envFrom({}),
+      readCredentialsFile: () => null,
+      fetch,
+      maxRetries: 0,
+      timeout: 100,
+      now: () => clock,
+    });
+    const lookup = clientOver(transport).lookup;
+    const digest = crypto.subtle.digest.bind(crypto.subtle);
+    // The clock moves as a slow hash would, while the call's own timeout stays far off.
+    crypto.subtle.digest = async (...args: Parameters<typeof digest>) => {
+      clock += 150;
+      return digest(...args);
+    };
+    try {
+      await assert.rejects(lookup.statVars({ timeout: 500 }), (error: unknown) => {
+        assert.ok(error instanceof DfoTimeoutError);
+        assert.equal(error.code, "deadline_exceeded");
+        return true;
+      });
+      await assert.rejects(lookup.statVars({ timeout: 500 }), DfoTimeoutError);
+    } finally {
+      crypto.subtle.digest = digest;
+    }
+    // Nothing was stored, so the next call downloads again and names no held table.
+    assert.equal((await lookup.statVars({ timeout: 500 })).total, 4);
+    assert.deepEqual(asked(seen), [null, null, null]);
+  });
+
   // Each row gives the filters and the StatVars, complete flag and gaps they give.
   const FILTERS: [string, Record<string, string>, string[], boolean, string[]][] = [
     [
@@ -541,6 +576,23 @@ describe("lookup.statVars", () => {
     }
   });
 
+  test("refuses a table whose row names a dataset or source it does not hold", async () => {
+    const stray = (column: "datasets" | "sources", ref: string): Row[] => [
+      ...ROWS,
+      { ...ROWS[0]!, stat_var: "Stray", [column]: [...ROWS[0]![column], ref] },
+    ];
+    for (const bytes of [
+      tableBytes(stray("datasets", "dataset/STRAY")),
+      tableBytes(stray("sources", "source/STRAY")),
+    ]) {
+      const { fetch } = mockFetch(file(bytes));
+      await assert.rejects(clientOf(fetch).lookup.statVars(), {
+        name: "ContractError",
+        code: "contract_violation",
+      });
+    }
+  });
+
   test("refuses a table that holds a required column twice", async () => {
     for (const name of ["stat_var", "name", "origins", "datasets", "sources"] as const) {
       const { fetch } = mockFetch(file(tableBytes(ROWS, METADATA, name)));
@@ -575,7 +627,7 @@ describe("lookup.statVars", () => {
       readFileSync(new URL("data/stat-var-table.parquet", import.meta.url)),
     );
     const digest = sha256(bytes);
-    assert.equal(digest, "191de5079e4398bd3fee385446e8e0c68fec7a3f91241544a38c12a4af7bbe7e");
+    assert.equal(digest, "dacd395a9025dd536cd0f194cbca6d2d75e84c52cc749f796b8461c48afd22c9");
     const codecs = parquetMetadata(bytes.buffer).row_groups.flatMap((group) =>
       group.columns.map((column) => column.meta_data?.codec),
     );
@@ -606,6 +658,7 @@ describe("lookup.statVars", () => {
           origin_catalogue: "cat-fixture",
           coverage_index: "cov-fixture",
           code_index: "idx-fixture",
+          graph_release: "rel-fixture",
         },
         ["dfo", "data_commons", "un"],
       ],

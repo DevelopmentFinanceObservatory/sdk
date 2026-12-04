@@ -155,6 +155,8 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         ({}, {"sources": pa.array([[None, "source/UN"]] + [[]] * (_ROWS - 1), _LIST)}),
         ({}, {"origins": pa.array([[1]] * _ROWS, pa.list_(pa.int8()))}),
         ({}, {"stat_var+": pa.array(["a"] * _ROWS, pa.string())}),
+        ({}, {"datasets": pa.array([["dataset/stray"]] * _ROWS, _LIST)}),
+        ({}, {"sources": pa.array([[]] * (_ROWS - 1) + [["source/stray"]], _LIST)}),
     ],
     ids=[
         "complete-missing",
@@ -169,6 +171,8 @@ def test_complete_reads_from_the_metadata(raw: str, complete: bool) -> None:
         "null-item-in-sources",
         "list-of-integers",
         "stat-var-twice",
+        "dataset-outside-datasets-held",
+        "source-outside-sources-held",
     ],
 )
 def test_a_table_off_the_contract_shape_is_a_contract_violation(

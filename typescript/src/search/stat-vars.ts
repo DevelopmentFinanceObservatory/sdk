@@ -293,6 +293,8 @@ export class StatVarTableReader {
    *   metadata (`contract_violation`).
    * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
    *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
+   * @throws {DfoTimeoutError} The load ran past the client's own timeout, so it holds no table
+   *   (`deadline_exceeded`).
    * @throws {ServerError} The bytes did not hash to their `ETag`'s digest on two downloads
    *   (`digest_mismatch`).
    */
@@ -362,8 +364,13 @@ export class StatVarTableReader {
         });
       }
       const found = await sha256Hex(response.body);
+      // A timer fires only between tasks, so a load past its deadline holds nothing.
+      checkStatVarDeadline(transport, wait.deadline);
       if (found === tagged) {
-        return held?.digest === found ? held : decodeStatVarTable(response.body, found);
+        if (held?.digest === found) return held;
+        const decoded = await decodeStatVarTable(response.body, found);
+        checkStatVarDeadline(transport, wait.deadline);
+        return decoded;
       }
       mismatched += 1;
       if (mismatched > 1) {
@@ -453,8 +460,9 @@ const COLUMNS: Readonly<Record<string, ColumnType>> = {
  *
  * @throws {ContractError} The bytes are not a Parquet file, a column or a metadata key is
  *   missing (`sources_held` and `datasets_held` may be absent), a column or key has another type,
- *   `complete` is neither `"true"` nor `"false"`, or a cell or list item is null where the table
- *   admits none (`contract_violation`).
+ *   `complete` is neither `"true"` nor `"false"`, a cell or list item is null where the table
+ *   admits none, or a row names a dataset or source its `datasets_held` or `sources_held` lacks
+ *   (`contract_violation`).
  */
 export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Promise<StatVarTable> {
   const file = readTableFile(bytes);
@@ -530,8 +538,8 @@ export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Pro
       dcid,
       name,
       sharedList(origins![at], lists.origins, at, "origins"),
-      sharedList(datasets![at], lists.datasets, at, "datasets"),
-      sharedList(sources![at], lists.sources, at, "sources"),
+      sharedList(datasets![at], lists.datasets, at, "datasets", datasetsHeld),
+      sharedList(sources![at], lists.sources, at, "sources", sourcesHeld),
     );
   }
   return {
@@ -573,6 +581,7 @@ function sharedList(
   shared: Map<string, readonly string[]>,
   row: number,
   column: string,
+  held: ReadonlySet<string> | null = null,
 ): readonly string[] {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
     throw cellFault(row, column);
@@ -581,6 +590,9 @@ function sharedList(
   const key = `${value.length}\u0000${value.join("\u0000")}`;
   let list = shared.get(key);
   if (list === undefined) {
+    // Only a list new to the table is checked, so the cost follows distinct lists, not rows.
+    const stray = held === null ? undefined : value.find((ref: string) => !held.has(ref));
+    if (stray !== undefined) throw strayFault(row, column, stray);
     list = Object.freeze([...value]);
     shared.set(key, list);
   }
@@ -590,6 +602,11 @@ function sharedList(
 const cellFault = (row: number, column: string) =>
   clientError("contract_violation", {
     detail: `Row ${row} of the StatVar table holds no value in ${column}.`,
+  });
+
+const strayFault = (row: number, column: string, ref: string) =>
+  clientError("contract_violation", {
+    detail: `Row ${row} of the StatVar table names ${capped(JSON.stringify(ref))} in ${column}, which the table's ${column}_held does not list.`,
   });
 
 const metadataFault = (key: string, what: string) =>
