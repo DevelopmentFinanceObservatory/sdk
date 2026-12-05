@@ -35,13 +35,18 @@ def test_a_complete_answer_reads_as_its_sentence_and_what_search_did_not_do() ->
     ]
 
 
-def test_info_warnings_stay_hidden() -> None:
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [("unit_conversion_applied", False), ("stated_choice_not_applied", True)],
+)
+def test_only_a_listed_info_warning_is_shown(code: str, shown: bool) -> None:
     wire = load("search-1.json")
-    wire["parts"][0]["warnings"][0]["severity"] = "info"
-    assert repr(read(wire)).splitlines() == [
-        wire["rendered_sentence"],
-        "  Fetch: answer.fetch()",
-    ]
+    warning = wire["parts"][0]["warnings"][0]
+    warning.update(severity="info", code=code)
+    expected = [wire["rendered_sentence"], "  Fetch: answer.fetch()"]
+    if shown:
+        expected.insert(1, f"  Note: {warning['message']}")
+    assert repr(read(wire)).splitlines() == expected
 
 
 def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:
@@ -54,6 +59,21 @@ def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:
         "indicator. Try a different wording or a related indicator.",
         "  Or take the answered part: answer.fetch(partial=True)",
     ]
+
+
+def test_an_incomplete_answer_shows_a_shown_warning_beside_its_reading() -> None:
+    wire = load("search-4.json")
+    warning = {
+        "severity": "info",
+        "code": "stated_choice_not_applied",
+        "message": "Provider left out.",
+    }
+    hidden = {**warning, "code": "unit_conversion_applied", "message": "Hidden."}
+    wire["parts"][0]["warnings"] = [warning, hidden]
+    lines = repr(read(wire)).splitlines()
+    assert lines[2] == f"    Note: {warning['message']}"
+    assert not any("Hidden." in line for line in lines)
+    assert lines[3].startswith('  missing  "price of tea"')
 
 
 def sources_offered(index: int) -> dict[str, Any]:

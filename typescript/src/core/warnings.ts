@@ -1,6 +1,20 @@
 import { CLIENT_WARNING_CODES } from "../generated/warning-codes.ts";
 import { bracketed, printable } from "./text.ts";
 
+/** The `info` warning codes the display lists and a strict read raises on. Every other `info`
+ *  warning stays hidden. */
+export const SHOWN_INFO_CODES: ReadonlySet<string> = new Set(["stated_choice_not_applied"]);
+
+/** Whether the display lists a Search notice and a strict read raises on it: a `warn` or
+ *  `degraded` warning, or an `info` warning whose code is in `SHOWN_INFO_CODES`. */
+export function isShown({ code, severity }: { code?: string; severity?: string }): boolean {
+  return (
+    severity === "warn" ||
+    severity === "degraded" ||
+    (code !== undefined && SHOWN_INFO_CODES.has(code))
+  );
+}
+
 /** The base of every warning the client emits. Its message drops the characters that steer a
  *  terminal or reorder text, since it can quote the server, and ends with its code in brackets,
  *  as in `The frame holds zero observations. [empty_result]`, unless the code is null or empty. */

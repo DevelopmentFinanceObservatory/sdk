@@ -111,6 +111,21 @@ describe("IncompleteAnswerError", () => {
     ]);
   });
 
+  test("shows a shown warning of the answered part beside its reading", async () => {
+    const edited = body("answer-mixed-fetch-raises");
+    const [part] = edited["parts"] as DefinitePart[];
+    part!.warnings = [
+      { code: "stated_choice_not_applied", severity: "info", message: "Provider left out." },
+      { code: "trace", severity: "info", message: "Hidden." },
+    ];
+    const error = await rejection(answerFromBody(edited, offline(), null).fetch());
+    assert.ok(error instanceof IncompleteAnswerError);
+    const lines = error.message.split("\n");
+    assert.equal(lines[2], "    Note: Provider left out.");
+    assert.ok(!error.message.includes("Hidden."));
+    assert.match(lines[3]!, /^ {2}missing {2}"price of tea"/);
+  });
+
   test("numbers a candidates part's readings and gives the call that settles it", async () => {
     const error = await rejection(answerOf("answer-candidates-choose-fetch").fetch());
     assert.ok(error instanceof IncompleteAnswerError);
@@ -1134,13 +1149,14 @@ describe("fetch", () => {
     (edited["diagnostics"] as { warnings: unknown[] }).warnings = [
       { code: "slow_leg", severity: "warn", message: "One source answered slowly." },
       { code: "trace", severity: "info", message: "Hidden." },
+      { code: "stated_choice_not_applied", severity: "info", message: "Provider left out." },
     ];
     const context = offline();
     const answer = answerFromBody(edited, context, null);
 
     assert.equal(
       answer.toString(),
-      `${answer.sentence!}\n  Not done: rank ("top 5")\n  Note: One source answered slowly.\n  Fetch: answer.fetch()`,
+      `${answer.sentence!}\n  Not done: rank ("top 5")\n  Note: One source answered slowly.\n  Note: Provider left out.\n  Fetch: answer.fetch()`,
     );
     await answer.fetch();
     assert.equal(context.warnings.length, 1);
@@ -1152,6 +1168,7 @@ describe("fetch", () => {
       `  Not done: rank ("top 5")`,
       "  Not ranked: rank skipped.",
       "  Note: One source answered slowly.",
+      "  Note: Provider left out.",
     ]);
     assert.equal(context.built.length, 1);
 
