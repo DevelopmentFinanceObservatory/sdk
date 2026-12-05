@@ -723,18 +723,22 @@ describe("a converted fetch", () => {
   test("issues Search's warnings about the converted reading once it is built", async () => {
     const warned = withWarning(CONSTANT);
     const part = (warned["parts"] as Body[])[0]!;
-    // The same code twice, and an info warning, issue one warning.
+    // The same code twice issues one warning; an info warning issues none unless its code is shown.
     part["warnings"] = [
       ...(part["warnings"] as Body[]),
       ...(part["warnings"] as Body[]),
       { code: "unit_converted", severity: "info", message: "Converted." },
+      { code: "stated_choice_not_applied", severity: "info", message: "Provider left out." },
     ];
     const run = await convertedRun(warned);
     await run.answer.fetch(EUR_2022);
     assert.deepEqual(run.remaining(), []);
     assert.deepEqual(
       run.warnings.map((warning) => [warning.constructor, warning.code]),
-      [[SearchWarning, "deflator_missing_omitted"]],
+      [
+        [SearchWarning, "deflator_missing_omitted"],
+        [SearchWarning, "stated_choice_not_applied"],
+      ],
     );
     assert.equal(run.warnings[0]!.traceId, "search");
     assert.match(

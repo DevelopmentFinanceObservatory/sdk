@@ -324,6 +324,13 @@ class Spec:
         }
 
 
+SHOWN_INFO_CODES = frozenset({"stated_choice_not_applied"})
+"""The `info` warning codes the display lists and a strict read raises on. Every
+other `info` warning stays hidden."""
+
+_SHOWN_SEVERITIES = frozenset({"warn", "degraded"})
+
+
 @dataclass(frozen=True, slots=True)
 class Notice:
     """A warning the server attached to an answer, a part or a dataset.
@@ -340,6 +347,12 @@ class Notice:
     severity: Severity | str
     message: str
     spec_id: str | None = None
+
+    @property
+    def shown(self) -> bool:
+        """Whether the display lists the notice and a strict read raises on it: a
+        `warn` or `degraded` warning, or an `info` code in `SHOWN_INFO_CODES`."""
+        return self.severity in _SHOWN_SEVERITIES or self.code in SHOWN_INFO_CODES
 
     @override
     def __repr__(self) -> str:

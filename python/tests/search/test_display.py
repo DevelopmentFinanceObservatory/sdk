@@ -35,13 +35,18 @@ def test_a_complete_answer_reads_as_its_sentence_and_what_search_did_not_do() ->
     ]
 
 
-def test_info_warnings_stay_hidden() -> None:
+@pytest.mark.parametrize(
+    ("code", "shown"),
+    [("unit_conversion_applied", False), ("stated_choice_not_applied", True)],
+)
+def test_only_a_listed_info_warning_is_shown(code: str, shown: bool) -> None:
     wire = load("search-1.json")
-    wire["parts"][0]["warnings"][0]["severity"] = "info"
-    assert repr(read(wire)).splitlines() == [
-        wire["rendered_sentence"],
-        "  Fetch: answer.fetch()",
-    ]
+    warning = wire["parts"][0]["warnings"][0]
+    warning.update(severity="info", code=code)
+    expected = [wire["rendered_sentence"], "  Fetch: answer.fetch()"]
+    if shown:
+        expected.insert(1, f"  Note: {warning['message']}")
+    assert repr(read(wire)).splitlines() == expected
 
 
 def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:

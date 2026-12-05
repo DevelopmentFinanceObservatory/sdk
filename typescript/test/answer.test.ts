@@ -1134,13 +1134,14 @@ describe("fetch", () => {
     (edited["diagnostics"] as { warnings: unknown[] }).warnings = [
       { code: "slow_leg", severity: "warn", message: "One source answered slowly." },
       { code: "trace", severity: "info", message: "Hidden." },
+      { code: "stated_choice_not_applied", severity: "info", message: "Provider left out." },
     ];
     const context = offline();
     const answer = answerFromBody(edited, context, null);
 
     assert.equal(
       answer.toString(),
-      `${answer.sentence!}\n  Not done: rank ("top 5")\n  Note: One source answered slowly.\n  Fetch: answer.fetch()`,
+      `${answer.sentence!}\n  Not done: rank ("top 5")\n  Note: One source answered slowly.\n  Note: Provider left out.\n  Fetch: answer.fetch()`,
     );
     await answer.fetch();
     assert.equal(context.warnings.length, 1);
@@ -1152,6 +1153,7 @@ describe("fetch", () => {
       `  Not done: rank ("top 5")`,
       "  Not ranked: rank skipped.",
       "  Note: One source answered slowly.",
+      "  Note: Provider left out.",
     ]);
     assert.equal(context.built.length, 1);
 
