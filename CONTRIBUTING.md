@@ -172,12 +172,29 @@ The reason after `skip:` is optional. A skipped TypeScript block that starts a p
 A release is a tag on `main`:
 
 - `python-v<version>` publishes `development-finance` to PyPI. The tag must equal `python-v` plus the version in `python/pyproject.toml`.
-- `typescript-v<version>` publishes `@developmentfinance/client` to npm.
+- `typescript-v<version>` publishes `@developmentfinance/client` to npm. The tag must equal `typescript-v` plus the version in `typescript/package.json`.
 
-Publishing uses OIDC trusted publishing from `.github/workflows/release.yml`, so the repository stores no token.
+`.github/workflows/release.yml` runs on the tag and publishes only when three checks pass. `preflight` refuses a tagged commit that is not on `main` and checks that production serves what the release calls. The `ci` job runs `.github/workflows/ci.yml` in full on the tagged commit, with the path filters off, the newest-dependency legs left out, and every test job required to pass. A build job with read-only permissions builds the sdist and wheel, or the npm tarball, and uploads it.
+
+A separate publish job, in the `pypi` or `npm` GitHub environment, downloads that artifact and publishes it. It holds the `id-token: write` permission that OIDC trusted publishing needs, and it checks out no code and installs no dependencies, so no repository or dependency script can mint a publishing token. PyPI receives PEP 740 attestations from `pypa/gh-action-pypi-publish`, and npm receives provenance. The repository stores no token.
+
+## Workflow checks
+
+CI's `workflow-lint` job runs actionlint and zizmor over `.github/`. The pre-commit hooks run both. To run them by hand:
+
+```bash
+pre-commit run actionlint --all-files
+pre-commit run zizmor --all-files
+```
+
+Every action is pinned to a full commit SHA with its tag in a comment. Dependabot proposes updates weekly for the actions, the uv project in `python/` and the pnpm project in `typescript/`, after a release has been out for 7 days.
+
+CI's `ci` job is the one check a pull request needs. It passes when every job it waits for passed or was skipped by the path filters.
 
 ## Dependency ranges
 
 A runtime dependency in `python/pyproject.toml` takes a lower bound and no upper bound, so the package installs beside the newest releases of what it uses. `uv.lock` pins the versions the tests run against.
 
 CI tests both ends of each range. `python-lowest` in `.github/workflows/ci.yml` installs the package, its extras and the test tools in one `uv pip install --resolution lowest-direct` call on Python 3.12, with the test tools pinned to their `uv.lock` versions, so only the package's own direct dependencies go to their floors and a shared dependency such as `typing-extensions` lands on the package's floor. Raise a floor in `pyproject.toml` when this job fails at it. `.github/workflows/python-newest.yml` resolves every dependency to its newest release on Python 3.14 (`uv sync --upgrade`), runs on each pull request that touches Python, and runs weekly on `main`, since an unbounded range lets a new release break users with no change here. `typescript-arrow` runs the TypeScript tests with the optional `apache-arrow` peer at `21.0.0` and at the newest 21.x. The two `hyparquet` packages are exact pins, so they have no range to test.
+
+Both package managers refuse a release younger than 7 days, the same span as the Dependabot cooldown: `exclude-newer = "7 days"` under `[tool.uv]` in `python/pyproject.toml`, and `minimumReleaseAge` in `typescript/pnpm-workspace.yaml`. A security fix younger than that fails to resolve until it is named in `exclude-newer-package` or `minimumReleaseAgeExclude`, with the advisory beside it. Remove the entry once the release is 7 days old. The `python-newest` job and the newest `apache-arrow` leg lift the gate, since their purpose is to test the newest releases. A release run skips both and tests only the locked versions.
