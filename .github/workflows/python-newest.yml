@@ -16,21 +16,28 @@ permissions:
 jobs:
   python-newest:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Set up Python 3.14
         run: uv python install 3.14
 
       # Without --frozen, the resolution ignores uv.lock and takes the newest of all.
+      # pyproject.toml sets exclude-newer = "7 days"; passing the current UTC time
+      # lifts that gate here, so releases younger than 7 days are still tested.
       - name: Install the newest versions of every dependency
-        run: uv sync --upgrade --all-extras --python 3.14
+        run: |
+          uv sync --upgrade --all-extras --python 3.14 \
+            --exclude-newer "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
       - name: Show the resolved versions
         run: uv pip list
