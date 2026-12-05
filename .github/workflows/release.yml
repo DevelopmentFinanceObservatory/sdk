@@ -57,6 +57,10 @@ jobs:
   # The full CI on the tagged commit, path filters off. ci.yml's changes job
   # asks for pull-requests: read, and a called workflow gets no more than this.
   # It and the build jobs wait for preflight, so a tag off main runs no code.
+  # ci.yml's coverage job asks for id-token: write, which GitHub checks when
+  # the run starts, even though a release run skips that job. The other jobs
+  # take ci.yml's workflow-level contents: read or name permissions without
+  # id-token, so none of them gets an ID token.
   ci:
     needs: preflight
     # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
@@ -67,6 +71,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      id-token: write
 
   python-build:
     needs: preflight

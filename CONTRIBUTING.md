@@ -189,7 +189,7 @@ pre-commit run zizmor --all-files
 
 Every action is pinned to a full commit SHA with its tag in a comment. Dependabot proposes updates weekly for the actions, the uv project in `python/` and the pnpm project in `typescript/`, after a release has been out for 7 days.
 
-CI's `ci` job waits for every other job and passes when each one passed or was skipped by the path filters. It is the check to require on `main`.
+CI's `ci` job waits for every other job and passes when each one passed or was skipped by the path filters. It is the check to require on `main`. The `coverage` job, which publishes the Python coverage report to Codecov through OIDC, sits outside it, so a Codecov failure shows on the pull request without blocking the merge.
 
 ## Dependency ranges
 
