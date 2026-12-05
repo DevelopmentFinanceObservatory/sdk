@@ -429,7 +429,7 @@ function onOrigin(reference: string, base: URL): URL | { fault: string } {
   const controls = controlFault(reference);
   if (controls !== null) return { fault: `holds ${controls}` };
   const quoted = capped(reference);
-  const absolute = /^(https?:)\/\/([^/?#]*)(.*)$/i.exec(reference);
+  const absolute = /^(https?:)\/\/([^/?#]*)([\s\S]*)/i.exec(reference);
   let rest = reference;
   if (absolute === null) {
     if (!/^\/(?![/\\])/.test(reference)) {
