@@ -14,11 +14,11 @@ minimumReleaseAgeExclude:
 overrides:
   # cross-spawn 7.0.6 is vulnerable to GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh,
   # fixed in 7.1.0, and 7.1.0 to GHSA-w3gc-668g-rf8f, fixed in 7.1.1.
-  # Dependent: eslint 10.13.0, which asks for ^7.0.6.
+  # Dependent: eslint 10.16.0, which asks for ^7.0.6.
   cross-spawn: 7.1.1
-  # minimatch 10.2.6 is vulnerable to GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4,
-  # fixed in 11.0.8, and 11.0.8 to GHSA-3924-r96c-gp9w, fixed in 11.0.10.
-  # Dependents: eslint 10.13.0 (^10.2.5), @eslint/config-array 0.23.5
-  # (^10.2.4) and @typescript-eslint/typescript-estree 8.72.0 (^10.2.2), all
-  # eslint tooling. 11.x keeps their API and needs node 20 || >=22.
-  "minimatch@^10": 11.0.10
+  # minimatch 11.0.6 to 11.0.9 are vulnerable to GHSA-3924-r96c-gp9w, fixed in
+  # 11.0.10.
+  # Dependents: eslint 10.16.0 (^11.0.5), @eslint/config-array 0.23.7
+  # (^11.0.5) and @typescript-eslint/typescript-estree 8.74.0 (^11.0.1), all
+  # eslint tooling. The 7-day gate alone would resolve them below 11.0.10.
+  "minimatch@^11": 11.0.10

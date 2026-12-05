@@ -26,6 +26,10 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # uv-build is the build backend; its requirement cap is widened by hand,
+    # because each release would otherwise open an ungrouped PR.
+    ignore:
+      - dependency-name: uv-build
     groups:
       uv-minor-and-patch:
         applies-to: version-updates
@@ -45,6 +49,15 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
+    # @types/node follows the Node major in package.json's engines floor, the
+    # lowest Node CI tests, so the types offer no API that Node lacks.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # typescript-eslint does not run on TypeScript 7 and the package uses
+      # the compiler API that 7.0 drops; the move is tracked in #81.
+      - dependency-name: typescript
+        versions: [">=7"]
     groups:
       npm-minor-and-patch:
         applies-to: version-updates

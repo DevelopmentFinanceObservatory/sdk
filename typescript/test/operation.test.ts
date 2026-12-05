@@ -863,9 +863,9 @@ describe("a stored version's lookup order", () => {
     const newer = { ...manifest, content_version: `cv_${"1".repeat(32)}` };
     const { fetch, seen } = mockFetch(json(manifest), expired, expired, json(newer));
     await assert.rejects(fetchDataset(client(fetch).transport, ref), (error: unknown) => {
-      assert.ok(error instanceof Error);
+      assert.ok(error instanceof VersionUnavailableError);
       assert.equal(error.name, "VersionUnavailableError");
-      assert.equal((error as VersionUnavailableError).newestVersion, `cv_${"1".repeat(32)}`);
+      assert.equal(error.newestVersion, `cv_${"1".repeat(32)}`);
       assert.ok(error.message.includes("client.fetch(ref, { latest: true }) ["), error.message);
       return true;
     });
