@@ -57,10 +57,6 @@ jobs:
   # The full CI on the tagged commit, path filters off. ci.yml's changes job
   # asks for pull-requests: read, and a called workflow gets no more than this.
   # It and the build jobs wait for preflight, so a tag off main runs no code.
-  # ci.yml's coverage job asks for id-token: write, which GitHub checks when
-  # the run starts, even though a release run skips that job. The other jobs
-  # take ci.yml's workflow-level contents: read or name permissions without
-  # id-token, so none of them gets an ID token.
   ci:
     needs: preflight
     # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
@@ -71,7 +67,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-      id-token: write
 
   python-build:
     needs: preflight
@@ -104,11 +99,13 @@ jobs:
       - name: Build package
         run: uv build
 
+      # Artifact names are immutable within a run, so the attempt number lets
+      # "Re-run all jobs" upload again. The publish job downloads by ID.
       - name: Upload the distributions
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: python-dist
+          name: python-dist-${{ github.run_attempt }}
           path: python/dist/
           if-no-files-found: error
 
@@ -193,11 +190,12 @@ jobs:
             exit 1
           fi
 
+      # Named per attempt for the same reason as the Python distributions.
       - name: Upload the tarball
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: typescript-tarball
+          name: typescript-tarball-${{ github.run_attempt }}
           path: ${{ runner.temp }}/npm/*.tgz
           if-no-files-found: error
 
