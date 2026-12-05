@@ -1,4 +1,5 @@
-# Weekly updates, one grouped PR per ecosystem. The 7-day cooldown matches the
+# Weekly updates in up to three grouped PRs per ecosystem: minor and patch,
+# major, and security. The 7-day cooldown matches the
 # release-age gates in python/pyproject.toml and typescript/pnpm-workspace.yaml.
 version: 2
 updates:
@@ -9,7 +10,16 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      actions:
+      github-actions-minor-and-patch:
+        applies-to: version-updates
+        update-types: [minor, patch]
+        patterns: ["*"]
+      github-actions-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+      github-actions-security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: uv
@@ -19,8 +29,17 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      uv:
+      uv-minor-and-patch:
+        applies-to: version-updates
         update-types: [minor, patch]
+        patterns: ["*"]
+      uv-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+      uv-security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: npm
     directory: /typescript
@@ -29,5 +48,14 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      npm:
+      npm-minor-and-patch:
+        applies-to: version-updates
         update-types: [minor, patch]
+        patterns: ["*"]
+      npm-major:
+        applies-to: version-updates
+        update-types: [major]
+        patterns: ["*"]
+      npm-security:
+        applies-to: security-updates
+        patterns: ["*"]

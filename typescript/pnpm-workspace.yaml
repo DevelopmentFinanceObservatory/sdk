@@ -5,15 +5,20 @@ minimumReleaseAge: 10080
 
 # A security fix younger than the gate goes here as `name@version`, with the
 # advisory named beside it. Remove the entry once the release is 7 days old.
-minimumReleaseAgeExclude: []
+minimumReleaseAgeExclude:
+  # GHSA-w3gc-668g-rf8f, fixed in cross-spawn 7.1.1.
+  - cross-spawn@7.1.1
+  # GHSA-3924-r96c-gp9w, fixed in minimatch 11.0.10.
+  - minimatch@11.0.10
 
 overrides:
   # cross-spawn 7.0.6 is vulnerable to GHSA-ghv9-86vm-4v8m and GHSA-m6qr-m48x-3xhh,
-  # both fixed in 7.1.0.
+  # fixed in 7.1.0, and 7.1.0 to GHSA-w3gc-668g-rf8f, fixed in 7.1.1.
   # Dependent: eslint 10.13.0, which asks for ^7.0.6.
-  cross-spawn: 7.1.0
+  cross-spawn: 7.1.1
   # minimatch 10.2.6 is vulnerable to GHSA-g3hv-75wg-m249 and GHSA-c859-jr93-m5j4,
-  # both fixed in 11.0.8. Dependents: @eslint/config-array 0.23.5
-  # (^10.2.4) and @typescript-eslint/typescript-estree 8.72.0 (^10.2.2), both
-  # used by eslint tooling only. 11.x keeps their API and needs node 20 || >=22.
-  "minimatch@^10": 11.0.8
+  # fixed in 11.0.8, and 11.0.8 to GHSA-3924-r96c-gp9w, fixed in 11.0.10.
+  # Dependents: eslint 10.13.0 (^10.2.5), @eslint/config-array 0.23.5
+  # (^10.2.4) and @typescript-eslint/typescript-estree 8.72.0 (^10.2.2), all
+  # eslint tooling. 11.x keeps their API and needs node 20 || >=22.
+  "minimatch@^10": 11.0.10
