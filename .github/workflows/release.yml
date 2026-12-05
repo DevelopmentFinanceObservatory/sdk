@@ -1,10 +1,21 @@
 name: Release
 
+# A tag publishes only when its commit is on main, production accepts what the
+# clients call, and the full CI passes on that commit. The build jobs run the
+# repository's and its dependencies' code with a read-only token and no cache.
+# The publish jobs hold id-token: write, check nothing out and run only the
+# publisher on the built artifact.
+
 on:
   push:
     tags:
       - 'python-v*'
       - 'typescript-v*'
+
+# One release per tag at a time, and a running release is never cancelled.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -14,14 +25,28 @@ jobs:
   # accept that key before either client publishes.
   preflight:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v7
+      # Full history, so origin/main is there to compare against.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME points at $GITHUB_SHA, which is not on main. Tag a commit on main."
+            exit 1
+          fi
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
 
       - name: Set up Python 3.12
         run: uv python install '3.12'
@@ -29,24 +54,38 @@ jobs:
       - name: Check that production serves what this release calls
         run: uv run --python 3.12 python ../scripts/release_preflight.py
 
-  python:
-    needs: preflight
-    if: startsWith(github.ref_name, 'python-v')
-    runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/project/development-finance
+  # The full CI on the tagged commit, path filters off. ci.yml's changes job
+  # asks for pull-requests: read, and a called workflow gets no more than this.
+  ci:
+    # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
+    # ./ call already reads the workflow from the same commit.
+    uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository]
+    with:
+      all: true
     permissions:
       contents: read
-      id-token: write  # Required for PyPI trusted publishing
+      pull-requests: read
+
+  python-build:
+    if: startsWith(github.ref_name, 'python-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     defaults:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
 
       - name: Set up Python 3.12
         run: uv python install '3.12'
@@ -57,38 +96,66 @@ jobs:
       - name: Build package
         run: uv build
 
-      - name: Publish to PyPI
-        run: uv publish
+      - name: Upload the distributions
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-dist
+          path: python/dist/
+          if-no-files-found: error
 
-  typescript:
-    needs: preflight
+  # pypa/gh-action-pypi-publish signs PEP 740 attestations by default, which
+  # uv publish does not make.
+  python-publish:
+    needs: [preflight, ci, python-build]
+    if: startsWith(github.ref_name, 'python-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: pypi
+      url: https://pypi.org/project/development-finance
+    permissions:
+      id-token: write  # Required for PyPI trusted publishing and attestations
+    steps:
+      - name: Download the distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.python-build.outputs.artifact-id }}
+          path: dist
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/
+
+  # Node 24 here and in typescript-publish, so the npm that packs is the npm
+  # that publishes.
+  typescript-build:
     if: startsWith(github.ref_name, 'typescript-v')
     runs-on: ubuntu-latest
-    environment:
-      name: npm
-      url: https://www.npmjs.com/package/@developmentfinance/client
+    timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write  # Required for npm trusted publishing and provenance
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     defaults:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: typescript/package.json
 
-      # Node 24 ships npm 11, which publishes through OIDC trusted publishing.
       - name: Set up Node 24
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
-          registry-url: https://registry.npmjs.org
-          cache: pnpm
-          cache-dependency-path: typescript/pnpm-lock.yaml
+          package-manager-cache: false
 
       - name: Check the tag against the package version
         run: test "typescript-v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
@@ -99,5 +166,62 @@ jobs:
       - name: Build package
         run: pnpm build
 
+      # npm pack applies the same `files` list and ignore rules as npm publish
+      # from the directory. The check fails if a path package.json points at
+      # is missing from the tarball.
+      - name: Pack the package
+        run: |
+          mkdir "$RUNNER_TEMP/npm"
+          npm pack --json --pack-destination "$RUNNER_TEMP/npm" > "$RUNNER_TEMP/pack.json"
+          jq -r '.[0].files[].path' "$RUNNER_TEMP/pack.json" | sort > "$RUNNER_TEMP/packed.txt"
+          cat "$RUNNER_TEMP/packed.txt"
+          jq -r '[.exports, .sideEffects] | .. | strings | select(startswith("./")) | ltrimstr("./")' package.json \
+            | sort -u > "$RUNNER_TEMP/wanted.txt"
+          test -s "$RUNNER_TEMP/wanted.txt"
+          missing=$(comm -23 "$RUNNER_TEMP/wanted.txt" "$RUNNER_TEMP/packed.txt")
+          if [ -n "$missing" ]; then
+            echo "::error::The tarball lacks files package.json points at: $missing"
+            exit 1
+          fi
+
+      - name: Upload the tarball
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: typescript-tarball
+          path: ${{ runner.temp }}/npm/*.tgz
+          if-no-files-found: error
+
+  typescript-publish:
+    needs: [preflight, ci, typescript-build]
+    if: startsWith(github.ref_name, 'typescript-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: npm
+      url: https://www.npmjs.com/package/@developmentfinance/client
+    permissions:
+      id-token: write  # Required for npm trusted publishing and provenance
+    steps:
+      # Node 24 ships npm 11, which publishes through OIDC trusted publishing.
+      - name: Set up Node 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Download the tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.typescript-build.outputs.artifact-id }}
+          path: npm
+
+      # --ignore-scripts: the tarball's lifecycle scripts do not run in the job
+      # that holds the token.
       - name: Publish to npm
-        run: npm publish --provenance --access public
+        run: |
+          shopt -s nullglob
+          tarballs=(./npm/*.tgz)
+          test "${#tarballs[@]}" -eq 1
+          npm publish "${tarballs[0]}" --provenance --access public --ignore-scripts
