@@ -54,7 +54,7 @@ build-backend = "uv_build"
 # Resolve only releases at least 7 days old, so a hijacked or yanked-soon release
 # cannot enter uv.lock the day it appears. A security fix younger than the gate
 # needs a temporary entry such as `exclude-newer-package = { pkg = "<date>" }`
-# with the advisory named beside it; remove the entry once the release ages past 7 days.
+# with the advisory named beside it. Remove the entry once the release is 7 days old.
 exclude-newer = "7 days"
 
 [tool.uv.build-backend]

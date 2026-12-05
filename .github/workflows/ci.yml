@@ -17,9 +17,9 @@ on:
 
 # A new push to a pull request cancels its running checks. A push or a release
 # call runs in full under its ref and SHA, so a release's call never shares a
-# group with the main push run of the same commit. The prefix is a literal:
-# inside workflow_call, github.workflow names the caller, so a prefix built from
-# it would match release.yml's own group.
+# group with the main push run of the same commit. The prefix is a literal
+# because inside workflow_call, github.workflow names the caller, so a prefix
+# built from it would match release.yml's own group.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}@{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -312,7 +312,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The add leaves the lockfile on purpose: the job tests a version the
+      # The add leaves the lockfile unchanged because the job tests a version the
       # lockfile does not pin. pnpm-workspace.yaml holds new releases back for
       # 7 days, which would refuse the newest 21.x in its first week. The flag
       # lifts the hold for this one add, which changes only this job's checkout.

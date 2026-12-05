@@ -32,8 +32,8 @@ jobs:
         run: uv python install 3.14
 
       # Without --frozen, the resolution ignores uv.lock and takes the newest of all.
-      # pyproject.toml sets exclude-newer = "7 days"; passing the current UTC time
-      # lifts that gate here, so releases younger than 7 days are still tested.
+      # pyproject.toml sets exclude-newer = "7 days". Passing the current UTC time
+      # lifts that gate here, so releases younger than 7 days are tested.
       - name: Install the newest versions of every dependency
         run: |
           uv sync --upgrade --all-extras --python 3.14 \

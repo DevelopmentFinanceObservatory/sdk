@@ -12,7 +12,7 @@ on:
       - 'python-v*'
       - 'typescript-v*'
 
-# One release per tag at a time, and a running release is never cancelled.
+# One release per tag at a time, and a running release runs to completion.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -56,7 +56,9 @@ jobs:
 
   # The full CI on the tagged commit, path filters off. ci.yml's changes job
   # asks for pull-requests: read, and a called workflow gets no more than this.
+  # It and the build jobs wait for preflight, so a tag off main runs no code.
   ci:
+    needs: preflight
     # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
     # ./ call already reads the workflow from the same commit.
     uses: ./.github/workflows/ci.yml  # zizmor: ignore[self-repository]
@@ -67,6 +69,7 @@ jobs:
       pull-requests: read
 
   python-build:
+    needs: preflight
     if: startsWith(github.ref_name, 'python-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -131,6 +134,7 @@ jobs:
   # Node 24 here and in typescript-publish, so the npm that packs is the npm
   # that publishes.
   typescript-build:
+    needs: preflight
     if: startsWith(github.ref_name, 'typescript-v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -217,8 +221,8 @@ jobs:
           artifact-ids: ${{ needs.typescript-build.outputs.artifact-id }}
           path: npm
 
-      # --ignore-scripts: the tarball's lifecycle scripts do not run in the job
-      # that holds the token.
+      # --ignore-scripts keeps the tarball's lifecycle scripts from running in
+      # the job that holds the token.
       - name: Publish to npm
         run: |
           shopt -s nullglob

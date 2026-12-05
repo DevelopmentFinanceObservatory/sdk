@@ -189,7 +189,7 @@ pre-commit run zizmor --all-files
 
 Every action is pinned to a full commit SHA with its tag in a comment. Dependabot proposes updates weekly for the actions, the uv project in `python/` and the pnpm project in `typescript/`, after a release has been out for 7 days.
 
-CI's `ci` job is the one check a pull request needs. It passes when every job it waits for passed or was skipped by the path filters.
+CI's `ci` job waits for every other job and passes when each one passed or was skipped by the path filters. It is the check to require on `main`.
 
 ## Dependency ranges
 
@@ -197,4 +197,4 @@ A runtime dependency in `python/pyproject.toml` takes a lower bound and no upper
 
 CI tests both ends of each range. `python-lowest` in `.github/workflows/ci.yml` installs the package, its extras and the test tools in one `uv pip install --resolution lowest-direct` call on Python 3.12, with the test tools pinned to their `uv.lock` versions, so only the package's own direct dependencies go to their floors and a shared dependency such as `typing-extensions` lands on the package's floor. Raise a floor in `pyproject.toml` when this job fails at it. `.github/workflows/python-newest.yml` resolves every dependency to its newest release on Python 3.14 (`uv sync --upgrade`), runs on each pull request that touches Python, and runs weekly on `main`, since an unbounded range lets a new release break users with no change here. `typescript-arrow` runs the TypeScript tests with the optional `apache-arrow` peer at `21.0.0` and at the newest 21.x. The two `hyparquet` packages are exact pins, so they have no range to test.
 
-Both package managers refuse a release younger than 7 days, the same span as the Dependabot cooldown: `exclude-newer = "7 days"` under `[tool.uv]` in `python/pyproject.toml`, and `minimumReleaseAge` in `typescript/pnpm-workspace.yaml`. A security fix younger than that fails to resolve until it is named in `exclude-newer-package` or `minimumReleaseAgeExclude`, with the advisory beside it. Remove the entry once the release is 7 days old. The `python-newest` job and the newest `apache-arrow` leg lift the gate, since their purpose is to test the newest releases. A release run skips both and tests only the locked versions.
+Both package managers refuse a release younger than 7 days, the same span as the Dependabot cooldown. The settings are `exclude-newer = "7 days"` under `[tool.uv]` in `python/pyproject.toml` and `minimumReleaseAge` in `typescript/pnpm-workspace.yaml`. A security fix younger than that fails to resolve until it is named in `exclude-newer-package` or `minimumReleaseAgeExclude`, with the advisory beside it. Remove the entry once the release is 7 days old. The `python-newest` job and the newest `apache-arrow` leg lift the gate, since their purpose is to test the newest releases. A release run skips both and tests only the locked versions.
