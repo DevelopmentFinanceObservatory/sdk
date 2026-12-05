@@ -57,8 +57,8 @@
     "generate:check": "node scripts/fetch-contract.ts && node scripts/generate-wire.ts --check && node scripts/generate-contract.ts --check"
   },
   "dependencies": {
-    "hyparquet": "1.31.1",
-    "hyparquet-writer": "0.16.10"
+    "hyparquet": "1.33.2",
+    "hyparquet-writer": "0.18.1"
   },
   "peerDependencies": {
     "apache-arrow": "^21.0.0"
