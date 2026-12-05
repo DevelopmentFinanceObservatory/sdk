@@ -50,6 +50,13 @@ xlsx = [
 requires = ["uv_build>=0.12.3,<0.13"]
 build-backend = "uv_build"
 
+[tool.uv]
+# Resolve only releases at least 7 days old, so a hijacked or yanked-soon release
+# cannot enter uv.lock the day it appears. A security fix younger than the gate
+# needs a temporary entry such as `exclude-newer-package = { pkg = "<date>" }`
+# with the advisory named beside it. Remove the entry once the release is 7 days old.
+exclude-newer = "7 days"
+
 [tool.uv.build-backend]
 module-name = "dfo"
 

@@ -18,7 +18,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: e2e
@@ -30,6 +29,10 @@ jobs:
     runs-on: ubuntu-latest
     # The ID token has to outlive the job. It lasts 3600 s and the job mints it after starting.
     timeout-minutes: 60
+    # id-token mints the Google ID token. The workflow default grants only contents.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -49,13 +52,15 @@ jobs:
       DFO_E2E_SCHEDULED: ${{ github.event_name == 'schedule' }}
       DFO_PROGRESS: "0"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The api target is private. The token's identity accepts only runs on main.
       - name: Authenticate to Google Cloud
         id: auth
         if: matrix.target.name == 'api'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/41292283861/locations/global/workloadIdentityPools/github-pool/providers/github
           service_account: dfo-dev-sdk-e2e@dev-fin-observatory.iam.gserviceaccount.com
@@ -79,7 +84,7 @@ jobs:
           PY
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Set up Python
         run: uv python install 3.12
@@ -96,7 +101,7 @@ jobs:
 
       - name: Upload the refs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-refs-${{ matrix.target.name }}-python
           path: .live-refs/${{ matrix.target.name }}/
@@ -114,6 +119,10 @@ jobs:
     runs-on: ubuntu-latest
     # The ID token has to outlive the job. It lasts 3600 s and the job mints it after starting.
     timeout-minutes: 60
+    # id-token mints the Google ID token. The workflow default grants only contents.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -130,13 +139,15 @@ jobs:
       DFO_E2E_SCHEDULED: ${{ github.event_name == 'schedule' }}
       DFO_PROGRESS: "0"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The api target is private. The token's identity accepts only runs on main.
       - name: Authenticate to Google Cloud
         id: auth
         if: matrix.target.name == 'api'
-        uses: google-github-actions/auth@v3
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/41292283861/locations/global/workloadIdentityPools/github-pool/providers/github
           service_account: dfo-dev-sdk-e2e@dev-fin-observatory.iam.gserviceaccount.com
@@ -163,19 +174,19 @@ jobs:
       # with the reason.
       - name: Download the Python refs
         continue-on-error: true
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-refs-${{ matrix.target.name }}-python
           path: .live-refs/${{ matrix.target.name }}/
 
       # Reads the pnpm version from typescript/package.json's packageManager.
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: typescript/package.json
 
       - name: Set up Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "24"
           cache: pnpm
@@ -183,7 +194,7 @@ jobs:
 
       # The package scripts that read contract/ fetch it through uv first.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install dependencies
         working-directory: typescript
@@ -215,7 +226,7 @@ jobs:
 
       - name: Upload the refs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-refs-${{ matrix.target.name }}-typescript
           path: .live-refs/${{ matrix.target.name }}/

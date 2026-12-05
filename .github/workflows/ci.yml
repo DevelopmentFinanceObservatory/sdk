@@ -6,25 +6,50 @@ on:
   # feat/** covers a stacked PR, whose base is the branch below it.
   pull_request:
     branches: [main, 'feat/**']
+  # release.yml calls this with `all: true` on the tagged commit, so a release
+  # publishes only after every job below passed on exactly what it ships.
+  workflow_call:
+    inputs:
+      all:
+        description: Run every job, whatever the commit changed
+        type: boolean
+        default: false
 
+# A new push to a pull request cancels its running checks. A push or a release
+# call runs in full under its ref and SHA, so a release's call never shares a
+# group with the main push run of the same commit. The prefix is a literal
+# because inside workflow_call, github.workflow names the caller, so a prefix
+# built from it would match release.yml's own group.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || format('{0}@{1}', github.ref, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# A called workflow gets no more than its caller grants. release.yml grants
+# contents: read and pull-requests: read, the most any job here asks for.
 permissions:
   contents: read
 
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     # paths-filter lists a pull request's changed files through the API.
     permissions:
       contents: read
       pull-requests: read
+    # With `all`, every package counts as changed and the filter does not run.
     outputs:
-      python: ${{ steps.filter.outputs.python }}
-      contract: ${{ steps.filter.outputs.contract }}
-      typescript: ${{ steps.filter.outputs.typescript }}
+      python: ${{ inputs.all || steps.filter.outputs.python }}
+      contract: ${{ inputs.all || steps.filter.outputs.contract }}
+      typescript: ${{ inputs.all || steps.filter.outputs.typescript }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !inputs.all }}
+        with:
+          persist-credentials: false
 
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        if: ${{ !inputs.all }}
         id: filter
         with:
           filters: |
@@ -49,6 +74,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ["3.12", "3.13", "3.14"]
@@ -56,13 +82,15 @@ jobs:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Cache uv
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: ${{ runner.os }}-uv-${{ hashFiles('python/uv.lock') }}
@@ -120,31 +148,28 @@ jobs:
           "git+https://github.com/ONEcampaign/bblocks-projects@e260942acaae5a3a8773665f0592391e2a76e6c8#subdirectory=bblocks-projects"
           bblocks-projects doctor --family --strict --path python
 
-      - name: Upload coverage
-        uses: codecov/codecov-action@v7
-        if: matrix.python-version == '3.12'
-        with:
-          files: ./python/coverage.xml
-
   # The extras' floors (pandas, polars) are lower than the dev group's, so the
   # project and its extras are installed without the dev group.
   python-lowest:
     needs: changes
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       VIRTUAL_ENV: ${{ github.workspace }}/python/.venv-lowest
     defaults:
       run:
         working-directory: python
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Cache uv
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: ${{ runner.os }}-uv-lowest-${{ hashFiles('python/uv.lock') }}
@@ -180,15 +205,20 @@ jobs:
       - name: Run tests
         run: uv run --active --no-project pytest --no-cov
 
+  # A release gates on the locked dependency graph. Pull requests and the
+  # weekly run cover the newest releases.
   python-newest:
     needs: changes
-    if: needs.changes.outputs.python == 'true'
-    uses: ./.github/workflows/python-newest.yml
+    if: needs.changes.outputs.python == 'true' && !inputs.all
+    # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
+    # ./ call already reads the workflow from the same commit.
+    uses: ./.github/workflows/python-newest.yml  # zizmor: ignore[self-repository]
 
   typescript:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         node-version: ["22", "24"]
@@ -196,16 +226,18 @@ jobs:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # Reads the pnpm version from typescript/package.json's packageManager.
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: typescript/package.json
 
       - name: Set up Node ${{ matrix.node-version }}
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}
           cache: pnpm
@@ -213,7 +245,7 @@ jobs:
 
       # The package scripts that read contract/ fetch it through uv first.
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -238,45 +270,53 @@ jobs:
 
   # `apache-arrow` is an optional peer dependency, `^21.0.0`. The lockfile pins
   # the dev copy, so these two jobs swap it for the oldest and the newest 21.x.
+  # A release runs the oldest only, for the same reason python-newest skips it.
   typescript-arrow:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
-        arrow: ["21.0.0", newest]
+        arrow: ${{ fromJSON(inputs.all && '["21.0.0"]' || '["21.0.0", "newest"]') }}
     defaults:
       run:
         working-directory: typescript
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: typescript/package.json
 
       - name: Set up Node 22
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           cache: pnpm
           cache-dependency-path: typescript/pnpm-lock.yaml
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.0.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # The add leaves the lockfile unchanged because the job tests a version the
+      # lockfile does not pin. pnpm-workspace.yaml holds new releases back for
+      # 7 days, which would refuse the newest 21.x in its first week. The flag
+      # lifts the hold for this one add, which changes only this job's checkout.
       - name: Install apache-arrow ${{ matrix.arrow }}
         env:
           ARROW: ${{ matrix.arrow }}
-        run: |
+        run: |  # zizmor: ignore[adhoc-packages]
           if [ "$ARROW" = newest ]; then
             ARROW=$(npm view 'apache-arrow@^21' version --json | jq -r 'if type == "array" then .[-1] else . end')
           fi
-          pnpm add --save-dev "apache-arrow@$ARROW"
+          pnpm add --save-dev --config.minimum-release-age=0 "apache-arrow@$ARROW"
           pnpm ls apache-arrow --depth 0
 
       - name: Typecheck
@@ -289,28 +329,87 @@ jobs:
     needs: changes
     if: needs.changes.outputs.contract == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Read the contract source rev
         id: source
         run: echo "rev=$(cat contract/SOURCE)" >> "$GITHUB_OUTPUT"
 
       - name: Check out spec-kit at the source rev
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DevelopmentFinanceObservatory/spec-kit
           ref: ${{ steps.source.outputs.rev }}
           fetch-depth: 0
           path: spec-kit
+          persist-credentials: false
 
       - name: Check out dfo-apis dev
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DevelopmentFinanceObservatory/apis
           ref: dev
           sparse-checkout: pyproject.toml
           path: apis
+          persist-credentials: false
 
       - name: Check that SOURCE is at or behind the dfo-apis pin
         run: scripts/check_contract_pin.py spec-kit apis/pyproject.toml
+
+  # actionlint (with shellcheck over every run block) and zizmor read the files
+  # under .github only. The actionlint image is pinned by digest and zizmor by
+  # release. zizmor runs offline, so the gate depends on no outside data and
+  # gives the same answer as the pre-commit hooks.
+  workflow-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        run: >-
+          docker run --rm --volume "$PWD:/repo" --workdir /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color
+
+      - name: zizmor
+        run: pipx run --spec zizmor==1.33.1 zizmor --offline .github
+
+  # The check the main ruleset requires. A skipped required check counts as
+  # passed, so this job always runs and fails unless changes and workflow-lint
+  # passed and every other job passed or was skipped by the path filter. With
+  # `all`, the jobs a release gates on must pass by name.
+  ci:
+    if: always()
+    needs:
+      - changes
+      - workflow-lint
+      - python
+      - python-lowest
+      - python-newest
+      - typescript
+      - typescript-arrow
+      - contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Every job passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          ALL: ${{ inputs.all == true }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
+          jq -e --argjson all "$ALL" '
+            (["changes", "workflow-lint"]
+              + if $all then ["python", "python-lowest", "typescript", "typescript-arrow", "contract"] else [] end
+            ) as $required
+            | to_entries
+            | all(.value.result == "success"
+                  or (.value.result == "skipped" and (.key | IN($required[]) | not)))
+          ' <<< "$NEEDS"

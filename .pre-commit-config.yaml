@@ -148,6 +148,13 @@ repos:
     hooks:
       - id: actionlint
 
+  # Runs offline, because the online audits need a GitHub token.
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1
+    hooks:
+      - id: zizmor
+        args: [--offline]
+
   # ---------------------------------------------------------------------------
   # Markdown formatting (GFM + front matter)
   # ---------------------------------------------------------------------------
