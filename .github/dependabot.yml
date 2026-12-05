@@ -1,5 +1,5 @@
-# Weekly updates in up to three grouped PRs per ecosystem: minor and patch,
-# major, and security. The 7-day cooldown matches the
+# Weekly updates grouped into minor and patch, and major PRs per ecosystem,
+# plus a security group for uv and npm (SHA-pinned actions get no alerts). The 7-day cooldown matches the
 # release-age gates in python/pyproject.toml and typescript/pnpm-workspace.yaml.
 version: 2
 updates:
@@ -17,9 +17,6 @@ updates:
       github-actions-major:
         applies-to: version-updates
         update-types: [major]
-        patterns: ["*"]
-      github-actions-security:
-        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: uv
