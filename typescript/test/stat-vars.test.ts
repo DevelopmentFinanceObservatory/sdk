@@ -627,7 +627,7 @@ describe("lookup.statVars", () => {
       readFileSync(new URL("data/stat-var-table.parquet", import.meta.url)),
     );
     const digest = sha256(bytes);
-    assert.equal(digest, "dacd395a9025dd536cd0f194cbca6d2d75e84c52cc749f796b8461c48afd22c9");
+    assert.equal(digest, "c2e0fc548fc4f68878fc5ca61d19bc161bb42a07810261fb1bc604837db7dbba");
     const codecs = parquetMetadata(bytes.buffer).row_groups.flatMap((group) =>
       group.columns.map((column) => column.meta_data?.codec),
     );

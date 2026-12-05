@@ -35,12 +35,20 @@ function arrowType(type: ColumnType): arrow.DataType {
     case "int":
       return new arrow.Int(type.signed, type.bits);
     case "list":
-      return new arrow.List(new arrow.Field("element", arrowType(type.item), true));
+      return listType(type);
     case "struct":
-      return new arrow.Struct(
-        type.fields.map((field) => new arrow.Field(field.name, arrowType(field.type), true)),
-      );
+      return structType(type);
   }
+}
+
+function listType(type: Extract<ColumnType, { kind: "list" }>): arrow.List {
+  return new arrow.List(new arrow.Field("element", arrowType(type.item), true));
+}
+
+function structType(type: Extract<ColumnType, { kind: "struct" }>): arrow.Struct {
+  return new arrow.Struct(
+    type.fields.map((field) => new arrow.Field(field.name, arrowType(field.type), true)),
+  );
 }
 
 type FixedArray =
@@ -83,12 +91,11 @@ function validityOf(values: readonly unknown[]): { nullBitmap: Uint8Array; nullC
  *  fields are built as columns of their own, so a nested timestamp keeps its stored unit and a
  *  nested INT64 every bit, as a top-level one does. */
 function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
-  const dataType = arrowType(type);
   const length = values.length;
-  if (type.kind === "null") return arrow.makeData({ type: dataType as arrow.Null, length });
+  if (type.kind === "null") return arrow.makeData({ type: new arrow.Null(), length });
   if (type.kind === "string" || type.kind === "bool" || type.kind === "binary") {
     // One chunk: vectorFromArray's default high-water mark never flushes early.
-    return arrow.vectorFromArray(values, dataType).data[0]!;
+    return arrow.vectorFromArray(values, arrowType(type)).data[0]!;
   }
   if (type.kind === "list") {
     const valueOffsets = new Int32Array(length + 1);
@@ -98,7 +105,7 @@ function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
       valueOffsets[index + 1] = items.length;
     }
     return arrow.makeData({
-      type: dataType as arrow.List,
+      type: listType(type),
       length,
       ...validityOf(values),
       valueOffsets,
@@ -108,7 +115,7 @@ function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
   if (type.kind === "struct") {
     const cells = values as readonly (Record<string, unknown> | null | undefined)[];
     return arrow.makeData({
-      type: dataType as arrow.Struct,
+      type: structType(type),
       length,
       ...validityOf(values),
       children: type.fields.map((field) =>
@@ -134,7 +141,7 @@ function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
     }
   }
   // makeData has one overload per concrete type, and `data` is the typed array `type` stores.
-  return arrow.makeData({ type: dataType, length, ...validityOf(values), data } as never);
+  return arrow.makeData({ type: arrowType(type), length, ...validityOf(values), data } as never);
 }
 
 /**

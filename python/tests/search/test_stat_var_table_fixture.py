@@ -16,7 +16,7 @@ _TABLE = (
     / "data"
     / "stat-var-table.parquet"
 )
-_DIGEST = "dacd395a9025dd536cd0f194cbca6d2d75e84c52cc749f796b8461c48afd22c9"
+_DIGEST = "c2e0fc548fc4f68878fc5ca61d19bc161bb42a07810261fb1bc604837db7dbba"
 
 
 @pytest.fixture(scope="module")
