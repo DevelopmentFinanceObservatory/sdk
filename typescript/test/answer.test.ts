@@ -111,6 +111,21 @@ describe("IncompleteAnswerError", () => {
     ]);
   });
 
+  test("shows a shown warning of the answered part beside its reading", async () => {
+    const edited = body("answer-mixed-fetch-raises");
+    const [part] = edited["parts"] as DefinitePart[];
+    part!.warnings = [
+      { code: "stated_choice_not_applied", severity: "info", message: "Provider left out." },
+      { code: "trace", severity: "info", message: "Hidden." },
+    ];
+    const error = await rejection(answerFromBody(edited, offline(), null).fetch());
+    assert.ok(error instanceof IncompleteAnswerError);
+    const lines = error.message.split("\n");
+    assert.equal(lines[2], "    Note: Provider left out.");
+    assert.ok(!error.message.includes("Hidden."));
+    assert.match(lines[3]!, /^ {2}missing {2}"price of tea"/);
+  });
+
   test("numbers a candidates part's readings and gives the call that settles it", async () => {
     const error = await rejection(answerOf("answer-candidates-choose-fetch").fetch());
     assert.ok(error instanceof IncompleteAnswerError);

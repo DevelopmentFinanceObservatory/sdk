@@ -204,6 +204,10 @@ def _incomplete(
         gap = gaps.get(index)
         if gap is None:
             lines.append(f"  answered {name}: {part.sentence or ''}".rstrip())
+            if isinstance(part, DefinitePart):
+                shown: dict[str, str] = {}
+                _add_notices(shown, part.warnings)
+                lines.extend(f"    {line}" for line in shown)
             continue
         lines.append(f"  missing  {name}: {gap.message}")
         lines.extend(

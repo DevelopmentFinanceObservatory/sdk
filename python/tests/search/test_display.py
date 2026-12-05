@@ -61,6 +61,21 @@ def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:
     ]
 
 
+def test_an_incomplete_answer_shows_a_shown_warning_beside_its_reading() -> None:
+    wire = load("search-4.json")
+    warning = {
+        "severity": "info",
+        "code": "stated_choice_not_applied",
+        "message": "Provider left out.",
+    }
+    hidden = {**warning, "code": "unit_conversion_applied", "message": "Hidden."}
+    wire["parts"][0]["warnings"] = [warning, hidden]
+    lines = repr(read(wire)).splitlines()
+    assert lines[2] == f"    Note: {warning['message']}"
+    assert not any("Hidden." in line for line in lines)
+    assert lines[3].startswith('  missing  "price of tea"')
+
+
 def sources_offered(index: int) -> dict[str, Any]:
     """The Search response at `index` of `search-sources-offered`."""
     record = json.loads(

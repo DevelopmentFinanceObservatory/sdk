@@ -127,6 +127,9 @@ function gapText(answer: Answer, lead: string, codes: readonly (string | null)[]
     const gap = gaps.get(index);
     if (gap === undefined) {
       lines.push(`  answered ${name}: ${partSentence(part) ?? ""}`.trimEnd());
+      for (const notice of definiteParts([part]).flatMap((p) => partFacts(p).warnings)) {
+        if (isShown(notice) && notice.message) lines.push(`    Note: ${notice.message}`);
+      }
       continue;
     }
     lines.push(`  missing  ${name}: ${gap.message}`);
