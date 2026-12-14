@@ -687,8 +687,8 @@ def _changed_parts(
 ) -> list[int]:
     """The index of each part other than `part` whose reading
     (`_part_reading`), ready entries' `asked` or series code differs between
-    the two answers, or that only one of them holds, as spec-kit's
-    `tools/validate_client_contract.py` `changed_parts` gives it. The series
+    the two answers, or that only one of them holds, as the API repository's
+    `contract/tools/validate_client_contract.py` `changed_parts` gives it. The series
     codes are those each answer checks its parts against, so the client's own
     carried codes are compared."""
     held, codes = before._checks(), after._checks()

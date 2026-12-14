@@ -99,7 +99,7 @@ NAMED_ENUMS: dict[str, tuple[tuple[str, ...], str]] = {
     ),
     "ResolveKind": (
         (
-            "graph_api__resolve_models__ResolveRequest",
+            "GraphResolveRequest",
             "properties",
             "kinds",
             "items",

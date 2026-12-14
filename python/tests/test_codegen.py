@@ -2,10 +2,13 @@
 
 import http.client
 import io
+import sys
 import tarfile
 from pathlib import Path
 from typing import Self
 
+import check_contract_pin
+import contract_target
 import gen_errors
 import gen_sync
 import pytest
@@ -249,22 +252,54 @@ class _CutOffResponse:
         raise http.client.IncompleteRead(b"partial")
 
 
-def _spec_kit_archive(
+def _source_file(checkout: Path, name: str) -> Path:
+    if name == "served/openapi.json":
+        return checkout / "contract/openapi.json"
+    return checkout / sync_contract.PACKAGE_DATA / name
+
+
+def _commit(checkout: Path) -> str:
+    sync_contract.git(checkout, "add", ".")
+    sync_contract.git(
+        checkout,
+        "-c",
+        "user.name=Tester",
+        "-c",
+        "user.email=test@example.org",
+        "-c",
+        "commit.gpgsign=false",
+        "commit",
+        "-m",
+        "fixture",
+    )
+    return sync_contract.git(checkout, "rev-parse", "HEAD")
+
+
+def _apis_archive(
     tmp_path: Path, rev: str, extra: dict[str, bytes] | None = None
 ) -> str:
-    """Write a spec-kit archive at `rev` and return a URL template that reaches it.
+    """Write an apis archive at `rev` and return a URL template that reaches it.
 
     `extra` maps member paths below the archive's top directory to file content.
     """
-    top = tmp_path / f"spec-kit-{rev}"
+    top = tmp_path / f"apis-{rev}"
     package = top / sync_contract.PACKAGE_DATA
     (package / "rules").mkdir(parents=True)
     (package / "rules" / "paths.json").write_text("{}")
     (package / "actions.json").write_text("[]")
+    (package / "served").mkdir()
+    (package / "served/SOURCE.json").write_text('{"commit":"schema"}')
+    (package / "scenario-source.json").write_text('{"commit":"recording"}')
+    (top / "contract" / "openapi.json").write_text("{}")
     (package / "__init__.py").write_text("")
     (package / "py.typed").write_text("")
     (top / sync_contract.PACKAGE_README).write_text("# Rules\n")
-    (top / "README.md").write_text("# spec-kit\n")
+    (top / "README.md").write_text("# apis\n")
+    for name in sync_contract.REQUIRED:
+        file = _source_file(top, name)
+        file.parent.mkdir(parents=True, exist_ok=True)
+        if not file.exists():
+            file.write_text("{}")
     with tarfile.open(tmp_path / f"{rev}.tar.gz", "w:gz") as archive:
         archive.add(top, arcname=top.name)
         for name, content in (extra or {}).items():
@@ -282,22 +317,20 @@ def test_the_fetch_copies_the_contract_files_once(
     (contract / "SOURCE").write_text(f"{_REV}\n")
     (contract / "stale.json").write_text("{}")
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(sync_contract, "ARCHIVE", _spec_kit_archive(tmp_path, _REV))
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
 
-    assert sync_contract.ensure_current() == 3
+    assert sync_contract.ensure_current() == len(sync_contract.REQUIRED) + 1
 
     files = sorted(
         path.relative_to(contract).as_posix()
         for path in contract.rglob("*")
         if path.is_file()
     )
-    assert files == [
-        ".synced",
-        "README.md",
-        "SOURCE",
-        "actions.json",
-        "rules/paths.json",
-    ]
+    assert files == sorted(
+        [".synced", "SOURCE", "rules/paths.json", *sync_contract.REQUIRED]
+    )
+    assert (contract / "served/SOURCE.json").read_text() == '{"commit":"schema"}'
+    assert (contract / "scenario-source.json").read_text() == '{"commit":"recording"}'
     assert (contract / "README.md").read_text() == "# Rules\n"
     (tmp_path / f"{_REV}.tar.gz").unlink()
     assert sync_contract.ensure_current() is None
@@ -328,9 +361,7 @@ def test_a_failed_fetch_leaves_the_copy_and_names_the_command(
     (contract / "SOURCE").write_text(f"{source}\n")
     (contract / "actions.json").write_text("[]")
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(
-        sync_contract, "ARCHIVE", _spec_kit_archive(tmp_path, _REV, extra)
-    )
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV, extra))
     if cut_off:
         monkeypatch.setattr(
             sync_contract.urllib.request,
@@ -344,10 +375,151 @@ def test_a_failed_fetch_leaves_the_copy_and_names_the_command(
     assert sync_contract.FETCH_COMMAND in str(error.value)
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         f"{_REV}.tar.gz",
+        f"apis-{_REV}",
         "contract",
-        f"spec-kit-{_REV}",
     ]
     assert sorted(path.name for path in contract.iterdir()) == [
         "SOURCE",
         "actions.json",
     ]
+
+
+@pytest.mark.parametrize("required", sync_contract.REQUIRED)
+def test_incomplete_checkout_preserves_previous_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    required: str,
+) -> None:
+    contract = tmp_path / "contract"
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
+    sync_contract.fetch(_REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    _source_file(checkout, required).unlink()
+    sync_contract.git(checkout, "init")
+    _commit(checkout)
+    with tarfile.open(tmp_path / f"{_OTHER_REV}.tar.gz", "w:gz") as archive:
+        archive.add(checkout, arcname=checkout.name)
+    with pytest.raises(sync_contract.FetchError, match=required):
+        sync_contract.fetch(_OTHER_REV)
+    assert sync_contract.source_rev() == _REV
+    assert sync_contract.is_current(_REV)
+    assert sync_contract.main(["--from", str(checkout)]) == 1
+    assert required in capsys.readouterr().err
+    assert sync_contract.source_rev() == _REV
+    assert sync_contract.is_current(_REV)
+    (contract / required).unlink()
+    assert sync_contract.ensure_current() == len(sync_contract.REQUIRED) + 1
+    assert sync_contract.is_current(_REV)
+
+
+def test_checkout_uses_the_same_tracked_files_as_an_archive(tmp_path, monkeypatch):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    (checkout / ".gitignore").write_text("junk.json\n")
+    rev = _commit(checkout)
+    (checkout / sync_contract.PACKAGE_DATA / "scenarios/junk.json").write_text("{}")
+    monkeypatch.setattr(sync_contract, "CONTRACT", tmp_path / "contract")
+    assert sync_contract.main(["--from", str(checkout)]) == 0
+    assert sync_contract.is_current(rev)
+    assert not (sync_contract.CONTRACT / "scenarios/junk.json").exists()
+
+
+def test_interrupted_swap_preserves_contract(tmp_path, monkeypatch):
+    contract = tmp_path / "contract"
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
+    sync_contract.fetch(_REV)
+    rename = Path.rename
+
+    def interrupt(path, target):
+        if target == contract and path.name == "contract":
+            raise KeyboardInterrupt
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        sync_contract.fetch(_REV)
+    assert sync_contract.is_current(_REV)
+    assert sync_contract.source_rev() == _REV
+
+
+@pytest.mark.parametrize(
+    "fixture", ["scenarios/fetch-ref.json", "scenarios/fetch-ref.parquet"]
+)
+def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    contract = tmp_path / "contract"
+    contract.mkdir()
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    (contract / "SOURCE").write_text(source)
+
+    _source_file(checkout, fixture).unlink()
+    removed = _commit(checkout)
+    check_contract_pin.check_pin(checkout)
+    check_contract_pin.check_pin(checkout, removed)
+
+    (contract / "SOURCE").write_text(removed)
+    with pytest.raises(sync_contract.FetchError, match="lacks") as error:
+        check_contract_pin.check_pin(checkout)
+    assert fixture in str(error.value)
+
+
+@pytest.mark.parametrize("name", ["served/openapi.json", "dataset-ref.schema.json"])
+def test_pin_rejects_a_reverted_core_contract(tmp_path, monkeypatch, name):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    monkeypatch.setattr(check_contract_pin, "source_rev", lambda: source)
+    _source_file(checkout, name).unlink()
+    removed = _commit(checkout)
+    with pytest.raises(sync_contract.FetchError, match=removed):
+        check_contract_pin.check_pin(checkout, removed)
+
+
+def test_pin_requires_history_and_contract_on_both_revisions(
+    tmp_path, monkeypatch, capsys
+):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    contract = tmp_path / "contract"
+    contract.mkdir()
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    monkeypatch.setattr(sys, "argv", ["check_contract_pin.py", str(checkout)])
+    for bad in (source[:8], _OTHER_REV):
+        (contract / "SOURCE").write_text(bad)
+        assert check_contract_pin.main() == 1
+        assert bad in capsys.readouterr().err
+    (contract / "SOURCE").write_text(source)
+    assert check_contract_pin.main() == 0
+    _source_file(checkout, "proxy-codes.json").unlink()
+    removed = _commit(checkout)
+    assert check_contract_pin.main() == 1
+    assert "proxy-codes.json" in capsys.readouterr().err
+    with pytest.raises(sync_contract.FetchError, match=r"proxy-codes\.json"):
+        check_contract_pin.check_pin(checkout, removed)
+    (contract / "SOURCE").write_text(removed)
+    with pytest.raises(sync_contract.FetchError, match="does not include"):
+        check_contract_pin.check_pin(checkout, source)
+    assert check_contract_pin.main() == 1
+    assert removed in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("base", ["v2", "main"])
+def test_stack_targets_root_branch(base):
+    stack = {"feat/two": ["feat/one"], "feat/one": [base]}
+    assert contract_target.target("org/sdk", "feat/two", lambda _, b: stack[b]) == base
+
+
+@pytest.mark.parametrize("parents", [[], ["v2", "main"], ["feat/one"]])
+def test_stack_without_one_target_fails(parents):
+    with pytest.raises(ValueError):
+        contract_target.target("org/sdk", "feat/one", lambda *_: parents)
