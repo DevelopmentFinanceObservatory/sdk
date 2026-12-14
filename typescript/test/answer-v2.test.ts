@@ -202,7 +202,6 @@ describe("the generated fixtures", () => {
       refusal.next.map((each) => [each.method, each.href]),
       [["GET", "/v2"]],
     );
-    assert.throws(() => answer.toJSON(), InvalidRequestError);
   });
 
   test("loose_match keeps its params", async () => {
@@ -227,11 +226,6 @@ describe("the generated fixtures", () => {
     );
     const parts = body["parts"] as { dataset: { id: string } }[];
     assert.deepEqual(answer.datasets, [parts[0]!.dataset.id]);
-    await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
-      assert.ok(error instanceof InvalidRequestError);
-      assert.match(error.message, /client\.fetch\(answer\.datasets\[0\]\)/);
-      return true;
-    });
   });
 });
 

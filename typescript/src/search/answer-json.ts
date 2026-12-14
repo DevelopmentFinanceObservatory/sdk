@@ -17,6 +17,10 @@
  * `timed_out` and `warnings`. A member the cut keeps holds a copy of the value the response held,
  * malformed or not, so the body reads back exactly as the response read, and a change to the
  * written JSON leaves the answer it came from as it was.
+ *
+ * An answer from `/v2/search/resolve` is format 4: the same three members with the `/v2` answer
+ * whole as `answer`, uncut, and `codes` when the answer carries them, held as format 3 holds
+ * them. A reader of formats 1 to 3 alone refuses it.
  */
 import { InvalidRequestError } from "../core/errors.ts";
 import { FormatError } from "../core/ref.ts";
@@ -81,10 +85,13 @@ export const ANSWER_FORMAT_VERSION = 1;
 export const CODES_FORMAT_VERSION = 2;
 /** The format of an answer whose codes hold a null or one code for two parts. */
 export const PART_CODES_FORMAT_VERSION = 3;
+/** The format of an answer from `/v2/search/resolve`. */
+export const V2_FORMAT_VERSION = 4;
 
 /** An answer as JSON, in the answer format: format 1 for an answer to a question in words, and
  *  format 2 or 3, with the series code each part is checked against, for an answer that carries
- *  codes. Format 2 holds codes `client.search({ codes })` takes, and format 3 any other. */
+ *  codes. Format 2 holds codes `client.search({ codes })` takes, and format 3 any other. Format
+ *  4 holds an answer from `/v2/search/resolve` whole, with its codes when it carries them. */
 export type AnswerJson =
   | {
       format_version: 1;
@@ -102,6 +109,12 @@ export type AnswerJson =
       question: string | null;
       answer: Readonly<Record<string, unknown>>;
       codes: (string | null)[];
+    }
+  | {
+      format_version: 4;
+      question: string | null;
+      answer: Readonly<Record<string, unknown>>;
+      codes?: (string | null)[];
     };
 
 /** A copy of the value with only the members `kept` names: an object's, or each object item's of
@@ -135,6 +148,19 @@ export function answerJson(
     : { format_version: CODES_FORMAT_VERSION, question, answer, codes: searchable };
 }
 
+/** An answer from `/v2/search/resolve` in format 4: its body whole, as a copy, and its codes
+ *  when it carries them. */
+export function v2AnswerJson(
+  question: string | null,
+  body: Readonly<Record<string, unknown>>,
+  codes: readonly (string | null)[] | null,
+): AnswerJson {
+  const answer = structuredClone(body) as Record<string, unknown>;
+  return codes === null
+    ? { format_version: V2_FORMAT_VERSION, question, answer }
+    : { format_version: V2_FORMAT_VERSION, question, answer, codes: [...codes] };
+}
+
 /** The codes when `client.search({ codes })` takes them, as format 2 holds them, else null. */
 function searchCodes(codes: readonly (string | null)[]): string[] | null {
   try {
@@ -149,18 +175,20 @@ const invalid = (pointer: string, detail: string): FormatError =>
   new FormatError("format_invalid", pointer, detail);
 
 /**
- * The question, the body, its trace id and the codes its parts were asked by, from JSON in the
- * answer format, its text or the parsed value. The codes are null when the JSON holds none. The
- * body is checked as a Search response is, by the caller.
+ * The format version, the question, the body, its trace id and the codes its parts were asked
+ * by, from JSON in the answer format, its text or the parsed value. The codes are null when the
+ * JSON holds none. The body is checked by the caller, as a Search response is, and as a `/v2`
+ * answer at format 4.
  *
  * @throws {FormatError} The value is not JSON, not an object, has a member the format does not
- *   name or lacks one, its `format_version` is not 1, 2 or 3, it holds `codes` at format 1 or
- *   lacks them at format 2 or 3, its `question` is not a string or null, its `answer` is not an
- *   object, or its `codes` do not hold one per part of the answer: at format 2 codes
- *   `client.search({ codes })` takes, distinct and none null, and at format 3 non-blank strings
- *   or nulls (`format_invalid`).
+ *   name or lacks one, its `format_version` is not 1, 2, 3 or 4, it holds `codes` at format 1
+ *   or lacks them at format 2 or 3, its `question` is not a string or null, its `answer` is not
+ *   an object, or its `codes` do not hold one per part of the answer: at format 2 codes
+ *   `client.search({ codes })` takes, distinct and none null, and at formats 3 and 4 non-blank
+ *   strings or nulls (`format_invalid`).
  */
 export function readAnswerJson(value: unknown): {
+  version: 1 | 2 | 3 | 4;
   question: string | null;
   body: Record<string, unknown>;
   traceId: string | null;
@@ -188,15 +216,19 @@ export function readAnswerJson(value: unknown): {
   if (
     version !== ANSWER_FORMAT_VERSION &&
     version !== CODES_FORMAT_VERSION &&
-    version !== PART_CODES_FORMAT_VERSION
+    version !== PART_CODES_FORMAT_VERSION &&
+    version !== V2_FORMAT_VERSION
   ) {
     throw invalid(
       "/format_version",
-      `not ${ANSWER_FORMAT_VERSION}, ${CODES_FORMAT_VERSION} or ${PART_CODES_FORMAT_VERSION}`,
+      `not ${ANSWER_FORMAT_VERSION}, ${CODES_FORMAT_VERSION}, ${PART_CODES_FORMAT_VERSION} or ` +
+        `${V2_FORMAT_VERSION}`,
     );
   }
   const hasCodes = Object.hasOwn(parsed, CODES);
-  if (version !== ANSWER_FORMAT_VERSION && !hasCodes) throw invalid(`/${CODES}`, "missing");
+  if ((version === CODES_FORMAT_VERSION || version === PART_CODES_FORMAT_VERSION) && !hasCodes) {
+    throw invalid(`/${CODES}`, "missing");
+  }
   if (version === ANSWER_FORMAT_VERSION && hasCodes) {
     throw invalid(`/${CODES}`, `not in format ${ANSWER_FORMAT_VERSION}`);
   }
@@ -210,7 +242,7 @@ export function readAnswerJson(value: unknown): {
     : version === CODES_FORMAT_VERSION
       ? readSearchCodes(parsed[CODES], answer)
       : readPartCodes(parsed[CODES], answer);
-  return { question, body: answer, traceId: traceIdFrom(answer["trace_id"]), codes };
+  return { version, question, body: answer, traceId: traceIdFrom(answer["trace_id"]), codes };
 }
 
 const CODES = "codes";
@@ -228,7 +260,7 @@ function readSearchCodes(value: unknown, body: Readonly<Record<string, unknown>>
   return perPart(codes, body);
 }
 
-/** Format 3's `codes` member, one per part of `body`: each code trimmed as
+/** Format 3's and format 4's `codes` member, one per part of `body`: each code trimmed as
  *  `client.search({ codes })` trims it, or null. */
 function readPartCodes(
   value: unknown,

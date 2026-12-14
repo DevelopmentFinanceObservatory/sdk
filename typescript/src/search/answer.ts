@@ -6,9 +6,12 @@
  * that awaits a choice and returns a new answer, and `follow` reads a part from another of the
  * sources it lists. `toJSON` and `Answer.fromJSON` carry an answer
  * across a request, as between a web page and its server.
+ *
+ * An answer from `/v2/search/resolve` acts through `/v2`, as the `answer-v2` module says.
  */
-import { answerJson, readAnswerJson } from "./answer-json.ts";
+import { answerJson, readAnswerJson, V2_FORMAT_VERSION, v2AnswerJson } from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
+import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
 import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
 import { choiceInput, gapNamed, onlyChoice, pick } from "./choices.ts";
 import type { ChoiceKey } from "./choices.ts";
@@ -34,11 +37,12 @@ import { CODE_GAP_KINDS } from "../generated/actions.ts";
 import type { GAP_KINDS } from "../generated/actions.ts";
 import { candidatesOf, queryOptions } from "../core/candidates.ts";
 import { partFacts, warningsOf } from "../core/parse.ts";
-import type { PartFacts, Refusal } from "../core/parse.ts";
+import type { Alternative, PartFacts, Refusal } from "../core/parse.ts";
 import { definiteParts, isKnownPart, partSentence, partText } from "../core/parts.ts";
 import type { DefinitePart, KnownPart, Part } from "../core/parts.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { checkedConversion, fetchConverted } from "../datasets/convert.ts";
+import { fetchVersion } from "../datasets/v2.ts";
 import type { Conversion } from "../datasets/convert.ts";
 import { withEntityDcids } from "./lookup-results.ts";
 import { askedCode, checkReply, codeGap } from "./structured.ts";
@@ -199,6 +203,10 @@ const FOLLOW_OPTIONS = declareOptions<FollowOptions>("answer.follow", {
   part: true,
 });
 
+/** The keys `answer.fetch` takes of an answer from `/v2/search/resolve`, whatever their value.
+ *  It also takes `layout: "frame"` and `partyTotals: false`. */
+const V2_FETCH_OPTIONS: ReadonlySet<string> = new Set(["partial", "strict", "timeout", "signal"]);
+
 /** The keys `answer.fetch` takes. */
 const ANSWER_FETCH_OPTIONS = declareOptions<AnswerFetchOptions>("answer.fetch", {
   signal: true,
@@ -340,17 +348,6 @@ export class Answer {
     this.datasets = members.map((member) => member.spec.spec_id);
   }
 
-  /** Refuses an action this client takes on `/api/v1` answers alone. */
-  #v1Only(action: string, instead: string): void {
-    if (!this.#v2) return;
-    throw clientError("invalid_argument", {
-      detail:
-        `answer.${action} reads a /api/v1 answer, and this one came from /v2/search/resolve; ` +
-        instead,
-      traceId: this.traceId,
-    });
-  }
-
   /**
    * What each part states beside its reading, one entry per part in the order of `parts`: its
    * `assumptions`, `departures`, requested `operations` and `warnings`, and a candidates part's
@@ -374,22 +371,34 @@ export class Answer {
    * asked for; so does a choice in an answer to a question in words, for each part whose
    * restatement names a code.
    *
+   * In an answer from `/v2/search/resolve`, a chosen candidate posts `{"base": <its dataset
+   * id>}` to `/v2/search/resolve`, which answers with that dataset's part and no model call; the
+   * new answer is this one with that part in place of the chosen one, and its sentence joins the
+   * parts' sentences. A chosen option posts its ask, a new question, and the new answer is
+   * Search's answer to it. The client needs `dataApi: "v2"`.
+   *
    * @throws {InvalidRequestError} No part, or more than one, awaits a choice and `part` is not
    *   given; the part or option is unknown; the part offers no options; or a part cannot be
    *   posted back (`choice_invalid`); or `options` is not an object or holds a key outside
    *   `ChooseOptions` (`invalid_argument`). A part or label that names nothing is refused with the nearest
-   *   match and the valid choices.
-   * @throws {ContractError} The chosen option carries no one-part `data_query`. In an answer to a
-   *   search by codes, also Search answers with another number of parts than codes
-   *   (`contract_violation`). The error carries the answer's trace id.
+   *   match and the valid choices. An answer from `/v2/search/resolve` on a client without
+   *   `dataApi: "v2"` (`invalid_argument`).
+   * @throws {ContractError} The chosen option carries no one-part `data_query`, or for an
+   *   answer from `/v2/search/resolve` no ask, or Search describes the chosen dataset with no
+   *   answer of one part. In an answer to a search by codes, also Search answers with another
+   *   number of parts than codes (`contract_violation`). The error carries the answer's trace id.
+   * @throws {DfoError} For an answer from `/v2/search/resolve`, Search answered a problem,
+   *   mapped by its `action`.
    */
   async choose(option: ChoiceKey, options: ChooseOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(CHOOSE_OPTIONS, options);
-    this.#v1Only(
-      "choose",
-      "fetch a candidate's dataset with client.fetch(candidate.spec.spec_id), or ask again with " +
-        'a client built without searchApi: "v2".',
-    );
+    if (this.#v2) {
+      const { gap, chosen } = describing(this.traceId, () => {
+        const gap = part === undefined ? onlyChoice(this) : gapNamed(this, part);
+        return { gap, chosen: pick(gap, option, part) };
+      });
+      return chooseV2(this, this.#carried(), gap, chosen, request);
+    }
     const input = describing(this.traceId, () => {
       const gap = part === undefined ? onlyChoice(this) : gapNamed(this, part);
       return choiceInput(this, gap, pick(gap, option, part));
@@ -399,6 +408,11 @@ export class Answer {
       question: this.question,
       ...carried(this.#checks()),
     });
+  }
+
+  /** What a `/v2` answer's actions read beside it. */
+  #carried(): { context: AnswerContext; codes: readonly (string | null)[] | null } {
+    return { context: this.#context, codes: this.#codes };
   }
 
   /** The series code each part's reading is checked against, in part order, null for a part
@@ -425,20 +439,41 @@ export class Answer {
    * part is checked against no code, also when this one answered a search by codes, since the
    * followed source can publish the quantity under another code.
    *
+   * An answer from `/v2/search/resolve` also follows any `Alternative` in a part's
+   * `answer.facts[i].alternatives` or its refusal's, or in a declined answer's
+   * `answer.refusal.alternatives`, passed as `source`. A source row is a `scope` alternative on
+   * axis `source`, named by its index, its node or its label. An alternative that names a
+   * dataset and carries no edit posts `{"base": <dataset id>}` to `/v2/search/resolve`, with no
+   * model call; one that carries an `edit` posts the edit to `POST /v2/datasets` and then the
+   * stored dataset's id the same way. The new answer is this one with that part in place of the
+   * followed one. An alternative that carries only an `ask` posts it, a new question, and the
+   * new answer is Search's answer to it. The client needs `dataApi: "v2"`.
+   *
    * @throws {InvalidRequestError} `part` is not given and no part, or more than one, has a row to
    *   follow; a key is not an index or a string, or names no part or row, or several rows; the
    *   part lists no sources; or the row is the part's current source, has a status other than
-   *   `offered`, or carries no request (`choice_invalid`); or `options` is not an object or holds a key outside
-   *   `FollowOptions` (`invalid_argument`). No request is sent.
+   *   `offered`, or carries no request; an `Alternative` is passed for an answer from
+   *   `/api/v1`, or is not one this answer offers, is what its part reads already, is not
+   *   available, or carries no dataset, edit or ask (`choice_invalid`); or `options` is not an
+   *   object or holds a key outside `FollowOptions`, or an answer from `/v2/search/resolve` is
+   *   followed on a client without `dataApi: "v2"` (`invalid_argument`). No request is sent.
    * @throws {ContractError} Search answers with another number of parts than the codes the
-   *   answer carries (`contract_violation`).
+   *   answer carries, describes a dataset with no answer of one part, or `POST /v2/datasets`
+   *   answers no `spec_` id (`contract_violation`).
+   * @throws {DfoError} For an answer from `/v2/search/resolve`, Search or `POST /v2/datasets`
+   *   answered a problem, mapped by its `action`.
    */
-  async follow(source: SourceKey, options: FollowOptions = {}): Promise<Answer> {
+  async follow(source: SourceKey | Alternative, options: FollowOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(FOLLOW_OPTIONS, options);
-    this.#v1Only(
-      "follow",
-      'ask again with a client built without searchApi: "v2" to follow a source.',
-    );
+    if (this.#v2) return followV2(this, this.#carried(), source, part, request);
+    if (typeof source === "object") {
+      throw clientError("choice_invalid", {
+        detail:
+          "An Alternative is followed in an answer from /v2/search/resolve; name a source row " +
+          "of this answer by its key, label or index.",
+        traceId: this.traceId,
+      });
+    }
     const { index, input } = describing(this.traceId, () => sourceRequest(this, source, part));
     const checks = this.#checks();
     checks[index] = null;
@@ -464,10 +499,18 @@ export class Answer {
    * const table = await answer.fetch({ currency: "EUR", priceBasis: "constant", baseYear: 2022 });
    * ```
    *
+   * An answer from `/v2/search/resolve` fetches the latest version of its one dataset through
+   * the `/v2` data path, as `client.fetch` fetches a dataset id, and returns it in the frame
+   * layout. It takes `partial`, `strict`, `timeout`, `signal` and `layout: "frame"` alone, and an
+   * answer whose parts name several datasets is fetched one dataset at a time, with
+   * `client.fetch(answer.datasets[i])`.
+   *
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
    *   narrowing breaks its rule, names a role a reading does not take, which names each
    *   reading's roles, or holds a `Match` that did not resolve, or a conversion option breaks
-   *   its rule, before any request (`invalid_argument`).
+   *   its rule, before any request (`invalid_argument`). For an answer from
+   *   `/v2/search/resolve`, an option other than those it takes, before any request, or parts
+   *   that name several datasets (`invalid_argument`).
    * @throws {DeclinedError} Search declined the question or answered with the catalogue.
    * @throws {IncompleteAnswerError} A part has no reading and `partial` is false, or no part has
    *   one.
@@ -479,13 +522,11 @@ export class Answer {
    * @throws {DataWarning} `strict` is true and a manifest carries a warning above `info`.
    */
   async fetch(options: AnswerFetchOptions = {}): Promise<Dataset> {
+    const checked = checkOptions(ANSWER_FETCH_OPTIONS, options);
+    if (this.#v2) return this.#fetchV2(checked);
     const { partial, window, entities, facets, currency, priceBasis, baseYear, ...fetchOptions } =
-      withEntityDcids(checkOptions(ANSWER_FETCH_OPTIONS, options));
+      withEntityDcids(checked);
     const request = checkedConversion({ currency, priceBasis, baseYear }, facets);
-    this.#v1Only(
-      "fetch",
-      "fetch each reading by its dataset id: client.fetch(answer.datasets[0]).",
-    );
     if (this.kind !== "resolution") {
       throw clientError("answer_declined", {
         detail: declinedText(this.kind, this.reason),
@@ -521,6 +562,68 @@ export class Answer {
     return fetchConverted(this.#context.transport, members, fetching, request, build);
   }
 
+  /** `fetch` for an answer from `/v2/search/resolve`: its one dataset's latest version. */
+  async #fetchV2(options: AnswerFetchOptions): Promise<Dataset> {
+    const given = Object.entries(options).flatMap(([name, value]) =>
+      value === undefined ||
+      V2_FETCH_OPTIONS.has(name) ||
+      (name === "layout" && value === "frame") ||
+      (name === "partyTotals" && value === false)
+        ? []
+        : [name],
+    );
+    if (given.length > 0) {
+      throw clientError("invalid_argument", {
+        detail:
+          "A fetch of an answer from /v2/search/resolve takes partial, strict, timeout, signal " +
+          `and layout: "frame" alone, not ${given.join(", ")}.`,
+        traceId: this.traceId,
+      });
+    }
+    if (this.kind !== "resolution") {
+      throw clientError("answer_declined", {
+        detail: declinedText(this.kind, this.reason),
+        traceId: this.traceId,
+      });
+    }
+    const { datasets } = this;
+    if (this.gaps.length > 0 && (options.partial !== true || datasets.length === 0)) {
+      throw clientError("answer_incomplete", {
+        detail: incompleteMessage(this, this.#codes),
+        traceId: this.traceId,
+        answer: this,
+        gaps: this.gaps,
+      });
+    }
+    if (datasets.length > 1) {
+      throw clientError("invalid_argument", {
+        detail:
+          `The parts of this answer name ${datasets.length} datasets, and a /v2 dataset is ` +
+          "fetched one at a time: " +
+          datasets.map((_, index) => `client.fetch(answer.datasets[${index}])`).join(", ") +
+          ".",
+        traceId: this.traceId,
+      });
+    }
+    const hints = readingHints(this, { departures: true });
+    if (hints.length > 0) {
+      const warning = new SearchWarning(
+        hints.length === 1 ? hints[0]!.code : null,
+        `Search's reading differs from your question:\n  ${hints.map((h) => h.line).join("\n  ")}`,
+        this.traceId,
+      );
+      if (options.strict === true) throw warning;
+      (this.#context.onWarning ?? emitWarning)(warning);
+    }
+    return fetchVersion(this.#context.transport, datasets[0]!, {
+      strict: options.strict,
+      timeout: options.timeout,
+      signal: options.signal,
+      missing: this.gaps,
+      question: this.question,
+    });
+  }
+
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is
    *  missing and the calls that settle it. */
   toString(): string {
@@ -541,13 +644,11 @@ export class Answer {
    * asked for, as the live answer does. Codes that are distinct and none null are format 2, and
    * codes with a null or one code for two parts format 3, which `@developmentfinance/client`
    * 0.10.0 and earlier refuse. `JSON.stringify(answer)` and `Response.json({ answer })` write
-   * it.
+   * it. An answer from `/v2/search/resolve` is format 4, holding the `/v2` answer whole, with
+   * its codes when it carries them, which a reader of formats 1 to 3 refuses.
    */
   toJSON(): AnswerJson {
-    this.#v1Only(
-      "toJSON",
-      'keep the answer\'s raw body, or ask with a client built without searchApi: "v2".',
-    );
+    if (this.#v2) return v2AnswerJson(this.question, this.raw, this.#codes);
     return answerJson(this.question, this.raw, this.traceId, this.#codes);
   }
 
@@ -566,12 +667,15 @@ export class Answer {
    * beyond the public tier, keep the answer on the server, stored under a random id that the
    * page sends back, or sign it before it leaves.
    *
+   * Format 4 reads as an answer from `/v2/search/resolve`, whatever the client's options; its
+   * `choose`, `follow` and `fetch` need a client built with `dataApi: "v2"`.
+   *
    * @throws {FormatError} The value is not JSON in the answer format, or its `codes` is not one
    *   non-blank string or null per part (`format_invalid`).
    * @throws {InvalidRequestError} `client` is not a `Client` (`invalid_argument`).
    * @throws {DfoError} The body is a problem document, as a Search response would raise it.
    * @throws {ContractError} The body lacks a member the client acts on, as a Search response
-   *   would raise it.
+   *   would raise it, or as a `/v2` answer would at format 4.
    */
   static fromJSON(value: unknown, client: Client): Answer {
     const context = CONTEXTS.get(client);
@@ -581,10 +685,9 @@ export class Answer {
           "Answer.fromJSON needs the client its requests go through: Answer.fromJSON(value, client).",
       });
     }
-    const { question, body, traceId, codes } = readAnswerJson(value);
-    return describing(traceId, () =>
-      answerFromBody(body, context, question, traceId, codes ?? undefined),
-    );
+    const { version, question, body, traceId, codes } = readAnswerJson(value);
+    const read = version === V2_FORMAT_VERSION ? answerFromV2Body : answerFromBody;
+    return describing(traceId, () => read(body, context, question, traceId, codes ?? undefined));
   }
 }
 

@@ -33,22 +33,44 @@
  *   `answer.facts[i].refusal`;
  * - a declined answer's refusal code is its `reason`, and its refusal, with the `next`
  *   requests, is `answer.refusal`.
+ *
+ * The actions on a `/v2` answer post to `/v2` alone, under the client's `v2BaseUrl`:
+ *
+ * - a chosen candidate, or a followed alternative that names a dataset and carries no edit,
+ *   posts `{"base": <dataset id>}` to `/v2/search/resolve`, which describes that dataset as a
+ *   one-part answer with no model call; the new answer is this one with that part in place of
+ *   the chosen one, its status the parts' shared status and its sentence the parts' sentences;
+ * - a followed alternative that carries an `edit` posts the edit to `POST /v2/datasets`, then
+ *   the stored dataset's id as a `base`, as above;
+ * - a chosen option, or a followed alternative that carries only an `ask`, posts the ask, a new
+ *   question, and the new answer is Search's answer to it whole;
+ * - `fetch` fetches the latest version of the answer's one dataset, as `client.fetch` fetches a
+ *   dataset id;
+ * - `toJSON` writes format 4, the answer whole.
  */
 import { Answer } from "./answer.ts";
-import type { AnswerContext, SearchOptions } from "./answer.ts";
+import type { AnswerContext, Candidate, Gap, Option, SearchOptions } from "./answer.ts";
+import { partIndex } from "./choices.ts";
+import type { ChoiceKey } from "./choices.ts";
+import type { SourceKey } from "./sources.ts";
 import { checkReply } from "./structured.ts";
 import { clientError } from "../core/errors.ts";
+import type { InvalidRequestError } from "../core/errors.ts";
 import { frozenJson, isRecord, list, objects, text } from "../core/json.ts";
 import { alternativesOf, refusalOf, warningsOf } from "../core/parse.ts";
 import type { Alternative } from "../core/parse.ts";
 import type { Part } from "../core/parts.ts";
+import { SPEC_ID } from "../core/ref.ts";
 import { describing, traceIdOf } from "../core/trace.ts";
 import { objectOf, send, unexpected } from "../datasets/v2.ts";
 import { SEARCH_TIMEOUT_MS } from "../http/transport.ts";
+import type { Transport } from "../http/transport.ts";
 import type { ParsedInput, ParsedPart } from "../wire.ts";
 
 /** The path under the client's `v2BaseUrl` a search posts to. */
 export const RESOLVE_V2_PATH = "/search/resolve";
+/** The path under the client's `v2BaseUrl` an edit posts to: route 5, which stores it. */
+export const DATASETS_V2_PATH = "/datasets";
 /** The v2 role each `role_text` a parsed entity posts reads as. */
 const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
 
@@ -90,6 +112,7 @@ function partRequest(part: ParsedPart): Record<string, unknown> {
 /**
  * Posts one body to `/v2/search/resolve` and reads the answer.
  *
+ * @throws {InvalidRequestError} The client has no `/v2` base URL (`invalid_argument`).
  * @throws {DfoError} The server answered a problem, mapped by its `action`.
  * @throws {ContractError} The body is not a JSON object, the server answered a status the
  *   contract does not give (`unexpected_response`), or the answer is not one the client can
@@ -97,20 +120,36 @@ function partRequest(part: ParsedPart): Record<string, unknown> {
  */
 export async function resolveV2Answer(
   context: AnswerContext,
-  body: V2SearchBody,
+  body: V2SearchBody | Readonly<Record<string, unknown>>,
   options: SearchOptions & { question: string | null; codes?: readonly (string | null)[] },
 ): Promise<Answer> {
-  const { transport } = context;
+  const { answer, traceId } = await postAnswer(context.transport, body, options);
+  return describing(traceId, () =>
+    answerFromV2Body(answer, context, options.question, traceId, options.codes),
+  );
+}
+
+/** The client's `/v2` base URL, refused when it has none. */
+function v2Base(transport: Transport): URL {
   const base = transport.v2BaseUrl;
-  if (base === null || !transport.searchV2) {
+  if (base === null) {
     throw clientError("invalid_argument", {
-      detail: 'A /v2 search needs a client built with searchApi: "v2" and dataApi: "v2".',
+      detail: 'A /v2 answer\'s requests need a client built with dataApi: "v2".',
     });
   }
+  return base;
+}
+
+/** Posts one body to `/v2/search/resolve`: the decoded answer and its trace id. */
+async function postAnswer(
+  transport: Transport,
+  body: unknown,
+  options: SearchOptions,
+): Promise<{ answer: Record<string, unknown>; traceId: string | null }> {
   const sent = await send(
     transport,
     "POST",
-    new URL(`${base.href}${RESOLVE_V2_PATH}`),
+    new URL(`${v2Base(transport).href}${RESOLVE_V2_PATH}`),
     {
       deadline: transport.callDeadline(options.timeout, SEARCH_TIMEOUT_MS),
       signal: options.signal,
@@ -119,10 +158,289 @@ export async function resolveV2Answer(
   );
   if (sent.response.status !== 200) throw unexpected(sent, "POST");
   const answer = objectOf(sent);
-  const traceId = traceIdOf(sent.response.headers) ?? text(answer["trace_id"]);
-  return describing(traceId, () =>
-    answerFromV2Body(answer, context, options.question, traceId, options.codes),
+  return { answer, traceId: traceIdOf(sent.response.headers) ?? text(answer["trace_id"]) };
+}
+
+/**
+ * The one-part answer `/v2/search/resolve` gives for `{"base": datasetId}`, and its trace id.
+ *
+ * @throws {ContractError} The answer does not hold one part that is an object
+ *   (`contract_violation`).
+ */
+async function described(
+  transport: Transport,
+  datasetId: string,
+  options: SearchOptions,
+): Promise<{
+  answer: Record<string, unknown>;
+  part: Record<string, unknown>;
+  traceId: string | null;
+}> {
+  const { answer, traceId } = await postAnswer(transport, { base: datasetId }, options);
+  const parts = answer["parts"];
+  if (!Array.isArray(parts) || parts.length !== 1 || !isRecord(parts[0])) {
+    throw clientError("contract_violation", {
+      detail: `Search described ${datasetId} with no answer of one part.`,
+      pointer: "/parts",
+      traceId,
+    });
+  }
+  return { answer, part: parts[0], traceId };
+}
+
+/**
+ * Posts an edit to `POST /v2/datasets` and returns the stored dataset's id.
+ *
+ * @throws {DfoError} The server answered a problem, mapped by its `action`.
+ * @throws {ContractError} The answer is not a dataset with a `spec_` id (`contract_violation`),
+ *   or has a status the contract does not give (`unexpected_response`).
+ */
+async function storedEdit(
+  transport: Transport,
+  edit: Readonly<Record<string, unknown>>,
+  options: SearchOptions,
+): Promise<string> {
+  const sent = await send(
+    transport,
+    "POST",
+    new URL(`${v2Base(transport).href}${DATASETS_V2_PATH}`),
+    { deadline: transport.callDeadline(options.timeout), signal: options.signal },
+    { json: edit },
   );
+  if (sent.response.status !== 200 && sent.response.status !== 201) {
+    throw unexpected(sent, "POST");
+  }
+  const id = objectOf(sent)["id"];
+  if (typeof id !== "string" || !SPEC_ID.test(id)) {
+    throw clientError("contract_violation", {
+      detail: `POST ${sent.url.pathname} answered no spec_ id at /id.`,
+      pointer: "/id",
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
+  return id;
+}
+
+/** What a `/v2` answer's actions read beside the answer: the context its requests go through,
+ *  and the codes it carries. */
+export type V2Carried = {
+  readonly context: AnswerContext;
+  readonly codes: readonly (string | null)[] | null;
+};
+
+/** The answer `answer.choose` returns for a `/v2` answer: a chosen candidate described in place
+ *  of its part, or a chosen option's ask answered. */
+export async function chooseV2(
+  answer: Answer,
+  carried: V2Carried,
+  gap: Gap,
+  chosen: Candidate | Option,
+  options: SearchOptions,
+): Promise<Answer> {
+  if (chosen.kind === "candidate") {
+    return inPlace(answer, carried, gap.partIndex, chosen.spec.spec_id, carried.codes, options);
+  }
+  // A `/v2` option's ask is the `data_query` of the refusal option it was read from.
+  const at = gap.options.indexOf(chosen);
+  const noData = answer.parts[gap.partIndex]!["no_data"];
+  const ask = isRecord(noData) ? list(noData["options"])[at] : undefined;
+  const query = isRecord(ask) ? ask["data_query"] : undefined;
+  if (!isRecord(query)) {
+    throw clientError("contract_violation", {
+      detail: `The option ${JSON.stringify(chosen.label)} carries no ask to post.`,
+      traceId: answer.traceId,
+    });
+  }
+  return asked(carried.context, query, options);
+}
+
+/** The answer `answer.follow` returns for a `/v2` answer. */
+export async function followV2(
+  answer: Answer,
+  carried: V2Carried,
+  source: SourceKey | Alternative,
+  part: ChoiceKey | undefined,
+  options: SearchOptions,
+): Promise<Answer> {
+  const { index, alternative } = describing(answer.traceId, () => followed(answer, source, part));
+  const codes = carried.codes === null ? null : [...carried.codes];
+  if (codes !== null && index !== null) codes[index] = null;
+  const edit = alternative.raw["edit"];
+  let dataset: string;
+  if (isRecord(edit)) {
+    dataset = await storedEdit(carried.context.transport, edit, options);
+  } else if (alternative.dataset !== null) {
+    dataset = alternative.dataset;
+  } else {
+    return asked(
+      carried.context,
+      alternative.raw["ask"] as Readonly<Record<string, unknown>>,
+      options,
+    );
+  }
+  return inPlace(answer, carried, index, dataset, codes, options);
+}
+
+/** Search's answer to an alternative's ask, a new question. */
+function asked(
+  context: AnswerContext,
+  ask: Readonly<Record<string, unknown>>,
+  options: SearchOptions,
+): Promise<Answer> {
+  return resolveV2Answer(context, ask, { ...options, question: text(ask["question"]) });
+}
+
+/** `answer` with part `index` replaced by Search's description of `dataset`, or that
+ *  description whole when `index` is null. */
+async function inPlace(
+  answer: Answer,
+  carried: V2Carried,
+  index: number | null,
+  dataset: string,
+  codes: readonly (string | null)[] | null,
+  options: SearchOptions,
+): Promise<Answer> {
+  const { context } = carried;
+  const fresh = await described(context.transport, dataset, options);
+  const { traceId } = fresh;
+  if (index === null) {
+    return describing(traceId, () => answerFromV2Body(fresh.answer, context, null, traceId));
+  }
+  const parts = [...list(answer.raw["parts"])];
+  parts[index] = Object.hasOwn(fresh.part, "index") ? { ...fresh.part, index } : fresh.part;
+  const statuses = new Set(parts.map((each) => (isRecord(each) ? each["status"] : undefined)));
+  const body: Record<string, unknown> = Object.fromEntries(
+    Object.entries(answer.raw).filter(([member]) => member !== "sentence"),
+  );
+  body["status"] = statuses.size === 1 ? [...statuses][0] : "mixed";
+  body["parts"] = parts;
+  return describing(traceId, () =>
+    answerFromV2Body(body, context, answer.question, traceId, codes ?? undefined),
+  );
+}
+
+const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
+
+const isKey = (key: unknown): key is number | string =>
+  typeof key === "string" || (typeof key === "number" && Number.isInteger(key));
+
+/** The part `follow` reads again, null for an alternative of a declined answer's refusal, and
+ *  the alternative it follows. */
+function followed(
+  answer: Answer,
+  source: SourceKey | Alternative,
+  part: ChoiceKey | undefined,
+): { index: number | null; alternative: Alternative } {
+  if (part !== undefined && !isKey(part)) {
+    throw refuse(`${String(part)} is not an index or a key.`);
+  }
+  let index: number | null;
+  let alternative: Alternative;
+  if (isRecord(source)) {
+    ({ index, alternative } = held(answer, source, part));
+  } else if (!isKey(source)) {
+    throw refuse(`${String(source)} is not an index, a key or an Alternative.`);
+  } else {
+    index = part === undefined ? sourcedPart(answer) : partIndex(answer.parts, [], part);
+    alternative = sourceAlternative(answer, index, source);
+  }
+  const named = JSON.stringify(alternative.label);
+  const at = index === null ? "this answer" : `part ${index}`;
+  if (alternative.active === true) throw refuse(`${named} is what ${at} reads already.`);
+  if (alternative.available === false) {
+    throw refuse(`${named} cannot answer ${at} (${alternative.reason ?? "not available"}).`);
+  }
+  if (!followable(alternative)) {
+    throw refuse(`${named} carries no dataset, edit or ask to follow.`);
+  }
+  return { index, alternative };
+}
+
+/** Whether two alternatives are one: the same object, or read from equal server objects. */
+const same = (a: Alternative, b: Alternative): boolean =>
+  a === b || JSON.stringify(a.raw) === JSON.stringify(b.raw);
+
+/** The alternatives a part offers: its own and its refusal's. */
+function offered(answer: Answer, index: number): readonly Alternative[] {
+  const facts = answer.facts[index]!;
+  return [...facts.alternatives, ...(facts.refusal?.alternatives ?? [])];
+}
+
+/** The part that offers `alternative`, null for the refusal of a declined answer; `part` names
+ *  it, else the first that offers it. */
+function held(
+  answer: Answer,
+  alternative: Alternative,
+  part: ChoiceKey | undefined,
+): { index: number | null; alternative: Alternative } {
+  const indices =
+    part === undefined ? answer.parts.map((_, at) => at) : [partIndex(answer.parts, [], part)];
+  for (const index of indices) {
+    const found = offered(answer, index).find((each) => same(each, alternative));
+    if (found !== undefined) return { index, alternative: found };
+  }
+  if (part === undefined && answer.refusal !== null) {
+    const found = answer.refusal.alternatives.find((each) => same(each, alternative));
+    if (found !== undefined) return { index: null, alternative: found };
+  }
+  const at = part === undefined ? "this answer" : `part ${indices[0]!}`;
+  throw refuse(`${JSON.stringify(alternative.label)} is not an alternative of ${at}.`);
+}
+
+/** Whether an alternative names a dataset, carries an edit, or carries an ask to follow. */
+const followable = (alternative: Alternative): boolean =>
+  isRecord(alternative.raw["edit"]) ||
+  alternative.dataset !== null ||
+  isRecord(alternative.raw["ask"]);
+
+/** A part's source rows: its `scope` alternatives on axis `source`, in the order `sources`
+ *  lists them. */
+const sourceRows = (answer: Answer, index: number): readonly Alternative[] =>
+  answer.facts[index]!.alternatives.filter(
+    (each) => each.relation === "scope" && each.axis === "source",
+  );
+
+/** The index of the only part with a source row to follow. */
+function sourcedPart(answer: Answer): number {
+  const listed = answer.parts.flatMap((_, index) =>
+    sourceRows(answer, index).some(
+      (row) => row.available !== false && row.active !== true && followable(row),
+    )
+      ? [index]
+      : [],
+  );
+  if (listed.length === 1) return listed[0]!;
+  if (listed.length === 0) throw refuse("No part of this answer has another source to follow.");
+  throw refuse(
+    `${listed.length} parts of this answer have another source to follow; name the part: ` +
+      "answer.follow(source, { part }).",
+  );
+}
+
+/** The source row a key names among a part's rows: by index, else by its key (the node it
+ *  binds, else its label), else by its exact label. */
+function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alternative {
+  const rows = sourceRows(answer, index);
+  if (rows.length === 0) throw refuse(`Part ${index} lists no sources.`);
+  if (typeof key === "number") {
+    const row = rows[key];
+    if (row !== undefined) return row;
+    throw refuse(`Source ${key} is out of range; part ${index} lists ${rows.length}.`);
+  }
+  for (const found of [
+    rows.filter((row) => (row.node ?? row.label) === key),
+    rows.filter((row) => row.label === key),
+  ]) {
+    if (found.length === 1) return found[0]!;
+    if (found.length > 1) {
+      throw refuse(
+        `${found.length} sources of part ${index} are named ${JSON.stringify(key)}; name one ` +
+          "by its index.",
+      );
+    }
+  }
+  const listed = rows.map((row, at) => `${at} = ${row.node ?? row.label}`).join(", ");
+  throw refuse(`Part ${index} lists no source ${JSON.stringify(key)}: ${listed}.`);
 }
 
 /**

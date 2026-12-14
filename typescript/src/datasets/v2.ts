@@ -48,6 +48,7 @@ import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
+import type { Gap } from "../search/answer.ts";
 import { Dataset } from "./dataset.ts";
 import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
 
@@ -369,7 +370,7 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
 export async function datasetFromFacts(
   facts: Readonly<Record<string, unknown>>,
   data: Uint8Array,
-  { digest, fetchedAt }: { digest: string; fetchedAt: Date },
+  { digest, fetchedAt, missing, question }: { digest: string; fetchedAt: Date } & Answered,
 ): Promise<Dataset> {
   const version = facts["id"];
   const dataset = facts["dataset"];
@@ -397,13 +398,17 @@ export async function datasetFromFacts(
         v2: true,
       },
     ],
-    { layout: LAYOUT, fetchedAt },
+    { layout: LAYOUT, fetchedAt, missing: missing ?? [], question: question ?? null },
   );
 }
 
+/** What a dataset fetched for an answer holds of it: the parts it left out and the question. */
+type Answered = { missing?: readonly Gap[] | undefined; question?: string | null | undefined };
+
 /**
  * Fetches a dataset's latest version, or the exact `version`, through the `/v2` data path, as a
- * Dataset of one member in the frame layout.
+ * Dataset of one member in the frame layout. `missing` and `question` are the gaps and question
+ * of the answer it is fetched for, which the dataset holds.
  *
  * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, `version` is not a
  *   `cv_` id, or the transport has no v2 base URL (`invalid_argument`); no request is sent. A
@@ -422,12 +427,13 @@ export async function fetchVersion(
     strict = false,
     timeout,
     signal,
+    ...answered
   }: {
     version?: string | undefined;
     strict?: boolean | undefined;
     timeout?: number | undefined;
     signal?: AbortSignal | undefined;
-  } = {},
+  } & Answered = {},
 ): Promise<Dataset> {
   if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
     throw clientError("invalid_argument", {
@@ -454,7 +460,7 @@ export async function fetchVersion(
       call,
     );
     if (sent.response.status !== 200) throw unexpected(sent, "GET");
-    return datasetOf(transport, objectOf(sent), sent, version, { strict, call });
+    return datasetOf(transport, objectOf(sent), sent, version, { strict, call, answered });
   }
   let sent = await send(
     transport,
@@ -470,7 +476,7 @@ export async function fetchVersion(
   } else if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");
   }
-  return datasetOf(transport, objectOf(sent), sent, undefined, { strict, call });
+  return datasetOf(transport, objectOf(sent), sent, undefined, { strict, call, answered });
 }
 
 /**
@@ -484,7 +490,7 @@ async function datasetOf(
   facts: Record<string, unknown>,
   sent: Sent,
   version: string | undefined,
-  { strict, call }: { strict: boolean; call: V2Call },
+  { strict, call, answered }: { strict: boolean; call: V2Call; answered: Answered },
 ): Promise<Dataset> {
   if (version !== undefined && facts["id"] !== version) {
     throw clientError("contract_violation", {
@@ -510,5 +516,5 @@ async function datasetOf(
         `${sha256}.`,
     });
   }
-  return datasetFromFacts(facts, data, { digest, fetchedAt });
+  return datasetFromFacts(facts, data, { digest, fetchedAt, ...answered });
 }

@@ -1,0 +1,629 @@
+/**
+ * The actions on an answer from `/v2/search/resolve`: `choose`, `follow`, `fetch`, `toJSON` and
+ * `Answer.fromJSON` at format 4, as the Python client's tests/search/test_answer_v2_actions.py
+ * checks them.
+ *
+ * The answers are the generated `/v2` answers in `python/tests/data-v2/`, some with an
+ * alternative added that the fixtures do not hold: a source row carrying an `edit`, and a
+ * refusal alternative carrying an `ask`. `POST /v2/datasets` is answered by a mock built from the
+ * `/v2` contract. When `DFO_V2_OPENAPI` names that contract, the packaged
+ * `src/dfo_apis/v2/openapi.json` of dfo-apis, every body a test posts is checked against it, and
+ * every answer and dataset a mock serves is checked as well.
+ */
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { describe, test } from "node:test";
+
+import Ajv2020 from "ajv/dist/2020.js";
+import { parquetWriteBuffer } from "hyparquet-writer";
+
+import { clientOver } from "../src/client.ts";
+import type { Client } from "../src/client.ts";
+import { envFrom } from "../src/config/env.ts";
+import {
+  ContractError,
+  DeclinedError,
+  FormatError,
+  IncompleteAnswerError,
+  InvalidRequestError,
+} from "../src/errors.ts";
+import { isKnownPart } from "../src/core/parts.ts";
+import { Answer, answerFromBody } from "../src/search/answer.ts";
+import { answerFromV2Body } from "../src/search/answer-v2.ts";
+import { Transport } from "../src/http/transport.ts";
+import type { TransportOptions } from "../src/http/transport.ts";
+import { json, mockFetch } from "./support.ts";
+import type { Seen } from "./support.ts";
+
+const ORIGIN = "https://api.example.org";
+const BASE = `${ORIGIN}/api/v1`;
+const V2 = `${ORIGIN}/v2`;
+const RESOLVE_V2 = `${V2}/search/resolve`;
+const DATASETS_V2 = `${V2}/datasets`;
+const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
+const V2_DATA = new URL("../../python/tests/data-v2/", import.meta.url);
+const STORED = "spec_0c41acf54a7c0d2e74ef665e261f5cfa";
+const VERSION = "cv_e41f0eed4c2657bedc73118f49f188cd";
+
+type Body = Record<string, unknown>;
+type WirePart = Body & { dataset?: { id: string }; candidates?: { dataset: { id: string } }[] };
+
+const v2Of = async (name: string): Promise<Body> =>
+  JSON.parse(await readFile(new URL(name, V2_DATA), "utf8")) as Body;
+const partsOf = (body: Body): WirePart[] => body["parts"] as WirePart[];
+
+const OPENAPI = process.env["DFO_V2_OPENAPI"];
+const CONTRACT: Body =
+  OPENAPI === undefined ? {} : (JSON.parse(await readFile(OPENAPI, "utf8")) as Body);
+const ajv = new Ajv2020.default({ strict: false, validateFormats: false });
+/** Checks a value against a schema of the `/v2` contract, when `DFO_V2_OPENAPI` names one. */
+function conforms(schema: string, value: unknown): void {
+  if (OPENAPI === undefined) return;
+  const validate = ajv.compile({
+    $ref: `#/components/schemas/${schema}`,
+    components: CONTRACT["components"],
+  });
+  assert.ok(validate(value), `${schema}: ${JSON.stringify(validate.errors)}`);
+}
+
+/** The body a request posted, checked against the contract's schema for its route. */
+function posted(request: Seen): unknown {
+  const body: unknown = JSON.parse(request.body!);
+  conforms(request.url === DATASETS_V2 ? "DatasetCreateRequest" : "AnswerRequest", body);
+  return body;
+}
+
+/** A mock that serves `body` as a `/v2` answer, checked against the contract first. */
+function answering(body: Body) {
+  conforms("Answer", body);
+  return json(body);
+}
+
+function transportOf(
+  fetch: typeof globalThis.fetch,
+  options: Partial<TransportOptions> = {},
+): Transport {
+  return new Transport({
+    baseUrl: BASE,
+    apiKey: KEY,
+    env: envFrom({}),
+    readCredentialsFile: () => null,
+    dataApi: "v2",
+    searchApi: "v2",
+    maxRetries: 0,
+    fetch,
+    ...options,
+  });
+}
+
+/** The answer a fixture holds, read through a client whose requests go to `handlers`. */
+async function answerOver(
+  name: string,
+  ...handlers: Parameters<typeof mockFetch>
+): Promise<{ answer: Answer; seen: Seen[]; body: Body; client: Client }> {
+  const body = await v2Of(name);
+  const { fetch, seen } = mockFetch(...handlers);
+  const client = clientOver(transportOf(fetch));
+  const answer = Answer.fromJSON(
+    { format_version: 4, question: body["question"], answer: body },
+    client,
+  );
+  return { answer, seen, body, client };
+}
+
+/** The one-part answer Search gives for `{"base": id}`: search-1.json's part, naming `id`. */
+async function describedAs(id: string): Promise<Body> {
+  const body = await v2Of("search-1.json");
+  const [part] = partsOf(body);
+  return {
+    ...body,
+    parts: [{ ...part, dataset: { href: `/v2/datasets/${id}`, id }, alternatives: [] }],
+  };
+}
+
+describe("choose", () => {
+  test("a candidate posts its dataset as a base and reads that part in place", async () => {
+    const fixture = await v2Of("search-two-parts-candidates.json");
+    const chosen = partsOf(fixture)[1]!.candidates![1]!.dataset.id;
+    const described = await describedAs(chosen);
+    const { answer, seen } = await answerOver(
+      "search-two-parts-candidates.json",
+      answering(described),
+    );
+    const next = await answer.choose(1);
+    assert.deepEqual(
+      seen.map((r) => [r.method, r.url]),
+      [["POST", RESOLVE_V2]],
+    );
+    assert.deepEqual(posted(seen[0]!), { base: chosen });
+    assert.equal(next.status, "definite");
+    assert.equal(next.complete, true);
+    assert.deepEqual(next.datasets, [partsOf(fixture)[0]!.dataset!.id, chosen]);
+    assert.deepEqual(next.parts[0], answer.parts[0]);
+    const sentences = [partsOf(fixture)[0]!, partsOf(described)[0]!].map((p) => p["sentence"]);
+    assert.equal(next.sentence, sentences.join(" "));
+    assert.equal(next.question, answer.question);
+    assert.equal((next.raw["parts"] as Body[])[1]!["index"], 1);
+  });
+
+  test("a one-part answer takes the described part whole", async () => {
+    const fixture = await v2Of("search-2.json");
+    const chosen = partsOf(fixture)[0]!.candidates![0]!.dataset.id;
+    const { answer, seen } = await answerOver(
+      "search-2.json",
+      answering(await describedAs(chosen)),
+    );
+    const next = await answer.choose(0);
+    assert.deepEqual(posted(seen[0]!), { base: chosen });
+    assert.deepEqual(next.datasets, [chosen]);
+    assert.equal(next.kind, "resolution");
+  });
+
+  test("an option posts its ask and reads Search's answer to it", async () => {
+    const fixture = await v2Of("search-4.json");
+    const ask = { question: "official development assistance to Kenya" };
+    const noData = partsOf(fixture)[1]!;
+    const refusal = noData["refusal"] as Body;
+    const edited = {
+      ...fixture,
+      parts: [
+        partsOf(fixture)[0],
+        {
+          ...noData,
+          refusal: { ...refusal, alternatives: [{ relation: "edit", label: "ODA to Kenya", ask }] },
+        },
+      ],
+    };
+    conforms("Answer", edited);
+    const reply = await v2Of("search-oda-deu-ken.json");
+    const { fetch, seen } = mockFetch(answering(reply));
+    const client = clientOver(transportOf(fetch));
+    const answer = Answer.fromJSON(
+      JSON.stringify({ format_version: 4, question: "q", answer: edited }),
+      client,
+    );
+    const next = await answer.choose("ODA to Kenya");
+    assert.deepEqual(posted(seen[0]!), ask);
+    assert.equal(next.question, ask.question);
+    assert.deepEqual(next.datasets, [partsOf(reply)[0]!.dataset!.id]);
+  });
+
+  test("a problem from Search raises by its action", async () => {
+    const { answer } = await answerOver(
+      "search-2.json",
+      json({ code: "dataset_unknown", action: "fix", status: 404 }, 404, {
+        "content-type": "application/problem+json",
+      }),
+    );
+    await assert.rejects(answer.choose(0), (error: unknown) => {
+      assert.ok(error instanceof Error && "code" in error);
+      assert.equal(error.code, "dataset_unknown");
+      return true;
+    });
+  });
+
+  test("a description of more than one part is a contract violation", async () => {
+    const two = await v2Of("search-two-parts-candidates.json");
+    const { answer } = await answerOver("search-2.json", json(two));
+    await assert.rejects(
+      answer.choose(0),
+      (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
+    );
+  });
+
+  test("a client without dataApi v2 refuses before any request", async () => {
+    const body = await v2Of("search-2.json");
+    const { fetch, seen } = mockFetch();
+    const client = clientOver(transportOf(fetch, { dataApi: "v1", searchApi: "v1" }));
+    const answer = Answer.fromJSON({ format_version: 4, question: null, answer: body }, client);
+    await assert.rejects(
+      answer.choose(0),
+      (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
+    );
+    assert.equal(seen.length, 0);
+  });
+});
+
+/** search-oda-deu-ken.json with two source rows: the current one, and one carrying an edit. */
+async function withSources(): Promise<Body> {
+  const fixture = await v2Of("search-oda-deu-ken.json");
+  const [part] = partsOf(fixture);
+  const id = part!.dataset!.id;
+  const rows = [
+    {
+      relation: "scope",
+      axis: "source",
+      label: "OECD DAC2a",
+      node: "provenance/OECDDAC2A",
+      active: true,
+      available: true,
+    },
+    {
+      relation: "scope",
+      axis: "source",
+      label: "OECD CRS",
+      node: "provenance/OECDCreditorReportingSystem",
+      active: false,
+      available: true,
+      edit: { base: id, clear: ["facets.provenance"] },
+    },
+    {
+      relation: "scope",
+      axis: "source",
+      label: "IATI",
+      node: "provenance/IATI",
+      available: false,
+      reason: "source_not_offered",
+    },
+  ];
+  const edited = {
+    ...fixture,
+    parts: [{ ...part, alternatives: [...(part!["alternatives"] as Body[]), ...rows] }],
+  };
+  conforms("Answer", edited);
+  return edited;
+}
+
+/** Route 5's answer for a stored edit, checked against the contract. */
+function storedDataset(status = 201) {
+  const dataset = { id: STORED, kind: "base", sentence: "Germany's ODA to Kenya." };
+  conforms("Dataset", dataset);
+  return json(dataset, status);
+}
+
+async function sourcedAnswer(...handlers: Parameters<typeof mockFetch>) {
+  const body = await withSources();
+  const { fetch, seen } = mockFetch(...handlers);
+  const answer = Answer.fromJSON(
+    { format_version: 4, question: String(body["question"]), answer: body },
+    clientOver(transportOf(fetch)),
+  );
+  return { answer, seen, body };
+}
+
+describe("follow (mock route 5)", () => {
+  test("a source row with an edit posts it to route 5, then the stored id as a base", async () => {
+    const { answer, seen, body } = await sourcedAnswer(
+      storedDataset(),
+      answering(await describedAs(STORED)),
+    );
+    const next = await answer.follow("provenance/OECDCreditorReportingSystem");
+    assert.deepEqual(
+      seen.map((r) => [r.method, r.url]),
+      [
+        ["POST", DATASETS_V2],
+        ["POST", RESOLVE_V2],
+      ],
+    );
+    assert.deepEqual(posted(seen[0]!), {
+      base: partsOf(body)[0]!.dataset!.id,
+      clear: ["facets.provenance"],
+    });
+    assert.deepEqual(posted(seen[1]!), { base: STORED });
+    assert.deepEqual(next.datasets, [STORED]);
+    assert.equal(next.question, answer.question);
+  });
+
+  test("a row is named by its index or label, and an already stored edit answers 200", async () => {
+    for (const key of [1, "OECD CRS"]) {
+      const { answer, seen } = await sourcedAnswer(
+        storedDataset(200),
+        answering(await describedAs(STORED)),
+      );
+      const next = await answer.follow(key);
+      assert.equal(seen.length, 2);
+      assert.deepEqual(next.datasets, [STORED]);
+    }
+  });
+
+  test("route 5 answering no spec_ id is a contract violation", async () => {
+    const { answer } = await sourcedAnswer(json({ kind: "base" }, 201));
+    await assert.rejects(
+      answer.follow("OECD CRS"),
+      (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
+    );
+  });
+
+  for (const [name, key, pattern] of [
+    ["the current row", "provenance/OECDDAC2A", /reads already/],
+    ["a row not available", "IATI", /source_not_offered/],
+    ["a row that names nothing", "nope", /lists no source/],
+    ["an index out of range", 7, /out of range/],
+  ] as const) {
+    test(`${name} is refused before any request`, async () => {
+      const { answer, seen } = await sourcedAnswer();
+      await assert.rejects(answer.follow(key), (error: unknown) => {
+        assert.ok(error instanceof InvalidRequestError);
+        assert.equal(error.code, "choice_invalid");
+        assert.match(error.message, pattern);
+        return true;
+      });
+      assert.equal(seen.length, 0);
+    });
+  }
+
+  test("an Alternative with a dataset posts it as a base, and the part's code is dropped", async () => {
+    const fixture = await v2Of("search-1.json");
+    const { fetch, seen } = mockFetch();
+    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, "q", null, [
+      "DT.TDS.DEGG.CD",
+    ]);
+    const measure = answer.facts[0]!.alternatives.find((each) => each.dataset !== null)!;
+    const described = await describedAs(measure.dataset!);
+    const reply = mockFetch(answering(described));
+    const live = answerFromV2Body(fixture, { transport: transportOf(reply.fetch) }, "q", null, [
+      "DT.TDS.DEGG.CD",
+    ]);
+    const next = await live.follow(measure);
+    assert.equal(seen.length, 0);
+    assert.deepEqual(posted(reply.seen[0]!), { base: measure.dataset });
+    assert.deepEqual(next.datasets, [measure.dataset]);
+    assert.equal((next.toJSON() as { codes?: unknown }).codes?.toString(), [null].toString());
+  });
+
+  test("an alternative with an ask posts it as a new question", async () => {
+    const fixture = await v2Of("search-4.json");
+    const ask = { question: "official development assistance to Kenya" };
+    const noData = partsOf(fixture)[1]!;
+    const edited = {
+      ...fixture,
+      parts: [
+        partsOf(fixture)[0],
+        {
+          ...noData,
+          refusal: {
+            ...(noData["refusal"] as Body),
+            alternatives: [{ relation: "edit", label: "ODA to Kenya", ask }],
+          },
+        },
+      ],
+    };
+    conforms("Answer", edited);
+    const reply = await v2Of("search-oda-deu-ken.json");
+    const { fetch, seen } = mockFetch(answering(reply));
+    const answer = answerFromV2Body(edited, { transport: transportOf(fetch) }, "q");
+    const next = await answer.follow(answer.facts[1]!.refusal!.alternatives[0]!);
+    assert.deepEqual(posted(seen[0]!), ask);
+    assert.equal(next.question, ask.question);
+  });
+
+  test("an answer from /api/v1 refuses an Alternative before any request", async () => {
+    const v1 = JSON.parse(
+      await readFile(new URL("../../python/tests/data/search-1.json", import.meta.url), "utf8"),
+    ) as Body;
+    const { fetch, seen } = mockFetch();
+    const answer = answerFromBody(v1, { transport: transportOf(fetch) }, "q");
+    const other = answerFromV2Body(
+      await v2Of("search-1.json"),
+      { transport: transportOf(fetch) },
+      "q",
+    );
+    await assert.rejects(
+      answer.follow(other.facts[0]!.alternatives[0]!),
+      (error: unknown) => error instanceof InvalidRequestError && error.code === "choice_invalid",
+    );
+    assert.equal(seen.length, 0);
+  });
+
+  test("an Alternative this answer does not offer is refused", async () => {
+    const other = answerFromV2Body(
+      await v2Of("search-1.json"),
+      { transport: transportOf(mockFetch().fetch) },
+      "q",
+    );
+    const { answer, seen } = await sourcedAnswer();
+    await assert.rejects(
+      answer.follow(other.facts[0]!.alternatives.find((each) => each.dataset !== null)!),
+      (error: unknown) => error instanceof InvalidRequestError && error.code === "choice_invalid",
+    );
+    assert.equal(seen.length, 0);
+  });
+});
+
+/** A canonical frame of two rows. */
+const FILE = new Uint8Array(
+  parquetWriteBuffer({
+    columnData: [
+      { name: "time_period", data: ["2021", "2022"] },
+      { name: "financingRecipient", data: ["country/KEN", "country/KEN"] },
+      { name: "value", data: [1.5, 2.5] },
+      { name: "unit", data: ["USDollar", "USDollar"] },
+      { name: "provenance", data: ["provenance/WorldBank", "provenance/WorldBank"] },
+      { name: "stat_var", data: ["dcid:DT_DOD_DECT_CD", "dcid:DT_DOD_DECT_CD"] },
+    ],
+  }),
+);
+
+/** Route 8's facts for the latest version of `dataset`. */
+const factsOf = (dataset: string): Body => ({
+  id: VERSION,
+  dataset,
+  built_at: "2026-12-12T11:30:00Z",
+  release: "a".repeat(64),
+  sentence: "Kenya's external debt stocks.",
+  rows_sha256: "0".repeat(64),
+  coverage: { places: 1, from: 2021, to: 2022, series: 1, rows: 2 },
+  series: [],
+  series_total: 1,
+  citation: [],
+  warnings: [],
+  files: {
+    parquet: {
+      href: `/v2/datasets/${dataset}/versions/${VERSION}/data?format=parquet`,
+      bytes: FILE.byteLength,
+      sha256: createHash("sha256").update(FILE).digest("hex"),
+      state: "stored",
+    },
+  },
+  kept: false,
+  permanent: false,
+  expires_at: "2027-01-11T11:30:00Z",
+});
+
+const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
+/** The rows URL's redirect to a signed URL, then the file it serves. */
+const parquet = [
+  () => new Response(null, { status: 302, headers: { location: SIGNED } }),
+  () => new Response(FILE.slice(), { status: 200 }),
+] as const;
+
+describe("fetch", () => {
+  test("fetches the one dataset's latest version through the /v2 data path", async () => {
+    const fixture = await v2Of("search-debt-stock-ken.json");
+    const id = partsOf(fixture)[0]!.dataset!.id;
+    const { answer, seen } = await answerOver(
+      "search-debt-stock-ken.json",
+      json(factsOf(id), 201),
+      ...parquet,
+    );
+    const dataset = await answer.fetch({ strict: false, layout: "frame" });
+    assert.deepEqual(
+      seen.map((r) => [r.method, r.url]),
+      [
+        ["POST", `${DATASETS_V2}/${id}/versions`],
+        ["GET", `${DATASETS_V2}/${id}/versions/${VERSION}/data?format=parquet`],
+        ["GET", SIGNED],
+      ],
+    );
+    assert.equal(dataset.question, answer.question);
+    assert.equal(dataset.complete, true);
+    assert.equal(dataset.layout, "frame");
+    assert.equal(dataset.rowCount, 2);
+  });
+
+  test("partial fetches the one dataset of an answer with a gap, which it lists", async () => {
+    const fixture = await v2Of("search-codes.json");
+    const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
+    const id = partsOf(fixture)[0]!.dataset!.id;
+    const { fetch, seen } = mockFetch(json(factsOf(id), 201), ...parquet);
+    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, null, null, codes);
+    await assert.rejects(answer.fetch(), IncompleteAnswerError);
+    const dataset = await answer.fetch({ partial: true });
+    assert.equal(seen.length, 3);
+    assert.equal(dataset.complete, false);
+    assert.deepEqual(
+      dataset.missing.map((gap) => gap.partIndex),
+      [1, 2],
+    );
+  });
+
+  test("an answer naming several datasets names the fetch of each", async () => {
+    const fixture = await v2Of("search-codes.json");
+    const { fetch, seen } = mockFetch();
+    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, null, null, [
+      "DT.TDS.MLAT.CD",
+      "DT.TDS.BLAT.CD",
+      "XX.NOPE.CD",
+    ]);
+    await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
+      assert.ok(error instanceof InvalidRequestError);
+      assert.match(
+        error.message,
+        /client\.fetch\(answer\.datasets\[0\]\), client\.fetch\(answer\.datasets\[1\]\)/,
+      );
+      return true;
+    });
+    assert.equal(seen.length, 0);
+  });
+
+  for (const options of [
+    { window: [2015, 2020] as [number, number] },
+    { currency: "EUR" },
+    { layout: "long" as const },
+    { partyTotals: true },
+    { onProgress: () => undefined },
+  ]) {
+    test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
+      const { answer, seen } = await answerOver("search-debt-stock-ken.json");
+      await assert.rejects(answer.fetch(options), (error: unknown) => {
+        assert.ok(error instanceof InvalidRequestError);
+        assert.equal(error.code, "invalid_argument");
+        assert.match(error.message, new RegExp(Object.keys(options)[0]!));
+        return true;
+      });
+      assert.equal(seen.length, 0);
+    });
+  }
+
+  test("a declined answer raises DeclinedError", async () => {
+    const { answer, seen } = await answerOver("search-declined.json");
+    await assert.rejects(answer.fetch(), DeclinedError);
+    assert.equal(seen.length, 0);
+  });
+});
+
+describe("toJSON and fromJSON at format 4", () => {
+  for (const name of [
+    "search-1.json",
+    "search-2.json",
+    "search-4.json",
+    "search-catalogue.json",
+    "search-two-parts-candidates.json",
+  ]) {
+    test(`${name} reads back as the answer it came from`, async () => {
+      const body = await v2Of(name);
+      const { fetch } = mockFetch();
+      const client = clientOver(transportOf(fetch));
+      const answer = answerFromV2Body(body, { transport: transportOf(fetch) }, "a question");
+      const written = answer.toJSON();
+      assert.deepEqual(written, { format_version: 4, question: "a question", answer: body });
+      const read = Answer.fromJSON(JSON.stringify(answer), client);
+      assert.deepEqual(read.toJSON(), written);
+      assert.deepEqual(
+        [read.kind, read.status, read.sentence, read.datasets, read.parts.map((p) => p.status)],
+        [
+          answer.kind,
+          answer.status,
+          answer.sentence,
+          answer.datasets,
+          answer.parts.map((p) => p.status),
+        ],
+      );
+      assert.equal(read.parts.every(isKnownPart), answer.parts.every(isKnownPart));
+    });
+  }
+
+  test("codes carry through", async () => {
+    const body = await v2Of("search-codes.json");
+    const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
+    const answer = answerFromV2Body(
+      body,
+      { transport: transportOf(mockFetch().fetch) },
+      null,
+      null,
+      codes,
+    );
+    const written = answer.toJSON();
+    assert.deepEqual(written, { format_version: 4, question: null, answer: body, codes });
+    const read = Answer.fromJSON(written, clientOver(transportOf(mockFetch().fetch)));
+    assert.deepEqual(
+      read.gaps.map((gap) => [gap.partIndex, gap.kind]),
+      answer.gaps.map((gap) => [gap.partIndex, gap.kind]),
+    );
+  });
+
+  test("the written JSON is a copy", async () => {
+    const answer = answerFromV2Body(
+      await v2Of("search-1.json"),
+      { transport: transportOf(mockFetch().fetch) },
+      "q",
+    );
+    const written = answer.toJSON() as { answer: Body };
+    written.answer["status"] = "edited";
+    assert.equal(answer.raw["status"], "definite");
+  });
+
+  test("format 4 codes are one per part", async () => {
+    const body = await v2Of("search-codes.json");
+    assert.throws(
+      () =>
+        Answer.fromJSON(
+          { format_version: 4, question: null, answer: body, codes: ["DT.TDS.MLAT.CD"] },
+          clientOver(transportOf(mockFetch().fetch)),
+        ),
+      (error: unknown) => error instanceof FormatError && error.pointer === "/codes",
+    );
+  });
+});
