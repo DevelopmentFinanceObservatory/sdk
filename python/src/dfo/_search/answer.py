@@ -5,6 +5,9 @@ complete, and raises `IncompleteAnswerError` before any build when it has a gap.
 `choose` settles a part that awaits a choice and returns a new answer, and
 `follow` reads a part from another of the sources it lists.
 
+An answer from `/v2/search/resolve` acts through `/v2`, as
+`dfo._search.answer_v2` says; the rest of this text is about a `/api/v1` answer.
+
 Every choice makes one Search request, and the new answer is Search's response.
 A choice of place or source in a one-part answer posts the option's `data_query`
 unchanged, a parsed input that Search binds again. Any other choice posts a
@@ -48,7 +51,7 @@ from __future__ import annotations
 import json
 import math
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, override
 
 from dfo._core.codes import (
@@ -78,6 +81,7 @@ from dfo._core.refusals import describing, trace_id_of
 from dfo._core.text import cited
 from dfo._core.timeouts import CLIENT_TIMEOUT, SEARCH_TIMEOUT, CallTimeout
 from dfo._core.types import (
+    Alternative,
     Candidate,
     CandidatesPart,
     DefinitePart,
@@ -105,11 +109,16 @@ from dfo._datasets.build import (
 )
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.fetch import SessionSource, fetch_members
+from dfo._datasets.v2 import fetch_version
 from dfo._generated import strict as _strict
 from dfo._generated.error_map import GAP_KINDS
 from dfo._generated.wire import DeclinedReason
 from dfo._search import display as _display
-from dfo._search.answer_json import answer_json, read_answer_json
+from dfo._search.answer_json import (
+    V2_FORMAT_VERSION,
+    answer_json,
+    read_versioned_answer_json,
+)
 from dfo._search.structured import asked_code, check_reply, code_gap
 
 if TYPE_CHECKING:
@@ -193,6 +202,9 @@ class AsyncAnswer:
     # The answer as `to_json` writes it, written when the answer is built, so
     # an edit to `raw` changes none of it.
     _json: str = field(compare=False)
+    # Whether the answer came from `/v2/search/resolve`, so its actions go
+    # through `/v2`.
+    _v2: bool = field(default=False, compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
     # cannot import the client layer.
@@ -225,8 +237,10 @@ class AsyncAnswer:
         reading against the code asked for, as the live answer does. Codes that
         are distinct and none null are format 2, and codes with a null or one
         code for two parts format 3, which development-finance 0.10.0 and
-        earlier refuse. The JSON is written when the answer is built, so an edit
-        to `raw` leaves it.
+        earlier refuse. An answer from `/v2/search/resolve` is format 4,
+        holding the `/v2` answer whole, which a reader of formats 1 to 3
+        refuses. The JSON is written when the answer is built, so an edit to
+        `raw` leaves it.
         """
         return self._json
 
@@ -245,6 +259,10 @@ class AsyncAnswer:
         beyond the public tier, keep the JSON on the server, under a random id
         the page sends back, or sign it before it leaves.
 
+        Format 4 reads as a `/v2` answer, whatever the client's options; its
+        `choose`, `follow` and `fetch` need a client built with
+        `data_api="v2"`.
+
         Args:
             text: JSON that `to_json` wrote.
             client: The client the answer's requests go through. The
@@ -258,7 +276,7 @@ class AsyncAnswer:
             InvalidRequestError: `client` is None and no default client is
                 set (`invalid_argument`).
         """
-        question, body, trace_id, codes = read_answer_json(text)
+        version, question, body, trace_id, codes = read_versioned_answer_json(text)
         if client is not None:
             source = client._current
         elif cls._default_source is not None:
@@ -269,6 +287,17 @@ class AsyncAnswer:
                 f"{cls.__name__}.from_json needs the client its requests go "
                 f"through: {cls.__name__}.from_json(text, client=client)",
             )
+        if version == V2_FORMAT_VERSION:
+            from dfo._search.answer_v2 import answer_from_v2_body  # noqa: PLC0415 - answer_v2 imports this module
+
+            with describing(trace_id):
+                return answer_from_v2_body(
+                    body,
+                    question=question,
+                    source=source,
+                    trace_id=trace_id,
+                    codes=codes,
+                )
         with describing(trace_id):
             return answer_from_body(
                 body, question=question, source=source, trace_id=trace_id, codes=codes
@@ -292,6 +321,13 @@ class AsyncAnswer:
         `print(answer)` shows it, a candidate's with its source and unit; a key
         is read without closing full stops.
 
+        In an answer from `/v2/search/resolve`, a chosen candidate posts
+        `{"base": <its dataset id>}`, which Search answers with that dataset's
+        part and no model call; the new answer is this one with that part in
+        place of the chosen one, and its sentence joins the parts' sentences.
+        A chosen option posts its ask, a new question, and the new answer is
+        Search's answer to it.
+
         Raises:
             InvalidRequestError: No part, or more than one when `part` is None,
                 awaits a choice; a key is not an index or a label, or names no
@@ -302,6 +338,12 @@ class AsyncAnswer:
                 Search answers with another number of parts than codes
                 (`contract_violation`). The error carries the answer's trace id.
         """
+        if self._v2:
+            from dfo._search.answer_v2 import choose_v2  # noqa: PLC0415 - answer_v2 imports this module
+
+            with describing(self.trace_id):
+                gap, chosen = self._chosen(option, part)
+            return await choose_v2(self, gap.part_index, chosen)
         with describing(self.trace_id):
             request = self._choice_input(option, part)
         return await resolve(
@@ -312,10 +354,10 @@ class AsyncAnswer:
             codes=_carried(self._checks()),
         )
 
-    def _choice_input(
+    def _chosen(
         self, option: int | str, part: int | str | None
-    ) -> Mapping[str, Any]:
-        """The Search input a choice posts, from `choose`'s option and part."""
+    ) -> tuple[Gap, Candidate | Option]:
+        """The gap `choose` settles and the candidate or option it picks."""
         for key in (option,) if part is None else (option, part):
             # A bool is an int, and a caller without a type checker can pass anything.
             if isinstance(key, bool) or not isinstance(key, int | str):
@@ -323,7 +365,13 @@ class AsyncAnswer:
                     CHOICE_INVALID, f"{key!r} is not an index or a label."
                 )
         gap = self._only_choice() if part is None else self._gap_named(part)
-        chosen = _pick(gap, option, mention=part)
+        return gap, _pick(gap, option, mention=part)
+
+    def _choice_input(
+        self, option: int | str, part: int | str | None
+    ) -> Mapping[str, Any]:
+        """The Search input a choice posts, from `choose`'s option and part."""
+        gap, chosen = self._chosen(option, part)
         if len(self.parts) == 1 and isinstance(chosen, Option):
             _option_part(chosen)
             return chosen.data_query
@@ -339,7 +387,7 @@ class AsyncAnswer:
         return {"kind": "dataset_resubmit", "entries": entries}
 
     async def follow(
-        self, source: int | str, /, *, part: int | str | None = None
+        self, source: int | str | Alternative, /, *, part: int | str | None = None
     ) -> AsyncAnswer:
         """Read a part from another of its sources, and return Search's new answer.
 
@@ -361,15 +409,40 @@ class AsyncAnswer:
         no code, also when this one answered a search by codes, since the
         followed source can publish the quantity under another code.
 
+        An answer from `/v2/search/resolve` also follows any `Alternative` in
+        a part's `alternatives` or its refusal's, or in a declined answer's
+        `refusal.alternatives`, passed as `source`. A source row is a `scope`
+        alternative on axis `source`, named by its index, its node or its
+        label. An alternative that names a dataset and carries no edit posts
+        `{"base": <dataset id>}` to Search, with no model call; one that
+        carries an `edit` posts the edit to `POST /v2/datasets` and then the
+        stored dataset's id the same way. The new answer is this one with
+        that part in place of the followed one. An alternative that carries
+        only an `ask` posts it, a new question, and the new answer is Search's
+        answer to it. An alternative the part reads already, or one not
+        available, is refused.
+
         Raises:
             InvalidRequestError: `part` is None and no part, or more than one,
                 has a row to follow; a key is not an index or a string, or
                 names no part or row, or several rows; the part lists no
                 sources; or the row is the part's current source, has a status
-                other than `offered`, or carries no request (`choice_invalid`). No request is sent.
+                other than `offered`, or carries no request; an `Alternative`
+                is not one this answer offers, or carries no dataset, edit or
+                ask (`choice_invalid`). No request is sent.
             ContractError: Search answers with another number of parts than
                 the codes the answer carries (`contract_violation`).
         """
+        if self._v2:
+            from dfo._search.answer_v2 import follow_v2  # noqa: PLC0415 - answer_v2 imports this module
+
+            return await follow_v2(self, source, part)
+        if isinstance(source, Alternative):
+            raise client_error(
+                CHOICE_INVALID,
+                "An Alternative is followed in an answer from /v2/search/resolve; "
+                "name a source row of this answer by its key, label or index.",
+            )
         with describing(self.trace_id):
             index, request = self._source_request(source, part)
         checks = list(self._checks())
@@ -485,7 +558,7 @@ class AsyncAnswer:
         price_basis: PriceBasis | None = None,
         base_year: int | None = None,
         strict: bool = False,
-        layout: Layout = "long",
+        layout: Layout | None = None,
         party_totals: bool = False,
         timeout: CallTimeout = CLIENT_TIMEOUT,
         progress: bool | None = None,
@@ -504,6 +577,13 @@ class AsyncAnswer:
         converted specs and Search's sentences for them, and each warning
         Search gives a converted part arrives as a `SearchWarning`. A refused
         conversion raises even with `partial=True`.
+
+        An answer from `/v2/search/resolve` fetches the latest version of its
+        one dataset through the `/v2` data path, as `client.fetch` fetches a
+        dataset id, and returns it in the frame layout. It takes `partial`,
+        `strict` and `timeout` alone, and an answer whose parts name several
+        datasets is fetched one dataset at a time, with
+        `client.fetch(answer.datasets[i])`.
 
         Args:
             partial: Build the parts that have a reading when others do not. The
@@ -529,7 +609,9 @@ class AsyncAnswer:
                 and `"current"` refuses.
             strict: Raise the `SearchWarning`, and the datasets surface's
                 warnings, instead of issuing them.
-            layout: `long`, or `frame` for one reading's pipeline frame.
+            layout: `long`, or `frame` for one reading's pipeline frame; None
+                is `long`, and `frame` for an answer from
+                `/v2/search/resolve`.
             party_totals: Keep the rows of parties the code index declares
                 totals, such as the DAC total beside its members, on each party
                 role a reading leaves open. False, the default, leaves them out,
@@ -551,7 +633,10 @@ class AsyncAnswer:
                 question.
             DataWarning: `strict` is True and a manifest carries a warning
                 above `info`.
-            InvalidRequestError: `layout="frame"` with several readings;
+            InvalidRequestError: For an answer from `/v2/search/resolve`, an
+                argument other than `partial`, `strict` and `timeout`, or a
+                `layout` other than `frame`, or parts that name several
+                datasets. `layout="frame"` with several readings;
                 `strict` is not a bool or `progress` neither a bool nor None;
                 `window`, `entities`, `facets` or the conversion is malformed;
                 `entities` holds a match that did not resolve; or `entities`
@@ -567,12 +652,35 @@ class AsyncAnswer:
         """
         # The conversion's arguments are the caller's to fix, so they are
         # checked before what the answer itself lacks.
-        unit_request(
-            currency=currency,
-            price_basis=price_basis,
-            base_year=base_year,
-            facets=facets,
-        )
+        if self._v2:
+            given = [
+                name
+                for name, value in (
+                    ("window", window is not None),
+                    ("entities", entities is not None),
+                    ("facets", facets is not None),
+                    ("currency", currency is not None),
+                    ("price_basis", price_basis is not None),
+                    ("base_year", base_year is not None),
+                    ("layout", layout not in (None, "frame")),
+                    ("party_totals", party_totals is not False),
+                    ("progress", progress is not None),
+                )
+                if value
+            ]
+            if given:
+                raise client_error(
+                    INVALID_ARGUMENT,
+                    "A fetch of an answer from /v2/search/resolve takes partial, "
+                    f"strict and timeout alone, not {', '.join(given)}",
+                )
+        else:
+            unit_request(
+                currency=currency,
+                price_basis=price_basis,
+                base_year=base_year,
+                facets=facets,
+            )
         if self.kind != _strict.RESOLUTION_KIND:
             raise client_error(
                 ANSWER_DECLINED,
@@ -584,17 +692,38 @@ class AsyncAnswer:
         # value raises before the incomplete-answer error or the warning.
         check_strict(strict)
         members = self._readings
-        if self.gaps and (not partial or not members):
+        if self.gaps and (not partial or not (self.datasets if self._v2 else members)):
             raise self._incomplete_error()
+        if self._v2 and len(self.datasets) > 1:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"The parts of this answer name {len(self.datasets)} datasets, and "
+                "a /v2 dataset is fetched one at a time: "
+                + ", ".join(
+                    f"client.fetch(answer.datasets[{index}])"
+                    for index in range(len(self.datasets))
+                ),
+                trace_id=self.trace_id,
+            )
         if (hint := _search_warning(self)) is not None:
             if strict:
                 raise hint
             warn(hint)
         session = self._source()
+        if self._v2:
+            dataset = await fetch_version(
+                session.transport, self.datasets[0], strict=strict, timeout=timeout
+            )
+            return replace(
+                dataset,
+                complete=not self.gaps,
+                missing=self.gaps,
+                question=self.question,
+            )
         return await fetch_members(
             session.transport,
             members,
-            layout=layout,
+            layout="long" if layout is None else layout,
             party_totals=party_totals,
             strict=strict,
             timeout=session.transport.call_timeout(timeout),

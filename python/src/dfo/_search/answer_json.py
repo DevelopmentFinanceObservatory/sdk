@@ -18,6 +18,10 @@ such as each spec's `resolved.trace` and slots, the sentence-plan tokens'
 references, part timings, and the diagnostics beyond `timed_out` and `warnings`.
 A member the cut keeps holds the value the response held, malformed or not, so
 the body reads back as the response read.
+
+An answer from `/v2/search/resolve` is format 4: the same three members with
+the `/v2` answer whole as `answer`, and `codes` when the answer carries them,
+held as format 3 holds them. A reader of formats 1 to 3 alone refuses it.
 """
 
 from collections.abc import Mapping, Sequence
@@ -35,6 +39,8 @@ FORMAT_VERSION: Final = 1
 CODES_FORMAT_VERSION: Final = 2
 # The format of an answer whose codes hold a null or one code for two parts.
 PART_CODES_FORMAT_VERSION: Final = 3
+# The format of an answer from `/v2/search/resolve`.
+V2_FORMAT_VERSION: Final = 4
 
 # The members a cut keeps under one object: True keeps the member's value whole,
 # and a nested table keeps only its members, of the object the member holds or of
@@ -150,19 +156,30 @@ def _searchable(codes: Sequence[str | None]) -> bool:
 def read_answer_json(
     text: str | bytes, /
 ) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None]:
-    """The question, the body, its trace id and the codes its parts were asked by,
-    from text in the answer format. The codes are None when the text holds none.
+    """`read_versioned_answer_json` without the format version."""
+    return read_versioned_answer_json(text)[1:]
 
-    The body is not checked here; the caller reads it as a Search response.
+
+def read_versioned_answer_json(
+    text: str | bytes, /
+) -> tuple[
+    int, str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None
+]:
+    """The format version, the question, the body, its trace id and the codes
+    its parts were asked by, from text in the answer format. The codes are None
+    when the text holds none.
+
+    The body is not checked here; the caller reads it as a Search response, a
+    `/v2` answer at format 4.
 
     Raises:
         FormatError: The text is not JSON or not an object, lacks a member of the
-            format or holds another, its `format_version` is not 1, 2 or 3, it
-            holds `codes` at format 1 or lacks them at format 2 or 3, its
+            format or holds another, its `format_version` is not 1, 2, 3 or 4,
+            it holds `codes` at format 1 or lacks them at format 2 or 3, its
             `question` is not a string or null, its `answer` is not an object,
             or its `codes` do not hold one per part of the answer: at format 2
             codes `search(codes=...)` takes, distinct and none null, and at
-            format 3 non-blank strings or nulls (`format_invalid`).
+            formats 3 and 4 non-blank strings or nulls (`format_invalid`).
     """
     obj = decode(text)
     check_keys(obj, "", required=_MEMBERS, allowed=(_CODES,))
@@ -171,10 +188,12 @@ def read_answer_json(
         raise FormatError(
             "format_invalid",
             "/format_version",
-            f"not {FORMAT_VERSION}, {CODES_FORMAT_VERSION} or "
-            f"{PART_CODES_FORMAT_VERSION}",
+            f"not {FORMAT_VERSION}, {CODES_FORMAT_VERSION}, "
+            f"{PART_CODES_FORMAT_VERSION} or {V2_FORMAT_VERSION}",
         )
-    if version != FORMAT_VERSION and _CODES not in obj:
+    if version in (CODES_FORMAT_VERSION, PART_CODES_FORMAT_VERSION) and (
+        _CODES not in obj
+    ):
         raise FormatError("format_invalid", f"/{_CODES}", "missing")
     if version == FORMAT_VERSION and _CODES in obj:
         raise FormatError(
@@ -196,10 +215,15 @@ def read_answer_json(
         if version == CODES_FORMAT_VERSION
         else _read_part_codes(obj[_CODES], body)
     )
-    return question, body, trace_id, codes
+    return version, question, body, trace_id, codes
 
 
-_VERSIONS: Final = (FORMAT_VERSION, CODES_FORMAT_VERSION, PART_CODES_FORMAT_VERSION)
+_VERSIONS: Final = (
+    FORMAT_VERSION,
+    CODES_FORMAT_VERSION,
+    PART_CODES_FORMAT_VERSION,
+    V2_FORMAT_VERSION,
+)
 
 
 def _read_search_codes(value: object, body: Mapping[str, Any]) -> tuple[str, ...]:
