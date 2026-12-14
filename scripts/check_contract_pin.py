@@ -1,37 +1,51 @@
 #!/usr/bin/env python3
-"""Check that contract/SOURCE is an integrated apis revision with a client contract."""
+"""Verify the API pin against the integration branch or deployed revision."""
 
-import re
 import subprocess
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parent.parent / "contract" / "SOURCE"
+from sync_contract import REQUIRED, FetchError, git, source_rev
+
+
+def check_pin(checkout: Path, target: str = "HEAD") -> None:
+    """Reject missing history, an unrelated revision or a reverted contract."""
+    source = source_rev()
+    for ref in (source, target):
+        try:
+            git(checkout, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        except subprocess.CalledProcessError as error:
+            raise FetchError(f"Cannot resolve {ref} in the apis checkout") from error
+    if subprocess.run(
+        ["git", "-C", str(checkout), "merge-base", "--is-ancestor", source, target],
+        check=False,
+    ).returncode:
+        raise FetchError(f"The apis revision {target} does not include {source}")
+    for ref in (source, target):
+        files = set(
+            git(
+                checkout, "ls-tree", "-r", "--name-only", ref, "--", "contract"
+            ).splitlines()
+        )
+        for name in REQUIRED:
+            path = (
+                "contract/openapi.json"
+                if name == "served/openapi.json"
+                else f"contract/client/{name}"
+            )
+            if path not in files:
+                raise FetchError(f"apis at {ref} lacks {path}")
 
 
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: scripts/check_contract_pin.py PATH_TO_APIS", file=sys.stderr)
         return 2
-    source = SOURCE.read_text().strip()
-    if not re.fullmatch("[0-9a-f]{40}", source):
+    try:
+        check_pin(Path(sys.argv[1]))
+    except FetchError as error:
+        print(error, file=sys.stderr)
         return 1
-    git = ["git", "-C", sys.argv[1]]
-    if subprocess.run(
-        [*git, "merge-base", "--is-ancestor", source, "HEAD"], check=False
-    ).returncode:
-        print(
-            f"The checked-out apis revision does not yet include {source}",
-            file=sys.stderr,
-        )
-        return 1
-    for path in (
-        "contract/openapi.json",
-        "contract/client/served/SOURCE.json",
-        "contract/client/scenario-source.json",
-        "contract/client/strict-fields.json",
-    ):
-        subprocess.run([*git, "cat-file", "-e", f"{source}:{path}"], check=True)
     return 0
 
 

@@ -45,7 +45,7 @@
   },
   "packageManager": "pnpm@10.34.9",
   "scripts": {
-    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "build": "rm -rf dist && tsc -p tsconfig.build.json && cp ../contract/SOURCE dist/contract-source",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",

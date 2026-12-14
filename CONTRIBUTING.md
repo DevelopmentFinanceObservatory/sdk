@@ -88,7 +88,7 @@ Git tracks only `contract/SOURCE`, the apis commit the clients follow. The rest 
 uv run --no-project --python '>=3.12' scripts/sync_contract.py
 ```
 
-The script downloads the GitHub archive of the commit, extracts the package data into `contract/` and the package's README, which states the contract's rules, to `contract/README.md`, and records the commit in `contract/.synced`. It skips the download when `.synced` names `SOURCE` and the schema and both source records are present. It builds the copy in a scratch directory and swaps it in, so a failed download leaves the old copy in place. The Python tests, `scripts/gen_wire.py`, `scripts/gen_errors.py` and the TypeScript package scripts that read `contract/` run the fetch themselves when the copy is missing or `.synced` differs from `SOURCE`, and stop with the error when the fetch fails.
+The script downloads the GitHub archive of the commit, extracts the package data into `contract/` and the package's README, which states the contract's rules, to `contract/README.md`, and records the commit in `contract/.synced`. It skips the download when `.synced` names `SOURCE` and all inputs in the fetcher's `REQUIRED` list are present. It builds the copy in a scratch directory and swaps it in, so a failed download leaves the old copy in place. The Python tests, `scripts/gen_wire.py`, `scripts/gen_errors.py` and the TypeScript package scripts that read `contract/` run the fetch themselves when the copy is missing or `.synced` differs from `SOURCE`, and stop with the error when the fetch fails.
 
 To move the clients to a new contract, change it in apis, push the change, and write the new commit to `contract/SOURCE`. For a change that is not pushed yet, copy it from an apis checkout:
 
@@ -96,9 +96,9 @@ To move the clients to a new contract, change it in apis, push the change, and w
 uv run --no-project --python '>=3.12' scripts/sync_contract.py --from ../apis
 ```
 
-That form copies the same files and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the client files or served schema, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
+That form reads tracked files from a Git archive of the checkout and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the client files or served schema, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
 
-CI runs `scripts/check_contract_pin.py` on every change to `contract/SOURCE`. For a pull request into `v2`, merge the API change into apis `v2` first. The pinned revision must be reachable from that branch. Pull requests into `main` and release builds require that revision on apis `main`, the production deployment branch. The release preflight also exercises production endpoints.
+CI runs `scripts/check_contract_pin.py` on every pull request and push to `v2` or `main`. A stack follows its parent pull requests to the target branch. For a pull request into `v2`, merge the API change into apis `v2` first. The pinned revision must be reachable from that branch. Pull requests into `main` and release builds require that revision on apis `main`, the production deployment branch. Wait for the `contract` and `ci` jobs to pass before merging. Preserve commits when merging upstream changes or repin and regenerate the clients. The release preflight also checks the deployed API commit from `x-dfo-commit` and exercises production endpoints. A rollback that removes the contract from the target blocks the check. The TypeScript build includes the pin in `dist/contract-source` so consumers can verify vendored clients.
 
 ## Generated code
 

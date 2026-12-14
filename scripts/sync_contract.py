@@ -7,6 +7,7 @@ identifies the recording, which can predate the served schema.
 
 import argparse
 import http.client
+import io
 import re
 import shutil
 import subprocess
@@ -20,7 +21,84 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contract"
 MARKER = ".synced"
-REQUIRED = ("served/SOURCE.json", "scenario-source.json", "served/openapi.json")
+# Both clients use these named inputs, including individual replay fixtures.
+REQUIRED = (
+    "README.md",
+    "actions.json",
+    "actions.schema.json",
+    "client-codes.json",
+    "dataset-ref.schema.json",
+    "provenance.schema.json",
+    "proxy-codes.json",
+    "refs/ref-answer-member.json",
+    "refs/ref-derived-grouped-root.json",
+    "refs/ref-derived-member.json",
+    "refs/ref-one-member.json",
+    "refs/ref-party-totals-both.json",
+    "refs/ref-party-totals.json",
+    "refs/ref-without-party-totals.json",
+    "rules/base-url.json",
+    "rules/cache-dir.json",
+    "rules/cache-layout.json",
+    "rules/client-identity.json",
+    "rules/credentials-file.json",
+    "rules/credentials-path.json",
+    "rules/file-selector.json",
+    "rules/key-format.json",
+    "rules/key-lookup.json",
+    "rules/output-comparison.json",
+    "rules/reading-order.json",
+    "rules/role-keys.json",
+    "rules/series-left-out.json",
+    "rules/timeout-and-retries.json",
+    "saved-file.schema.json",
+    "saved-files/saved-minimal.json",
+    "scenario-source.json",
+    "scenario.schema.json",
+    "scenarios/analysis-rank-partitioned.json",
+    "scenarios/answer-candidates-choose-fetch.json",
+    "scenarios/answer-catalogue.json",
+    "scenarios/answer-declined.json",
+    "scenarios/answer-definite-fetch.json",
+    "scenarios/answer-definite-fetch.parquet",
+    "scenarios/answer-mixed-fetch-partial.json",
+    "scenarios/answer-mixed-fetch-raises.json",
+    "scenarios/answer-several-readings-folded-2.parquet",
+    "scenarios/answer-several-readings-folded.json",
+    "scenarios/answer-several-readings-folded.parquet",
+    "scenarios/choose-beside-followed-source.json",
+    "scenarios/choose-candidate-echoes-assumptions.json",
+    "scenarios/choose-candidate-two-parts.json",
+    "scenarios/choose-option-beside-definite.json",
+    "scenarios/choose-place-one-part.json",
+    "scenarios/choose-place-two-parts.json",
+    "scenarios/choose-refused-shared-label.json",
+    "scenarios/fetch-ref-signed-url-refused.json",
+    "scenarios/fetch-ref.json",
+    "scenarios/fetch-ref.parquet",
+    "scenarios/fetch-spec-async-build.json",
+    "scenarios/fetch-spec-frame-layout.json",
+    "scenarios/fetch-spec-frame-layout.parquet",
+    "scenarios/fetch-spec-group-origin-rebound.json",
+    "scenarios/fetch-spec-known-sentence.json",
+    "scenarios/fetch-spec-known-sentence.parquet",
+    "scenarios/fetch-spec-narrowed.json",
+    "scenarios/fetch-spec-narrowed.parquet",
+    "scenarios/fetch-spec-party-totals-kept.json",
+    "scenarios/fetch-spec-party-totals-left-out.json",
+    "scenarios/operation-resume.json",
+    "scenarios/resubmit-candidates-sibling.json",
+    "scenarios/resubmit-placeholder-without-restatement.json",
+    "scenarios/search-place-ambiguous.json",
+    "scenarios/search-sources-offered.json",
+    "scenarios/search-warning-top5.json",
+    "scenarios/stored-versions.json",
+    "served/SOURCE.json",
+    "served/openapi.json",
+    "stored-versions.schema.json",
+    "strict-fields.json",
+    "warning-codes.json",
+)
 ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.tar.gz"
 PACKAGE_DATA = PurePosixPath("contract/client")
 PACKAGE_README = PurePosixPath("contract/client/README.md")
@@ -112,12 +190,12 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
         (staged / MARKER).write_text(f"{rev}\n")
         previous = Path(tmp) / "previous"
         replacing = CONTRACT.exists()
-        if replacing:
-            CONTRACT.rename(previous)
         try:
-            staged.rename(CONTRACT)
-        except OSError:
             if replacing:
+                CONTRACT.rename(previous)
+            staged.rename(CONTRACT)
+        except BaseException:
+            if previous.exists() and not CONTRACT.exists():
                 previous.rename(CONTRACT)
             raise
     return count
@@ -160,12 +238,6 @@ def fetch(rev: str) -> int:
             raise FetchError(
                 f"could not fetch the client contract from {url}: {error}"
             ) from error
-        if (
-            not (target / "README.md").is_file()
-            or not (target / "served/openapi.json").is_file()
-            or count < 2
-        ):
-            raise FetchError(f"{url} holds no {PACKAGE_README} or no {PACKAGE_DATA}")
         return count
 
     return install(rev, fill)
@@ -201,7 +273,7 @@ def require_current() -> None:
         sys.exit(str(error))
 
 
-def copy_checkout(apis: Path, rev: str) -> int:
+def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
     """Replace `contract/` with the contract files of an apis checkout.
 
     Returns:
@@ -209,6 +281,29 @@ def copy_checkout(apis: Path, rev: str) -> int:
     """
 
     def fill(target: Path) -> int:
+        if not dirty:
+            if not (apis / "contract/openapi.json").is_file():
+                raise FetchError(
+                    f"The apis contract at {rev} lacks served/openapi.json"
+                )
+            data = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(apis),
+                    "archive",
+                    "--prefix=apis/",
+                    rev,
+                    "--",
+                    "contract/openapi.json",
+                    str(PACKAGE_DATA),
+                ],
+                check=True,
+                stdout=subprocess.PIPE,
+            ).stdout
+            with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+                return extract(archive, target)
+
         count = 0
         for path in [
             apis / "contract/openapi.json",
@@ -260,8 +355,6 @@ def main(argv: list[str] | None = None) -> int:
     apis = args.checkout
     if not (apis / PACKAGE_DATA).is_dir():
         parser.error(f"{apis / PACKAGE_DATA} is not a directory")
-    if not (apis / PACKAGE_README).is_file():
-        parser.error(f"{apis / PACKAGE_README} is not a file")
     dirty = git(
         apis, "status", "--porcelain", "--", str(PACKAGE_DATA), "contract/openapi.json"
     )
@@ -273,7 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     rev = git(apis, "rev-parse", "HEAD")
     try:
-        count = copy_checkout(apis, rev)
+        count = copy_checkout(apis, rev, dirty=bool(dirty))
     except FetchError as error:
         print(error, file=sys.stderr)
         return 1

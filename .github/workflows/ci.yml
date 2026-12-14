@@ -2,10 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   # feat/** covers a stacked PR, whose base is the branch below it.
   pull_request:
     branches: [main, v2, 'feat/**']
+    types: [opened, synchronize, reopened, edited, ready_for_review]
   # release.yml calls this with `all: true` on the tagged commit, so a release
   # publishes only after every job below passed on exactly what it ships.
   workflow_call:
@@ -40,7 +41,6 @@ jobs:
     # With `all`, every package counts as changed and the filter does not run.
     outputs:
       python: ${{ inputs.all || steps.filter.outputs.python }}
-      contract: ${{ inputs.all || steps.filter.outputs.contract }}
       typescript: ${{ inputs.all || steps.filter.outputs.typescript }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -60,10 +60,6 @@ jobs:
               - 'ruff.toml'
               - '.github/workflows/ci.yml'
               - '.github/workflows/python-newest.yml'
-            contract:
-              - 'contract/SOURCE'
-              - 'scripts/**'
-              - '.github/workflows/ci.yml'
             typescript:
               - 'typescript/**'
               - 'contract/SOURCE'
@@ -326,8 +322,9 @@ jobs:
         run: pnpm test
 
   contract:
-    needs: changes
-    if: needs.changes.outputs.contract == 'true'
+    permissions:
+      contents: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -335,13 +332,20 @@ jobs:
         with:
           persist-credentials: false
 
-      # The release workflow calls this job with all=true. The production
-      # deployment comes from apis main, so v2 ancestry alone cannot release.
+      - name: Find the target at the bottom of the stack
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ (inputs.all && 'main') || github.base_ref || github.ref_name }}
+        run: |
+          branch=$(python3 scripts/contract_target.py "$GITHUB_REPOSITORY" "$BASE")
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
       - name: Check out the API branch for this target
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DevelopmentFinanceObservatory/apis
-          ref: ${{ (inputs.all || github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'v2' }}
+          ref: ${{ steps.target.outputs.branch }}
           fetch-depth: 0
           path: apis
           persist-credentials: false
@@ -370,7 +374,7 @@ jobs:
       - name: zizmor
         run: pipx run --spec zizmor==1.33.1 zizmor --offline .github
 
-  # The check the main ruleset requires. A skipped required check counts as
+  # The aggregate check for branch rules. A skipped required check counts as
   # passed, so this job always runs and fails unless changes and workflow-lint
   # passed and every other job passed or was skipped by the path filter. With
   # `all`, the jobs a release gates on must pass by name.
@@ -395,8 +399,8 @@ jobs:
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
           jq -e --argjson all "$ALL" '
-            (["changes", "workflow-lint"]
-              + if $all then ["python", "python-lowest", "typescript", "typescript-arrow", "contract"] else [] end
+            (["changes", "workflow-lint", "contract"]
+              + if $all then ["python", "python-lowest", "typescript", "typescript-arrow"] else [] end
             ) as $required
             | to_entries
             | all(.value.result == "success"

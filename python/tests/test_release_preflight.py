@@ -7,10 +7,12 @@ from release_preflight import (
     DONOR,
     RECIPIENT,
     PreflightError,
+    check_deployment,
     check_rank_per,
     on_origin,
     request_headers,
 )
+from sync_contract import FetchError
 
 import dfo
 
@@ -138,3 +140,26 @@ def test_a_tie_for_second_place_keeps_every_tied_donor() -> None:
     run(tied, {**TOP_TWO, "KEN": tied["KEN"]})
     with pytest.raises(PreflightError, match="does not rank per partition"):
         run(tied, TOP_TWO)
+
+
+@pytest.mark.parametrize("revision", ["", "unknown", "main", "1234", "g" * 40])
+def test_release_requires_a_deployed_commit(tmp_path, revision):
+    with pytest.raises(PreflightError, match="deployed API commit"):
+        check_deployment(
+            tmp_path, httpx2.Response(200, headers={"x-dfo-commit": revision})
+        )
+
+
+def test_release_uses_the_deployed_commit_instead_of_the_branch_tip(
+    tmp_path, monkeypatch
+):
+    def reject(checkout, target):
+        assert checkout == tmp_path
+        assert target == "deadbeef"
+        raise FetchError("older build")
+
+    monkeypatch.setattr("release_preflight.check_pin", reject)
+    with pytest.raises(PreflightError, match="older build"):
+        check_deployment(
+            tmp_path, httpx2.Response(200, headers={"x-dfo-commit": "deadbeef"})
+        )
