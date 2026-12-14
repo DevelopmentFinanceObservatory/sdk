@@ -1,0 +1,209 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "coverage": {
+    "from": 2015,
+    "places": 1,
+    "rows": 6,
+    "rows_exact": true,
+    "series": 1,
+    "to": 2020
+   },
+   "dataset": {
+    "href": "/v2/datasets/spec_4d95f936ca9c4df08ee0574ca8fd962e",
+    "id": "spec_4d95f936ca9c4df08ee0574ca8fd962e"
+   },
+   "index": 0,
+   "licence": {
+    "label": "Creative Commons Attribution License",
+    "url": "https://datacatalog.worldbank.org/public-licenses?fragment=cc"
+   },
+   "members": {
+    "count": 1,
+    "digest": "f84d2c72bfb7a8cc544ac8fe144b5a1256ac848b42a9f48d21103fdffc1e78a8",
+    "exact": false
+   },
+   "question": "DT.TDS.MLAT.CD",
+   "sentence": "Kenya's external debt service owed to multilateral creditors, 2015 to 2020. Current US dollars · World Bank International Debt Statistics (IDS).",
+   "status": "definite",
+   "tokens": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "node": "country/KEN",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Kenya"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "'s "
+    },
+    {
+     "kind": "measure",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "external debt service"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " owed to "
+    },
+    {
+     "about": "how:idsCreditorType",
+     "kind": "slot",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "multilateral creditors"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "2015 to 2020"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " "
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "Current US dollars"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " · "
+    },
+    {
+     "kind": "source",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "World Bank International Debt Statistics (IDS)"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": "."
+    },
+    {
+     "kind": "code",
+     "text": "DT.TDS.MLAT.CD"
+    }
+   ]
+  },
+  {
+   "coverage": {
+    "from": 2015,
+    "rows": 8,
+    "rows_exact": true,
+    "series": 1,
+    "to": 2022
+   },
+   "dataset": {
+    "href": "/v2/datasets/spec_c0f61f3ca3558aac184973441a67601e",
+    "id": "spec_c0f61f3ca3558aac184973441a67601e"
+   },
+   "index": 1,
+   "licence": {
+    "label": "OECD Terms and Conditions",
+    "url": "https://www.oecd.org/en/about/terms-conditions.html"
+   },
+   "members": {
+    "count": 1,
+    "digest": "e118bc2c1c5ac817a6d4a269c5276b7d2c74f3033dde9cad5925de58239c55b4",
+    "exact": true
+   },
+   "question": "gross national income",
+   "sentence": "Germany's gross national income, 2015 to 2022. Current US dollars · OECD DAC1.",
+   "status": "definite",
+   "tokens": [
+    {
+     "about": "where:",
+     "kind": "place",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "'s "
+    },
+    {
+     "kind": "measure",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "gross national income"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "2015 to 2022"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " "
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "Current US dollars"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " · "
+    },
+    {
+     "kind": "source",
+     "origin": "provider_reported",
+     "segment": "byline",
+     "text": "OECD DAC1"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": "."
+    }
+   ]
+  }
+ ],
+ "question": "DT.TDS.MLAT.CD gross national income",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "Kenya's external debt service owed to multilateral creditors, 2015 to 2020. Current US dollars · World Bank International Debt Statistics (IDS). Germany's gross national income, 2015 to 2022. Current US dollars · OECD DAC1.",
+ "status": "definite"
+}

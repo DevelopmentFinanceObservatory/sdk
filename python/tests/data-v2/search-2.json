@@ -1,0 +1,73 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "candidates": [
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_c0f61f3ca3558aac184973441a67601e",
+      "id": "spec_c0f61f3ca3558aac184973441a67601e"
+     },
+     "sentence": "Germany's primary income for gross of fixed capital consumption, 2015 to 2022. Current US dollars · OECD DAC1."
+    },
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_403a96317ee8b97f1d8569c71015e5ce",
+      "id": "spec_403a96317ee8b97f1d8569c71015e5ce"
+     },
+     "reason": "nominated",
+     "sentence": "Germany's gross national income based on purchasing power parity in international dollars, 2015 to 2022. World Development Indicators."
+    },
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_d94656e5d53b7b6c6b0c683145a1cd98",
+      "id": "spec_d94656e5d53b7b6c6b0c683145a1cd98"
+     },
+     "reason": "nominated",
+     "sentence": "Germany's gross national income based on purchasing power parity per capita in international dollars, 2015 to 2022. World Development Indicators."
+    }
+   ],
+   "candidates_total": 3,
+   "index": 0,
+   "question": "GNI",
+   "sentence": "3 readings. Germany's primary income for gross of fixed capital consumption. OECD DAC1 · 2015 to 2022 · Current US dollars. Germany's gross national income based on purchasing power parity in international dollars. World Development Indicators · 2015 to 2022. Germany's gross national income based on purchasing power parity per capita in international dollars. World Development Indicators · 2015 to 2022.",
+   "status": "candidates",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "3 readings. Germany's primary income for gross of fixed capital consumption."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " OECD DAC1 · 2015 to 2022 · Current US dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " Germany's gross national income based on purchasing power parity in international dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " World Development Indicators · 2015 to 2022."
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " Germany's gross national income based on purchasing power parity per capita in international dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " World Development Indicators · 2015 to 2022."
+    }
+   ]
+  }
+ ],
+ "question": "GNI of Germany from 2015 to 2022",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "3 readings. Germany's primary income for gross of fixed capital consumption. OECD DAC1 · 2015 to 2022 · Current US dollars. Germany's gross national income based on purchasing power parity in international dollars. World Development Indicators · 2015 to 2022. Germany's gross national income based on purchasing power parity per capita in international dollars. World Development Indicators · 2015 to 2022.",
+ "status": "candidates"
+}

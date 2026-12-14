@@ -114,7 +114,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
     passed,
 )
-from dfo._core.types import DataApi
+from dfo._core.types import DataApi, SearchApi
 from dfo._http.hooks import (
     AsyncHeaderProvider,
     AsyncSleep,
@@ -288,9 +288,10 @@ def resolve_base_url(
     return BaseUrl(url, origin, source, _sends_in_clear(base_url))
 
 
-# The variables a client's `data_api` and `v2_base_url` left out read.
+# The variables a client's `data_api`, `v2_base_url` and `search_api` left out read.
 DATA_API_VARIABLE = "DFO_DATA_API"
 V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL"
+SEARCH_API_VARIABLE = "DFO_SEARCH_API"
 
 
 def resolve_v2_base_url(
@@ -328,6 +329,41 @@ def resolve_v2_base_url(
             "pass a v2_base_url on the base URL's origin",
         )
     return checked
+
+
+def resolve_search_api(
+    search_api: SearchApi | None,
+    *,
+    v2_base_url: str | None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """Whether `search` posts to `/v2/search/resolve`.
+
+    `search_api` left out reads a non-empty `DFO_SEARCH_API`, else takes `v1`.
+    `v2` needs the `/v2` data path, so `v2_base_url` is the one
+    `resolve_v2_base_url` gave, None when the client's data path is `/api/v1`.
+
+    Raises:
+        InvalidRequestError: `search_api` or `DFO_SEARCH_API` is neither `v1`
+            nor `v2`, or is `v2` on a client whose `data_api` is not `v2`
+            (`invalid_argument`).
+    """
+    variables = os.environ if env is None else env
+    chosen = (
+        search_api if search_api is not None else variables.get(SEARCH_API_VARIABLE)
+    )
+    name = "search_api" if search_api is not None else SEARCH_API_VARIABLE
+    if chosen in (None, "", "v1"):
+        return False
+    if chosen != "v2":
+        raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
+    if v2_base_url is None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            f'{name}="v2" reads answers whose datasets fetch through /v2, so it '
+            'needs data_api="v2" as well: build the client with data_api="v2"',
+        )
+    return True
 
 
 def _setting(source: BaseUrlSource) -> str:
@@ -1026,6 +1062,7 @@ class AsyncTransport:
         caller: str = "client",
         data_api: DataApi | None = None,
         v2_base_url: str | None = None,
+        search_api: SearchApi | None = None,
     ) -> None:
         """Build the transport and resolve its key.
 
@@ -1058,6 +1095,9 @@ class AsyncTransport:
                 `v2`, on the base URL's origin. Left out reads
                 `DFO_V2_BASE_URL`, then takes the base URL's origin followed
                 by `/v2`.
+            search_api: `v2` sends `search` to `/v2/search/resolve`, and needs
+                `data_api` `v2`; `v1` keeps it on `/api/v1`. Left out reads
+                `DFO_SEARCH_API`, then takes `v1`.
 
         Raises:
             InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
@@ -1078,6 +1118,7 @@ class AsyncTransport:
         self._base_url_source = resolved.source
         self._in_clear = resolved.in_clear
         self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
+        self._search_v2 = resolve_search_api(search_api, v2_base_url=self._v2_base_url)
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout
@@ -1105,6 +1146,11 @@ class AsyncTransport:
         """The URL `/v2` paths resolve under, without a trailing slash, or None
         when dataset fetches take the `/api/v1` path."""
         return self._v2_base_url
+
+    @property
+    def search_v2(self) -> bool:
+        """Whether `search` posts to `/v2/search/resolve` under `v2_base_url`."""
+        return self._search_v2
 
     @property
     def base_url_source(self) -> BaseUrlSource:

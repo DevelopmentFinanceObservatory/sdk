@@ -89,6 +89,7 @@ from dfo._core.types import (
     Part,
     PartSource,
     PriceBasis,
+    Refusal,
     Spec,
     UnsupportedPart,
     Window,
@@ -142,7 +143,11 @@ class AsyncAnswer:
         sentence: Search's sentence for the whole answer; None for a declined or
             catalogue answer, which Search gives none.
         parts: One part per variable asked, in query order.
-        specs: The readings, one per distinct spec, in query order.
+        specs: The readings, one per distinct spec, in query order. Empty for
+            an answer from `/v2/search/resolve`, whose parts name datasets.
+        datasets: The dataset ids of the parts with a reading, one per
+            distinct dataset, in query order; for a `/api/v1` answer, the ids
+            of `specs`.
         complete: Whether every part has a reading: each part is definite, and a
             part asked by a series code reads that code's series alone.
         gaps: The parts that stop a complete dataset, in query order. A definite
@@ -150,6 +155,8 @@ class AsyncAnswer:
             alone is one, of kind `no_data`.
         question: The question asked, when the answer came from one.
         reason: Why Search declined, for a declined answer.
+        refusal: The refusal of a declined answer from `/v2/search/resolve`,
+            with the requests to make next; None otherwise.
         warnings: Search's warnings for the whole answer.
         timed_out: Whether Search stopped at its time limit, by its diagnostics
             or by a part's own no-data reason `timed_out`.
@@ -162,10 +169,12 @@ class AsyncAnswer:
     sentence: str | None
     parts: tuple[Part, ...] = ()
     specs: tuple[Spec, ...] = ()
+    datasets: tuple[str, ...] = ()
     complete: bool = False
     gaps: tuple[Gap, ...] = ()
     question: str | None = None
     reason: DeclinedReason | str | None = None
+    refusal: Refusal | None = None
     warnings: tuple[Notice, ...] = ()
     timed_out: bool = False
     trace_id: str | None = field(default=None, compare=False)
@@ -779,6 +788,7 @@ def answer_from_body(
         sentence=sentence,
         parts=parts,
         specs=tuple(reading.spec for reading in readings),
+        datasets=tuple(reading.spec.spec_id for reading in readings),
         complete=not gaps,
         gaps=gaps,
         question=question,

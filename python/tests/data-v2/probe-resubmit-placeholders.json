@@ -1,0 +1,59 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "index": 0,
+   "question": "GDP",
+   "refusal": {
+    "action": "stop",
+    "code": "entity_ambiguous",
+    "detail": "An entity named in this query matches more than one entity in the graph. Be more specific. No other dataset serves this."
+   },
+   "sentence": "An entity named in this query matches more than one entity in the graph. Be more specific.",
+   "status": "no_data",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "An entity named in this query matches more than one entity in the graph. Be more specific."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "part_restated",
+     "detail": "'GDP' was restated from a posted no_data outcome; not re-resolved.",
+     "severity": "info"
+    }
+   ]
+  },
+  {
+   "index": 1,
+   "question": "ODA disbursements",
+   "refusal": {
+    "action": "stop",
+    "code": "entity_ambiguous",
+    "detail": "An entity named in this query matches more than one entity in the graph. Be more specific. No other dataset serves this."
+   },
+   "sentence": "An entity named in this query matches more than one entity in the graph. Be more specific.",
+   "status": "no_data",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "An entity named in this query matches more than one entity in the graph. Be more specific."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "part_restated",
+     "detail": "'ODA disbursements' was restated from a posted no_data outcome; not re-resolved.",
+     "severity": "info"
+    }
+   ]
+  }
+ ],
+ "question": "GDP ODA disbursements",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "An entity named in this query matches more than one entity in the graph. Be more specific.",
+ "status": "no_data"
+}

@@ -147,8 +147,12 @@ async def _send(
     json: Any = None,
     params: Mapping[str, str] | None = None,
     wait: bool = False,
+    attempt_timeout: float | None = None,
 ) -> httpx2.Response:
     """Send one `/v2` request, following a 308 and retrying a retryable refusal.
+
+    `attempt_timeout` bounds one attempt that sends no `Prefer: wait`; None
+    takes the transport's.
 
     Raises:
         DfoError: The refusal, mapped by `v2_error`, once retries are spent.
@@ -165,7 +169,7 @@ async def _send(
                 params=params,
                 json=json,
                 headers=None if seconds is None else {"Prefer": f"wait={seconds}"},
-                timeout=None
+                timeout=attempt_timeout
                 if seconds is None
                 else seconds + transport.attempt_timeout,
                 deadline=deadline,

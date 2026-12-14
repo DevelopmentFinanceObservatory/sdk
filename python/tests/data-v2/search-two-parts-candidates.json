@@ -1,0 +1,211 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "alternatives": [
+    {
+     "about": "financial flow, amount, nominal, disbursement, net",
+     "axis": "what",
+     "dataset": {
+      "href": "/v2/datasets/spec_0a4c09007b8a41dfb192eb996c4adfda",
+      "id": "spec_0a4c09007b8a41dfb192eb996c4adfda"
+     },
+     "label": "net disbursements",
+     "relation": "measure",
+     "rows": 8,
+     "rows_exact": true
+    },
+    {
+     "about": "financial obligation, amount, nominal, commitment",
+     "axis": "what",
+     "dataset": {
+      "href": "/v2/datasets/spec_dcdd65d5671ad91da80a54ebf3d5f7bc",
+      "id": "spec_dcdd65d5671ad91da80a54ebf3d5f7bc"
+     },
+     "label": "commitments",
+     "relation": "measure",
+     "rows": 8,
+     "rows_exact": true
+    }
+   ],
+   "alternatives_truncated": false,
+   "coverage": {
+    "from": 2015,
+    "places": 1,
+    "rows": 8,
+    "rows_exact": true,
+    "series": 1,
+    "to": 2022
+   },
+   "dataset": {
+    "href": "/v2/datasets/spec_9228e0b343069b1ef9b7f8710c92b03f",
+    "id": "spec_9228e0b343069b1ef9b7f8710c92b03f"
+   },
+   "index": 0,
+   "licence": {
+    "label": "OECD Terms and Conditions",
+    "url": "https://www.oecd.org/en/about/terms-conditions.html"
+   },
+   "members": {
+    "count": 1,
+    "digest": "9a2c6c88a5c7db0a4c0a4c5ead745192971375fdca1fc6961c78a7097c05a801",
+    "exact": true
+   },
+   "question": "official development assistance",
+   "sentence": "Germany's gross disbursements for official development assistance, 2015 to 2022. Current US dollars · OECD DAC1.",
+   "status": "definite",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "Germany's "
+    },
+    {
+     "kind": "measure",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "gross disbursements"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " for "
+    },
+    {
+     "about": "how:dac1AidType",
+     "kind": "slot",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "official development assistance"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "2015 to 2022"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " "
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "Current US dollars"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " · "
+    },
+    {
+     "kind": "source",
+     "origin": "provider_reported",
+     "segment": "byline",
+     "text": "OECD DAC1"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": "."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "retrieval_score_weak",
+     "detail": "the chosen reading's match to the query is weak; treat it with less confidence than a strong match.",
+     "severity": "info"
+    }
+   ]
+  },
+  {
+   "candidates": [
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_c0f61f3ca3558aac184973441a67601e",
+      "id": "spec_c0f61f3ca3558aac184973441a67601e"
+     },
+     "sentence": "Germany's primary income for gross of fixed capital consumption, 2015 to 2022. Current US dollars · OECD DAC1."
+    },
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_403a96317ee8b97f1d8569c71015e5ce",
+      "id": "spec_403a96317ee8b97f1d8569c71015e5ce"
+     },
+     "reason": "nominated",
+     "sentence": "Germany's gross national income based on purchasing power parity in international dollars, 2015 to 2022. World Development Indicators."
+    },
+    {
+     "dataset": {
+      "href": "/v2/datasets/spec_d94656e5d53b7b6c6b0c683145a1cd98",
+      "id": "spec_d94656e5d53b7b6c6b0c683145a1cd98"
+     },
+     "reason": "nominated",
+     "sentence": "Germany's gross national income based on purchasing power parity per capita in international dollars, 2015 to 2022. World Development Indicators."
+    }
+   ],
+   "candidates_total": 3,
+   "index": 1,
+   "question": "gross national income",
+   "sentence": "3 readings. Germany's primary income for gross of fixed capital consumption. OECD DAC1 · 2015 to 2022 · Current US dollars. Germany's gross national income based on purchasing power parity in international dollars. World Development Indicators · 2015 to 2022. Germany's gross national income based on purchasing power parity per capita in international dollars. World Development Indicators · 2015 to 2022.",
+   "status": "candidates",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "3 readings. Germany's primary income for gross of fixed capital consumption."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " OECD DAC1 · 2015 to 2022 · Current US dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " Germany's gross national income based on purchasing power parity in international dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " World Development Indicators · 2015 to 2022."
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " Germany's gross national income based on purchasing power parity per capita in international dollars."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " World Development Indicators · 2015 to 2022."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "direction_discarded",
+     "detail": "Germany was named as the provider; this shape reports the place as its own subject, so the direction was dropped.",
+     "severity": "warn"
+    }
+   ]
+  }
+ ],
+ "question": "Germany's ODA and GNI from 2015 to 2022",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "Germany's gross disbursements for official development assistance, 2015 to 2022. Current US dollars · OECD DAC1. Gross national income has 3 readings. Germany's primary income for gross of fixed capital consumption. OECD DAC1 · 2015 to 2022 · Current US dollars. Germany's gross national income based on purchasing power parity in international dollars. World Development Indicators · 2015 to 2022. Germany's gross national income based on purchasing power parity per capita in international dollars. World Development Indicators · 2015 to 2022.",
+ "status": "mixed"
+}

@@ -659,7 +659,7 @@ def provenance_object(provenance: Provenance) -> dict[str, Any]:
         "ref": None if ref is None else ref_object(ref),
         "pinned": provenance.pinned,
         "held_until": _day_text(provenance.held_until),
-        "warnings": [asdict(notice) for notice in provenance.warnings],
+        "warnings": [_warning_object(notice) for notice in provenance.warnings],
         "complete": provenance.complete,
         "missing": [_gap_object(gap) for gap in provenance.missing],
         "members": [
@@ -856,6 +856,17 @@ def _load_day(value: object, pointer: str) -> date | None:
     if value is None:
         return None
     return _load_held_until(_iso(value, pointer, _ISO_DATE), pointer)
+
+
+def _warning_object(notice: Notice) -> dict[str, Any]:
+    """A warning as a provenance record stores it: the four members the record
+    format names, so a `/v2` warning's `params` stay out."""
+    return {
+        "code": notice.code,
+        "severity": notice.severity,
+        "message": notice.message,
+        "spec_id": notice.spec_id,
+    }
 
 
 def _load_warning(value: object, pointer: str) -> Notice:
