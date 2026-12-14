@@ -67,6 +67,7 @@ from dfo._core.refs import Member
 from dfo._datasets.build import file_params
 from dfo._datasets.resolve import selector_path
 from dfo.errors import DfoError
+from dfo.types import DefinitePart
 
 QUESTION = "Kenya population, 2015 to 2024"
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]
@@ -299,7 +300,7 @@ def check_stat_vars(client: Client) -> None:
 
 def check_follow(client: Client) -> None:
     """Follow the first source row a part offers and require an answer whose
-    part reads from that source."""
+    part at the same index has a definite reading from that source."""
     try:
         answer = client.search(FOLLOWED)
         offered = [
@@ -319,7 +320,18 @@ def check_follow(client: Client) -> None:
         raise PreflightError(
             f"{FOLLOW_REFUSED}: {type(error).__name__}: {error}"
         ) from error
-    current = [row.key for row in followed.parts[index].sources if row.current]
+    if len(followed.parts) <= index:
+        raise PreflightError(
+            f"{FOLLOW_REFUSED}: following {key} gave {len(followed.parts)} parts,"
+            f" none at index {index}, trace {followed.trace_id}"
+        )
+    part = followed.parts[index]
+    if not isinstance(part, DefinitePart):
+        raise PreflightError(
+            f"{FOLLOW_REFUSED}: following {key} gave a {part.status} part with no"
+            f" reading, trace {followed.trace_id}"
+        )
+    current = [row.key for row in part.sources if row.current]
     if followed.trace_id == answer.trace_id or current != [key]:
         raise PreflightError(
             f"{FOLLOW_REFUSED}: following {key} gave the current sources {current},"

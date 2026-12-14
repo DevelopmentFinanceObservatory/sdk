@@ -31,7 +31,7 @@ For a file, the API answers with a redirect to a signed storage address. The gat
 
 `client.lookup.statVars()` reads the StatVar table in one request. The answer's `ETag` names the table's sha256, and the client checks the bytes against it and skips decoding a table it already holds. The API lists `ETag` in `Access-Control-Expose-Headers`, so a page on another origin reads it. A response without it throws `ContractError` (`unexpected_response`). The route's preflight allows no `Authorization` or `X-API-Key`, so a page reads the table with a client made without an API key. In a page the client sends no `If-None-Match`, so the browser's HTTP cache keeps the table for 60 seconds and then revalidates it, and a 304 reaches the page as the cached 200.
 
-`max-age` is how long the browser keeps an answer, and `s-maxage` how long the headers let a shared cache, such as the CDN in front of the site, keep it. Every other answer on the datasets routes, a refusal, a redirect the gateway did not follow, or a 202 for a build, is `no-store`. A page on any other origin calls your own server route, as in [Answer a question from a page](#answer-a-question-from-a-page), or a proxy of the API on the page's own origin.
+`max-age` is how long the browser keeps an answer, and `s-maxage` how long the headers let a shared cache, such as the CDN in front of the site, keep it. Every other answer on the datasets routes, a refusal, a redirect the gateway did not follow, or a 202 for a build, is `no-store`. For a route the table does not open to its origin, a page calls your own server route, as in [Answer a question from a page](#answer-a-question-from-a-page), or a proxy of the API on the page's own origin.
 
 ### Open on a frozen snapshot
 
@@ -556,7 +556,7 @@ The route's `new Client()` reads `DFO_API_KEY` from the server's environment. Se
 
 Search, builds, and the other routes that spend a key answer browsers on `developmentfinance.org` alone. A page on another origin calls your own server route, such as the one above, or a proxy of the API on the page's origin with `new Client({ baseUrl: "/api/v1" })`. [The routes a page may call](#the-routes-a-page-may-call) lists the reads a page makes directly.
 
-The website issues secret `dfo_k_` keys only, so a page sends no key. Pages on `developmentfinance.org` call the API directly, and a page on another origin calls your server route or a same-origin proxy. In a browser page or worker, `new Client()` throws an `InvalidRequestError` (`invalid_argument`) for a secret `dfo_k_` key from `apiKey`, and the first request rejects with it for one in `headers` or from `headerProvider`. No request leaves. `dangerouslyAllowBrowser: true` turns that check off, for a page only you can open.
+The website issues secret `dfo_k_` keys only, so a page sends no key. Pages on `developmentfinance.org` search and build directly, and a page on another origin searches and builds through your server route or a same-origin proxy. In a browser page or worker, `new Client()` throws an `InvalidRequestError` (`invalid_argument`) for a secret `dfo_k_` key from `apiKey`, and the first request rejects with it for one in `headers` or from `headerProvider`. No request leaves. `dangerouslyAllowBrowser: true` turns that check off, for a page only you can open.
 
 ## Next
 
