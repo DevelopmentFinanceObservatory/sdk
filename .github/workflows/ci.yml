@@ -335,30 +335,17 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read the contract source rev
-        id: source
-        run: echo "rev=$(cat contract/SOURCE)" >> "$GITHUB_OUTPUT"
-
-      - name: Check out spec-kit at the source rev
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: DevelopmentFinanceObservatory/spec-kit
-          ref: ${{ steps.source.outputs.rev }}
-          fetch-depth: 0
-          path: spec-kit
-          persist-credentials: false
-
-      - name: Check out dfo-apis dev
+      - name: Check out the API integration branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DevelopmentFinanceObservatory/apis
-          ref: dev
-          sparse-checkout: pyproject.toml
+          ref: v2
+          fetch-depth: 0
           path: apis
           persist-credentials: false
 
-      - name: Check that SOURCE is at or behind the dfo-apis pin
-        run: scripts/check_contract_pin.py spec-kit apis/pyproject.toml
+      - name: Check that SOURCE belongs to apis v2
+        run: scripts/check_contract_pin.py apis
 
   # actionlint (with shellcheck over every run block) and zizmor read the files
   # under .github only. The actionlint image is pinned by digest and zizmor by

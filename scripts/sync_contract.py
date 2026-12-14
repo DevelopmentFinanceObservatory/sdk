@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Fetch `contract/` from spec-kit at the commit `contract/SOURCE` names.
+"""Sync client data and the served schema from the apis commit in contract/SOURCE.
 
-The client contract is package data of `dfo_client_contract`, kept in the spec-kit
-repository at `python/client-contract/src/dfo_client_contract/`, and the rules it
-states are that package's `python/client-contract/README.md`. Both clients read a
-copy of them from `contract/`, the README as `contract/README.md`. The repository
-commits only `contract/SOURCE`, the spec-kit commit; this script fetches the rest
-from the GitHub archive of that commit and records it in `contract/.synced`, so a
-second run with the same SOURCE does nothing.
-
-    uv run --no-project --python '>=3.12' scripts/sync_contract.py
-    uv run --no-project --python '>=3.12' scripts/sync_contract.py --from PATH_TO_SPEC_KIT
-
-The first fetches spec-kit at SOURCE. The second copies a spec-kit checkout and writes
-SOURCE. The script needs Python 3.12 or later, which uv provides where the system
-Python is older.
-
-The `--from` form serves a contract change that is not pushed to spec-kit yet.
-Python modules and bytecode in the package are code and stay out of the copy.
-Each run builds the new copy in a scratch directory beside `contract/` and swaps
-it into place, so a failed run leaves the old copy as it was.
+Use --from PATH_TO_APIS to record a clean local revision. The scenario source
+identifies the recording, which can predate the served schema.
 """
 
 import argparse
@@ -37,11 +20,9 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contract"
 MARKER = ".synced"
-ARCHIVE = (
-    "https://github.com/DevelopmentFinanceObservatory/spec-kit/archive/{rev}.tar.gz"
-)
-PACKAGE_DATA = PurePosixPath("python/client-contract/src/dfo_client_contract")
-PACKAGE_README = PurePosixPath("python/client-contract/README.md")
+ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.tar.gz"
+PACKAGE_DATA = PurePosixPath("contract/client")
+PACKAGE_README = PurePosixPath("contract/client/README.md")
 OWN_FILES = frozenset({"README.md", "SOURCE", MARKER})
 CODE_SUFFIXES = frozenset({".py", ".pyc", ".typed"})
 IGNORED_NAMES = frozenset({".DS_Store"})
@@ -76,7 +57,11 @@ def is_contract_file(path: PurePosixPath) -> bool:
 
 
 def destination(path: PurePosixPath) -> PurePosixPath | None:
-    """Where a spec-kit file lands in the copy, or None when it stays out."""
+    """Where a apis file lands in the copy, or None when it stays out."""
+    if path == PurePosixPath("contract/openapi.json"):
+        return PurePosixPath("served/openapi.json")
+    if path == PACKAGE_DATA / "scenario-source.json":
+        return PurePosixPath("served/SOURCE.json")
     if path == PACKAGE_README:
         return PurePosixPath("README.md")
     if not path.is_relative_to(PACKAGE_DATA):
@@ -92,7 +77,7 @@ def recorded(name: str) -> str | None:
 
 
 def source_rev() -> str:
-    """The spec-kit commit `contract/SOURCE` names.
+    """The apis commit `contract/SOURCE` names.
 
     Raises:
         FetchError: SOURCE is missing, or does not hold a full commit SHA.
@@ -135,10 +120,10 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
 
 
 def extract(archive: tarfile.TarFile, target: Path) -> int:
-    """Extract the contract files of a spec-kit archive into `target`."""
+    """Extract the contract files of a apis archive into `target`."""
     count = 0
     for member in archive:
-        # The archive holds one top-level directory, `spec-kit-<rev>/`.
+        # The archive holds one top-level directory, `apis-<rev>/`.
         _, _, inner = member.name.partition("/")
         landing = destination(PurePosixPath(inner))
         if landing is None or not member.isfile():
@@ -150,7 +135,7 @@ def extract(archive: tarfile.TarFile, target: Path) -> int:
 
 
 def fetch(rev: str) -> int:
-    """Replace `contract/` with the contract files of spec-kit at `rev`.
+    """Replace `contract/` with the contract files of apis at `rev`.
 
     Returns:
         The number of files fetched, the README included.
@@ -171,7 +156,11 @@ def fetch(rev: str) -> int:
             raise FetchError(
                 f"could not fetch the client contract from {url}: {error}"
             ) from error
-        if not (target / "README.md").is_file() or count < 2:
+        if (
+            not (target / "README.md").is_file()
+            or not (target / "served/openapi.json").is_file()
+            or count < 2
+        ):
             raise FetchError(f"{url} holds no {PACKAGE_README} or no {PACKAGE_DATA}")
         return count
 
@@ -192,7 +181,7 @@ def ensure_current() -> int | None:
         rev = source_rev()
         if is_current(rev):
             return None
-        print(f"fetching contract/ from spec-kit at {rev}", file=sys.stderr)
+        print(f"fetching contract/ from apis at {rev}", file=sys.stderr)
         return fetch(rev)
     except FetchError as error:
         raise FetchError(
@@ -208,8 +197,8 @@ def require_current() -> None:
         sys.exit(str(error))
 
 
-def copy_checkout(spec_kit: Path, rev: str) -> int:
-    """Replace `contract/` with the contract files of a spec-kit checkout.
+def copy_checkout(apis: Path, rev: str) -> int:
+    """Replace `contract/` with the contract files of a apis checkout.
 
     Returns:
         The number of files copied, the README included.
@@ -218,10 +207,10 @@ def copy_checkout(spec_kit: Path, rev: str) -> int:
     def fill(target: Path) -> int:
         count = 0
         for path in [
-            spec_kit / PACKAGE_README,
-            *sorted((spec_kit / PACKAGE_DATA).rglob("*")),
+            apis / "contract/openapi.json",
+            *sorted((apis / PACKAGE_DATA).rglob("*")),
         ]:
-            landing = destination(PurePosixPath(path.relative_to(spec_kit).as_posix()))
+            landing = destination(PurePosixPath(path.relative_to(apis).as_posix()))
             if landing is None or not path.is_file():
                 continue
             (target / landing).parent.mkdir(parents=True, exist_ok=True)
@@ -240,7 +229,7 @@ def main(argv: list[str] | None = None) -> int:
         dest="checkout",
         type=Path,
         metavar="PATH_TO_SPEC_KIT",
-        help="copy from a spec-kit checkout and write its HEAD to SOURCE",
+        help="copy from a apis checkout and write its HEAD to SOURCE",
     )
     parser.add_argument(
         "--allow-dirty",
@@ -264,13 +253,13 @@ def main(argv: list[str] | None = None) -> int:
             print(f"fetched {count} files at {rev}")
         return 0
 
-    spec_kit = args.checkout
-    if not (spec_kit / PACKAGE_DATA).is_dir():
-        parser.error(f"{spec_kit / PACKAGE_DATA} is not a directory")
-    if not (spec_kit / PACKAGE_README).is_file():
-        parser.error(f"{spec_kit / PACKAGE_README} is not a file")
+    apis = args.checkout
+    if not (apis / PACKAGE_DATA).is_dir():
+        parser.error(f"{apis / PACKAGE_DATA} is not a directory")
+    if not (apis / PACKAGE_README).is_file():
+        parser.error(f"{apis / PACKAGE_README} is not a file")
     dirty = git(
-        spec_kit, "status", "--porcelain", "--", str(PACKAGE_DATA), str(PACKAGE_README)
+        apis, "status", "--porcelain", "--", str(PACKAGE_DATA), "contract/openapi.json"
     )
     if dirty and not args.allow_dirty:
         parser.error(
@@ -278,8 +267,8 @@ def main(argv: list[str] | None = None) -> int:
             "SOURCE would name a revision that does not hold them; commit first or "
             "pass --allow-dirty"
         )
-    rev = git(spec_kit, "rev-parse", "HEAD")
-    count = copy_checkout(spec_kit, rev)
+    rev = git(apis, "rev-parse", "HEAD")
+    count = copy_checkout(apis, rev)
     print(f"copied {count} files at {rev}")
     return 0
 

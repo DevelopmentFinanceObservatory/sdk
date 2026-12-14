@@ -1,4 +1,4 @@
-// Brings contract/ to the spec-kit commit contract/SOURCE names, by running the repository's one
+// Brings contract/ to the apis commit contract/SOURCE names, by running the repository's one
 // fetcher, scripts/sync_contract.py, through uv on Python 3.12 or later. The fetcher does nothing
 // when contract/.synced already names SOURCE. The package scripts that read contract/ run this
 // first. It exits non-zero when uv is missing, and when the fetch fails, whose own error names

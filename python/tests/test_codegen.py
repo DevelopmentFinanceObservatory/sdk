@@ -249,22 +249,23 @@ class _CutOffResponse:
         raise http.client.IncompleteRead(b"partial")
 
 
-def _spec_kit_archive(
+def _apis_archive(
     tmp_path: Path, rev: str, extra: dict[str, bytes] | None = None
 ) -> str:
-    """Write a spec-kit archive at `rev` and return a URL template that reaches it.
+    """Write a apis archive at `rev` and return a URL template that reaches it.
 
     `extra` maps member paths below the archive's top directory to file content.
     """
-    top = tmp_path / f"spec-kit-{rev}"
+    top = tmp_path / f"apis-{rev}"
     package = top / sync_contract.PACKAGE_DATA
     (package / "rules").mkdir(parents=True)
     (package / "rules" / "paths.json").write_text("{}")
     (package / "actions.json").write_text("[]")
+    (top / "contract" / "openapi.json").write_text("{}")
     (package / "__init__.py").write_text("")
     (package / "py.typed").write_text("")
     (top / sync_contract.PACKAGE_README).write_text("# Rules\n")
-    (top / "README.md").write_text("# spec-kit\n")
+    (top / "README.md").write_text("# apis\n")
     with tarfile.open(tmp_path / f"{rev}.tar.gz", "w:gz") as archive:
         archive.add(top, arcname=top.name)
         for name, content in (extra or {}).items():
@@ -282,9 +283,9 @@ def test_the_fetch_copies_the_contract_files_once(
     (contract / "SOURCE").write_text(f"{_REV}\n")
     (contract / "stale.json").write_text("{}")
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(sync_contract, "ARCHIVE", _spec_kit_archive(tmp_path, _REV))
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
 
-    assert sync_contract.ensure_current() == 3
+    assert sync_contract.ensure_current() == 4
 
     files = sorted(
         path.relative_to(contract).as_posix()
@@ -297,6 +298,7 @@ def test_the_fetch_copies_the_contract_files_once(
         "SOURCE",
         "actions.json",
         "rules/paths.json",
+        "served/openapi.json",
     ]
     assert (contract / "README.md").read_text() == "# Rules\n"
     (tmp_path / f"{_REV}.tar.gz").unlink()
@@ -328,9 +330,7 @@ def test_a_failed_fetch_leaves_the_copy_and_names_the_command(
     (contract / "SOURCE").write_text(f"{source}\n")
     (contract / "actions.json").write_text("[]")
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(
-        sync_contract, "ARCHIVE", _spec_kit_archive(tmp_path, _REV, extra)
-    )
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV, extra))
     if cut_off:
         monkeypatch.setattr(
             sync_contract.urllib.request,
@@ -344,8 +344,8 @@ def test_a_failed_fetch_leaves_the_copy_and_names_the_command(
     assert sync_contract.FETCH_COMMAND in str(error.value)
     assert sorted(path.name for path in tmp_path.iterdir()) == [
         f"{_REV}.tar.gz",
+        f"apis-{_REV}",
         "contract",
-        f"spec-kit-{_REV}",
     ]
     assert sorted(path.name for path in contract.iterdir()) == [
         "SOURCE",

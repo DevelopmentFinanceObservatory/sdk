@@ -89,6 +89,12 @@ class AskedPopulation(TypedDict):
     parties: list[Party]
 
 
+type AskedReadingKind = Literal["node", "oecd", "total"]
+
+
+type AskedReadingRef = str
+
+
 type Member = str
 
 
@@ -301,6 +307,11 @@ class DataBuilds(TypedDict):
     code_index: NotRequired[str | None]
 
 
+class DataCommonsRef(TypedDict):
+    id: Literal["dfo", "base", "un_system"]
+    label: str
+
+
 class DatasetHead(TypedDict):
     spec_id: str
     content_version: str | None
@@ -308,6 +319,30 @@ class DatasetHead(TypedDict):
 
 class DatasetHeads(TypedDict):
     heads: list[DatasetHead]
+
+
+class DatasetsCapabilityCaps(TypedDict):
+    definition_candidate_cap: int
+    definition_subject_ceiling: int
+    sync_budget_rows: int
+    sync_budget_requests: int
+    async_max_rows: int
+    async_max_requests: int
+    pivot_max_output_cells: int
+    groupby_fold_max_rows: int
+    operation_retention_days: int
+
+
+class DatasetsCodeIndexStamp(TypedDict):
+    content_hash: str
+    exported_at: str
+    code_counts: dict[str, int]
+
+
+class DatasetsReportedShare(TypedDict):
+    basis: Literal["value", "series"]
+    share: float
+    against: int
 
 
 class DateRange(TypedDict):
@@ -353,6 +388,7 @@ class Departure(TypedDict):
         "group_read_as_members",
         "whole_total_read",
         "whole_total_unpublished",
+        "official_donors_read",
         "direction_discarded",
         "organisation_read_as_source",
         "direction_inferred",
@@ -617,12 +653,14 @@ class FrameDimensionValuesResponse(TypedDict):
     dimension: str
     values: list[str]
     total_count: int
+    labels: dict[str, str]
 
 
 class FrameFilteredViewResponse(TypedDict):
     dimensions: list[FrameDimensionMatch]
     period_grain: str
     coverage: tuple[str, str] | None
+    labels: dict[str, str]
 
 
 class FramePair(TypedDict):
@@ -642,12 +680,35 @@ class FrameStructuralViewResponse(TypedDict):
     coverage: tuple[str, str] | None
     series_count: int
     selects_per_period: bool
+    labels: dict[str, str]
 
 
 class Freshness(TypedDict):
     release_frequency: str | None
     release_frequency_label: str | None
     refresh_type: str | None
+
+
+class GraphCapabilityCaps(TypedDict):
+    node_pool_size: int
+    resolve_timeout_seconds: int
+    node_timeout_seconds: int
+    max_dcid_chars: int
+    max_node_batch_dcids: int
+    max_check_rows: int
+    max_check_constraint_properties: int
+    max_check_observation_properties: int
+    max_search_query_chars: int
+
+
+class GraphCapabilityDoor(TypedDict):
+    name: str
+    live: bool
+
+
+class GraphDataCommonsRef(TypedDict):
+    id: Literal["dfo", "base", "un_system"]
+    label: str
 
 
 class GraphJsonSchema(TypedDict):
@@ -658,6 +719,31 @@ class GraphJsonSchema(TypedDict):
 class GraphRef(TypedDict):
     ref: str
     label: str
+
+
+type Text = str
+
+
+class GraphResolveRequest(TypedDict):
+    texts: list[Text]
+    kinds: NotRequired[
+        list[
+            Literal[
+                "country",
+                "continent",
+                "subregion",
+                "continental_union",
+                "organisation",
+                "aggregate",
+                "place_other",
+                "group",
+                "code",
+                "other",
+            ]
+        ]
+    ]
+    code_system: NotRequired[str | None]
+    expand: NotRequired[list[Literal["members"]]]
 
 
 type ByItem = str
@@ -799,6 +885,8 @@ class LeftOut(TypedDict):
     count: int
     of: Literal["entities", "periods", "entity_periods", "pooled_entities"]
     role: NotRequired[str]
+    unranked_members: NotRequired[int]
+    undeclared_totals: NotRequired[int]
 
 
 class LeftOutSeriesBody(TypedDict):
@@ -870,6 +958,7 @@ class NewestFrameDimensionValuesResponse(TypedDict):
     dimension: str
     values: list[str]
     total_count: int
+    labels: dict[str, str]
 
 
 class NewestFrameFilteredViewResponse(TypedDict):
@@ -878,6 +967,7 @@ class NewestFrameFilteredViewResponse(TypedDict):
     dimensions: list[FrameDimensionMatch]
     period_grain: str
     coverage: tuple[str, str] | None
+    labels: dict[str, str]
 
 
 class NewestFrameStructuralViewResponse(TypedDict):
@@ -888,6 +978,7 @@ class NewestFrameStructuralViewResponse(TypedDict):
     coverage: tuple[str, str] | None
     series_count: int
     selects_per_period: bool
+    labels: dict[str, str]
 
 
 class NoDataDenominator(TypedDict):
@@ -1240,10 +1331,17 @@ class ReplayedFrameResponse(TypedDict):
     content_version: str
 
 
+class ReportedShare(TypedDict):
+    basis: Literal["value", "series"]
+    share: float
+    against: int
+
+
 class ResolveOptions(TypedDict):
     include_option_coverage: NotRequired[bool | None]
     include_observations: NotRequired[bool | None]
     include_skills: NotRequired[bool | None]
+    skip_cache: NotRequired[bool]
 
 
 class ResolveResult(TypedDict):
@@ -1452,6 +1550,43 @@ class ScopeSource(TypedDict):
     kind: Literal["provenance", "dataset", "source"]
 
 
+class SearchCapabilityCaps(TypedDict):
+    max_query_chars: int
+    max_candidates: int
+    max_variables: int
+    obs_preview_points: int
+    obs_inline_max: int
+    role_bulk_rank_max_rows: int
+    max_options: int
+    max_parts: int
+    max_code_parts: int
+    max_entities: int
+    max_part_entities: int
+    max_variable_text_chars: int
+    max_entry_variable_text_chars: int
+    max_entity_text_chars: int
+    max_role_text_chars: int
+    max_time_text_chars: int
+    max_unit_text_chars: int
+    max_source_text_chars: int
+    max_stated_scope_texts: int
+    max_stated_scope_text_chars: int
+    region_max_members: int
+    scope_min_year: int
+    scope_max_window_years: int
+
+
+class SearchCapabilityDoor(TypedDict):
+    name: str
+    live: bool
+
+
+class SearchCodeIndexStamp(TypedDict):
+    content_hash: str
+    exported_at: str
+    code_counts: dict[str, int]
+
+
 type SearchQuery = str
 
 
@@ -1634,6 +1769,27 @@ class SlotKey(TypedDict):
     label: str
 
 
+class SourceBlock(TypedDict):
+    publisher: NodeRef | None
+    parent: NodeRef | None
+    license: str | None
+    license_type: str | None
+    url: str | None
+    source_data_url: str | None
+    description_url: str | None
+    transformation_logic_url: str | None
+    last_data_refresh_date: str | None
+    next_data_refresh_date: str | None
+    earliest_observation_date: str | None
+    latest_observation_date: str | None
+    partial_observation_date: str | None
+    freshness: Freshness
+    data_commons: GraphDataCommonsRef | None
+    documentation: str
+    licence: NotRequired[str | None]
+    licence_type: NotRequired[str | None]
+
+
 class SourceCode(TypedDict):
     provenance: str
     code: str
@@ -1652,6 +1808,31 @@ class SourceMention(TypedDict):
     text: NotRequired[str | None]
     ref: NotRequired[str | None]
     polarity: NotRequired[Literal["include", "exclude"]]
+
+
+class SourceNode(TypedDict):
+    ref: str
+    label: str | None
+    types: list[str]
+    description: str | None
+    links: dict[
+        Literal[
+            "codes",
+            "children",
+            "members",
+            "countries",
+            "datasets",
+            "variables",
+            "facets",
+        ],
+        str,
+    ]
+    gaps: list[str]
+    built_from: dict[
+        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
+    ]
+    kind: Literal["source"]
+    source: SourceBlock
 
 
 class SourceNodeRef(TypedDict):
@@ -1935,6 +2116,13 @@ class YearRangeModel(TypedDict):
     end: NotRequired[int | None]
 
 
+class YearsWithData(TypedDict):
+    start_year: int
+    end_year: int
+    gap_years: NotRequired[list[int] | None]
+    gaps_known: NotRequired[bool]
+
+
 type FieldContentVersion = str
 
 
@@ -1960,125 +2148,6 @@ class FieldRefSpec(TypedDict):
 
 
 type FieldText = str
-
-
-class DatasetsApiCapabilitiesCapabilityCaps(TypedDict):
-    definition_candidate_cap: int
-    definition_subject_ceiling: int
-    sync_budget_rows: int
-    sync_budget_requests: int
-    async_max_rows: int
-    async_max_requests: int
-    pivot_max_output_cells: int
-    groupby_fold_max_rows: int
-    operation_retention_days: int
-
-
-class DatasetsApiCapabilitiesCodeIndexStamp(TypedDict):
-    content_hash: str
-    exported_at: str
-    code_counts: dict[str, int]
-
-
-class DatasetsApiManifestModelsReportedShare(TypedDict):
-    basis: Literal["value", "series"]
-    share: float
-    against: int
-
-
-class GraphApiCapabilitiesCapabilityCaps(TypedDict):
-    node_pool_size: int
-    resolve_timeout_seconds: int
-    node_timeout_seconds: int
-    max_dcid_chars: int
-    max_node_batch_dcids: int
-    max_check_rows: int
-    max_check_constraint_properties: int
-    max_check_observation_properties: int
-    max_search_query_chars: int
-
-
-class GraphApiCapabilitiesCapabilityDoor(TypedDict):
-    name: str
-    live: bool
-
-
-class GraphApiOriginModelsDataCommonsRef(TypedDict):
-    id: Literal["dfo", "base", "un_system"]
-    label: str
-
-
-type Text = str
-
-
-class GraphApiResolveModelsResolveRequest(TypedDict):
-    texts: list[Text]
-    kinds: NotRequired[
-        list[
-            Literal[
-                "country",
-                "continent",
-                "subregion",
-                "continental_union",
-                "organisation",
-                "aggregate",
-                "place_other",
-                "group",
-                "code",
-                "other",
-            ]
-        ]
-    ]
-    code_system: NotRequired[str | None]
-    expand: NotRequired[list[Literal["members"]]]
-
-
-class SearchEngineCapabilitiesCapabilityCaps(TypedDict):
-    max_query_chars: int
-    max_candidates: int
-    max_variables: int
-    obs_preview_points: int
-    obs_inline_max: int
-    role_bulk_rank_max_rows: int
-    max_options: int
-    max_parts: int
-    max_code_parts: int
-    max_entities: int
-    max_part_entities: int
-    max_variable_text_chars: int
-    max_entry_variable_text_chars: int
-    max_entity_text_chars: int
-    max_role_text_chars: int
-    max_time_text_chars: int
-    max_unit_text_chars: int
-    max_source_text_chars: int
-    max_stated_scope_texts: int
-    max_stated_scope_text_chars: int
-    region_max_members: int
-    scope_min_year: int
-    scope_max_window_years: int
-
-
-class SearchEngineCapabilitiesCapabilityDoor(TypedDict):
-    name: str
-    live: bool
-
-
-class SearchEngineCapabilitiesCodeIndexStamp(TypedDict):
-    content_hash: str
-    exported_at: str
-    code_counts: dict[str, int]
-
-
-class SearchModelsCoverageReportedShare(TypedDict):
-    basis: Literal["value", "series"]
-    share: float
-    against: int
-
-
-class SearchModelsGrammarDataCommonsRef(TypedDict):
-    id: Literal["dfo", "base", "un_system"]
-    label: str
 
 
 class Alternative(TypedDict):
@@ -2169,6 +2238,13 @@ class AskedExclusion(TypedDict):
     phrase: str
     organisations: NotRequired[list[AskedOrganisation]]
     idle_measure: NotRequired[str | None]
+
+
+class AskedReading(TypedDict):
+    reading: AskedReadingKind
+    ref: AskedReadingRef
+    total: NotRequired[AskedReadingRef | None]
+    group_id: NotRequired[AskedReadingRef | None]
 
 
 class AskedSet(TypedDict):
@@ -2354,6 +2430,31 @@ class DatasetEntry(TypedDict):
     licence_type: NotRequired[str | None]
 
 
+class DatasetNode(TypedDict):
+    ref: str
+    label: str | None
+    types: list[str]
+    description: str | None
+    links: dict[
+        Literal[
+            "codes",
+            "children",
+            "members",
+            "countries",
+            "datasets",
+            "variables",
+            "facets",
+        ],
+        str,
+    ]
+    gaps: list[str]
+    built_from: dict[
+        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
+    ]
+    kind: Literal["dataset"]
+    dataset: SourceBlock
+
+
 class DatasetRoot(TypedDict):
     spec_id: str
     content_version: str
@@ -2377,6 +2478,38 @@ class DatasetVersionsPage(TypedDict):
     versions: list[DatasetVersion]
     next_cursor: str | None
     complete: bool
+
+
+class DatasetsCapabilities(TypedDict):
+    capability_version: str
+    build: str
+    schema_versions: list[int]
+    operation_envelope_active: bool
+    input_kinds: list[CapabilityKind]
+    formats: list[CapabilityFormat]
+    bundle_active: bool
+    recipe_classes: list[str]
+    programmatic_pinning: bool
+    enrichment_fields: list[str]
+    decode_code_systems: list[str]
+    default_facet_policies_live: bool
+    default_facet_policy: DeploymentFacetPolicy | None
+    summability_declarations_live: bool
+    summable_axes: list[str]
+    groupby_level_axes: list[str]
+    analysis_execution_identity: dict[str, str]
+    caps: DatasetsCapabilityCaps
+    code_index: DatasetsCodeIndexStamp
+
+
+class DatasetsHeldBack(TypedDict):
+    kind: Literal["partial", "projected"]
+    served: bool
+    source: str
+    source_name: NotRequired[str | None]
+    start_year: int
+    end_year: int
+    reported_share: NotRequired[DatasetsReportedShare | None]
 
 
 class DefinitionText(TypedDict):
@@ -2494,6 +2627,58 @@ class FrameMoved(TypedDict):
     frame: FramePair
 
 
+class GraphCapabilities(TypedDict):
+    capability_version: str
+    build: str
+    data_builds: DataBuilds
+    doors: list[GraphCapabilityDoor]
+    kinds: list[
+        Literal[
+            "country",
+            "continent",
+            "subregion",
+            "continental_union",
+            "place_other",
+            "aggregate",
+            "organisation",
+            "group",
+            "stat_var",
+            "code_system",
+            "code",
+            "unit",
+            "source",
+            "dataset",
+            "provenance",
+            "other",
+        ]
+    ]
+    resolve_kinds: list[
+        Literal[
+            "country",
+            "continent",
+            "subregion",
+            "continental_union",
+            "place_other",
+            "aggregate",
+            "organisation",
+            "group",
+            "stat_var",
+            "code_system",
+            "code",
+            "unit",
+            "source",
+            "dataset",
+            "provenance",
+            "other",
+        ]
+    ]
+    recipe_classes: list[str]
+    node_shape_gaps: list[str]
+    source_document_gaps: list[str]
+    source_catalogue_curated: bool
+    caps: GraphCapabilityCaps
+
+
 class Headline(TypedDict):
     year: int
     year_named: bool
@@ -2503,6 +2688,16 @@ class Headline(TypedDict):
     role_counts: dict[str, int]
     recent_years: list[HeadlineYear]
     missing_year: NotRequired[MissingYear | None]
+
+
+class HeldBack(TypedDict):
+    kind: HeldKind
+    served: bool
+    source: str
+    source_name: str | None
+    start_year: int
+    end_year: int
+    reported_share: ReportedShare | None
 
 
 class IdentityFacetValueRequest(TypedDict):
@@ -2700,11 +2895,36 @@ class PlaceOtherNode(TypedDict):
     place_other: PlaceBlock
 
 
+class ProvenanceNode(TypedDict):
+    ref: str
+    label: str | None
+    types: list[str]
+    description: str | None
+    links: dict[
+        Literal[
+            "codes",
+            "children",
+            "members",
+            "countries",
+            "datasets",
+            "variables",
+            "facets",
+        ],
+        str,
+    ]
+    gaps: list[str]
+    built_from: dict[
+        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
+    ]
+    kind: Literal["provenance"]
+    provenance: SourceBlock
+
+
 class ProvenanceRef(TypedDict):
     ref: str
     label: str
     source: NotRequired[SourceRef | None]
-    data_commons: NotRequired[SearchModelsGrammarDataCommonsRef | None]
+    data_commons: NotRequired[DataCommonsRef | None]
     documentation: NotRequired[str]
 
 
@@ -2760,7 +2980,7 @@ class ResolvedFacet(TypedDict):
     label: NotRequired[str | None]
     currency: NotRequired[str | None]
     source: NotRequired[SourceRef | None]
-    data_commons: NotRequired[SearchModelsGrammarDataCommonsRef | None]
+    data_commons: NotRequired[DataCommonsRef | None]
     documentation: NotRequired[str | None]
     account: NotRequired[FlowAccount | None]
     selection: NotRequired[Literal["per_series"] | None]
@@ -2861,6 +3081,18 @@ class ScopeChoice(TypedDict):
     options: list[Option]
 
 
+class SearchCapabilities(TypedDict):
+    capability_version: str
+    build: str
+    axes: list[str]
+    facet_axes: list[str]
+    recipe_classes: list[str]
+    doors: list[SearchCapabilityDoor]
+    default_policies: list[CapabilityDefaultPolicy]
+    caps: SearchCapabilityCaps
+    code_index: SearchCodeIndexStamp
+
+
 class Series(TypedDict):
     measurement_method: NodeRef | None
     observation_period: str | None
@@ -2877,14 +3109,14 @@ class SeriesFacetRef(TypedDict):
     ref: str
     label: NotRequired[str | None]
     source: NotRequired[SourceRef | None]
-    data_commons: NotRequired[SearchModelsGrammarDataCommonsRef | None]
+    data_commons: NotRequired[DataCommonsRef | None]
     documentation: NotRequired[str | None]
     reporting_organisation: NotRequired[SeriesFacetRef | None]
 
 
 class ShapeUpstream(TypedDict):
     source: SourceRef
-    data_commons: SearchModelsGrammarDataCommonsRef
+    data_commons: DataCommonsRef
 
 
 class ShareCardModel(TypedDict):
@@ -2952,30 +3184,9 @@ class SourceAvailability(TypedDict):
     series: list[Series]
 
 
-class SourceBlock(TypedDict):
-    publisher: NodeRef | None
-    parent: NodeRef | None
-    license: str | None
-    license_type: str | None
-    url: str | None
-    source_data_url: str | None
-    description_url: str | None
-    transformation_logic_url: str | None
-    last_data_refresh_date: str | None
-    next_data_refresh_date: str | None
-    earliest_observation_date: str | None
-    latest_observation_date: str | None
-    partial_observation_date: str | None
-    freshness: Freshness
-    data_commons: GraphApiOriginModelsDataCommonsRef | None
-    documentation: str
-    licence: NotRequired[str | None]
-    licence_type: NotRequired[str | None]
-
-
 class SourceCatalogueEntry(TypedDict):
     source: SourceNodeRef
-    data_commons: GraphApiOriginModelsDataCommonsRef
+    data_commons: GraphDataCommonsRef
     datasets: list[DatasetEntry]
     exclusions: list[Exclusion]
 
@@ -2984,36 +3195,14 @@ class SourceDetails(TypedDict):
     name_of_source: str | None
     publisher: str | None
     source: SourceNodeRef | None
-    data_commons: GraphApiOriginModelsDataCommonsRef | None
+    data_commons: GraphDataCommonsRef | None
     description: str | None
     source_url: str | None
     source_data_url: str | None
     citation: str | None
 
 
-class SourceNode(TypedDict):
-    ref: str
-    label: str | None
-    types: list[str]
-    description: str | None
-    links: dict[
-        Literal[
-            "codes",
-            "children",
-            "members",
-            "countries",
-            "datasets",
-            "variables",
-            "facets",
-        ],
-        str,
-    ]
-    gaps: list[str]
-    built_from: dict[
-        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
-    ]
-    kind: Literal["source"]
-    source: SourceBlock
+type StatedEntry = Entry
 
 
 class StatedScopeEntry(TypedDict):
@@ -3201,112 +3390,6 @@ class FieldRefMember(TypedDict):
     artifact: NotRequired[FieldRefArtifact | None]
 
 
-class DatasetsApiCapabilitiesCapabilities(TypedDict):
-    capability_version: str
-    build: str
-    schema_versions: list[int]
-    operation_envelope_active: bool
-    input_kinds: list[CapabilityKind]
-    formats: list[CapabilityFormat]
-    bundle_active: bool
-    recipe_classes: list[str]
-    programmatic_pinning: bool
-    enrichment_fields: list[str]
-    decode_code_systems: list[str]
-    default_facet_policies_live: bool
-    default_facet_policy: DeploymentFacetPolicy | None
-    summability_declarations_live: bool
-    summable_axes: list[str]
-    groupby_level_axes: list[str]
-    analysis_execution_identity: dict[str, str]
-    caps: DatasetsApiCapabilitiesCapabilityCaps
-    code_index: DatasetsApiCapabilitiesCodeIndexStamp
-
-
-class DatasetsApiManifestModelsHeldBack(TypedDict):
-    kind: Literal["partial", "projected"]
-    served: bool
-    source: str
-    source_name: NotRequired[str | None]
-    start_year: int
-    end_year: int
-    reported_share: NotRequired[DatasetsApiManifestModelsReportedShare | None]
-
-
-class GraphApiCapabilitiesCapabilities(TypedDict):
-    capability_version: str
-    build: str
-    data_builds: DataBuilds
-    doors: list[GraphApiCapabilitiesCapabilityDoor]
-    kinds: list[
-        Literal[
-            "country",
-            "continent",
-            "subregion",
-            "continental_union",
-            "place_other",
-            "aggregate",
-            "organisation",
-            "group",
-            "stat_var",
-            "code_system",
-            "code",
-            "unit",
-            "source",
-            "dataset",
-            "provenance",
-            "other",
-        ]
-    ]
-    resolve_kinds: list[
-        Literal[
-            "country",
-            "continent",
-            "subregion",
-            "continental_union",
-            "place_other",
-            "aggregate",
-            "organisation",
-            "group",
-            "stat_var",
-            "code_system",
-            "code",
-            "unit",
-            "source",
-            "dataset",
-            "provenance",
-            "other",
-        ]
-    ]
-    recipe_classes: list[str]
-    node_shape_gaps: list[str]
-    source_document_gaps: list[str]
-    source_catalogue_curated: bool
-    caps: GraphApiCapabilitiesCapabilityCaps
-
-
-class SearchEngineCapabilitiesCapabilities(TypedDict):
-    capability_version: str
-    build: str
-    axes: list[str]
-    facet_axes: list[str]
-    recipe_classes: list[str]
-    doors: list[SearchEngineCapabilitiesCapabilityDoor]
-    default_policies: list[CapabilityDefaultPolicy]
-    caps: SearchEngineCapabilitiesCapabilityCaps
-    code_index: SearchEngineCapabilitiesCodeIndexStamp
-
-
-class SearchModelsCoverageHeldBack(TypedDict):
-    kind: HeldKind
-    served: bool
-    source: str
-    source_name: str | None
-    start_year: int
-    end_year: int
-    reported_share: SearchModelsCoverageReportedShare | None
-
-
 class ProblemDetails(TypedDict):
     type: str
     title: str
@@ -3357,6 +3440,8 @@ class AnchorRequest(TypedDict):
 class AskedQuestion(TypedDict):
     members_in_words: NotRequired[bool]
     entity_words: NotRequired[dict[AskedName, AskedName]]
+    entity_readings: NotRequired[dict[AskedName, AskedReading] | None]
+    stated_scope: NotRequired[list[StatedEntry] | None]
     named_sides: NotRequired[list[RoleAxis]]
     whole_sides: NotRequired[list[AskedSide]]
     dataset: NotRequired[str | None]
@@ -3544,7 +3629,7 @@ class CoverageBare(TypedDict):
     kind: NotRequired[Literal["bare"]]
     has_data: bool
     window: NotRequired[TimeWindow | None]
-    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+    held_back: NotRequired[list[HeldBack] | None]
 
 
 class CoverageBreadth(TypedDict):
@@ -3552,7 +3637,7 @@ class CoverageBreadth(TypedDict):
     has_data: bool
     dimensions: list[BreadthDim]
     window: NotRequired[TimeWindow | None]
-    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+    held_back: NotRequired[list[HeldBack] | None]
 
 
 class CoverageExact(TypedDict):
@@ -3562,7 +3647,7 @@ class CoverageExact(TypedDict):
     evidence: NotRequired[Literal["facet_metadata", "observed"]]
     dimensions: NotRequired[list[BreadthDim] | None]
     window: NotRequired[TimeWindow | None]
-    held_back: NotRequired[list[SearchModelsCoverageHeldBack] | None]
+    held_back: NotRequired[list[HeldBack] | None]
 
 
 class CoverageModel(TypedDict):
@@ -3573,7 +3658,7 @@ class CoverageModel(TypedDict):
     elected_year: NotRequired[int | None]
     fullest_year: NotRequired[YearCoverage | None]
     missing_year: NotRequired[MissingYearCoverage | None]
-    held_back: NotRequired[list[DatasetsApiManifestModelsHeldBack] | None]
+    held_back: NotRequired[list[DatasetsHeldBack] | None]
 
 
 class CreateReplyResponse(TypedDict):
@@ -3594,31 +3679,6 @@ class CreateReplyResponse(TypedDict):
     write_token: str
     composition_write_token: NotRequired[str | None]
     retention: NotRequired[RetentionModel | None]
-
-
-class DatasetNode(TypedDict):
-    ref: str
-    label: str | None
-    types: list[str]
-    description: str | None
-    links: dict[
-        Literal[
-            "codes",
-            "children",
-            "members",
-            "countries",
-            "datasets",
-            "variables",
-            "facets",
-        ],
-        str,
-    ]
-    gaps: list[str]
-    built_from: dict[
-        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
-    ]
-    kind: Literal["dataset"]
-    dataset: SourceBlock
 
 
 class DeclinedAnswer(TypedDict):
@@ -3736,31 +3796,6 @@ class PostedRecipe(TypedDict):
     anchor: NotRequired[RecipeAnchor | None]
     left_out: NotRequired[None]
     frozen: NotRequired[None]
-
-
-class ProvenanceNode(TypedDict):
-    ref: str
-    label: str | None
-    types: list[str]
-    description: str | None
-    links: dict[
-        Literal[
-            "codes",
-            "children",
-            "members",
-            "countries",
-            "datasets",
-            "variables",
-            "facets",
-        ],
-        str,
-    ]
-    gaps: list[str]
-    built_from: dict[
-        Literal["code_index", "origin_catalogue", "coverage_index", "membership"], str
-    ]
-    kind: Literal["provenance"]
-    provenance: SourceBlock
 
 
 class ProvenanceUsage(TypedDict):
@@ -3952,7 +3987,7 @@ class Shape(TypedDict):
     member_count: int
     member_digest: NotRequired[str | None]
     refine_supported: NotRequired[bool]
-    data_commons: NotRequired[list[SearchModelsGrammarDataCommonsRef]]
+    data_commons: NotRequired[list[DataCommonsRef]]
     upstream: NotRequired[ShapeUpstream | None]
 
 
@@ -4281,6 +4316,12 @@ class RelatedMeasure(TypedDict):
     definition: SpecDefinition
 
 
+class ResolveRequest(TypedDict):
+    schema_version: NotRequired[Literal[1]]
+    input: RawTextInput | ParsedInput | DatasetResubmitInput
+    response_options: NotRequired[ResolveOptions | None]
+
+
 class SchemaCheckRequest(TypedDict):
     rows: list[SchemaCheckRow]
 
@@ -4302,12 +4343,6 @@ class SpecObservations(TypedDict):
     order: NotRequired[Literal["ranked", "fixed"] | None]
 
 
-class SearchModelsRequestResolveRequest(TypedDict):
-    schema_version: NotRequired[Literal[1]]
-    input: RawTextInput | ParsedInput | DatasetResubmitInput
-    response_options: NotRequired[ResolveOptions | None]
-
-
 class AnalysisReady(TypedDict):
     status: NotRequired[Literal["ready"]]
     ref: dict[str, JsonValue]
@@ -4327,14 +4362,6 @@ class AnalysisReady(TypedDict):
     warnings: NotRequired[list[WarningModel]]
     resolved_roots: NotRequired[list[ResolvedRootBody] | None]
     manifest: NotRequired[DerivedManifest | None]
-
-
-class DatasetOption(TypedDict):
-    dataset: GraphRef
-    measure_label: str
-    measure_differs: bool
-    years: list[int]
-    input: DatasetResubmitInput
 
 
 OptionsResponse = TypedDict(
@@ -4414,7 +4441,6 @@ class DefinitePart(TypedDict):
     spec: Spec
     asked: NotRequired[PartAsked | None]
     sources: NotRequired[list[PartSource]]
-    dataset_options: NotRequired[list[DatasetOption]]
     excluded_sources: NotRequired[list[str]]
 
 
@@ -4498,7 +4524,6 @@ class NoDataPart(TypedDict):
     status: Literal["no_data"]
     no_data: NoData
     sources: NotRequired[list[PartSource]]
-    dataset_options: NotRequired[list[DatasetOption]]
 
 
 type Parts = DefinitePart | CandidatesPart | NoDataPart | UnsupportedPart
@@ -4527,6 +4552,7 @@ class ResolvedSpec(TypedDict):
     entity_groups: NotRequired[dict[str, EntityGroup] | None]
     coverage: CoverageExact | CoverageBreadth | CoverageBare
     headline: NotRequired[Headline | None]
+    years_with_data: NotRequired[YearsWithData | None]
     download: NotRequired[DownloadFacts | None]
     coverage_stamp: NotRequired[str | None]
     scope: NotRequired[ResolvedScope | None]
@@ -4606,6 +4632,7 @@ type DepartureCode = Literal[
     "group_read_as_members",
     "whole_total_read",
     "whole_total_unpublished",
+    "official_donors_read",
     "direction_discarded",
     "organisation_read_as_source",
     "direction_inferred",
@@ -4671,5 +4698,5 @@ type ResolveKind = Literal[
 ]
 """A kind of graph node a name can resolve to.
 
-The values of `graph_api__resolve_models__ResolveRequest.kinds.items` in the served document.
+The values of `GraphResolveRequest.kinds.items` in the served document.
 """

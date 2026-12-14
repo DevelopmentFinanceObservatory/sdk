@@ -25,7 +25,7 @@ import type { Transport } from "../http/transport.ts";
 import type {
   CatalogueResponse,
   CodeRegistryEntry,
-  GraphApiResolveModelsResolveRequest,
+  GraphResolveRequest,
   ResolveKind,
   ResolveResponse,
 } from "../wire.ts";
@@ -201,7 +201,7 @@ export class Lookup {
   ): Promise<readonly Match[]> {
     const call = checkOptions(RESOLVE_OPTIONS, options);
     const { kinds, codeSystem, expandMembers = false } = call;
-    const body: GraphApiResolveModelsResolveRequest = {
+    const body: GraphResolveRequest = {
       texts: typeof texts === "string" ? [texts] : [...texts],
       ...(kinds === undefined ? {} : { kinds: [...kinds] }),
       ...(codeSystem === undefined ? {} : { code_system: codeSystem }),
