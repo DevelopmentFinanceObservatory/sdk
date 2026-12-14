@@ -68,7 +68,14 @@ from dfo._core.errors import (
     warn,
 )
 from dfo._core.parse import violation
-from dfo._core.refs import OPS_ID, DatasetRef, DerivedRefMember, Member, RefMember
+from dfo._core.refs import (
+    OPS_ID,
+    DatasetRef,
+    DerivedRefMember,
+    Member,
+    RefMember,
+    VersionRefMember,
+)
 from dfo._core.refusals import describing, trace_id_of
 from dfo._core.text import capped, cited
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
@@ -330,6 +337,30 @@ async def fetch(  # noqa: PLR0911
             "as_of and slot pick what a share showed, so they go with a Share or "
             f"its URL, such as {caller}.fetch(share, slot=1), not with "
             f"{type(target).__name__}",
+        )
+    if isinstance(target, DatasetRef) and any(
+        isinstance(member, VersionRefMember) for member in target.members
+    ):
+        given = _given(
+            window=window,
+            entities=entities,
+            facets=facets,
+            layout=layout,
+            party_totals=party_totals,
+            converted=(currency, price_basis, base_year),
+        )
+        if latest == _STORED:
+            given.append('latest="stored"')
+        if progress is not None:
+            given.append("progress")
+        if given:
+            raise client_error(
+                INVALID_ARGUMENT,
+                "A ref of /v2 versions takes latest, strict and timeout alone, "
+                f"not {', '.join(given)}",
+            )
+        return await _fetch_v2_ref(
+            transport, target, latest=latest is True, strict=strict, timeout=timeout
         )
     derived = isinstance(target, DatasetRef) and any(
         isinstance(member, DerivedRefMember) for member in target.members
@@ -769,6 +800,47 @@ def _ref_window_refusal(window: object, latest: bool | str, caller: str) -> str:
         "A ref fetch takes no window; to narrow the years, fetch a dataset member's "
         f"spec: {caller}.fetch(member.spec, window={cited(window)}) for a RefMember "
         "in ref.members."
+    )
+
+
+async def _fetch_v2_ref(
+    transport: AsyncTransport,
+    ref: DatasetRef,
+    *,
+    latest: bool,
+    strict: bool,
+    timeout: CallTimeout,
+) -> Dataset:
+    """Fetch a ref's one version member through the `/v2` data path: the exact
+    version, or with `latest` the dataset's latest version.
+
+    Raises:
+        InvalidRequestError: The client was not built with `data_api="v2"`, or
+            the ref holds several members, which no frame holds together
+            (`invalid_argument`); no request is sent.
+    """
+    if transport.v2_base_url is None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            "The ref names versions fetched through /v2, which a client built "
+            'with data_api="v2" fetches again; build one with data_api="v2", or '
+            "set DFO_DATA_API=v2",
+        )
+    match ref.members:
+        case (VersionRefMember() as member,):
+            pass
+        case _:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"A ref of /v2 versions holds one member, not {len(ref.members)}; "
+                "fetch each member's version on its own",
+            )
+    return await fetch_version(
+        transport,
+        member.dataset,
+        version=None if latest else member.version,
+        strict=strict,
+        timeout=timeout,
     )
 
 

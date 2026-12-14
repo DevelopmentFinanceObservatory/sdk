@@ -31,9 +31,11 @@ from dfo._core.errors import (
     VersionUnavailableError,
 )
 from dfo._core.parse import parse_spec
+from dfo._core.refs import DatasetRef, VersionRefMember
 from dfo._core.types import Rendering, Spec
+from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
-from dfo._datasets.dataset import Dataset
+from dfo._datasets.dataset import Dataset, Provenance
 from dfo._sync._client.client import Client
 from dfo._sync._datasets.fetch import Session
 from dfo._sync._datasets.resolve import fetch
@@ -607,3 +609,91 @@ def test_a_v2_fetch_of_a_dataset_id_refuses_other_options(
             client.fetch(DATASET, **options)
     assert caught.value.code == "invalid_argument"
     assert server.requests == []
+
+
+def v2_client(server: Server, **options: Any) -> Client:
+    return Client._over(Session(make(server, **options), Cache(None, enabled=False)))
+
+
+def _v2_dataset() -> Dataset:
+    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
+    with make(server) as transport:
+        return fetch_version(transport, DATASET)
+
+
+def test_a_v2_dataset_writes_a_ref_of_its_ids() -> None:
+    data = _v2_dataset()
+    assert json.loads(data.ref.to_json()) == {
+        "format_version": 3,
+        "members": [{"dataset": DATASET, "version": VERSION}],
+    }
+    assert data.ref.members == (VersionRefMember(dataset=DATASET, version=VERSION),)
+
+
+def test_a_v2_ref_read_from_json_fetches_the_same_version() -> None:
+    data = _v2_dataset()
+    ref = DatasetRef.from_json(data.ref.to_json())
+    assert ref == data.ref
+    server = Server(json_response(200, facts(stored=True)), redirect(), parquet(FILE))
+    with v2_client(server) as client:
+        again = client.fetch(ref)
+    assert calls(server) == [
+        f"GET {VERSION_URL}",
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+    ]
+    assert again.ref == data.ref
+    assert again.to_arrow().equals(data.to_arrow())
+    assert again.sentence == data.sentence
+    assert again.members[0].digest == data.members[0].digest
+    assert again.citation == data.citation
+
+
+def test_latest_fetches_the_dataset_through_the_version_request() -> None:
+    data = _v2_dataset()
+    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
+    with v2_client(server) as client:
+        newest = client.fetch(data.ref, latest=True)
+    assert calls(server)[0] == f"POST {VERSIONS}"
+    assert newest.ref == data.ref
+
+
+def test_facts_of_another_version_than_the_ref_names_are_refused() -> None:
+    ref = DatasetRef((VersionRefMember(dataset=DATASET, version="cv_" + "1" * 32),))
+    server = Server(json_response(200, facts(stored=True)))
+    with v2_client(server) as client:
+        with pytest.raises(DfoError) as caught:
+            client.fetch(ref)
+    assert caught.value.code == "contract_violation"
+
+
+def test_a_v1_client_refuses_a_v2_ref_naming_data_api() -> None:
+    data = _v2_dataset()
+    server = Server()
+    with v2_client(server, data_api=None) as client:
+        with pytest.raises(InvalidRequestError, match='data_api="v2"') as caught:
+            client.fetch(data.ref)
+    assert caught.value.code == "invalid_argument"
+    assert server.requests == []
+
+
+@pytest.mark.parametrize(
+    "options", [{"layout": "long"}, {"latest": "stored"}, {"progress": False}]
+)
+def test_a_v2_ref_refuses_other_options(options: dict[str, Any]) -> None:
+    data = _v2_dataset()
+    server = Server()
+    with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError) as caught:
+            client.fetch(data.ref, **options)
+    assert caught.value.code == "invalid_argument"
+    assert server.requests == []
+
+
+def test_a_saved_v2_dataset_loads_with_its_ref_and_provenance() -> None:
+    data = _v2_dataset()
+    loaded = load(data.to_bytes())
+    assert loaded.ref == data.ref
+    assert loaded.members == data.members
+    assert loaded.to_arrow().equals(data.to_arrow())
+    assert Provenance.from_json(data.provenance.to_json()) == data.provenance

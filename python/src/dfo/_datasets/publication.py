@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
 from dfo._core.errors import ContractError, client_error
-from dfo._core.refs import DatasetRef
+from dfo._core.refs import DatasetRef, member_version
 from dfo._core.text import single_line
 from dfo._core.types import clipped
 from dfo._datasets.build import read_held_until
@@ -117,11 +117,12 @@ class Card:
     @override
     def __repr__(self) -> str:
         (member,) = self.ref.members
+        spec_id, content_version = member_version(member)
         title = f', "{clipped(self.title)}"' if self.title else ""
         drawn = "" if self.kind == "source" else f", {self.series:,} series"
         return single_line(
-            f"Card({self.kind} {self.id}{title}{drawn}, draws {member.spec.spec_id} "
-            f"at {member.content_version})"
+            f"Card({self.kind} {self.id}{title}{drawn}, draws {spec_id} at "
+            f"{content_version})"
         )
 
 

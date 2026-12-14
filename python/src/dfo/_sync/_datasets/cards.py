@@ -30,7 +30,7 @@ from typing import Any
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
 from dfo._core.errors import client_error
 from dfo._core.periods import period_object
-from dfo._core.refs import DatasetRef
+from dfo._core.refs import DatasetRef, member_version
 from dfo._core.refusals import describing, trace_id_of
 from dfo._datasets.build import response_json
 from dfo._datasets.dataset import Dataset
@@ -70,7 +70,8 @@ def create_card(
     ref = _one_version(data, transport.caller)
     deadline = transport.deadline(transport.timeout)
     (member,) = ref.members
-    frame = {"spec_id": member.spec.spec_id, "content_version": member.content_version}
+    spec_id, content_version = member_version(member)
+    frame = {"spec_id": spec_id, "content_version": content_version}
     body: dict[str, Any] = {"type": CARD_TYPES[kind], "frame_ref": frame, **intent}
     if kind != "source":
         body["select"] = {

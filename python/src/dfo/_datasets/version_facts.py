@@ -13,6 +13,7 @@ reads, so a `/v2` Dataset is made by the code that makes a `/api/v1` one:
 - the member's spec is the facts' `dataset`, with the facts' `sentence` and an
   empty definition, since the facts carry no definition;
 - `content_version` is the facts' `id`, and `digest` the Parquet's SHA-256;
+  the member's ref member is a `VersionRefMember` of the two ids;
 - each `citation` entry becomes a source labelled by its `source`, with its
   `licence` and `url`, and the citation text is empty;
 - each warning becomes a notice whose message is its `detail`;
@@ -126,6 +127,7 @@ def dataset_from_facts(
         data=data,
         rendering=rendering_for(LAYOUT, party_totals=True),
         fetched_at=fetched_at,
+        v2=True,
     )
     return build_dataset(
         [member],

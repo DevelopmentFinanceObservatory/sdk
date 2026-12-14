@@ -43,6 +43,7 @@ from dfo._core.refs import (
     RefMember,
     ResolvedPeriod,
     Root,
+    VersionRefMember,
 )
 from dfo._core.timeouts import (
     CLIENT_TIMEOUT,
@@ -196,6 +197,7 @@ __all__ = [
     "UnitConversion",
     "UnknownPart",
     "UnsupportedPart",
+    "VersionRefMember",
     "Window",
     "Year",
 ]

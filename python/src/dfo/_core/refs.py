@@ -4,13 +4,15 @@ The format is fixed, so a ref saved by one client or language loads in another.
 Format 1 holds dataset members, each a version of a built spec. Format 2 holds
 derived members, each the frame an analysis recipe computed, which DFO describes in
 full: the client copies every field from the server's answer and computes none.
+Format 3 holds version members, each a dataset version fetched through the `/v2`
+data path and named by its dataset and version ids alone.
 `Spec` and the JSON helpers this format uses live in `dfo._core.types`.
 """
 
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields
 from datetime import date
 from types import MappingProxyType
 from typing import Any, Literal, Self, override
@@ -39,9 +41,10 @@ from dfo._core.types import (
     spec_object,
 )
 
-# The ref format of dataset members, and the one of derived members.
+# The ref format of dataset members, of derived members, and of version members.
 DATASET_FORMAT = 1
 DERIVED_FORMAT = 2
+VERSION_FORMAT = 3
 FORMATS = ("csv", "xlsx", "parquet")
 
 OPS_ID = re.compile(r"ops_[0-9a-f]{32}")
@@ -82,6 +85,32 @@ class RefMember:
 
 
 @dataclass(frozen=True, slots=True)
+class VersionRefMember:
+    """One member of a `DatasetRef` fetched through the `/v2` data path: a dataset
+    version, named by its ids alone.
+
+    `dfo.fetch(ref)` reads the version again at `GET /v2/datasets/{dataset}/
+    versions/{version}`, and `dfo.fetch(ref, latest=True)` the dataset's latest
+    version, on a client built with `data_api="v2"`.
+
+    Attributes:
+        dataset: The dataset's id, `spec_<hex>`.
+        version: The version's id, `cv_<hex>`.
+    """
+
+    dataset: str
+    version: str
+
+    @override
+    def __repr__(self) -> str:
+        return single_line(f"VersionRefMember({self.dataset} at {self.version})")
+
+
+type AnyRefMember = RefMember | DerivedRefMember | VersionRefMember
+"""A member of a `DatasetRef`, of any of its kinds."""
+
+
+@dataclass(frozen=True, slots=True)
 class Member:
     """One reading inside a dataset, with its version and citation.
 
@@ -111,6 +140,9 @@ class Member:
     rendering: Rendering
     pinned: bool | None = None
     held_until: date | None = None
+    # Whether the version came through the `/v2` data path, so its ref member
+    # is a `VersionRefMember`.
+    _v2: bool = field(default=False, repr=False)
 
     @override
     def __repr__(self) -> str:
@@ -122,8 +154,13 @@ class Member:
             else f"Member({version})"
         )
 
-    def ref_member(self) -> RefMember:
-        """The member as a `DatasetRef` stores it."""
+    def ref_member(self) -> RefMember | VersionRefMember:
+        """The member as a `DatasetRef` stores it: a `VersionRefMember` for a
+        version fetched through the `/v2` data path."""
+        if self._v2:
+            return VersionRefMember(
+                dataset=self.spec.spec_id, version=self.content_version
+            )
         return RefMember(
             parts=self.parts,
             sentence=self.sentence,
@@ -362,10 +399,13 @@ class DatasetRef:
     stores that frame, it computes the recipe again on the root versions the
     ref names.
     `dfo.fetch(ref, latest=True)` computes the recipe on its datasets' newest
-    versions.
+    versions. A ref of version members, which a client built with
+    `data_api="v2"` fetched, holds one member and fetches through the `/v2` data
+    path.
 
     Two refs are equal when they name the same specs at the same versions in the
-    same renderings, in order, and a derived member the same recipe. Digests,
+    same renderings, in order, a derived member the same recipe, and a version
+    member the same dataset version. Digests,
     sentences and parts stay out, since a version rendered again
     (`ref_digest_changed`) holds the same data. `same_data` asks the other
     question: whether two refs hold the same output.
@@ -374,28 +414,29 @@ class DatasetRef:
         members: One member per distinct built spec or recipe.
 
     Raises:
-        InvalidRequestError: A member is neither a `RefMember` nor a
-            `DerivedRefMember`, or the members mix the two kinds
+        InvalidRequestError: A member is not a `RefMember`, a `DerivedRefMember`
+            or a `VersionRefMember`, or the members mix kinds
             (`invalid_argument`).
     """
 
-    members: tuple[RefMember | DerivedRefMember, ...]
+    members: tuple[AnyRefMember, ...]
 
     def __post_init__(self) -> None:
         for member in self.members:
-            if not isinstance(member, RefMember | DerivedRefMember):
+            if not isinstance(member, RefMember | DerivedRefMember | VersionRefMember):
                 raise client_error(
                     INVALID_ARGUMENT,
-                    "A DatasetRef holds RefMember or DerivedRefMember members, not "
-                    f"{type(member).__name__}; build one from a dataset's members "
-                    "with DatasetRef.of",
+                    "A DatasetRef holds RefMember, DerivedRefMember or "
+                    f"VersionRefMember members, not {type(member).__name__}; build "
+                    "one from a dataset's members with DatasetRef.of",
                     builtin=TypeError,
                 )
         kinds = {type(member) for member in self.members}
         if len(kinds) > 1:
             raise client_error(
                 INVALID_ARGUMENT,
-                "A DatasetRef holds dataset members or derived members, not both",
+                "A DatasetRef holds dataset, derived or version members, one kind "
+                "per ref",
                 builtin=ValueError,
             )
 
@@ -416,8 +457,7 @@ class DatasetRef:
     def __repr__(self) -> str:
         count = len(self.members)
         versions = ", ".join(
-            f"{member.spec.spec_id} at {member.content_version}"
-            for member in self.members
+            "{} at {}".format(*member_version(member)) for member in self.members
         )
         noun = "member" if count == 1 else "members"
         return single_line(f"DatasetRef({count} {noun}: {versions}, exact)")
@@ -431,8 +471,9 @@ class DatasetRef:
         """Whether `other` holds the same output as this ref.
 
         The refs hold as many members, and at each position both members are
-        derived members with the same output digest, or both are dataset members
-        with the same version and the same party-totals cut. Recipes, roots,
+        derived members with the same output digest, both are dataset members
+        with the same version and the same party-totals cut, or both are version
+        members of the same version. Recipes, roots,
         execution identities, layouts and file formats stay out, so an engine
         release or an upstream rebuild that moves no number keeps it true.
 
@@ -454,8 +495,8 @@ class DatasetRef:
     def to_json(self) -> str:
         """The ref as JSON, read back by `DatasetRef.from_json` in any DFO client.
 
-        A ref of dataset members is written in format 1, and a ref of derived
-        members in format 2.
+        A ref of dataset members is written in format 1, a ref of derived
+        members in format 2, and a ref of version members in format 3.
         """
         return json.dumps(ref_object(self), ensure_ascii=False)
 
@@ -472,12 +513,26 @@ class DatasetRef:
 
 def ref_object(ref: DatasetRef) -> dict[str, Any]:
     """The ref as the JSON object `DatasetRef.to_json` writes: format 1 for
-    dataset members, format 2 for derived members."""
-    derived = any(isinstance(member, DerivedRefMember) for member in ref.members)
+    dataset members, format 2 for derived members, format 3 for version
+    members."""
+    match ref.members:
+        case (DerivedRefMember(), *_):
+            version = DERIVED_FORMAT
+        case (VersionRefMember(), *_):
+            version = VERSION_FORMAT
+        case _:
+            version = DATASET_FORMAT
     return {
-        "format_version": DERIVED_FORMAT if derived else DATASET_FORMAT,
+        "format_version": version,
         "members": [_member_object(member) for member in ref.members],
     }
+
+
+def member_version(member: AnyRefMember) -> tuple[str, str]:
+    """The spec or dataset id and the version id a ref member names."""
+    if isinstance(member, VersionRefMember):
+        return member.dataset, member.version
+    return member.spec.spec_id, member.content_version
 
 
 def load_ref(value: object, pointer: str) -> DatasetRef:
@@ -489,16 +544,15 @@ def load_ref(value: object, pointer: str) -> DatasetRef:
     return DatasetRef(_load_ref_members(object_at(value, pointer), pointer))
 
 
-def _load_ref_members(
-    obj: Mapping[str, Any], pointer: str
-) -> tuple[RefMember | DerivedRefMember, ...]:
+def _load_ref_members(obj: Mapping[str, Any], pointer: str) -> tuple[AnyRefMember, ...]:
     check_keys(obj, pointer, required=("format_version", "members"))
     version = obj["format_version"]
-    if version not in (DATASET_FORMAT, DERIVED_FORMAT) or isinstance(version, bool):
+    formats = (DATASET_FORMAT, DERIVED_FORMAT, VERSION_FORMAT)
+    if version not in formats or isinstance(version, bool):
         raise FormatError(
             "format_invalid",
             f"{pointer}/format_version",
-            f"not {DATASET_FORMAT} or {DERIVED_FORMAT}",
+            f"not {DATASET_FORMAT}, {DERIVED_FORMAT} or {VERSION_FORMAT}",
         )
     members = obj["members"]
     if not isinstance(members, list) or not members:
@@ -506,35 +560,35 @@ def _load_ref_members(
             "format_invalid", f"{pointer}/members", "not a non-empty array"
         )
     pointers = [f"{pointer}/members/{index}" for index in range(len(members))]
-    loaded: tuple[RefMember | DerivedRefMember, ...] = (
-        tuple(map(_load_member, members, pointers))
-        if version == DATASET_FORMAT
-        else tuple(map(_load_derived_member, members, pointers))
-    )
+    loaded = tuple(map(_MEMBER_LOADERS[int(version)], members, pointers))
     seen: set[str] = set()
     for index, member in enumerate(loaded):
-        if member.spec.spec_id in seen:
+        spec_id = member_version(member)[0]
+        if spec_id in seen:
+            at = "dataset" if isinstance(member, VersionRefMember) else "spec/spec_id"
             raise FormatError(
                 "repeated_spec_id",
-                f"{pointer}/members/{index}/spec/spec_id",
-                f"{member.spec.spec_id} is already a member",
+                f"{pointer}/members/{index}/{at}",
+                f"{spec_id} is already a member",
             )
-        seen.add(member.spec.spec_id)
+        seen.add(spec_id)
     return loaded
 
 
-def _identity(member: RefMember | DerivedRefMember) -> tuple[object, ...]:
-    """What `==` compares a member on: its spec, version and rendering, and a
-    derived member's recipe."""
+def _identity(member: AnyRefMember) -> tuple[object, ...]:
+    """What `==` compares a member on: its spec, version and rendering, a
+    derived member's recipe, and a version member's ids."""
+    if isinstance(member, VersionRefMember):
+        return (VersionRefMember, member.dataset, member.version)
     versions = (member.spec.spec_id, member.content_version, member.rendering)
     if isinstance(member, DerivedRefMember):
         return (*versions, member.spec.normal_form_hash, member.spec.replay_key)
     return versions
 
 
-def _same_output(
-    mine: RefMember | DerivedRefMember, theirs: RefMember | DerivedRefMember
-) -> bool:
+def _same_output(mine: AnyRefMember, theirs: AnyRefMember) -> bool:
+    if isinstance(mine, VersionRefMember) and isinstance(theirs, VersionRefMember):
+        return mine.version == theirs.version
     if isinstance(mine, DerivedRefMember) and isinstance(theirs, DerivedRefMember):
         return mine.output_digest == theirs.output_digest
     if isinstance(mine, RefMember) and isinstance(theirs, RefMember):
@@ -546,7 +600,9 @@ def _same_output(
     return False
 
 
-def _member_object(member: RefMember | DerivedRefMember) -> dict[str, Any]:
+def _member_object(member: AnyRefMember) -> dict[str, Any]:
+    if isinstance(member, VersionRefMember):
+        return {"dataset": member.dataset, "version": member.version}
     artifact = {"digest": member.digest, "rendering": member.rendering.to_object()}
     if isinstance(member, RefMember):
         return {
@@ -733,6 +789,25 @@ def _load_derived_member(value: object, pointer: str) -> DerivedRefMember:
         digest=digest,
         rendering=rendering,
     )
+
+
+def _load_version_member(value: object, pointer: str) -> VersionRefMember:
+    obj = object_at(value, pointer)
+    check_keys(obj, pointer, required=("dataset", "version"))
+    return VersionRefMember(
+        dataset=_matching(SPEC_ID, obj["dataset"], f"{pointer}/dataset", "a spec id"),
+        version=_matching(
+            CONTENT_VERSION, obj["version"], f"{pointer}/version", "a content version"
+        ),
+    )
+
+
+# The loader of one member, by the ref's format version.
+_MEMBER_LOADERS: dict[int, Callable[[object, str], AnyRefMember]] = {
+    DATASET_FORMAT: _load_member,
+    DERIVED_FORMAT: _load_derived_member,
+    VERSION_FORMAT: _load_version_member,
+}
 
 
 def _load_derived_spec(value: object, pointer: str) -> DerivedSpec:

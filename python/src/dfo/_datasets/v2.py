@@ -1,7 +1,9 @@
-"""Fetching a dataset's latest version through the `/v2` data path.
+"""Fetching a dataset version through the `/v2` data path.
 
-A client built with `data_api="v2"` fetches a dataset id this way. The version
-request (`POST /v2/datasets/{id}/versions`) sends the body `{}` and
+A client built with `data_api="v2"` fetches a dataset id this way, and a ref of
+version members. An exact version's facts come from
+`GET /v2/datasets/{id}/versions/{cv}`, which answers 200. The latest version's
+come from the version request (`POST /v2/datasets/{id}/versions`) sends the body `{}` and
 `Prefer: wait=N`, waiting at most 60 seconds, or less when the call's deadline
 is nearer. It names no `format`, so a stored or just-built version answers with
 its facts. It answers in one of three ways:
@@ -56,7 +58,7 @@ from dfo._core.errors import (
 from dfo._core.refs import OPS_ID
 from dfo._core.refusals import problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import SPEC_ID
+from dfo._core.types import CONTENT_VERSION, SPEC_ID
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import Dataset, fetch_time
@@ -318,16 +320,19 @@ async def fetch_version(
     transport: AsyncTransport,
     dataset_id: str,
     *,
+    version: str | None = None,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
-    """Fetch the latest version of a dataset through the `/v2` data path.
+    """Fetch a dataset's latest version, or the exact `version`, through the
+    `/v2` data path.
 
     Args:
         transport: A transport whose `v2_base_url` is set.
         dataset_id: A `spec_` id of either identity version, or an `ops_` id.
             The server moves an old id to its identity version 2 dataset with a
             308.
+        version: The `cv_` id of the version to fetch, or None for the latest.
         strict: Raise the facts' first warning above `info` as a
             `DataWarning` in place of issuing each, as a `/api/v1` fetch does.
         timeout: The longest the fetch takes, in seconds, waits on the build
@@ -338,13 +343,14 @@ async def fetch_version(
         `dataset_from_facts`.
 
     Raises:
-        InvalidRequestError: `dataset_id` is not a `spec_` or `ops_` id, or the
-            transport has no v2 base URL (`invalid_argument`); no request is
-            sent. A problem whose action is `fix`.
+        InvalidRequestError: `dataset_id` is not a `spec_` or `ops_` id,
+            `version` is not a `cv_` id, or the transport has no v2 base URL
+            (`invalid_argument`); no request is sent. A problem whose action is `fix`.
         DfoError: A problem, mapped by its `action` and status.
         ServerError: The Parquet does not match the sha256 the facts give
             (`digest_mismatch`).
-        ContractError: A response the contract does not give.
+        ContractError: A response the contract does not give, or facts of
+            another version than `version`.
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
     check_strict(strict)
@@ -355,6 +361,12 @@ async def fetch_version(
             INVALID_ARGUMENT,
             f"A /v2 fetch takes a spec_ or ops_ id, not {dataset_id!r}",
         )
+    if version is not None and not (
+        isinstance(version, str) and CONTENT_VERSION.fullmatch(version)
+    ):
+        raise client_error(
+            INVALID_ARGUMENT, f"A /v2 version is a cv_ id, not {version!r}"
+        )
     base = transport.v2_base_url
     if base is None:
         raise client_error(
@@ -362,6 +374,23 @@ async def fetch_version(
             'A /v2 fetch needs a client built with data_api="v2"',
         )
     deadline = transport.deadline(transport.call_timeout(timeout))
+    if version is not None:
+        response = await _send(
+            transport,
+            "GET",
+            f"{base}/datasets/{dataset_id}/versions/{version}",
+            deadline=deadline,
+        )
+        if response.status_code != 200:
+            raise _unexpected(response)
+        return await _dataset(
+            transport,
+            _object(response),
+            response,
+            version,
+            strict=strict,
+            deadline=deadline,
+        )
     response = await _send(
         transport,
         "POST",
@@ -382,7 +411,38 @@ async def fetch_version(
                 raise _unexpected(response)
         case _:
             raise _unexpected(response)
-    facts = _object(response)
+    return await _dataset(
+        transport,
+        _object(response),
+        response,
+        None,
+        strict=strict,
+        deadline=deadline,
+    )
+
+
+async def _dataset(
+    transport: AsyncTransport,
+    facts: Mapping[str, Any],
+    response: httpx2.Response,
+    version: str | None,
+    *,
+    strict: bool,
+    deadline: float | None,
+) -> Dataset:
+    """The Dataset of a version's facts and the canonical Parquet they name.
+
+    Raises:
+        ContractError: The facts name another version than `version`, when
+            given, or no Parquet file (`contract_violation`).
+    """
+    if version is not None and facts.get("id") != version:
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"{response.request.url.path} answered the facts of "
+            f"{facts.get('id')!r}, not {version}",
+            trace_id=trace_id_of(response),
+        )
     href, sha256 = _parquet(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     data = await _rows(transport, transport.origin_url(href), deadline)
