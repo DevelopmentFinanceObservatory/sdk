@@ -25,6 +25,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) raise the class their action maps to.
 - The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.
 
+#### Changes for users of the unreleased `v2` branch
+
+The generated wire module removes `DatasetOption` and the `dataset_options` field on `DefinitePart` and `NoDataPart`. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

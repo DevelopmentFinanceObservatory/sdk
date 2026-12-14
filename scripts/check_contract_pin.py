@@ -7,6 +7,17 @@ from pathlib import Path
 
 from sync_contract import REQUIRED, FetchError, git, source_rev
 
+# Recordings and examples belong to the pinned revision. The integration
+# branch must still carry the contract even if it has replaced those fixtures.
+CORE_FILES = (
+    "served/openapi.json",
+    "actions.json",
+    "client-codes.json",
+    "proxy-codes.json",
+    "warning-codes.json",
+    *(name for name in REQUIRED if name.endswith(".schema.json")),
+)
+
 
 def check_pin(checkout: Path, target: str = "HEAD") -> None:
     """Reject missing history, an unrelated revision or a reverted contract."""
@@ -21,13 +32,13 @@ def check_pin(checkout: Path, target: str = "HEAD") -> None:
         check=False,
     ).returncode:
         raise FetchError(f"The apis revision {target} does not include {source}")
-    for ref in (source, target):
+    for ref, required in ((source, REQUIRED), (target, CORE_FILES)):
         files = set(
             git(
                 checkout, "ls-tree", "-r", "--name-only", ref, "--", "contract"
             ).splitlines()
         )
-        for name in REQUIRED:
+        for name in required:
             path = (
                 "contract/openapi.json"
                 if name == "served/openapi.json"

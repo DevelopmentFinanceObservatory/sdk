@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
-- The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry`, `YearsWithData`, `DatasetsHeldBack`, `DatasetsReportedShare`, `HeldBack` and `ReportedShare`. The departure code list adds `official_donors_read`.
+- The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
 - The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.
 - `answer.follow(source, { part, signal, timeout })` reads a part from another of the sources Search lists for it and returns Search's new answer. `source` is a row's `key`, such as `"provenance/OECDDAC2A"`, its exact `label`, or its index in the part's `sources`, which holds only within that answer, and `part` names the part by its index or its variable text, needed only when several parts have a row to follow (offered, not current and carrying a request). The call posts the row's `request` to Search unchanged, in one request with no model call. The new answer checks every other part against the series code it was checked against before, and the followed part against none, since the followed source can publish the quantity under another code. A row that is the part's current source, is greyed, has any other status than `offered` or carries no request, a key that is not an index or a string or names no part or row or several rows, and a part that lists no sources throw `InvalidRequestError` (`choice_invalid`) before any request; a key that names no row gets the nearest key or label and the part's rows, each by key and label, and a label two rows share lists those rows. `String(answer)` and the `IncompleteAnswerError` message name the other sources each such part offers and the `answer.follow` call that reads the first.
 - `PartFacts.sources`, and so `answer.facts[i].sources` and `partFacts(part).sources`, holds the part's `PartSource`s, one per item of the part's `sources` in Search's order. A `PartSource` has `key`, `label`, `kind` (`SourceKind`), `status` (`SourceStatus`), `current`, `reason` (`SourceReason`), `measureLabel`, `measureDiffers`, `caveats` and `request`. `@developmentfinance/client/types` exports `PartSource`, `SourceKind`, `SourceStatus`, `SourceReason`, `SourceKey` and `FollowOptions`, and the wire type `DatasetResubmitInput` that `PartSource.request` names. The wire type of the same name stays in `@developmentfinance/client/wire`.
@@ -46,6 +46,17 @@ Update imports of these 14 types from `@developmentfinance/client/wire` when upg
 | `SearchEngineCapabilitiesCodeIndexStamp` | `SearchCodeIndexStamp` |
 | `SearchModelsGrammarDataCommonsRef` | `DataCommonsRef` |
 | `SearchModelsRequestResolveRequest` | `ResolveRequest` |
+
+If you used the unreleased `v2` branch, 19 previous wire exports are gone. In addition to the 14 renames above, update these four imports.
+
+| Previous name | New name |
+| --- | --- |
+| `DatasetsApiManifestModelsHeldBack` | `DatasetsHeldBack` |
+| `DatasetsApiManifestModelsReportedShare` | `DatasetsReportedShare` |
+| `SearchModelsCoverageHeldBack` | `HeldBack` |
+| `SearchModelsCoverageReportedShare` | `ReportedShare` |
+
+The unreleased `DatasetOption` type and the `dataset_options` field on `DefinitePart` and `NoDataPart` were removed. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
 
 ## [0.10.0] - 2026-12-04
 

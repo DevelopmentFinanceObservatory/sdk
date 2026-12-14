@@ -446,6 +446,43 @@ def test_interrupted_swap_preserves_contract(tmp_path, monkeypatch):
     assert sync_contract.source_rev() == _REV
 
 
+@pytest.mark.parametrize(
+    "fixture", ["scenarios/fetch-ref.json", "scenarios/fetch-ref.parquet"]
+)
+def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    contract = tmp_path / "contract"
+    contract.mkdir()
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    (contract / "SOURCE").write_text(source)
+
+    _source_file(checkout, fixture).unlink()
+    removed = _commit(checkout)
+    check_contract_pin.check_pin(checkout)
+    check_contract_pin.check_pin(checkout, removed)
+
+    (contract / "SOURCE").write_text(removed)
+    with pytest.raises(sync_contract.FetchError, match="lacks") as error:
+        check_contract_pin.check_pin(checkout)
+    assert fixture in str(error.value)
+
+
+@pytest.mark.parametrize("name", ["served/openapi.json", "dataset-ref.schema.json"])
+def test_pin_rejects_a_reverted_core_contract(tmp_path, monkeypatch, name):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    monkeypatch.setattr(check_contract_pin, "source_rev", lambda: source)
+    _source_file(checkout, name).unlink()
+    removed = _commit(checkout)
+    with pytest.raises(sync_contract.FetchError, match=removed):
+        check_contract_pin.check_pin(checkout, removed)
+
+
 def test_pin_requires_history_and_contract_on_both_revisions(
     tmp_path, monkeypatch, capsys
 ):
