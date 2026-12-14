@@ -109,9 +109,9 @@ export function v2Error(error: DfoError): DfoError {
   });
 }
 
-type Sent = { response: RawResponse; url: URL };
+export type Sent = { response: RawResponse; url: URL };
 
-type V2Call = { deadline: number; signal?: AbortSignal | undefined };
+export type V2Call = { deadline: number; signal?: AbortSignal | undefined };
 
 /** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or the whole seconds left before
  *  the deadline when fewer. */
@@ -133,13 +133,18 @@ function locationOf({ response, url }: Sent, method: string): string {
   return new URL(location, url).href;
 }
 
-/** Sends one `/v2` request, following a 308 and retrying a retryable refusal. */
-async function send(
+/** Sends one `/v2` request, following a 308 and retrying a retryable refusal. `attemptTimeout`
+ *  bounds one attempt that sends no `Prefer: wait`; the transport's by default. */
+export async function send(
   transport: Transport,
   method: string,
   url: URL,
   call: V2Call,
-  { json, wait = false }: { json?: unknown; wait?: boolean } = {},
+  {
+    json,
+    wait = false,
+    attemptTimeout,
+  }: { json?: unknown; wait?: boolean; attemptTimeout?: number } = {},
 ): Promise<Sent> {
   let attempt = 0;
   let moves = 0;
@@ -152,7 +157,9 @@ async function send(
         method,
         ...(json === undefined ? {} : { json }),
         ...(seconds === undefined
-          ? {}
+          ? attemptTimeout === undefined
+            ? {}
+            : { attemptTimeout }
           : {
               headers: { prefer: `wait=${seconds}` },
               attemptTimeout: seconds * 1000 + transport.attemptTimeout,
@@ -185,7 +192,7 @@ async function send(
     url = transport.originUrl(locationOf({ response, url }, method));
   }
 }
-function unexpected({ response, url }: Sent, method: string): DfoError {
+export function unexpected({ response, url }: Sent, method: string): DfoError {
   return clientError("unexpected_response", {
     status: response.status,
     detail:
@@ -195,7 +202,7 @@ function unexpected({ response, url }: Sent, method: string): DfoError {
   });
 }
 
-function objectOf(sent: Sent): Record<string, unknown> {
+export function objectOf(sent: Sent): Record<string, unknown> {
   let body: unknown;
   try {
     body = sent.response.json();

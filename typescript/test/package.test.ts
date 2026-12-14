@@ -137,6 +137,7 @@ test("each entry point exports these names and no others", async () => {
     types: [
       "AggregateOptions",
       "Aggregation",
+      "Alternative",
       "AnswerDiagnostics",
       "AnswerFetchOptions",
       "AnswerJson",
@@ -195,6 +196,7 @@ test("each entry point exports these names and no others", async () => {
       "Member",
       "MemberRequest",
       "Narrowing",
+      "NextRequest",
       "NoDataPart",
       "NoDataReason",
       "NodeOptions",
@@ -216,6 +218,7 @@ test("each entry point exports these names and no others", async () => {
       "RecipeFetchOptions",
       "RefFetchOptions",
       "RefMember",
+      "Refusal",
       "Rendering",
       "RequestedOperation",
       "ResolveKind",

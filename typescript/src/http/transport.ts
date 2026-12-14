@@ -37,12 +37,16 @@ import {
 export const DEFAULT_BASE_URL = "https://developmentfinance.org/api/v1";
 /** The environment variable that sets the base URL when the caller passes none. */
 const BASE_URL_VARIABLE = "DFO_BASE_URL";
-/** The variables a client's `dataApi` and `v2BaseUrl` left out read. */
+/** The variables a client's `dataApi`, `v2BaseUrl` and `searchApi` left out read. */
 const DATA_API_VARIABLE = "DFO_DATA_API";
 const V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL";
+const SEARCH_API_VARIABLE = "DFO_SEARCH_API";
 
 /** The data path a client fetches a dataset id through. */
 export type DataApi = "v1" | "v2";
+
+/** The Search path a client posts `search` through. */
+export type SearchApi = "v1" | "v2";
 
 /** Where a transport's base URL came from: the `baseUrl` option, `DFO_BASE_URL`, or the public
  *  API's by default. */
@@ -156,6 +160,9 @@ export type TransportOptions = {
   /** The URL `/v2` paths resolve under when `dataApi` is `v2`, on the base URL's origin. Unset,
    *  `DFO_V2_BASE_URL` from `env`, else the base URL's origin followed by `/v2`. */
   v2BaseUrl?: string | undefined;
+  /** `v2` posts `search` to `/v2/search/resolve`, and needs `dataApi` `v2`; `v1` keeps it on
+   *  `/api/v1`. Unset, `DFO_SEARCH_API` from `env`, else `v1`. */
+  searchApi?: SearchApi | undefined;
 };
 
 /** A request target: a `path` under the base URL, or a `url` the server returned, which
@@ -312,6 +319,37 @@ function resolveV2BaseUrl(
   }
   url.pathname = trimTrailingSlashes(url.pathname);
   return url;
+}
+
+/**
+ * Whether `search` posts to `/v2/search/resolve`. `searchApi` left out reads `DFO_SEARCH_API`,
+ * else takes `v1`. `v2` needs the `/v2` data path, so `v2BaseUrl` is the one `resolveV2BaseUrl`
+ * gave, null when the client's data path is `/api/v1`.
+ *
+ * @throws {InvalidRequestError} `searchApi` or `DFO_SEARCH_API` is neither `v1` nor `v2`, or is
+ *   `v2` on a client whose `dataApi` is not `v2` (`invalid_argument`).
+ */
+function resolveSearchApi(
+  searchApi: SearchApi | undefined,
+  v2BaseUrl: URL | null,
+  env: EnvReader,
+): boolean {
+  const chosen: unknown = searchApi ?? env(SEARCH_API_VARIABLE);
+  const name = searchApi === undefined ? SEARCH_API_VARIABLE : "searchApi";
+  if (chosen === undefined || chosen === "" || chosen === "v1") return false;
+  if (chosen !== "v2") {
+    throw clientError("invalid_argument", {
+      detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
+    });
+  }
+  if (v2BaseUrl === null) {
+    throw clientError("invalid_argument", {
+      detail:
+        `${name}: "v2" reads answers whose datasets fetch through /v2, so it needs ` +
+        'dataApi: "v2" as well: build the client with dataApi: "v2", or set DFO_DATA_API=v2.',
+    });
+  }
+  return true;
 }
 
 function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
@@ -889,6 +927,8 @@ export class Transport {
   /** The URL `/v2` paths resolve under, without a trailing slash, or null when dataset fetches
    *  take the `/api/v1` path. */
   readonly v2BaseUrl: URL | null;
+  /** Whether `search` posts to `/v2/search/resolve` under `v2BaseUrl`. */
+  readonly searchV2: boolean;
   /** The client's default bound on a whole call, in milliseconds; undefined leaves each call
    *  its own default. */
   readonly timeout: number | undefined;
@@ -909,6 +949,7 @@ export class Transport {
         baseUrl: URL;
         baseUrlSource: BaseUrlSource;
         v2BaseUrl: URL | null;
+        searchV2: boolean;
         key: { promise: Promise<ResolvedKey> };
       }
     | undefined;
@@ -945,10 +986,16 @@ export class Transport {
         this.baseUrlSource,
       );
       this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, options.env ?? readProcessEnv);
+      this.searchV2 = resolveSearchApi(
+        options.searchApi,
+        this.v2BaseUrl,
+        options.env ?? readProcessEnv,
+      );
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
       this.baseUrl = sharing.baseUrl;
       this.v2BaseUrl = sharing.v2BaseUrl;
+      this.searchV2 = sharing.searchV2;
     }
     setHeaders(new Headers(), Object.entries(options.defaultHeaders ?? {}), "the headers option");
     // A copy `withOptions` builds reads no variable: it passes every limit, undefined for none.
@@ -1034,6 +1081,7 @@ export class Transport {
       baseUrl: this.baseUrl,
       baseUrlSource: this.baseUrlSource,
       v2BaseUrl: this.v2BaseUrl,
+      searchV2: this.searchV2,
       key: this.#key,
     };
     try {

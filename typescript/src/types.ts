@@ -117,8 +117,11 @@ export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operat
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
 export type {
+  Alternative,
+  NextRequest,
   PartFacts,
   PartSource,
+  Refusal,
   SourceKind,
   SourceReason,
   SourceStatus,
