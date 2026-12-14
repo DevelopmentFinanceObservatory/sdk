@@ -43,4 +43,6 @@ The client has the search, choose, fetch, ref, lookup, analysis, card, and share
 
 ## The contract
 
-Both clients follow the [client contract](https://github.com/DevelopmentFinanceObservatory/apis/blob/b19259e7777695524f7ec304aa74a8a62445eb2c/contract/client/README.md) kept in apis, which `contract/` copies at the commit `contract/SOURCE` names. A dataset ref and a saved answer written by one client work in the other. The TypeScript client reads the credentials file the Python CLI writes. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the contract is synced and how releases are cut.
+Both clients follow the [client contract](https://github.com/DevelopmentFinanceObservatory/apis/blob/b77ea66bcaba6011aab7882caccd55083326669a/contract/client/README.md) kept in apis, which `contract/` copies at the commit `contract/SOURCE` names. A dataset ref and a saved answer written by one client work in the other. The TypeScript client reads the credentials file the Python CLI writes. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the contract is synced and how releases are cut.
+
+The full upstream schema includes the Skills routes. The generated types describe their payloads. The website proxy exposes a subset of the upstream API, and the clients provide no dedicated Skills methods.

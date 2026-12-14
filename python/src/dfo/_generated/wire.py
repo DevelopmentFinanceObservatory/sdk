@@ -689,6 +689,9 @@ class Freshness(TypedDict):
     refresh_type: str | None
 
 
+type FrontMatterValue = str | list[FrontMatterValue] | dict[str, FrontMatterValue]
+
+
 class GraphCapabilityCaps(TypedDict):
     node_pool_size: int
     resolve_timeout_seconds: int
@@ -1750,6 +1753,29 @@ class Skill(TypedDict):
     name: str
     description: str
     content_version: str
+
+
+class SkillFileListing(TypedDict):
+    path: str
+    size: int
+    digest: str
+    media_type: str
+
+
+class SkillResourceContent(TypedDict):
+    skill_id: str
+    path: str
+    size: int
+    digest: str
+    media_type: str
+    content_text: str
+
+
+class SkillWarning(TypedDict):
+    code: str
+    severity: Literal["info", "warn", "degraded"]
+    message: str
+    skill_id: str | None
 
 
 class SlotBinding(TypedDict):
@@ -3167,6 +3193,39 @@ class ShareSlotModel(TypedDict):
     data_url: str
 
 
+class SkillBody(TypedDict):
+    id: str
+    name: str
+    description: str
+    frontmatter: dict[str, FrontMatterValue]
+    frontmatter_text: str
+    content_version: str
+    url: str | None
+    attached: bool
+    excluded: bool
+    statvar_count: int
+    statvar_count_truncated: bool
+    warnings: list[SkillWarning]
+    resources: list[SkillFileListing]
+    content_text: str
+
+
+class SkillSummary(TypedDict):
+    id: str
+    name: str
+    description: str
+    frontmatter: dict[str, FrontMatterValue]
+    frontmatter_text: str
+    content_version: str
+    url: str | None
+    attached: bool
+    excluded: bool
+    statvar_count: int
+    statvar_count_truncated: bool
+    warnings: list[SkillWarning]
+    resources: list[SkillFileListing]
+
+
 class SlotValue(TypedDict):
     ref: NotRequired[GraphRef | None]
     value_kind: Literal["entity", "enum_value", "time_window", "source", "literal"]
@@ -4000,6 +4059,11 @@ class ShareReadResponse(TypedDict):
     slots: list[ShareSlotModel]
     payload: Any
     created_at: str
+
+
+class SkillListResponse(TypedDict):
+    skills: list[SkillSummary]
+    warnings: list[SkillWarning]
 
 
 class Slot(TypedDict):

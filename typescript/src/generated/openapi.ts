@@ -1465,6 +1465,74 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/skills/healthz": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Health */
+    get: operations["skills_get_health"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/skills": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List Skills */
+    get: operations["skills_list_skills"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/skills/{skill_id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Skill */
+    get: operations["skills_get_skill"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/skills/{skill_id}/resources/{path}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Get Resource */
+    get: operations["skills_get_resource"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/codes/{code}": {
     parameters: {
       query?: never;
@@ -6159,6 +6227,7 @@ export interface components {
       /** Refresh Type */
       refresh_type: string | null;
     };
+    FrontMatterValue: FrontMatterValue;
     /**
      * GraphCapabilities
      * @description The full `GET /api/graph/capabilities` document.
@@ -13154,6 +13223,275 @@ export interface components {
       content_version: string;
     };
     /**
+     * SkillBody
+     * @description The skill door's response: the list entry plus the skill's text.
+     */
+    SkillBody: {
+      /**
+       * Id
+       * @description the skill's id, its dcid without the `skill/` prefix
+       */
+      id: string;
+      /**
+       * Name
+       * @description the front matter's `name`, equal to `id`
+       */
+      name: string;
+      /**
+       * Description
+       * @description the front matter's `description`
+       */
+      description: string;
+      /**
+       * Frontmatter
+       * @description the whole parsed front matter, every scalar a string
+       */
+      frontmatter: {
+        [key: string]: components["schemas"]["FrontMatterValue"];
+      };
+      /**
+       * Frontmatter Text
+       * @description `SKILL.md`'s front matter block verbatim, from the opening `---` line through the closing `---` line and the newline after it
+       */
+      frontmatter_text: string;
+      /**
+       * Content Version
+       * @description `sha256:` digest over the manifest's paths and digests, in order
+       */
+      content_version: string;
+      /**
+       * Url
+       * @description the skill's source directory for a human reader, never fetched here
+       */
+      url: string | null;
+      /**
+       * Attached
+       * @description true when the skill's reach names at least one node on this build, so search can name it
+       */
+      attached: boolean;
+      /**
+       * Excluded
+       * @description true when search cannot match this skill on this build: its reach broke a bound or a read the build depended on did not complete
+       */
+      excluded: boolean;
+      /**
+       * Statvar Count
+       * @description the distinct StatVars this skill's downward reach carries. A provenance attachment adds nothing to the count, so a skill attached only to provenances reports 0 while covering every series of those datasets
+       */
+      statvar_count: number;
+      /**
+       * Statvar Count Truncated
+       * @description true when statvar_count stopped at this deployment's count bound rather than exhausting the reach
+       */
+      statvar_count_truncated: boolean;
+      /**
+       * Warnings
+       * @description this skill's own warnings
+       */
+      warnings: components["schemas"]["SkillWarning"][];
+      /**
+       * Resources
+       * @description the skill's manifest: `SKILL.md` first, then its references in path order
+       */
+      resources: components["schemas"]["SkillFileListing"][];
+      /**
+       * Content Text
+       * @description `SKILL.md` verbatim, front matter included
+       */
+      content_text: string;
+    };
+    /**
+     * SkillFileListing
+     * @description One file in a skill's manifest. The client fetches it at the resources door
+     *     by the skill id and this `path`.
+     */
+    SkillFileListing: {
+      /**
+       * Path
+       * @description the file's path, relative to its skill's own bundle
+       */
+      path: string;
+      /**
+       * Size
+       * @description the byte size of the file's UTF-8 content
+       */
+      size: number;
+      /**
+       * Digest
+       * @description `sha256:` plus the lower-case hex SHA-256 of that content
+       */
+      digest: string;
+      /**
+       * Media Type
+       * @description the file's media type, from its extension
+       */
+      media_type: string;
+    };
+    /**
+     * SkillListResponse
+     * @description `GET /api/skills`'s response body: every served skill's entry, ordered by
+     *     id, plus the corpus warnings. A per-skill warning rides on that skill's own
+     *     entry.
+     */
+    SkillListResponse: {
+      /**
+       * Skills
+       * @description every served skill, ordered by id
+       */
+      skills: components["schemas"]["SkillSummary"][];
+      /**
+       * Warnings
+       * @description corpus warnings, including one per skill left out of the catalogue
+       */
+      warnings: components["schemas"]["SkillWarning"][];
+    };
+    /**
+     * SkillResourceContent
+     * @description The resources door's response: one manifest file and its text.
+     *
+     *     Carries `skill_id` and `path` so a client that fires several requests
+     *     concurrently can tell which response answers which request.
+     */
+    SkillResourceContent: {
+      /**
+       * Skill Id
+       * @description the skill this file belongs to
+       */
+      skill_id: string;
+      /**
+       * Path
+       * @description the file's path, relative to its skill's own bundle
+       */
+      path: string;
+      /**
+       * Size
+       * @description the byte size of the file's UTF-8 content
+       */
+      size: number;
+      /**
+       * Digest
+       * @description `sha256:` plus the lower-case hex SHA-256 of that content
+       */
+      digest: string;
+      /**
+       * Media Type
+       * @description the file's media type, from its extension
+       */
+      media_type: string;
+      /**
+       * Content Text
+       * @description the file's text
+       */
+      content_text: string;
+    };
+    /**
+     * SkillSummary
+     * @description One skill's list entry: front matter, attachment and breadth figures, own
+     *     warnings, and manifest. `SkillBody` adds the skill's text.
+     *
+     *     `url` is the skill's source directory for a human reader. The platform never
+     *     fetches it.
+     */
+    SkillSummary: {
+      /**
+       * Id
+       * @description the skill's id, its dcid without the `skill/` prefix
+       */
+      id: string;
+      /**
+       * Name
+       * @description the front matter's `name`, equal to `id`
+       */
+      name: string;
+      /**
+       * Description
+       * @description the front matter's `description`
+       */
+      description: string;
+      /**
+       * Frontmatter
+       * @description the whole parsed front matter, every scalar a string
+       */
+      frontmatter: {
+        [key: string]: components["schemas"]["FrontMatterValue"];
+      };
+      /**
+       * Frontmatter Text
+       * @description `SKILL.md`'s front matter block verbatim, from the opening `---` line through the closing `---` line and the newline after it
+       */
+      frontmatter_text: string;
+      /**
+       * Content Version
+       * @description `sha256:` digest over the manifest's paths and digests, in order
+       */
+      content_version: string;
+      /**
+       * Url
+       * @description the skill's source directory for a human reader, never fetched here
+       */
+      url: string | null;
+      /**
+       * Attached
+       * @description true when the skill's reach names at least one node on this build, so search can name it
+       */
+      attached: boolean;
+      /**
+       * Excluded
+       * @description true when search cannot match this skill on this build: its reach broke a bound or a read the build depended on did not complete
+       */
+      excluded: boolean;
+      /**
+       * Statvar Count
+       * @description the distinct StatVars this skill's downward reach carries. A provenance attachment adds nothing to the count, so a skill attached only to provenances reports 0 while covering every series of those datasets
+       */
+      statvar_count: number;
+      /**
+       * Statvar Count Truncated
+       * @description true when statvar_count stopped at this deployment's count bound rather than exhausting the reach
+       */
+      statvar_count_truncated: boolean;
+      /**
+       * Warnings
+       * @description this skill's own warnings
+       */
+      warnings: components["schemas"]["SkillWarning"][];
+      /**
+       * Resources
+       * @description the skill's manifest: `SKILL.md` first, then its references in path order
+       */
+      resources: components["schemas"]["SkillFileListing"][];
+    };
+    /**
+     * SkillWarning
+     * @description One corpus-level or skill-level issue, on the wire. `skill_id` is the
+     *     catalogue id for an issue about a served skill, the roster dcid for a skill
+     *     left out of the catalogue, or `None` for an issue about the whole corpus.
+     *     Only an issue about a served skill rides on that skill's entry. The other two
+     *     are corpus warnings on the list door.
+     */
+    SkillWarning: {
+      /**
+       * Code
+       * @description stable machine code from the platform's code registry
+       */
+      code: string;
+      /**
+       * Severity
+       * @description the severity level
+       */
+      severity: ("info" | "warn" | "degraded") | (string & {});
+      /**
+       * Message
+       * @description human-readable explanation of the warning
+       */
+      message: string;
+      /**
+       * Skill Id
+       * @description the served skill's id, the dcid of a skill left out of the catalogue, or null for a corpus-level warning
+       */
+      skill_id: string | null;
+    };
+    /**
      * Slot
      * @description One slot in the chosen shape, with its current binding state.
      */
@@ -19108,6 +19446,145 @@ export interface operations {
       };
     };
   };
+  skills_get_health: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["HealthResponse"];
+        };
+      };
+      /** @description any non-2xx response uses this envelope */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  skills_list_skills: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SkillListResponse"];
+        };
+      };
+      /** @description any non-2xx response uses this envelope */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  skills_get_skill: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        skill_id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SkillBody"];
+        };
+      };
+      /** @description the request body or parameters failed validation (request_invalid) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description any non-2xx response uses this envelope */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
+  skills_get_resource: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        skill_id: string;
+        path: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Successful Response */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SkillResourceContent"];
+        };
+      };
+      /** @description the request body or parameters failed validation (request_invalid) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+      /** @description any non-2xx response uses this envelope */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["ProblemDetails"];
+        };
+      };
+    };
+  };
   codes_get_code: {
     parameters: {
       query?: never;
@@ -19329,6 +19806,12 @@ export type FramePair = components["schemas"]["FramePair"];
 export type FramePending = components["schemas"]["FramePending"];
 export type FrameStructuralViewResponse = components["schemas"]["FrameStructuralViewResponse"];
 export type Freshness = components["schemas"]["Freshness"];
+export type FrontMatterValue =
+  | string
+  | FrontMatterValue[]
+  | {
+      [key: string]: FrontMatterValue;
+    };
 export type GraphCapabilities = components["schemas"]["GraphCapabilities"];
 export type GraphCapabilityCaps = components["schemas"]["GraphCapabilityCaps"];
 export type GraphCapabilityDoor = components["schemas"]["GraphCapabilityDoor"];
@@ -19571,6 +20054,12 @@ export type SharedResponse = components["schemas"]["SharedResponse"];
 export type SideBinding = components["schemas"]["SideBinding"];
 export type SimpleUnit = components["schemas"]["SimpleUnit"];
 export type Skill = components["schemas"]["Skill"];
+export type SkillBody = components["schemas"]["SkillBody"];
+export type SkillFileListing = components["schemas"]["SkillFileListing"];
+export type SkillListResponse = components["schemas"]["SkillListResponse"];
+export type SkillResourceContent = components["schemas"]["SkillResourceContent"];
+export type SkillSummary = components["schemas"]["SkillSummary"];
+export type SkillWarning = components["schemas"]["SkillWarning"];
 export type Slot = components["schemas"]["Slot"];
 export type SlotBinding = components["schemas"]["SlotBinding"];
 export type SlotFormat = components["schemas"]["SlotFormat"];
