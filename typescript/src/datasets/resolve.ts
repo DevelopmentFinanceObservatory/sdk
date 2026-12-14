@@ -75,6 +75,7 @@ import { shareIdIn, shownLine } from "./publication.ts";
 import type { Share, ShownFrame } from "./publication.ts";
 import { Recipe } from "./recipe.ts";
 import { shownFrame } from "./shares.ts";
+import { fetchVersion as fetchV2Version } from "./v2.ts";
 import type { Built, Manifest, Wait } from "./operation.ts";
 import {
   CONTENT_VERSION,
@@ -153,6 +154,29 @@ export async function fetchDataset(
     checkOptions(FETCH_OPTIONS, options);
   const narrowing = narrowingOf({ window, entities, facets });
   const conversion = { currency, priceBasis, baseYear };
+  if (
+    typeof target === "string" &&
+    transport.v2BaseUrl !== null &&
+    (SPEC_ID.test(target) || OPS_ID.test(target))
+  ) {
+    const given = [
+      ...givenOptions(narrowing, rest, conversion),
+      ...(latest === undefined || latest === false ? [] : ["latest"]),
+      ...(asOf === undefined || asOf === null ? [] : ["asOf"]),
+      ...(slot === undefined || slot === null ? [] : ["slot"]),
+      ...(rest.onProgress === undefined ? [] : ["onProgress"]),
+    ];
+    if (given.length > 0) {
+      throw invalid(
+        `A /v2 fetch of a dataset id takes strict, timeout and signal alone, not ${given.join(", ")}.`,
+      );
+    }
+    return fetchV2Version(transport, target, {
+      strict: rest.strict,
+      timeout: rest.timeout,
+      signal: rest.signal,
+    });
+  }
   if (latest !== undefined && !LATEST_VALUES.has(latest)) {
     throw invalid(`latest is true, false or "stored", not ${capped(JSON.stringify(latest))}.`);
   }

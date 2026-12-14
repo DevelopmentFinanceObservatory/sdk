@@ -2,22 +2,25 @@
 """Fetching a dataset's latest version through the `/v2` data path.
 
 A client built with `data_api="v2"` fetches a dataset id this way. The version
-request (`POST /v2/datasets/{id}/versions`) sends the body `{}`, the format the
-caller wants and `Prefer: wait=N`, waiting at most 60 seconds, or less when the
-call's deadline is nearer. It answers in one of four ways:
+request (`POST /v2/datasets/{id}/versions`) sends the body `{}` and
+`Prefer: wait=N`, waiting at most 60 seconds, or less when the call's deadline
+is nearer. It names no `format`, so a stored or just-built version answers with
+its facts. It answers in one of three ways:
 
-- 303 names the rows URL of the stored or just-built version;
-- 200 or 201 carries the version's facts, whose `files` name the rows URL;
+- 200 or 201 carries the version's facts, whose `files.parquet.href` names the
+  rows URL of the canonical Parquet;
 - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with
   `Prefer: wait=N` until it succeeds or fails. A succeeded job's `result.href`
   names the exact version, whose facts the fetch reads there, and the version
   request is never sent again. A failed job raises its problem;
 - a problem raises.
 
-The rows URL (`GET .../versions/{cv}/data?format=`) answers 302 to a signed
-URL, which `Transport.download` fetches with no client header when it is
-on the storage host. A 308 from any of these routes is followed with the same
-method and body, at most `_MOVES_MAX` times.
+The rows URL (`GET .../versions/{cv}/data?format=parquet`) answers 302 to a
+signed URL, which `Transport.download` fetches with no client header when
+it is on the storage host. The file must hash to the facts'
+`files.parquet.sha256`. `dataset_from_facts` makes the `Dataset` from the facts
+and the file. A 308 from any of these routes is followed with the same method
+and body, at most `_MOVES_MAX` times.
 
 A problem maps by its `action`: `retry` is retryable and keeps the class of its
 status, `fix` raises `InvalidRequestError` and `stop` `PermissionDeniedError`,
@@ -28,8 +31,6 @@ retryable refusal, such as `503 service_unavailable` with cause
 client's `max_retries` allows.
 """
 
-import hashlib
-import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -56,11 +57,17 @@ from dfo._core.errors import (
 from dfo._core.refs import OPS_ID
 from dfo._core.refusals import problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CONTENT_VERSION, SPEC_ID, VersionFile, VersionFormat
-from dfo._datasets.build import response_json
+from dfo._core.types import SPEC_ID
+from dfo._datasets.build import check_strict, response_json
+from dfo._datasets.cache import sha256_digest
+from dfo._datasets.dataset import Dataset, fetch_time
+from dfo._datasets.version_facts import dataset_from_facts, facts_manifest
+from dfo._http.hooks import sync_offload
+from dfo._sync._datasets.fetch import note_warnings
 from dfo._sync._http.transport import Transport
 
-FORMATS: tuple[VersionFormat, ...] = ("parquet", "csv", "xlsx", "bundle")
+# The file a `/v2` fetch downloads: the canonical Parquet.
+_FORMAT = "parquet"
 
 # The longest `Prefer: wait` the contract takes, in seconds.
 WAIT_MAX_S = 60
@@ -76,10 +83,6 @@ _STATUS_OVERRIDES: dict[int, type[DfoError]] = {
     404: NotFoundError,
     410: VersionUnavailableError,
 }
-
-_ROWS_PATH = re.compile(
-    rf"/datasets/({SPEC_ID.pattern})/versions/({CONTENT_VERSION.pattern})/data"
-)
 
 
 def _problem_class(action: str, status: int) -> type[DfoError]:
@@ -213,19 +216,28 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
-def _file_href(
-    facts: Mapping[str, Any], format: VersionFormat, response: httpx2.Response
-) -> str:
-    files = facts.get("files")
-    entry = files.get(format) if isinstance(files, Mapping) else None
-    href = entry.get("href") if isinstance(entry, Mapping) else None
-    if not isinstance(href, str):
+def _parquet(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+    """The rows URL and SHA-256 hex of the facts' canonical Parquet.
+
+    Raises:
+        ContractError: The facts list no Parquet file with an `href` and a
+            `sha256` (`contract_violation`).
+    """
+    entry = _object_at(facts.get("files")).get(_FORMAT)
+    href = _object_at(entry).get("href")
+    sha256 = _object_at(entry).get("sha256")
+    if not isinstance(href, str) or not isinstance(sha256, str):
         raise client_error(
             CONTRACT_VIOLATION,
-            f"The version's facts list no {format} file at /files/{format}/href",
+            "The version's facts list no Parquet file with an href and a sha256 "
+            "at /files/parquet",
             trace_id=trace_id_of(response),
         )
-    return href
+    return href, sha256
+
+
+def _object_at(value: object) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _job_problem(
@@ -303,39 +315,13 @@ def _rows(transport: Transport, url: str, deadline: float | None) -> bytes:
     return transport.download(_location(response), deadline=deadline)
 
 
-def _ids(url: str, response: httpx2.Response) -> tuple[str, str]:
-    """The dataset and version ids a rows URL names."""
-    found = _ROWS_PATH.search(urlsplit(url).path)
-    if found is None:
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"The version request redirected to {urlsplit(url).path}, which is not "
-            "the rows URL of a version",
-            trace_id=trace_id_of(response),
-        )
-    return found.group(1), found.group(2)
-
-
-def _check_digest(
-    facts: Mapping[str, Any] | None, format: VersionFormat, data: bytes
-) -> None:
-    files = facts.get("files") if facts is not None else None
-    entry = files.get(format) if isinstance(files, Mapping) else None
-    expected = entry.get("sha256") if isinstance(entry, Mapping) else None
-    if isinstance(expected, str) and hashlib.sha256(data).hexdigest() != expected:
-        raise client_error(
-            DIGEST_MISMATCH,
-            f"The {format} file does not match the sha256 its version's facts give",
-        )
-
-
 def fetch_version(
     transport: Transport,
     dataset_id: str,
     *,
-    format: VersionFormat = "parquet",
+    strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
-) -> VersionFile:
+) -> Dataset:
     """Fetch the latest version of a dataset through the `/v2` data path.
 
     Args:
@@ -343,31 +329,32 @@ def fetch_version(
         dataset_id: A `spec_` id of either identity version, or an `ops_` id.
             The server moves an old id to its identity version 2 dataset with a
             308.
-        format: The file to download: `parquet`, `csv`, `xlsx` or `bundle`.
+        strict: Raise the facts' first warning above `info` as a
+            `DataWarning` in place of issuing each, as a `/api/v1` fetch does.
         timeout: The longest the fetch takes, in seconds, waits on the build
             and the download included; None waits as long as the build takes.
 
+    Returns:
+        The version as a Dataset of one member in the frame layout, made by
+        `dataset_from_facts`.
+
     Raises:
-        InvalidRequestError: `dataset_id` is not a `spec_` or `ops_` id,
-            `format` is not one of `FORMATS`, or the transport has no v2 base
-            URL (`invalid_argument`); no request is sent. A problem whose
-            action is `fix`.
+        InvalidRequestError: `dataset_id` is not a `spec_` or `ops_` id, or the
+            transport has no v2 base URL (`invalid_argument`); no request is
+            sent. A problem whose action is `fix`.
         DfoError: A problem, mapped by its `action` and status.
-        ServerError: The file does not match the sha256 the facts give
+        ServerError: The Parquet does not match the sha256 the facts give
             (`digest_mismatch`).
         ContractError: A response the contract does not give.
+        DataWarning: Under `strict`, the facts' first warning above `info`.
     """
+    check_strict(strict)
     if not isinstance(dataset_id, str) or not (
         SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id)
     ):
         raise client_error(
             INVALID_ARGUMENT,
             f"A /v2 fetch takes a spec_ or ops_ id, not {dataset_id!r}",
-        )
-    if format not in FORMATS:
-        raise client_error(
-            INVALID_ARGUMENT,
-            f"format is one of {', '.join(FORMATS)}, not {format!r}",
         )
     base = transport.v2_base_url
     if base is None:
@@ -382,16 +369,11 @@ def fetch_version(
         f"{base}/datasets/{dataset_id}/versions",
         deadline=deadline,
         json={},
-        params={"format": format},
         wait=True,
     )
-    facts: Mapping[str, Any] | None = None
     match response.status_code:
-        case 303:
-            rows_url = _location(response)
         case 200 | 201:
-            facts = _object(response)
-            rows_url = _file_href(facts, format, response)
+            pass
         case 202:
             href = _finished_job(transport, _object(response), response, deadline)
             response = _send(
@@ -399,14 +381,25 @@ def fetch_version(
             )
             if response.status_code != 200:
                 raise _unexpected(response)
-            facts = _object(response)
-            rows_url = _file_href(facts, format, response)
         case _:
             raise _unexpected(response)
-    rows_url = transport.origin_url(rows_url)
-    dataset, version = _ids(rows_url, response)
-    data = _rows(transport, rows_url, deadline)
-    _check_digest(facts, format, data)
-    return VersionFile(
-        dataset=dataset, version=version, format=format, data=data, facts=facts
+    facts = _object(response)
+    href, sha256 = _parquet(facts, response)
+    note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
+    data = _rows(transport, transport.origin_url(href), deadline)
+    fetched_at = fetch_time()
+    digest = sync_offload(sha256_digest, data)
+    if digest != f"sha256:{sha256}":
+        raise client_error(
+            DIGEST_MISMATCH,
+            f"The Parquet file hashes to {digest}, not the sha256 its version's "
+            f"facts give, {sha256}",
+        )
+    return sync_offload(
+        dataset_from_facts,
+        facts,
+        data,
+        digest=digest,
+        fetched_at=fetched_at,
+        caller=transport.caller,
     )

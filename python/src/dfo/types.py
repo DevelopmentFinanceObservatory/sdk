@@ -21,9 +21,6 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 `MaxRetriesArgument` type a client's `timeout` and `max_retries`, and
 `FROM_ENVIRONMENT`, their default, reads `DFO_TIMEOUT` and `DFO_MAX_RETRIES`.
 
-`VersionFile` is what `client.fetch(dataset_id, format=...)` returns on a
-client built with `data_api="v2"`, and `VersionFormat` the formats it takes.
-
 `StatVars` is what `dfo.lookup.stat_vars` returns, and `StatVarOrigin` the
 origin groups its `origin` takes.
 
@@ -80,8 +77,6 @@ from dfo._core.types import (
     UnitConversion,
     UnknownPart,
     UnsupportedPart,
-    VersionFile,
-    VersionFormat,
     Window,
 )
 from dfo._datasets.build import Progress
@@ -201,8 +196,6 @@ __all__ = [
     "UnitConversion",
     "UnknownPart",
     "UnsupportedPart",
-    "VersionFile",
-    "VersionFormat",
     "Window",
     "Year",
 ]

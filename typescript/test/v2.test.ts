@@ -1,0 +1,531 @@
+/** The `/v2` data path: the version request, the job, the rows URL, and the Dataset made from a
+ *  version's facts and canonical Parquet, as the Python client's tests/_async/datasets/test_v2.py
+ *  checks them. */
+
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { describe, test } from "node:test";
+
+import { parquetWriteBuffer } from "hyparquet-writer";
+
+import { clientOver } from "../src/client.ts";
+import { envFrom } from "../src/config/env.ts";
+import {
+  DfoError,
+  InvalidRequestError,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+  ServerError,
+  VersionUnavailableError,
+} from "../src/core/errors.ts";
+import type { Spec } from "../src/core/ref.ts";
+import { DataWarning } from "../src/core/warnings.ts";
+import type { DfoWarning } from "../src/core/warnings.ts";
+import type { Dataset } from "../src/datasets/dataset.ts";
+import { fetchDataset } from "../src/datasets/resolve.ts";
+import { fetchVersion } from "../src/datasets/v2.ts";
+import { Transport } from "../src/http/transport.ts";
+import type { TransportOptions } from "../src/http/transport.ts";
+import { json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
+import type { Seen } from "./support.ts";
+
+const ORIGIN = "https://api.example.org";
+const BASE = `${ORIGIN}/api/v1`;
+const V2 = `${ORIGIN}/v2`;
+const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
+const DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa";
+const OLD_ID = "spec_774d6c001a6250aa67ca676ab067895e";
+const VERSION = "cv_e41f0eed4c2657bedc73118f49f188cd";
+const JOB = "job_01JF8Z6Q3R4S5T6V7W8X9Y0ZAB";
+const VERSIONS = `${V2}/datasets/${DATASET}/versions`;
+const VERSION_URL = `${VERSIONS}/${VERSION}`;
+const ROWS = `${VERSION_URL}/data?format=parquet`;
+
+/** The posted spec of search-1.json, whose sentence both paths give the member. */
+const POSTED = (await recordedJson<{ parts: { spec: Spec }[] }>("search-1.json")).parts[0]!.spec;
+const SENTENCE = String(POSTED.resolved?.["rendered_sentence"]);
+
+/** A canonical frame of four rows: one column per axis, node ids, no label. */
+const FILE = new Uint8Array(
+  parquetWriteBuffer({
+    columnData: [
+      { name: "time_period", data: ["2020", "2021", "2022", "2023"] },
+      { name: "financingProvider", data: Array<string>(4).fill("country/DEU") },
+      { name: "financingRecipient", data: Array<string>(4).fill("country/NGA") },
+      { name: "value", data: [12.5, 14.0, 9.25, 11.0] },
+      { name: "unit", data: Array<string>(4).fill("USDollar") },
+      {
+        name: "provenance",
+        data: Array<string>(4).fill("provenance/OECDCreditorReportingSystem"),
+      },
+      {
+        name: "stat_var",
+        data: Array<string>(4).fill("dcid:Amount_FinancialFlow_Gross_Disbursement"),
+      },
+    ],
+  }),
+);
+const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
+
+/** Route 8's facts for `VERSION`, or route 10's when `stored`, which have no retention and no
+ *  file state. Their warning is at `severity`, and only one above `info` is issued. */
+function facts({
+  data = FILE,
+  dataset = DATASET,
+  stored = false,
+  severity = "info",
+}: { data?: Uint8Array; dataset?: string; stored?: boolean; severity?: string } = {}): Record<
+  string,
+  unknown
+> {
+  const parquet: Record<string, unknown> = {
+    href: `/v2/datasets/${dataset}/versions/${VERSION}/data?format=parquet`,
+    bytes: data.byteLength,
+    sha256: sha256(data),
+  };
+  return {
+    id: VERSION,
+    dataset,
+    built_at: "2026-12-12T11:30:00Z",
+    release: "a".repeat(64),
+    sentence: SENTENCE,
+    rows_sha256: "0".repeat(64),
+    coverage: { places: 1, from: 2020, to: 2023, series: 1, rows: 4 },
+    series: [],
+    series_total: 1,
+    citation: [
+      {
+        source: "OECD Creditor Reporting System (CRS)",
+        level: "processed",
+        licence: "OECD Terms and Conditions",
+        url: "https://data-explorer.oecd.org/",
+      },
+    ],
+    warnings: [
+      {
+        code: "coverage_below_scope",
+        severity,
+        detail: "The served coverage falls short of the requested scope.",
+      },
+    ],
+    files: { parquet: stored ? parquet : { ...parquet, state: "stored" } },
+    ...(stored ? {} : { kept: false, permanent: false, expires_at: "2027-01-11T11:30:00Z" }),
+  };
+}
+
+const job = (status: string, members: Record<string, unknown> = {}) => ({
+  id: JOB,
+  kind: "build",
+  dataset: DATASET,
+  status,
+  ...members,
+});
+
+const problemOf =
+  (
+    status: number,
+    code: string,
+    action: string,
+    headers: Record<string, string> = {},
+    extra = {},
+  ) =>
+  () =>
+    new Response(JSON.stringify({ code, action, status, ...extra }), {
+      status,
+      headers: { "content-type": "application/problem+json", ...headers },
+    });
+
+const moved = (location: string, status: number) => () =>
+  new Response(null, { status, headers: { location } });
+const signedRedirect = moved(SIGNED, 302);
+const file =
+  (data: Uint8Array = FILE) =>
+  () =>
+    new Response(data.slice(), {
+      status: 200,
+      headers: { "content-type": "application/vnd.apache.parquet" },
+    });
+
+function transportOf(
+  fetch: typeof globalThis.fetch,
+  options: Partial<TransportOptions> = {},
+  warnings: DfoWarning[] = [],
+): Transport {
+  return new Transport({
+    baseUrl: BASE,
+    apiKey: "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe",
+    env: envFrom({}),
+    readCredentialsFile: () => null,
+    dataApi: "v2",
+    sleep: () => Promise.resolve(),
+    onWarning: (warning) => warnings.push(warning),
+    fetch,
+    ...options,
+  });
+}
+
+const calls = (seen: Seen[]): string[] => seen.map(({ method, url }) => `${method} ${url}`);
+
+async function rejection(promise: Promise<unknown>): Promise<DfoError> {
+  try {
+    await promise;
+  } catch (error) {
+    assert.ok(error instanceof DfoError, String(error));
+    return error;
+  }
+  return assert.fail("the call resolved");
+}
+
+/** `data` is `VERSION` of `DATASET`, read from `FILE` and the facts. */
+async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boolean | null } = {}) {
+  const [member] = data.members;
+  assert.ok(member !== undefined && "spec" in member);
+  assert.deepEqual([member.spec.spec_id, member.contentVersion], [DATASET, VERSION]);
+  assert.equal(member.digest, `sha256:${sha256(FILE)}`);
+  assert.deepEqual(member.rendering, { format: "parquet", bundle: false, layout: "frame" });
+  assert.equal(member.pinned, pinned);
+  assert.deepEqual(member.heldUntil, pinned === false ? new Date("2027-01-11T00:00:00Z") : null);
+  assert.equal(data.sentence, SENTENCE);
+  assert.equal(data.layout, "frame");
+  assert.deepEqual(
+    data.citation.sources.map((source) => source.label),
+    ["OECD Creditor Reporting System (CRS)"],
+  );
+  assert.deepEqual(
+    data.warnings.map(({ code, severity }) => [code, severity]),
+    [["coverage_below_scope", "info"]],
+  );
+  assert.equal(data.complete, true);
+  assert.equal((await data.toRows()).length, 4);
+}
+
+describe("a /v2 fetch", () => {
+  for (const status of [200, 201]) {
+    test(`follows ${status} facts to the canonical Parquet`, async () => {
+      const { fetch, seen } = mockFetch(json(facts(), status), signedRedirect, file());
+      const data = await fetchVersion(transportOf(fetch), DATASET);
+      assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`, `GET ${SIGNED}`]);
+      const [post, , signed] = seen;
+      assert.equal(post!.body, "{}");
+      assert.equal(post!.headers.get("content-type"), "application/json");
+      assert.equal(post!.headers.get("prefer"), "wait=60");
+      assert.equal(signed!.headers.get("authorization"), null);
+      assert.equal(signed!.headers.get("x-dfo-client"), null);
+      await assertVersion(data);
+    });
+  }
+
+  test("follows a job to its version without a second version request", async () => {
+    const { fetch, seen } = mockFetch(
+      json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
+      json(job("running"), 200, { "preference-applied": "wait=60" }),
+      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200, {
+        "preference-applied": "wait=60",
+      }),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch), DATASET);
+    assert.deepEqual(calls(seen), [
+      `POST ${VERSIONS}`,
+      `GET ${V2}/jobs/${JOB}`,
+      `GET ${V2}/jobs/${JOB}`,
+      `GET ${VERSION_URL}`,
+      `GET ${ROWS}`,
+      `GET ${SIGNED}`,
+    ]);
+    assert.deepEqual(
+      seen.slice(1, 3).map((request) => request.headers.get("prefer")),
+      ["wait=60", "wait=60"],
+    );
+    // Route 10's facts say nothing of retention.
+    await assertVersion(data, { pinned: null });
+  });
+
+  test("raises a failed job's problem and asks nothing more", async () => {
+    const failure = { code: "population_empty", action: "stop", status: 422 };
+    const { fetch, seen } = mockFetch(
+      json(job("running"), 202),
+      json(job("failed", { problem: failure })),
+    );
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+    assert.ok(error instanceof PermissionDeniedError);
+    assert.deepEqual([error.code, error.status, error.retryable], ["population_empty", 422, false]);
+    assert.equal(seen.length, 2);
+  });
+
+  const mapped: [number, string, string, typeof DfoError][] = [
+    [422, "too_many_rows", "fix", InvalidRequestError],
+    [404, "dataset_unknown", "fix", NotFoundError],
+    [403, "forbidden", "stop", PermissionDeniedError],
+    [410, "version_withdrawn", "stop", VersionUnavailableError],
+  ];
+  for (const [status, code, action, ErrorClass] of mapped) {
+    test(`maps ${status} ${code} by its action ${action} and does not retry it`, async () => {
+      const { fetch, seen } = mockFetch(problemOf(status, code, action));
+      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+      assert.ok(error instanceof ErrorClass, error.constructor.name);
+      assert.deepEqual([error.code, error.status, error.retryable], [code, status, false]);
+      assert.equal(seen.length, 1);
+    });
+  }
+
+  const retried: [number, string, typeof DfoError][] = [
+    [503, "capacity_exhausted", ServerError],
+    [429, "rate_limited", RateLimitError],
+  ];
+  for (const [status, code, ErrorClass] of retried) {
+    test(`waits a retry problem's Retry-After, then raises ${code}`, async () => {
+      const { sleep, waits } = recordingSleep();
+      const refused = problemOf(status, code, "retry", { "retry-after": "4" });
+      const { fetch, seen } = mockFetch(refused, refused, refused);
+      const error = await rejection(
+        fetchVersion(transportOf(fetch, { sleep, maxRetries: 2 }), DATASET),
+      );
+      assert.ok(error instanceof ErrorClass, error.constructor.name);
+      assert.deepEqual([error.code, error.retryable], [code, true]);
+      assert.deepEqual(waits, [4000, 4000]);
+      assert.equal(seen.length, 3);
+    });
+  }
+
+  test("asks for a pending file again after its Retry-After", async () => {
+    const { sleep, waits } = recordingSleep();
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      problemOf(
+        503,
+        "service_unavailable",
+        "retry",
+        { "retry-after": "20" },
+        { cause: "file_pending", retry_after: 20 },
+      ),
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch, { sleep }), DATASET);
+    assert.deepEqual(calls(seen).slice(1, 3), [`GET ${ROWS}`, `GET ${ROWS}`]);
+    assert.deepEqual(waits, [20_000]);
+    await assertVersion(data);
+  });
+
+  test("follows a permanent redirect with the same method and body", async () => {
+    const { fetch, seen } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions`, 308),
+      json(facts()),
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch), OLD_ID);
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `POST ${V2}/datasets/${OLD_ID}/versions`,
+      `POST ${VERSIONS}`,
+    ]);
+    assert.deepEqual(
+      seen.slice(0, 2).map((request) => [request.body, request.headers.get("prefer")]),
+      [
+        ["{}", "wait=60"],
+        ["{}", "wait=60"],
+      ],
+    );
+    assert.equal(data.members[0]!.spec.spec_id, DATASET);
+  });
+
+  test("refuses a file that misses its digest", async () => {
+    const { fetch } = mockFetch(json(facts()), signedRedirect, file(new Uint8Array([1, 2, 3])));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+    assert.ok(error instanceof ServerError);
+    assert.equal(error.code, "digest_mismatch");
+  });
+
+  for (const broken of [{ files: {} }, { id: "version-1" }, { dataset: "dataset-1" }]) {
+    test(`refuses facts with ${JSON.stringify(broken)}`, async () => {
+      const { fetch } = mockFetch(json({ ...facts(), ...broken }), signedRedirect, file());
+      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+      assert.equal(error.code, "contract_violation");
+    });
+  }
+
+  test("raises the facts' first warning under strict before the download", async () => {
+    const { fetch, seen } = mockFetch(json(facts({ severity: "warn" })));
+    await assert.rejects(
+      fetchVersion(transportOf(fetch), DATASET, { strict: true }),
+      (error: unknown) => error instanceof DataWarning && error.code === "coverage_below_scope",
+    );
+    assert.equal(seen.length, 1);
+  });
+
+  test("puts every v2 path under a v2 base URL", async () => {
+    const base = `${ORIGIN}/w/T01-run/v2`;
+    const body = facts();
+    (body["files"] as { parquet: { href: string } }).parquet.href =
+      `/w/T01-run/v2/datasets/${DATASET}/versions/${VERSION}/data?format=parquet`;
+    const { fetch, seen } = mockFetch(json(body), signedRedirect, file());
+    await fetchVersion(transportOf(fetch, { v2BaseUrl: `${base}/` }), DATASET);
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `POST ${base}/datasets/${DATASET}/versions`,
+      `GET ${base}/datasets/${DATASET}/versions/${VERSION}/data?format=parquet`,
+    ]);
+  });
+});
+
+describe("the data path option", () => {
+  const rows: [Partial<TransportOptions>, Record<string, string>, string | null][] = [
+    [{}, {}, null],
+    [{ dataApi: "v1" }, { DFO_DATA_API: "v2" }, null],
+    [{}, { DFO_DATA_API: "v2" }, V2],
+    [{ dataApi: "v2" }, { DFO_V2_BASE_URL: `${ORIGIN}/w/x/v2/` }, `${ORIGIN}/w/x/v2`],
+  ];
+  for (const [options, env, expected] of rows) {
+    test(`resolves ${JSON.stringify(options)} with ${JSON.stringify(env)}`, () => {
+      const transport = new Transport({
+        baseUrl: BASE,
+        apiKey: false,
+        env: envFrom(env),
+        ...options,
+      });
+      assert.equal(transport.v2BaseUrl?.href ?? null, expected);
+      assert.equal(transport.withOptions({ maxRetries: 0 }).v2BaseUrl?.href ?? null, expected);
+    });
+  }
+
+  const refused: [Partial<TransportOptions>, string][] = [
+    [{ dataApi: "v3" as "v2" }, "invalid_argument"],
+    [{ dataApi: "v2", v2BaseUrl: "https://elsewhere.example/v2" }, "base_url_invalid"],
+  ];
+  for (const [options, code] of refused) {
+    test(`refuses ${JSON.stringify(options)}`, () => {
+      assert.throws(
+        () => new Transport({ baseUrl: BASE, apiKey: false, env: envFrom({}), ...options }),
+        (error: unknown) => error instanceof InvalidRequestError && error.code === code,
+      );
+    });
+  }
+});
+
+describe("client.fetch of a dataset id", () => {
+  test("goes through /v2 on a v2 client", async () => {
+    const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
+    const data = await clientOver(transportOf(fetch)).fetch(DATASET);
+    assert.equal(calls(seen)[0], `POST ${VERSIONS}`);
+    await assertVersion(data);
+  });
+
+  test("is refused without a request on a v1 client", async () => {
+    const { fetch, seen } = mockFetch();
+    const error = await rejection(clientOver(transportOf(fetch, { dataApi: "v1" })).fetch(DATASET));
+    assert.equal(error.code, "invalid_argument");
+    assert.equal(seen.length, 0);
+  });
+
+  for (const options of [
+    { layout: "long" },
+    { window: "latest" },
+    { latest: true },
+    { onProgress: () => undefined },
+  ]) {
+    test(`refuses ${Object.keys(options)[0]} on a v2 client`, async () => {
+      const { fetch, seen } = mockFetch();
+      const error = await rejection(fetchDataset(transportOf(fetch), DATASET, options as never));
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(seen.length, 0);
+    });
+  }
+});
+
+describe("one version through /api/v1 and /v2", () => {
+  // The members differ where the facts carry less than a v1 manifest: the citation has no text,
+  // and its sources no node ref and no licence page. A v2 member's spec has no definition.
+  // `fetchedAt` is each download's own time.
+  test("gives the same frame and public members", async () => {
+    const manifest = await recordedJson("probe-mint-narrowed.json");
+    (manifest["definition"] as Record<string, unknown>)["spec_id"] = POSTED.spec_id;
+    manifest["content_version"] = VERSION;
+    manifest["retention"] = { pinned: false, held_until: "2027-01-11" };
+    manifest["warnings"] = [
+      {
+        code: "coverage_below_scope",
+        severity: "warn",
+        message: "The served coverage falls short of the requested scope.",
+      },
+    ];
+    const citation = manifest["citation"] as { sources: Record<string, unknown>[] };
+    citation.sources[0]!["url"] = "https://data-explorer.oecd.org/";
+    const digest = `sha256:${sha256(FILE)}`;
+    manifest["artifacts"] = [
+      {
+        artifact_digest: digest,
+        rendering: { format: "parquet", bundle: false, layout: "frame" },
+        url: `/api/datasets/${POSTED.spec_id}/${VERSION}/files/${digest}`,
+      },
+    ];
+    const v1Warnings: DfoWarning[] = [];
+    const v1 = mockFetch(json(manifest), signedRedirect, file());
+    const one = await fetchDataset(transportOf(v1.fetch, { dataApi: "v1" }, v1Warnings), POSTED, {
+      layout: "frame",
+      partyTotals: true,
+    });
+    const v2Warnings: DfoWarning[] = [];
+    const v2 = mockFetch(
+      json(facts({ dataset: POSTED.spec_id, severity: "warn" })),
+      signedRedirect,
+      file(),
+    );
+    const two = await fetchVersion(transportOf(v2.fetch, {}, v2Warnings), POSTED.spec_id);
+
+    assert.deepEqual(await two.toRows(), await one.toRows());
+    assert.deepEqual(
+      v2Warnings.map((warning) => warning.code),
+      v1Warnings.map((warning) => warning.code),
+    );
+    const [v1Member] = one.members;
+    const [v2Member] = two.members;
+    assert.ok(v1Member !== undefined && "definition" in v1Member.spec);
+    assert.ok(v2Member !== undefined && "definition" in v2Member.spec);
+    for (const name of [
+      "parts",
+      "contentVersion",
+      "sentence",
+      "digest",
+      "rendering",
+      "pinned",
+      "heldUntil",
+    ] as const) {
+      assert.deepEqual(v2Member[name], v1Member[name], name);
+    }
+    assert.equal(v2Member.spec.spec_id, v1Member.spec.spec_id);
+    for (const name of [
+      "sentence",
+      "warnings",
+      "departures",
+      "requestedOperations",
+      "assumptions",
+      "complete",
+      "missing",
+      "heldUntil",
+      "pinned",
+      "question",
+      "freshness",
+      "layout",
+      "layoutVersion",
+      "leftOut",
+      "statVarsSummed",
+      "partyTotalsLeftOut",
+    ] as const) {
+      assert.deepEqual(two[name], one[name], name);
+    }
+    const [v1Source] = one.citation.sources;
+    const [v2Source] = two.citation.sources;
+    assert.deepEqual(
+      [v2Source?.label, v2Source?.licence, v2Source?.url],
+      [v1Source?.label, v1Source?.licence, v1Source?.url],
+    );
+    assert.notEqual(one.citation.text, "");
+    assert.deepEqual(
+      [two.citation.text, v2Source?.ref, v2Source?.licenceUrl, v2Member.spec.definition],
+      ["", "", null, {}],
+    );
+  });
+});

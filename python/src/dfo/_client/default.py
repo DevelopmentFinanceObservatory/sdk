@@ -51,8 +51,6 @@ from dfo._core.types import (
     Layout,
     PriceBasis,
     Spec,
-    VersionFile,
-    VersionFormat,
     Window,
 )
 from dfo._datasets.build import Entities
@@ -252,16 +250,6 @@ def search(
 
 @overload
 def fetch(
-    target: str,
-    /,
-    *,
-    format: VersionFormat,
-    timeout: CallTimeout = CLIENT_TIMEOUT,
-) -> VersionFile: ...
-
-
-@overload
-def fetch(
     target: Spec,
     /,
     *,
@@ -344,8 +332,7 @@ def fetch(
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
     progress: bool | None = None,
-    format: VersionFormat | None = None,
-) -> Dataset | VersionFile:
+) -> Dataset:
     """Fetch a spec's latest version, the exact versions a ref names, the newest
     versions of a ref's specs with `latest=True`, the versions DFO stores as the
     newest of a ref's specs with `latest="stored"`, the result of a recipe run
@@ -405,7 +392,6 @@ def fetch(
         timeout=timeout,
         progress=progress,
         cache=session.cache,
-        format=format,
     )
 
 

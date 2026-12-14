@@ -1,0 +1,462 @@
+/**
+ * Fetching a dataset's latest version through the `/v2` data path, as the Python client's
+ * `dfo._datasets.v2` does.
+ *
+ * A client built with `dataApi: "v2"` fetches a dataset id this way. The version request
+ * (`POST /v2/datasets/{id}/versions`) sends the body `{}` and `Prefer: wait=N`, waiting at most
+ * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
+ * just-built version answers with its facts. It answers in one of three ways:
+ *
+ * - 200 or 201 carries the version's facts, whose `files.parquet.href` names the rows URL of
+ *   the canonical Parquet;
+ * - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with `Prefer: wait=N` until
+ *   it succeeds or fails. A succeeded job's `result.href` names the exact version, whose facts
+ *   the fetch reads there, and the version request is never sent again. A failed job raises its
+ *   problem;
+ * - a problem raises.
+ *
+ * The rows URL answers 302 to a signed URL, which `Transport.fetchSigned` fetches with no client
+ * header when it is on the storage host. The file must hash to the facts'
+ * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file. A
+ * 308 from any of these routes is followed with the same method and body, at most `MOVES_MAX`
+ * times.
+ *
+ * A problem maps by its `action`: `retry` is retryable and keeps the class of its status, `fix`
+ * raises `InvalidRequestError` and `stop` `PermissionDeniedError`, except that a 401 raises
+ * `AuthenticationError`, a 404 `NotFoundError` and a 410 `VersionUnavailableError` under either.
+ * The error keeps the problem's `code`. A retryable refusal, such as `503 service_unavailable`
+ * with cause `file_pending`, is sent again after its `Retry-After`, as many times as the client's
+ * `maxRetries` allows.
+ */
+
+import {
+  AuthenticationError,
+  clientError,
+  DfoError,
+  InvalidRequestError,
+  messageOf,
+  NotFoundError,
+  PermissionDeniedError,
+  RateLimitError,
+  ServerError,
+  DfoTimeoutError,
+  VersionUnavailableError,
+} from "../core/errors.ts";
+import { isRecord, list, text } from "../core/json.ts";
+import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import { traceIdOf } from "../core/trace.ts";
+import type { RawResponse, Transport } from "../http/transport.ts";
+import { Dataset } from "./dataset.ts";
+import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
+
+/** The longest `Prefer: wait` the contract takes, in seconds. */
+export const WAIT_MAX_S = 60;
+/** The most 308 moves one request follows. */
+const MOVES_MAX = 5;
+/** The Dataset's layout: the canonical Parquet is the pipeline frame. */
+const LAYOUT = "frame";
+
+type ErrorClass = new (options: ConstructorParameters<typeof DfoError>[0]) => DfoError;
+
+/** The classes a `fix` or `stop` problem takes on these statuses. */
+const STATUS_OVERRIDES: Readonly<Record<number, ErrorClass>> = {
+  401: AuthenticationError,
+  404: NotFoundError,
+  410: VersionUnavailableError,
+};
+
+/** The class a `retry` problem keeps: its status's. */
+function statusClass(status: number): ErrorClass {
+  if (status === 401) return AuthenticationError;
+  if (status === 403) return PermissionDeniedError;
+  if (status === 404) return NotFoundError;
+  if (status === 408) return DfoTimeoutError;
+  if (status === 410) return NotFoundError;
+  if (status === 429) return RateLimitError;
+  if (status >= 500) return ServerError;
+  return InvalidRequestError;
+}
+
+/** `error` as the class its problem's `action` maps to, retryable only for `retry`. An error
+ *  whose problem carries no action stays as it is. */
+export function v2Error(error: DfoError): DfoError {
+  const action = error.problem?.["action"];
+  if ((action !== "retry" && action !== "fix" && action !== "stop") || error.status === null) {
+    return error;
+  }
+  const status = error.status;
+  const ErrorClass =
+    action === "retry"
+      ? statusClass(status)
+      : (STATUS_OVERRIDES[status] ??
+        (action === "fix" ? InvalidRequestError : PermissionDeniedError));
+  const seconds = error.problem?.["retry_after"];
+  const retryAfterMs =
+    error.retryAfterMs ?? (Number.isSafeInteger(seconds) ? (seconds as number) * 1000 : null);
+  return new ErrorClass({
+    code: error.code,
+    status,
+    detail: error.detail,
+    message: messageOf(error),
+    traceId: error.traceId,
+    retryable: action === "retry",
+    retryAfterMs,
+    problem: error.problem,
+    docsUrl: error.docsUrl,
+    cause: error.cause,
+  });
+}
+
+type Sent = { response: RawResponse; url: URL };
+
+type V2Call = { deadline: number; signal?: AbortSignal | undefined };
+
+/** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or the whole seconds left before
+ *  the deadline when fewer. */
+function waitSeconds(transport: Transport, deadline: number): number {
+  if (deadline === Infinity) return WAIT_MAX_S;
+  return Math.max(0, Math.min(WAIT_MAX_S, Math.floor((deadline - transport.now()) / 1000)));
+}
+
+/** A redirect's `Location`, resolved against the request's URL. */
+function locationOf({ response, url }: Sent, method: string): string {
+  const location = response.headers.get("location");
+  if (location === null || location === "") {
+    throw clientError("contract_violation", {
+      status: response.status,
+      detail: `${method} ${url.pathname} answered HTTP ${response.status} with no Location.`,
+      traceId: traceIdOf(response.headers),
+    });
+  }
+  return new URL(location, url).href;
+}
+
+/** Sends one `/v2` request, following a 308 and retrying a retryable refusal. */
+async function send(
+  transport: Transport,
+  method: string,
+  url: URL,
+  call: V2Call,
+  { json, wait = false }: { json?: unknown; wait?: boolean } = {},
+): Promise<Sent> {
+  let attempt = 0;
+  let moves = 0;
+  for (;;) {
+    const seconds = wait ? waitSeconds(transport, call.deadline) : undefined;
+    let response: RawResponse;
+    try {
+      response = await transport.requestRaw({
+        url: url.href,
+        method,
+        ...(json === undefined ? {} : { json }),
+        ...(seconds === undefined
+          ? {}
+          : {
+              headers: { prefer: `wait=${seconds}` },
+              attemptTimeout: seconds * 1000 + transport.attemptTimeout,
+            }),
+        deadline: call.deadline,
+        signal: call.signal,
+        maxRetries: 0,
+      });
+    } catch (failure) {
+      if (!(failure instanceof DfoError)) throw failure;
+      const error = v2Error(failure);
+      const pause =
+        error.retryable && attempt < transport.maxRetries
+          ? transport.refusalWait(error, attempt, call.deadline)
+          : undefined;
+      if (pause === undefined) throw error;
+      await transport.sleep(pause, call.signal);
+      attempt += 1;
+      continue;
+    }
+    if (response.status !== 308) return { response, url };
+    moves += 1;
+    if (moves > MOVES_MAX) {
+      throw clientError("contract_violation", {
+        status: 308,
+        detail: `${method} ${url.pathname} moved more than ${MOVES_MAX} times.`,
+        traceId: traceIdOf(response.headers),
+      });
+    }
+    url = transport.originUrl(locationOf({ response, url }, method));
+  }
+}
+function unexpected({ response, url }: Sent, method: string): DfoError {
+  return clientError("unexpected_response", {
+    status: response.status,
+    detail:
+      `${method} ${url.pathname} answered HTTP ${response.status}, which the /v2 contract does ` +
+      "not give it.",
+    traceId: traceIdOf(response.headers),
+  });
+}
+
+function objectOf(sent: Sent): Record<string, unknown> {
+  let body: unknown;
+  try {
+    body = sent.response.json();
+  } catch {
+    body = undefined;
+  }
+  if (!isRecord(body)) {
+    throw clientError("contract_violation", {
+      status: sent.response.status,
+      detail: `${sent.url.pathname} answered a body that is not a JSON object.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
+  return body;
+}
+
+const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+
+/** The rows URL and SHA-256 hex of the facts' canonical Parquet. */
+function parquetOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
+  const entry = objectAt(objectAt(facts["files"])["parquet"]);
+  const href = entry["href"];
+  const sha256 = entry["sha256"];
+  if (typeof href !== "string" || typeof sha256 !== "string") {
+    throw clientError("contract_violation", {
+      detail:
+        "The version's facts list no Parquet file with an href and a sha256 at /files/parquet.",
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
+  return { href, sha256 };
+}
+
+/** The error a failed job's problem raises. */
+function jobProblem(transport: Transport, job: Record<string, unknown>, sent: Sent): DfoError {
+  const problem = isRecord(job["problem"]) ? job["problem"] : null;
+  const given = problem?.["status"];
+  const status =
+    typeof given === "number" && Number.isInteger(given)
+      ? given
+      : problem?.["action"] === "retry"
+        ? 503
+        : 422;
+  return v2Error(
+    transport.problemError(problem, {
+      status,
+      traceId: traceIdOf(sent.response.headers),
+      untold: "The job failed",
+    }),
+  );
+}
+
+/** Reads a job until it ends, and returns the href of the version it built. */
+async function finishedJob(
+  transport: Transport,
+  job: Record<string, unknown>,
+  sent: Sent,
+  call: V2Call,
+): Promise<string> {
+  const base = transport.v2BaseUrl!;
+  for (let reads = 0; ; reads += 1) {
+    const status = job["status"];
+    if (status === "succeeded") {
+      const href = objectAt(job["result"])["href"];
+      if (typeof href !== "string") {
+        throw clientError("contract_violation", {
+          detail: "A succeeded job names no version at /result/href.",
+          traceId: traceIdOf(sent.response.headers),
+        });
+      }
+      return href;
+    }
+    if (status === "failed") throw jobProblem(transport, job, sent);
+    const jobId = job["id"];
+    if ((status !== "queued" && status !== "running") || typeof jobId !== "string") {
+      throw clientError("contract_violation", {
+        detail: `A job read answered status ${JSON.stringify(status)} for job ${JSON.stringify(jobId)}.`,
+        traceId: traceIdOf(sent.response.headers),
+      });
+    }
+    // A read the server did not hold returns at once, so the next waits.
+    if (reads > 0 && !sent.response.headers.has("preference-applied")) {
+      await transport.sleep(Math.min(500 * 2 ** (reads - 1), 8_000), call.signal);
+    }
+    sent = await send(transport, "GET", new URL(`${base.href}/jobs/${jobId}`), call, {
+      wait: true,
+    });
+    if (sent.response.status !== 200) throw unexpected(sent, "GET");
+    job = objectOf(sent);
+  }
+}
+
+/** Downloads a file through its rows URL, which answers 302 to a signed URL. */
+async function rows(
+  transport: Transport,
+  url: URL,
+  call: V2Call,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const sent = await send(transport, "GET", url, call);
+  if (sent.response.status !== 302) throw unexpected(sent, "GET");
+  const signed = new URL(locationOf(sent, "GET"));
+  return transport.fetchSigned(signed, {
+    deadline: call.deadline,
+    signal: call.signal,
+    attemptTimeout: Infinity,
+    stall: DOWNLOAD_STALL_MS,
+  });
+}
+
+/** The members of a v1 manifest that `Dataset.create` reads, from a version's facts:
+ *  `citation`, `warnings`, `retention` and `coverage.rows`. */
+export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const sources = list(facts["citation"]).map((entry) => {
+    const cited = objectAt(entry);
+    const licence = text(cited["licence"]);
+    const url = text(cited["url"]);
+    return {
+      ref: "",
+      label: text(cited["source"]) ?? "",
+      ...(licence === null ? {} : { licence }),
+      ...(url === null ? {} : { url }),
+    };
+  });
+  const warnings = list(facts["warnings"]).map((entry) => {
+    const warning = objectAt(entry);
+    return {
+      code: text(warning["code"]) ?? "",
+      severity: text(warning["severity"]) ?? "",
+      message: text(warning["detail"]) ?? "",
+    };
+  });
+  const permanent = facts["permanent"];
+  return {
+    citation: { text: "", sources },
+    warnings,
+    coverage: { rows: objectAt(facts["coverage"])["rows"] },
+    ...(typeof permanent === "boolean"
+      ? {
+          retention: {
+            pinned: permanent,
+            held_until: permanent ? null : (facts["expires_at"] ?? null),
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * The Dataset of one `/v2` version: its facts and its canonical Parquet, the frame as DFO stores
+ * it, one column per axis with node ids and codes and no label column. That file holds the rows
+ * a `/api/v1` fetch with `layout: "frame"` holds, so the Dataset is the frame layout. The CSV
+ * holds the same rows with label and code columns after them, every cell as text, so it
+ * reproduces neither v1 layout.
+ *
+ * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
+ * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
+ * by its `source`, with its `licence` and `url`, and the citation text is empty. Each warning
+ * becomes a notice whose message is its `detail`. `permanent` and `expires_at` become `pinned`
+ * and `heldUntil`, both unknown on route 10's facts, which have neither.
+ *
+ * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
+ *   (`contract_violation`); the Parquet breaks a rule `Dataset.create` checks.
+ */
+export async function datasetFromFacts(
+  facts: Readonly<Record<string, unknown>>,
+  data: Uint8Array,
+  { digest, fetchedAt }: { digest: string; fetchedAt: Date },
+): Promise<Dataset> {
+  const version = facts["id"];
+  const dataset = facts["dataset"];
+  if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
+    throw clientError("contract_violation", {
+      detail: `The version's facts name no cv_ id at /id: ${JSON.stringify(version)}.`,
+    });
+  }
+  if (typeof dataset !== "string" || !SPEC_ID.test(dataset)) {
+    throw clientError("contract_violation", {
+      detail: `The version's facts name no spec_ id at /dataset: ${JSON.stringify(dataset)}.`,
+    });
+  }
+  return Dataset.create(
+    [
+      {
+        parts: [],
+        spec: { spec_id: dataset, definition: {} },
+        sentence: text(facts["sentence"]) ?? "",
+        contentVersion: version,
+        manifest: factsManifest(facts),
+        digest,
+        rendering: renderingFor(LAYOUT),
+        data,
+      },
+    ],
+    { layout: LAYOUT, fetchedAt },
+  );
+}
+
+/**
+ * Fetches the latest version of a dataset through the `/v2` data path, as a Dataset of one
+ * member in the frame layout.
+ *
+ * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, or the transport has
+ *   no v2 base URL (`invalid_argument`); no request is sent. A problem whose action is `fix`.
+ * @throws {DataWarning} Under `strict`, the facts' first warning above `info`.
+ * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
+ * @throws {ContractError} A response the contract does not give.
+ * @throws {DfoError} A problem, mapped by its `action` and status.
+ */
+export async function fetchVersion(
+  transport: Transport,
+  datasetId: string,
+  {
+    strict = false,
+    timeout,
+    signal,
+  }: {
+    strict?: boolean | undefined;
+    timeout?: number | undefined;
+    signal?: AbortSignal | undefined;
+  } = {},
+): Promise<Dataset> {
+  if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
+    throw clientError("invalid_argument", {
+      detail: `A /v2 fetch takes a spec_ or ops_ id, not ${JSON.stringify(datasetId)}.`,
+    });
+  }
+  const base = transport.v2BaseUrl;
+  if (base === null) {
+    throw clientError("invalid_argument", {
+      detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
+    });
+  }
+  const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+  let sent = await send(
+    transport,
+    "POST",
+    new URL(`${base.href}/datasets/${datasetId}/versions`),
+    call,
+    { json: {}, wait: true },
+  );
+  if (sent.response.status === 202) {
+    const href = await finishedJob(transport, objectOf(sent), sent, call);
+    sent = await send(transport, "GET", transport.originUrl(href), call);
+    if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  } else if (sent.response.status !== 200 && sent.response.status !== 201) {
+    throw unexpected(sent, "POST");
+  }
+  const facts = objectOf(sent);
+  const { href, sha256 } = parquetOf(facts, sent);
+  noteWarnings(
+    transport,
+    { manifest: factsManifest(facts), traceId: traceIdOf(sent.response.headers) },
+    strict,
+  );
+  const data = await rows(transport, transport.originUrl(href), call);
+  const fetchedAt = new Date();
+  const digest = await digestOf(data);
+  if (digest !== `sha256:${sha256}`) {
+    throw clientError(DIGEST_MISMATCH, {
+      detail:
+        `The Parquet file hashes to ${digest}, not the sha256 its version's facts give, ` +
+        `${sha256}.`,
+    });
+  }
+  return datasetFromFacts(facts, data, { digest, fetchedAt });
+}

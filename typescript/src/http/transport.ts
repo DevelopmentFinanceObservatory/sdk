@@ -37,6 +37,12 @@ import {
 export const DEFAULT_BASE_URL = "https://developmentfinance.org/api/v1";
 /** The environment variable that sets the base URL when the caller passes none. */
 const BASE_URL_VARIABLE = "DFO_BASE_URL";
+/** The variables a client's `dataApi` and `v2BaseUrl` left out read. */
+const DATA_API_VARIABLE = "DFO_DATA_API";
+const V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL";
+
+/** The data path a client fetches a dataset id through. */
+export type DataApi = "v1" | "v2";
 
 /** Where a transport's base URL came from: the `baseUrl` option, `DFO_BASE_URL`, or the public
  *  API's by default. */
@@ -144,6 +150,12 @@ export type TransportOptions = {
   readCredentialsFile?: CredentialsFileReader;
   /** Observes each long build as its polling starts. The contract replay reads its record. */
   onLongBuild?: (build: LongBuild) => void;
+  /** `v2` sends a dataset fetch by id through the `/v2` data path, and `v1` keeps it on
+   *  `/api/v1`. Unset, `DFO_DATA_API` from `env`, else `v1`. */
+  dataApi?: DataApi | undefined;
+  /** The URL `/v2` paths resolve under when `dataApi` is `v2`, on the base URL's origin. Unset,
+   *  `DFO_V2_BASE_URL` from `env`, else the base URL's origin followed by `/v2`. */
+  v2BaseUrl?: string | undefined;
 };
 
 /** A request target: a `path` under the base URL, or a `url` the server returned, which
@@ -264,6 +276,44 @@ const AUTHORITY = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/;
  *   a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535, or
  *   writes an IPv4 host other than as four decimal octets (`base_url_invalid`).
  */
+/**
+ * The URL `/v2` paths resolve under, or null for the `/api/v1` data path. `dataApi` left out
+ * reads `DFO_DATA_API`, else takes `v1`. Under `v2` the URL is `v2BaseUrl`, else
+ * `DFO_V2_BASE_URL`, else the base URL's origin followed by `/v2`. It must be on the base URL's
+ * origin, so the key goes only where `baseUrl` sends it.
+ *
+ * @throws {InvalidRequestError} `dataApi` or `DFO_DATA_API` is neither `v1` nor `v2`
+ *   (`invalid_argument`), or the v2 base URL is invalid as a base URL is, or is on another
+ *   origin (`base_url_invalid`).
+ */
+function resolveV2BaseUrl(
+  { dataApi, v2BaseUrl }: Pick<TransportOptions, "dataApi" | "v2BaseUrl">,
+  baseUrl: URL,
+  env: EnvReader,
+): URL | null {
+  const chosen: unknown = dataApi ?? env(DATA_API_VARIABLE);
+  if (chosen === undefined || chosen === "v1") return null;
+  if (chosen !== "v2") {
+    const name = dataApi === undefined ? DATA_API_VARIABLE : "dataApi";
+    throw clientError("invalid_argument", {
+      detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
+    });
+  }
+  const url = resolveBaseUrl(
+    v2BaseUrl ?? env(V2_BASE_URL_VARIABLE) ?? `${baseUrl.origin}/v2`,
+    "argument",
+  );
+  if (url.origin !== baseUrl.origin) {
+    throw clientError("base_url_invalid", {
+      detail:
+        `The v2 base URL is on ${url.origin}, not on the API at ${baseUrl.origin}; pass a ` +
+        "v2BaseUrl on the base URL's origin.",
+    });
+  }
+  url.pathname = trimTrailingSlashes(url.pathname);
+  return url;
+}
+
 function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   const fromEnv = source === BASE_URL_VARIABLE;
   const refuse = (problem: string, cause?: unknown) =>
@@ -836,6 +886,9 @@ export class Transport {
   readonly baseUrl: URL;
   /** Where `baseUrl` came from. */
   readonly baseUrlSource: BaseUrlSource;
+  /** The URL `/v2` paths resolve under, without a trailing slash, or null when dataset fetches
+   *  take the `/api/v1` path. */
+  readonly v2BaseUrl: URL | null;
   /** The client's default bound on a whole call, in milliseconds; undefined leaves each call
    *  its own default. */
   readonly timeout: number | undefined;
@@ -852,7 +905,12 @@ export class Transport {
   /** The base URL and key `withOptions` hands the copy it builds, which reads and resolves
    *  none of its own. */
   static #sharing:
-    | { baseUrl: URL; baseUrlSource: BaseUrlSource; key: { promise: Promise<ResolvedKey> } }
+    | {
+        baseUrl: URL;
+        baseUrlSource: BaseUrlSource;
+        v2BaseUrl: URL | null;
+        key: { promise: Promise<ResolvedKey> };
+      }
     | undefined;
 
   /**
@@ -886,9 +944,11 @@ export class Transport {
         options.baseUrl ?? fromEnv ?? DEFAULT_BASE_URL,
         this.baseUrlSource,
       );
+      this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, options.env ?? readProcessEnv);
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
       this.baseUrl = sharing.baseUrl;
+      this.v2BaseUrl = sharing.v2BaseUrl;
     }
     setHeaders(new Headers(), Object.entries(options.defaultHeaders ?? {}), "the headers option");
     // A copy `withOptions` builds reads no variable: it passes every limit, undefined for none.
@@ -973,6 +1033,7 @@ export class Transport {
     Transport.#sharing = {
       baseUrl: this.baseUrl,
       baseUrlSource: this.baseUrlSource,
+      v2BaseUrl: this.v2BaseUrl,
       key: this.#key,
     };
     try {
