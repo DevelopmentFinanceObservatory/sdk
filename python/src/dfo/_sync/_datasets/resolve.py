@@ -81,6 +81,8 @@ from dfo._core.types import (
     PriceBasis,
     Rendering,
     Spec,
+    VersionFile,
+    VersionFormat,
     Window,
     Wire,
     matches,
@@ -134,6 +136,7 @@ from dfo._sync._datasets.operation import (
     read_built,
 )
 from dfo._sync._datasets.shares import shown_frame
+from dfo._sync._datasets.v2 import fetch_version
 from dfo._sync._http.transport import Transport, offline
 
 # Refusals after which the next step of a stored version's lookup order runs: the
@@ -155,7 +158,8 @@ _STORED = "stored"
 _FRESHNESS_HEADER = "x-dfo-freshness"
 
 
-def fetch(
+# One return per kind of target.
+def fetch(  # noqa: PLR0911
     transport: Transport,
     target: Spec | DatasetRef | Recipe | ShareTarget,
     *,
@@ -174,7 +178,8 @@ def fetch(
     timeout: CallTimeout = CLIENT_TIMEOUT,
     progress: bool | None = None,
     cache: Cache | None = None,
-) -> Dataset:
+    format: VersionFormat | None = None,
+) -> Dataset | VersionFile:
     """Fetch a spec's latest version, the exact versions a ref names, the newest
     versions of a ref's specs with `latest=True`, the versions DFO stores as
     the newest of a ref's specs with `latest="stored"`, the result of a recipe
@@ -185,6 +190,12 @@ def fetch(
     `dataset.ref` names the frame computed from them. The answer carries the
     derived manifest, so the run costs the post and the file. The Dataset's
     `freshness` is the worst DFO states for those datasets.
+
+    On a transport with a `v2_base_url`, a `spec_` or `ops_` id fetches the
+    latest version's file in `format`, `parquet` by default, through the `/v2`
+    data path (`dfo._sync._datasets.v2.fetch_version`) and returns a `VersionFile`.
+    Every other target keeps the `/api/v1` path, and `format` goes only with a
+    `/v2` fetch.
 
     A `Recipe` and a ref of a frame DFO computed take `latest`, `strict` and
     `timeout`, and refuse `progress`, which DFO does not report for them, and
@@ -229,6 +240,7 @@ def fetch(
             the transport's `timeout`, else None.
         progress: False silences long-build progress.
         cache: The local cache, or None to fetch without one.
+        format: The file a `/v2` fetch downloads.
 
     Raises:
         InvalidRequestError: The target is neither a `Spec` nor a `DatasetRef`,
@@ -253,6 +265,19 @@ def fetch(
             (`contract_violation`); the cache drops it.
         DfoError: The server refused a request.
     """
+    if (
+        isinstance(target, str)
+        and transport.v2_base_url is not None
+        and (SPEC_ID.fullmatch(target) or OPS_ID.fullmatch(target))
+    ):
+        return fetch_version(
+            transport, target, format=format or "parquet", timeout=timeout
+        )
+    if format is not None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            'format goes with a dataset id on a client built with data_api="v2"',
+        )
     if not isinstance(latest, bool) and latest != _STORED:
         raise client_error(
             INVALID_ARGUMENT,

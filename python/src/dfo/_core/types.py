@@ -996,3 +996,33 @@ type GraphNode = (
     | OtherNode
 )
 """One graph node as the server sends it, told apart by its `kind`."""
+
+
+# The data path a client fetches a dataset id through.
+type DataApi = Literal["v1", "v2"]
+
+
+# The files a `/v2` version offers for download.
+type VersionFormat = Literal["parquet", "csv", "xlsx", "bundle"]
+
+
+@dataclass(frozen=True, slots=True)
+class VersionFile:
+    """One file of a stored version, fetched through the `/v2` data path.
+
+    Attributes:
+        dataset: The dataset's `spec_` id, as the server names it, which after
+            a 308 can differ from the id the fetch named.
+        version: The version's `cv_` id.
+        format: The file's format.
+        data: The file's bytes.
+        facts: The version's facts, as the version request or the version read
+            served them; None when the version request redirected straight to
+            the file.
+    """
+
+    dataset: str
+    version: str
+    format: VersionFormat
+    data: bytes = field(repr=False)
+    facts: Mapping[str, Any] | None = field(default=None, repr=False)

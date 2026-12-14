@@ -202,6 +202,8 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "UnitConversion",
                 "UnknownPart",
                 "UnsupportedPart",
+                "VersionFile",
+                "VersionFormat",
                 "Window",
                 "Year",
             ],

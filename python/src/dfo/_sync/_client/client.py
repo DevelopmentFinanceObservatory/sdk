@@ -35,7 +35,15 @@ from dfo._core.timeouts import (
     ClientTimeoutArgument,
     MaxRetriesArgument,
 )
-from dfo._core.types import Layout, PriceBasis, Spec, Window
+from dfo._core.types import (
+    DataApi,
+    Layout,
+    PriceBasis,
+    Spec,
+    VersionFile,
+    VersionFormat,
+    Window,
+)
 from dfo._datasets.build import Entities, response_json
 from dfo._datasets.cache import Cache
 from dfo._datasets.dataset import Dataset
@@ -95,6 +103,8 @@ class Client:
         cache: bool = True,
         headers: Mapping[str, str] | None = None,
         header_provider: HeaderProvider | None = None,
+        data_api: DataApi | None = None,
+        v2_base_url: str | None = None,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -126,6 +136,15 @@ class Client:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
+            data_api: `"v2"` makes `fetch` of a dataset id, a `spec_` or
+                `ops_` string, go through the `/v2` data path and return a
+                `VersionFile`. Every other target keeps the `/api/v1` path.
+                None reads a non-empty `DFO_DATA_API`, else takes `"v1"`.
+            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
+                `"v2"`, on the base URL's origin, such as
+                `https://developmentfinance.org/v2`. None reads a non-empty
+                `DFO_V2_BASE_URL`, else takes the base URL's origin followed
+                by `/v2`.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -153,6 +172,8 @@ class Client:
             headers=headers,
             header_provider=header_provider,
             caller=self._caller,
+            data_api=data_api,
+            v2_base_url=v2_base_url,
         )
         self._attach(Session(transport, local))
 
@@ -293,6 +314,17 @@ class Client:
             timeout=timeout,
         )
 
+    # A dataset id with `format` on a client built with `data_api="v2"`.
+    @overload
+    def fetch(
+        self,
+        target: str,
+        /,
+        *,
+        format: VersionFormat,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> VersionFile: ...
+
     @overload
     def fetch(
         self,
@@ -378,7 +410,8 @@ class Client:
         strict: bool = False,
         timeout: CallTimeout = CLIENT_TIMEOUT,
         progress: bool | None = None,
-    ) -> Dataset:
+        format: VersionFormat | None = None,
+    ) -> Dataset | VersionFile:
         """Fetch a spec's latest version, the exact versions a ref names, or with
         `latest=True` the newest versions of a ref's specs; run a recipe on DFO
         in one request; or fetch the exact version a share's slot shows.
@@ -421,6 +454,14 @@ class Client:
         with its code, such as `rate_coverage_gap`. Each warning Search gives
         the conversion, such as `deflator_missing_omitted`, arrives as a
         `SearchWarning`.
+
+        A client built with `data_api="v2"` fetches a dataset id, a `spec_` id
+        of either identity version or an `ops_` id, through the `/v2` data
+        path: the version request with `Prefer: wait`, the job it hands back
+        when the build outlasts the wait, and the file in `format`, `parquet`
+        by default. It returns a `VersionFile`. Pass `format` so a type checker
+        reads the call as a `/v2` fetch. A `/api/v1` client refuses a dataset
+        id, and `format` goes only with a `/v2` fetch.
 
         A cancelled or interrupted fetch leaves its build running on the server,
         and the same fetch joins it. Ctrl-C in the synchronous client adds a
@@ -541,6 +582,7 @@ class Client:
             timeout=timeout,
             progress=progress,
             cache=self._session.cache,
+            format=format,
         )
 
     def pin(self, data: Dataset, /) -> Dataset:

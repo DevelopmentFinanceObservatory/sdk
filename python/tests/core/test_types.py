@@ -43,6 +43,25 @@ def written(ref_json: dict[str, Any]) -> dict[str, Any]:
     return ref_json
 
 
+def test_a_ref_naming_an_identity_version_2_id_round_trips() -> None:
+    """Identity version 1 and version 2 `spec_` ids share one grammar, so a ref
+    member that names a `/v2` dataset and version reads and writes back."""
+    ref_json = example(CONTRACT / "refs" / "ref-one-member.json")["ref"]
+    old_id = ref_json["members"][0]["spec"]["spec_id"]
+    v2_id, v2_version = (
+        "spec_0c41acf54a7c0d2e74ef665e261f5cfa",
+        "cv_e41f0eed4c2657bedc73118f49f188cd",
+    )
+    text = json.dumps(ref_json).replace(old_id, v2_id)
+    ref_json = json.loads(text)
+    ref_json["members"][0]["content_version"] = v2_version
+    ref = DatasetRef.from_json(json.dumps(ref_json))
+    member = ref.members[0]
+    assert isinstance(member, RefMember)
+    assert (member.spec.spec_id, member.content_version) == (v2_id, v2_version)
+    assert DatasetRef.from_json(ref.to_json()) == ref
+
+
 @pytest.mark.parametrize("path", ACCEPTED, ids=lambda path: path.stem)
 def test_accepted_refs_round_trip(path: Path) -> None:
     ref_json = example(path)["ref"]
