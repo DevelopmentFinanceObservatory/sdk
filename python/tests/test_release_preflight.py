@@ -1,4 +1,8 @@
-"""`scripts/release_preflight.py` sends its ID token to the API's origin only."""
+"""`scripts/release_preflight.py` sends its ID token to the API's origin only,
+and each check fails on the answers it exists to catch."""
+
+import dataclasses
+from types import SimpleNamespace
 
 import httpx2
 import pyarrow as pa
@@ -7,12 +11,16 @@ from release_preflight import (
     DONOR,
     RECIPIENT,
     PreflightError,
+    check_follow,
     check_rank_per,
     on_origin,
     request_headers,
 )
 
 import dfo
+from dfo._core.parse import parse_parts
+from dfo.types import DefinitePart, NoDataPart, Part, PartSource
+from tests._data import load
 
 TOKEN = {"X-Serverless-Authorization": "Bearer id-token"}
 
@@ -138,3 +146,47 @@ def test_a_tie_for_second_place_keeps_every_tied_donor() -> None:
     run(tied, {**TOP_TWO, "KEN": tied["KEN"]})
     with pytest.raises(PreflightError, match="does not rank per partition"):
         run(tied, TOP_TWO)
+
+
+def _row(key: str, *, current: bool) -> PartSource:
+    return PartSource(
+        key=key,
+        label=key,
+        kind="equivalent",
+        status="offered",
+        current=current,
+        request=None if current else {"query": "q"},
+    )
+
+
+def _answer(trace: str, parts: tuple[Part, ...]) -> SimpleNamespace:
+    return SimpleNamespace(trace_id=trace, parts=parts)
+
+
+def _following(parts: str) -> SimpleNamespace:
+    """A client whose search offers source `b` on part 0. `parts` names what
+    following `b` answers: `definite`, `no_data` or `none`."""
+    (definite,) = parse_parts(load("search-1.json"))
+    assert isinstance(definite, DefinitePart)
+    was_a = (_row("a", current=True), _row("b", current=False))
+    now_b = (_row("a", current=False), _row("b", current=True))
+    followed: tuple[Part, ...] = {
+        "definite": (dataclasses.replace(definite, sources=now_b),),
+        "no_data": (NoDataPart(status="no_data", reason="no_data", sources=now_b),),
+        "none": (),
+    }[parts]
+    first = _answer("t1", (dataclasses.replace(definite, sources=was_a),))
+    first.follow = lambda key, part: _answer("t2", followed)
+    return SimpleNamespace(search=lambda _question: first)
+
+
+def test_a_followed_definite_part_reading_the_source_passes() -> None:
+    check_follow(_following("definite"))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("parts", "says"), [("no_data", "no_data part"), ("none", "gave 0 parts")]
+)
+def test_a_followed_answer_without_a_reading_fails(parts: str, says: str) -> None:
+    with pytest.raises(PreflightError, match=says):
+        check_follow(_following(parts))  # type: ignore[arg-type]
