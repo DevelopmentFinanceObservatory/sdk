@@ -21,7 +21,7 @@ import { list } from "../src/core/json.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import { NO_EXCHANGES, replay, scenario, stepOf } from "./replay.ts";
 import type { Exchange, Scenario } from "./replay.ts";
-import { json, mockFetch, recordedJson } from "./support.ts";
+import { json, mockFetch, recordedJson, specMember } from "./support.ts";
 
 type Body = Record<string, unknown>;
 type Handler = Parameters<typeof mockFetch>[number];
@@ -658,7 +658,7 @@ describe("a converted fetch", () => {
     assert.deepEqual(remaining(), []);
     assert.equal(dataset.members[0]!.spec.spec_id, CONVERTED.spec_id);
     assert.equal(dataset.members[0]!.sentence, CONVERTED_SENTENCE);
-    assert.equal(dataset.ref.members[0]!.spec.spec_id, CONVERTED.spec_id);
+    assert.equal(specMember(dataset.ref.members[0]).spec.spec_id, CONVERTED.spec_id);
   });
 
   test("narrowed, issues Search's warnings about the built reading, not the held one", async () => {

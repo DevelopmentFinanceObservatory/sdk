@@ -17,6 +17,7 @@ import {
   invalid,
   isDerived,
   loadRef,
+  memberVersion,
   objectAt,
   OPS_ID,
   SPEC_ID,
@@ -305,7 +306,7 @@ function storedId(specId: unknown, reader: string): string {
 
 function refIds(ref: DatasetRef): string[] {
   return ref.members.flatMap((member) =>
-    isDerived(member) ? member.roots.map((root) => root.specId) : [member.spec.spec_id],
+    isDerived(member) ? member.roots.map((root) => root.specId) : [memberVersion(member)[0]],
   );
 }
 

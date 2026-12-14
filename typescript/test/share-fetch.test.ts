@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { envFrom } from "../src/config/env.ts";
-import { DatasetRef, isDerived } from "../src/core/ref.ts";
+import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { dayText } from "../src/datasets/dataset.ts";
 import type { FetchOptions } from "../src/datasets/fetch.ts";
@@ -19,7 +19,7 @@ import type { ShareUrl } from "../src/datasets/publication.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { Transport } from "../src/http/transport.ts";
 import { scenario, scenarioBytes } from "./replay.ts";
-import { json, mockFetch, problem, recordedBytes, recordedJson } from "./support.ts";
+import { json, mockFetch, problem, recordedBytes, recordedJson, specMember } from "./support.ts";
 import type { Seen } from "./support.ts";
 
 const BASE = "https://api.example/api";
@@ -296,7 +296,7 @@ describe("a share fetch", () => {
         ...storedVersionCalls,
       ]);
       const [member] = data.ref.members;
-      assert.ok(member !== undefined && !isDerived(member));
+      assert.ok(member !== undefined && isDatasetMember(member));
       assert.deepEqual(
         [member.spec.spec_id, member.contentVersion, member.digest, member.rendering],
         [
@@ -327,7 +327,7 @@ describe("a share fetch", () => {
       const old = await read(await storedManifest());
       const data = await read(respelled(await storedManifest(), spelling));
       const [member] = data.ref.members;
-      assert.ok(member !== undefined && !isDerived(member));
+      assert.ok(member !== undefined && isDatasetMember(member));
       assert.deepEqual(member.rendering, {
         format: "parquet",
         bundle: false,
@@ -369,7 +369,7 @@ describe("a share fetch", () => {
         `POST ${BASE}/search/resolve`,
       ]);
       const [member] = data.ref.members;
-      assert.ok(member !== undefined && !isDerived(member));
+      assert.ok(member !== undefined && isDatasetMember(member));
       assert.deepEqual(
         [member.digest, member.rendering],
         [
@@ -483,7 +483,7 @@ describe("a share fetch", () => {
       const [member] = data.ref.members;
       const shown = computed ? await computedFrame() : datasetFrame();
       assert.deepEqual(
-        [member?.spec.spec_id, member?.contentVersion],
+        [specMember(member).spec.spec_id, specMember(member).contentVersion],
         [shown.spec_id, shown.content_version],
       );
       if (computed) {
@@ -590,7 +590,7 @@ describe("a share fetch", () => {
       const [member] = data.ref.members;
       const shown = computed ? await computedFrame() : datasetFrame();
       assert.deepEqual(
-        [member?.spec.spec_id, member?.contentVersion],
+        [specMember(member).spec.spec_id, specMember(member).contentVersion],
         [shown.spec_id, shown.content_version],
       );
     });
@@ -644,7 +644,7 @@ describe("a share fetch", () => {
     );
     const data = await fetchDataset(transport, held, { slot: 3 });
     assert.deepEqual(calls(seen).slice(0, 2), [READ, `GET ${SHARES}/${SHARE_ID}/slots/3`]);
-    assert.equal(data.ref.members[0]?.contentVersion, VERSION);
+    assert.equal(specMember(data.ref.members[0]).contentVersion, VERSION);
   });
 
   // Search words the sentence once the data is read; when it cannot, the dataset reads as the
@@ -677,7 +677,10 @@ describe("a share fetch", () => {
         ...storedVersionCalls,
       ]);
       const [member] = data.ref.members;
-      assert.deepEqual([member?.contentVersion, member?.sentence], [VERSION, TITLE]);
+      assert.deepEqual(
+        [specMember(member).contentVersion, specMember(member).sentence],
+        [VERSION, TITLE],
+      );
       assert.ok(String(data).startsWith(`<Dataset ${TITLE}\n`), String(data));
     });
   }
@@ -703,7 +706,7 @@ describe("a share fetch", () => {
       `GET ${BASE}/presentation/components/${SLOT_2_CARD}?revision=1`,
       ...storedVersionCalls,
     ]);
-    assert.equal(data.ref.members[0]?.contentVersion, VERSION);
+    assert.equal(specMember(data.ref.members[0]).contentVersion, VERSION);
   });
 
   test("asOf stops paging after the page that settles it", async () => {
@@ -724,7 +727,10 @@ describe("a share fetch", () => {
       `GET ${SHARES}/${SHARE_ID}/history`,
       `GET ${BASE}/presentation/components/${SLOT_2_CARD}?revision=1`,
     ]);
-    assert.equal(data.ref.members[0]?.contentVersion, (await computedFrame()).content_version);
+    assert.equal(
+      specMember(data.ref.members[0]).contentVersion,
+      (await computedFrame()).content_version,
+    );
   });
 
   test("asOf takes the entry the history lists first of one millisecond", async () => {
@@ -746,7 +752,10 @@ describe("a share fetch", () => {
       slot: 2,
       asOf: "2026-10-29T10:00:00.100Z",
     });
-    assert.equal(data.ref.members[0]?.contentVersion, (await computedFrame()).content_version);
+    assert.equal(
+      specMember(data.ref.members[0]).contentVersion,
+      (await computedFrame()).content_version,
+    );
   });
 
   test("given an empty entities or facets reads the share, as a spec or a ref does", async () => {

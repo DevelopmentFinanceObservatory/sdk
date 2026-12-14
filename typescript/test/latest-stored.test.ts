@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import { envFrom } from "../src/config/env.ts";
-import { DatasetRef, isDerived } from "../src/core/ref.ts";
+import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
 import type { RefMember } from "../src/core/ref.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
 import { recipe } from "../src/datasets/recipe.ts";
@@ -16,6 +16,7 @@ import {
   recordedBytes,
   recordedJson,
   recordingSleep,
+  specMember,
 } from "./support.ts";
 import type { Seen } from "./support.ts";
 
@@ -27,7 +28,7 @@ const recorded = record.exchanges[0]!.response.json as Record<string, unknown>;
 const bytes = await scenarioBytes("fetch-ref.parquet");
 const storedRef = DatasetRef.fromJSON(stepOf(record, 0, "fetch").ref);
 const [first] = storedRef.members;
-assert.ok(first !== undefined && !isDerived(first));
+assert.ok(first !== undefined && isDatasetMember(first));
 const held: RefMember = first;
 const NEWER = `cv_${"1".repeat(32)}`;
 
@@ -238,7 +239,7 @@ const pendingAnswer = await recordedJson<{ body: unknown; headers: Record<string
 );
 
 describe('a recipe fetched with latest: "stored"', () => {
-  const derived = DatasetRef.fromJSON(ready.ref).members[0]!;
+  const derived = specMember(DatasetRef.fromJSON(ready.ref).members[0]);
   const framePath = `/api/datasets/derived/${derived.spec.spec_id}/${derived.contentVersion}`;
   const chain = recipe(storedRef).rank({ by: "origin", limit: 6 });
 
@@ -398,7 +399,10 @@ describe('a recipe fetched with latest: "stored"', () => {
     await fetchDataset(transportOver(fetch), mixed, { latest: "stored" });
     const { inputs } = (JSON.parse(seen[0]!.body!) as { tree: { inputs: unknown } }).tree;
     assert.deepEqual(inputs, {
-      data: { spec_id: frame!.spec.spec_id, content_version: frame!.contentVersion },
+      data: {
+        spec_id: specMember(frame).spec.spec_id,
+        content_version: specMember(frame).contentVersion,
+      },
       other: { spec_id: held.spec.spec_id, rendering: { without_party_totals: true } },
     });
   });

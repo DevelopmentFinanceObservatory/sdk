@@ -30,7 +30,7 @@ import { IncompleteAnswerError, InvalidRequestError, NotFoundError } from "../..
 import { Client, Dataset, DatasetRef, Provenance, unitConversion } from "../../src/index.ts";
 import type { Answer, Spec } from "../../src/index.ts";
 import type { Row } from "../../src/types.ts";
-import { firstLogged, idTokenHeaders } from "../support.ts";
+import { firstLogged, idTokenHeaders, specMember } from "../support.ts";
 
 const baseUrl = process.env["DFO_BASE_URL"];
 if (baseUrl === undefined || baseUrl === "") {
@@ -240,7 +240,7 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const ref = DatasetRef.fromJSON(text);
       assert.deepEqual(ref.toJSON(), dataset.ref.toJSON());
       assert.deepEqual(
-        ref.members.map((m) => m.sentence),
+        ref.members.map((m) => specMember(m).sentence),
         dataset.members.map((m) => m.sentence),
       );
 
@@ -471,7 +471,7 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const dataset = await client.fetch(ref);
       assert.deepEqual(
         dataset.members.map((member) => [member.contentVersion, member.digest]),
-        ref.members.map((member) => [member.contentVersion, member.digest]),
+        ref.members.map(specMember).map((member) => [member.contentVersion, member.digest]),
       );
       // The provenance Python wrote beside its ref names the same versions.
       let provenance: string;

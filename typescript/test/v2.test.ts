@@ -19,10 +19,11 @@ import {
   ServerError,
   VersionUnavailableError,
 } from "../src/core/errors.ts";
+import { DatasetRef } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
-import type { Dataset } from "../src/datasets/dataset.ts";
+import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { fetchVersion } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
@@ -527,5 +528,89 @@ describe("one version through /api/v1 and /v2", () => {
       [two.citation.text, v2Source?.ref, v2Source?.licenceUrl, v2Member.spec.definition],
       ["", "", null, {}],
     );
+  });
+});
+
+describe("a ref of a /v2 version", () => {
+  /** `VERSION` of `DATASET`, fetched through the version request. */
+  async function v2Dataset(): Promise<Dataset> {
+    const { fetch } = mockFetch(json(facts()), signedRedirect, file());
+    return fetchVersion(transportOf(fetch), DATASET);
+  }
+
+  test("is written in format 3 as the version's ids", async () => {
+    const data = await v2Dataset();
+    assert.deepEqual(JSON.parse(JSON.stringify(data.ref)), {
+      format_version: 3,
+      members: [{ dataset: DATASET, version: VERSION }],
+    });
+    assert.deepEqual(data.ref.members, [{ dataset: DATASET, version: VERSION }]);
+  });
+
+  test("read back from JSON fetches the same version at its own route", async () => {
+    const data = await v2Dataset();
+    const ref = DatasetRef.fromJSON(JSON.stringify(data.ref));
+    assert.ok(ref.equals(data.ref));
+    const { fetch, seen } = mockFetch(json(facts({ stored: true })), signedRedirect, file());
+    const again = await clientOver(transportOf(fetch)).fetch(ref);
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, `GET ${ROWS}`, `GET ${SIGNED}`]);
+    assert.ok(again.ref.equals(data.ref));
+    assert.deepEqual(await again.toRows(), await data.toRows());
+    assert.equal(again.sentence, data.sentence);
+    assert.equal(again.members[0]!.digest, data.members[0]!.digest);
+    assert.deepEqual(again.citation, data.citation);
+  });
+
+  test("with latest fetches the dataset through the version request", async () => {
+    const data = await v2Dataset();
+    const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
+    const newest = await clientOver(transportOf(fetch)).fetch(data.ref, { latest: true });
+    assert.equal(calls(seen)[0], `POST ${VERSIONS}`);
+    assert.ok(newest.ref.equals(data.ref));
+  });
+
+  test("refuses the facts of another version than it names", async () => {
+    const ref = new DatasetRef([{ dataset: DATASET, version: `cv_${"1".repeat(32)}` }]);
+    const { fetch } = mockFetch(json(facts({ stored: true })));
+    const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
+    assert.equal(error.code, "contract_violation");
+  });
+
+  test("is refused on a v1 client, which names dataApi, without a request", async () => {
+    const data = await v2Dataset();
+    const { fetch, seen } = mockFetch();
+    const error = await rejection(
+      clientOver(transportOf(fetch, { dataApi: "v1" })).fetch(data.ref),
+    );
+    assert.ok(error instanceof InvalidRequestError);
+    assert.equal(error.code, "invalid_argument");
+    assert.match(error.message, /dataApi: "v2"/);
+    assert.equal(seen.length, 0);
+  });
+
+  for (const options of [
+    { layout: "long" },
+    { latest: "stored" },
+    { onProgress: () => undefined },
+  ] as const) {
+    test(`refuses ${JSON.stringify(Object.keys(options)[0])} without a request`, async () => {
+      const data = await v2Dataset();
+      const { fetch, seen } = mockFetch();
+      const error = await rejection(fetchDataset(transportOf(fetch), data.ref, options));
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(seen.length, 0);
+    });
+  }
+
+  test("saved in format 4 loads with its ref, members and provenance", async () => {
+    const data = await v2Dataset();
+    const loaded = await Dataset.fromBytes(await data.toBytes());
+    assert.ok(loaded.ref.equals(data.ref));
+    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(await loaded.toRows(), await data.toRows());
+    const provenance = Provenance.fromJSON(JSON.stringify(data.provenance));
+    assert.ok(provenance.equals(data.provenance));
+    assert.deepEqual(provenance.members, data.members);
   });
 });

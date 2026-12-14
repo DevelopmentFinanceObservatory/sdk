@@ -8,12 +8,20 @@ import {
   stackedColumns,
 } from "./parquet.ts";
 import type { Row, Table } from "./parquet.ts";
-import { DatasetRef, invalid, isDerived, loadRef, objectAt } from "../core/ref.ts";
+import {
+  DatasetRef,
+  invalid,
+  isDerived,
+  isVersionMember,
+  loadRef,
+  memberVersion,
+  objectAt,
+} from "../core/ref.ts";
 import type {
+  AnyRefMember,
   DatasetRefJson,
   DerivedRefMember,
   Layout,
-  RefMember,
   Rendering,
   ResolvedPeriod,
   Spec,
@@ -37,13 +45,16 @@ import {
   loadGap,
   loadRetention,
   loadTime,
+  loadVersionFile,
   loadWarning,
   readSaved,
   requireKeys,
   SAVED_DERIVED_FORMAT_VERSION,
   SAVED_FORMAT_VERSION,
   SAVED_PER_FORMAT_VERSION,
+  SAVED_VERSION_FORMAT_VERSION,
   stringAt,
+  versionMember,
 } from "./saved.ts";
 
 export type { KeptSeries, PartyTotalsLeftOut } from "./party-totals.ts";
@@ -92,6 +103,9 @@ export type Member = {
    *  null when it is pinned, the server did not say, or the client does not know. A saved file
    *  and a provenance record keep the day, which reads back as midnight UTC. */
   readonly heldUntil: Date | null;
+  /** Present when the version came through the `/v2` data path, so its ref member is a
+   *  `VersionRefMember`. */
+  readonly v2?: true;
 };
 
 /** How long DFO keeps a member's version: whether it is pinned, and when it stops being
@@ -269,6 +283,8 @@ export type FetchedMember = {
    *  from an answer. Their departures, requested computations and assumptions reach the
    *  dataset. */
   readonly answerFacts?: readonly PartFacts[];
+  /** Present when the version came through the `/v2` data path. */
+  readonly v2?: true;
 };
 
 /** A derived frame, downloaded and checked against its digest, ready to join a dataset. */
@@ -477,6 +493,7 @@ function stateOf(members: readonly MemberInput[], options: DatasetOptions): Data
       digest: member.digest,
       rendering: member.rendering,
       ...retention,
+      ...(member.v2 === true ? { v2: true } : {}),
     };
   });
   const manifests = members.map((member) => member.manifest);
@@ -939,6 +956,9 @@ export class Dataset {
     const record = this.provenance.toJSON();
     const sources = this.citation.sources;
     const isDerivedDataset = this.members.some(isDerived);
+    const v2 = this.members.filter(
+      (member): member is Member => !isDerived(member) && member.v2 === true,
+    );
     const derived = !isDerivedDataset
       ? {}
       : {
@@ -961,11 +981,13 @@ export class Dataset {
         };
     return {
       "dfo.format_version": String(
-        !isDerivedDataset
-          ? SAVED_FORMAT_VERSION
-          : this.#state.steps.some(({ per }) => per.length > 0)
-            ? SAVED_PER_FORMAT_VERSION
-            : SAVED_DERIVED_FORMAT_VERSION,
+        v2.length > 0
+          ? SAVED_VERSION_FORMAT_VERSION
+          : !isDerivedDataset
+            ? SAVED_FORMAT_VERSION
+            : this.#state.steps.some(({ per }) => per.length > 0)
+              ? SAVED_PER_FORMAT_VERSION
+              : SAVED_DERIVED_FORMAT_VERSION,
       ),
       "dfo.sentence": record.sentence,
       "dfo.citation": JSON.stringify(record.citation),
@@ -1007,6 +1029,13 @@ export class Dataset {
             ),
           }),
       ...derived,
+      ...(v2.length === 0
+        ? {}
+        : {
+            "dfo.version_files": JSON.stringify(
+              v2.map(({ digest, sentence }) => ({ digest, sentence })),
+            ),
+          }),
       // Keys of their own, as `dfo.retention` above, since Python 0.1.0's loader refuses any key
       // in `dfo.dataset` it does not know and reads only the `dfo.*` keys it names.
       ...(record.question === null ? {} : { "dfo.question": JSON.stringify(record.question) }),
@@ -1304,18 +1333,21 @@ const timeText = (date: Date): string => `${dayText(date)} ${date.toISOString().
  *  retention. */
 function provenanceMember(
   value: unknown,
-  stored: RefMember | DerivedRefMember,
+  stored: AnyRefMember,
   pointer: string,
 ): Member | DerivedMember {
   const entry = objectAt(value, pointer);
   requireKeys(entry, pointer, PROVENANCE_MEMBER_KEYS);
-  const named: Record<string, unknown> = {
-    spec_id: stored.spec.spec_id,
-    content_version: stored.contentVersion,
-    digest: stored.digest,
-    parts: stored.parts,
-    sentence: stored.sentence,
-  };
+  const [specId, contentVersion] = memberVersion(stored);
+  const named: Record<string, unknown> = isVersionMember(stored)
+    ? { spec_id: specId, content_version: contentVersion, parts: [] }
+    : {
+        spec_id: specId,
+        content_version: contentVersion,
+        digest: stored.digest,
+        parts: stored.parts,
+        sentence: stored.sentence,
+      };
   for (const [key, expected] of Object.entries(named)) {
     if (JSON.stringify(entry[key]) !== JSON.stringify(expected)) {
       throw invalid(
@@ -1324,27 +1356,29 @@ function provenanceMember(
       );
     }
   }
-  return {
-    ...stored,
-    citation: loadCitation(entry["citation"], `${pointer}/citation`, { closed: false }),
-    ...loadRetention(entry, pointer),
-  };
+  const citation = loadCitation(entry["citation"], `${pointer}/citation`, { closed: false });
+  const retention = loadRetention(entry, pointer);
+  if (!isVersionMember(stored)) return { ...stored, citation, ...retention };
+  return versionMember(stored, loadVersionFile(entry, pointer), citation, retention);
 }
 
-/** The ref to a dataset's members. */
+/** The ref to a dataset's members: a version member's ids for a version fetched through
+ *  `/v2`. */
 function refOf(members: readonly (Member | DerivedMember)[]): DatasetRef {
   return new DatasetRef(
     members.map((member) =>
       isDerived(member)
         ? derivedRefMember(member)
-        : {
-            parts: member.parts,
-            sentence: member.sentence,
-            spec: member.spec,
-            contentVersion: member.contentVersion,
-            digest: member.digest,
-            rendering: member.rendering,
-          },
+        : member.v2 === true
+          ? { dataset: member.spec.spec_id, version: member.contentVersion }
+          : {
+              parts: member.parts,
+              sentence: member.sentence,
+              spec: member.spec,
+              contentVersion: member.contentVersion,
+              digest: member.digest,
+              rendering: member.rendering,
+            },
     ),
   );
 }

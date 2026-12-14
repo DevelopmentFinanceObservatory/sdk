@@ -83,6 +83,7 @@ import {
   FormatError,
   isDatasetMember,
   isDerived,
+  isVersionMember,
   layoutOf,
   mintOptions,
   OPS_ID,
@@ -202,6 +203,25 @@ export async function fetchDataset(
         "client.fetch(share, { slot: 1 }).",
     );
   }
+  if (target instanceof DatasetRef && target.members.some(isVersionMember)) {
+    const given = [
+      ...givenOptions(narrowing, rest, conversion),
+      ...(latest === STORED ? ['latest: "stored"'] : []),
+      ...(rest.onProgress === undefined ? [] : ["onProgress"]),
+    ];
+    if (given.length > 0) {
+      throw invalid(
+        "A ref of /v2 versions takes latest, strict, timeout and signal alone, not " +
+          `${given.join(", ")}.`,
+      );
+    }
+    return fetchV2Ref(transport, target, {
+      latest: latest === true,
+      strict: rest.strict,
+      timeout: rest.timeout,
+      signal: rest.signal,
+    });
+  }
   if (
     target instanceof Recipe ||
     (target instanceof DatasetRef && target.members.some(isDerived))
@@ -267,6 +287,45 @@ export async function fetchDataset(
     { ...rest, narrowing: entityDcids(narrowing) },
     request,
   );
+}
+
+/**
+ * Fetches a ref's one version member through the `/v2` data path: the exact version, or with
+ * `latest` the dataset's latest version.
+ *
+ * @throws {InvalidRequestError} The client was not built with `dataApi: "v2"`, or the ref holds
+ *   several members, which no frame holds together (`invalid_argument`); no request is sent.
+ */
+function fetchV2Ref(
+  transport: Transport,
+  ref: DatasetRef,
+  {
+    latest,
+    ...options
+  }: {
+    latest: boolean;
+    strict?: boolean | undefined;
+    timeout?: number | undefined;
+    signal?: AbortSignal | undefined;
+  },
+): Promise<Dataset> {
+  if (transport.v2BaseUrl === null) {
+    throw invalid(
+      'The ref names versions fetched through /v2, which a client built with dataApi: "v2" ' +
+        'fetches again; build one with dataApi: "v2", or set DFO_DATA_API=v2.',
+    );
+  }
+  const [member, ...others] = ref.members;
+  if (member === undefined || others.length > 0 || !isVersionMember(member)) {
+    throw invalid(
+      `A ref of /v2 versions holds one member, not ${ref.members.length}; fetch each member's ` +
+        "version on its own.",
+    );
+  }
+  return fetchV2Version(transport, member.dataset, {
+    ...(latest ? {} : { version: member.version }),
+    ...options,
+  });
 }
 
 /** A currency as a refusal's example call shows it: the caller's when it is a string. */

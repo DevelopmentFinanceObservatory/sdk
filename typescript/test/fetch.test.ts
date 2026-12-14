@@ -10,7 +10,7 @@ import { envFrom } from "../src/config/env.ts";
 import { download, fetchMembers } from "../src/datasets/fetch.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import type { FetchOptions } from "../src/datasets/fetch.ts";
-import { DatasetRef, isDerived, renderingFor } from "../src/core/ref.ts";
+import { DatasetRef, isDatasetMember, renderingFor } from "../src/core/ref.ts";
 import { specRoles } from "../src/core/roles.ts";
 import type { DatasetRefJson, Spec } from "../src/core/ref.ts";
 import { DEFAULT_MAX_BYTES, Transport } from "../src/http/transport.ts";
@@ -209,7 +209,7 @@ describe("a ref fetched with latest", () => {
         ...(step.party_totals === undefined ? {} : { partyTotals: step.party_totals }),
       });
       const [member] = fetched.ref.members;
-      assert.ok(member && !isDerived(member));
+      assert.ok(member && isDatasetMember(member));
       assert.equal(member.rendering.without_party_totals === true, cut);
       // The latest fetch posts the built spec with no narrowing, and knows its sentence.
       const [built, , ...download] = record.exchanges;
@@ -410,7 +410,7 @@ describe("arguments a fetch refuses before any request", () => {
 
   test("a latest fetch of a ref whose members differ in rendering", async () => {
     const [held] = (await storedRef()).members;
-    assert.ok(held && !isDerived(held));
+    assert.ok(held && isDatasetMember(held));
     const specId = `spec_${"0".repeat(32)}`;
     assert.equal(held.rendering.without_party_totals, true);
     const plain = {
@@ -438,7 +438,10 @@ describe("arguments a fetch refuses before any request", () => {
   ] as const) {
     test(name, async () => {
       const record = await scenario("fetch-ref");
-      const saved = structuredClone(stepOf(record, 0, "fetch").ref) as DatasetRefJson;
+      const saved = structuredClone(stepOf(record, 0, "fetch").ref) as Extract<
+        DatasetRefJson,
+        { format_version: 1 }
+      >;
       const { rendering } = saved.members[0]!.artifact;
       if (cut) rendering.without_party_totals = true;
       else delete rendering.without_party_totals;
@@ -1225,7 +1228,10 @@ describe("a download", async () => {
     const record = await scenario("fetch-ref");
     const data = parquet([year, { name: "a", data: [1] }]);
     const digest = `sha256:${createHash("sha256").update(data).digest("hex")}`;
-    const ref = structuredClone(stepOf(record, 0, "fetch").ref) as DatasetRefJson;
+    const ref = structuredClone(stepOf(record, 0, "fetch").ref) as Extract<
+      DatasetRefJson,
+      { format_version: 1 }
+    >;
     const stored = ref.members[0]!.artifact.digest;
     ref.members[0]!.artifact.digest = digest;
     const manifest = structuredClone(record.exchanges[0]!.response.json) as {

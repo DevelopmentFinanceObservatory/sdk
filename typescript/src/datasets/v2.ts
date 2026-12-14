@@ -1,9 +1,11 @@
 /**
- * Fetching a dataset's latest version through the `/v2` data path, as the Python client's
+ * Fetching a dataset version through the `/v2` data path, as the Python client's
  * `dfo._datasets.v2` does.
  *
- * A client built with `dataApi: "v2"` fetches a dataset id this way. The version request
- * (`POST /v2/datasets/{id}/versions`) sends the body `{}` and `Prefer: wait=N`, waiting at most
+ * A client built with `dataApi: "v2"` fetches a dataset id this way, and a ref of version
+ * members. An exact version's facts come from `GET /v2/datasets/{id}/versions/{cv}`, which
+ * answers 200. The latest version's come from the version request
+ * (`POST /v2/datasets/{id}/versions`), which sends the body `{}` and `Prefer: wait=N`, waiting at most
  * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
  * just-built version answers with its facts. It answers in one of three ways:
  *
@@ -385,6 +387,7 @@ export async function datasetFromFacts(
         digest,
         rendering: renderingFor(LAYOUT),
         data,
+        v2: true,
       },
     ],
     { layout: LAYOUT, fetchedAt },
@@ -392,24 +395,28 @@ export async function datasetFromFacts(
 }
 
 /**
- * Fetches the latest version of a dataset through the `/v2` data path, as a Dataset of one
- * member in the frame layout.
+ * Fetches a dataset's latest version, or the exact `version`, through the `/v2` data path, as a
+ * Dataset of one member in the frame layout.
  *
- * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, or the transport has
- *   no v2 base URL (`invalid_argument`); no request is sent. A problem whose action is `fix`.
+ * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, `version` is not a
+ *   `cv_` id, or the transport has no v2 base URL (`invalid_argument`); no request is sent. A
+ *   problem whose action is `fix`.
  * @throws {DataWarning} Under `strict`, the facts' first warning above `info`.
  * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
- * @throws {ContractError} A response the contract does not give.
+ * @throws {ContractError} A response the contract does not give, or facts of another version
+ *   than `version`.
  * @throws {DfoError} A problem, mapped by its `action` and status.
  */
 export async function fetchVersion(
   transport: Transport,
   datasetId: string,
   {
+    version,
     strict = false,
     timeout,
     signal,
   }: {
+    version?: string | undefined;
     strict?: boolean | undefined;
     timeout?: number | undefined;
     signal?: AbortSignal | undefined;
@@ -420,6 +427,11 @@ export async function fetchVersion(
       detail: `A /v2 fetch takes a spec_ or ops_ id, not ${JSON.stringify(datasetId)}.`,
     });
   }
+  if (version !== undefined && !(typeof version === "string" && CONTENT_VERSION.test(version))) {
+    throw clientError("invalid_argument", {
+      detail: `A /v2 version is a cv_ id, not ${JSON.stringify(version)}.`,
+    });
+  }
   const base = transport.v2BaseUrl;
   if (base === null) {
     throw clientError("invalid_argument", {
@@ -427,6 +439,16 @@ export async function fetchVersion(
     });
   }
   const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+  if (version !== undefined) {
+    const sent = await send(
+      transport,
+      "GET",
+      new URL(`${base.href}/datasets/${datasetId}/versions/${version}`),
+      call,
+    );
+    if (sent.response.status !== 200) throw unexpected(sent, "GET");
+    return datasetOf(transport, objectOf(sent), sent, version, { strict, call });
+  }
   let sent = await send(
     transport,
     "POST",
@@ -441,7 +463,30 @@ export async function fetchVersion(
   } else if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");
   }
-  const facts = objectOf(sent);
+  return datasetOf(transport, objectOf(sent), sent, undefined, { strict, call });
+}
+
+/**
+ * The Dataset of a version's facts and the canonical Parquet they name.
+ *
+ * @throws {ContractError} The facts name another version than `version`, when given, or no
+ *   Parquet file (`contract_violation`).
+ */
+async function datasetOf(
+  transport: Transport,
+  facts: Record<string, unknown>,
+  sent: Sent,
+  version: string | undefined,
+  { strict, call }: { strict: boolean; call: V2Call },
+): Promise<Dataset> {
+  if (version !== undefined && facts["id"] !== version) {
+    throw clientError("contract_violation", {
+      detail:
+        `${sent.url.pathname} answered the facts of ${JSON.stringify(facts["id"])}, ` +
+        `not ${version}.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
   const { href, sha256 } = parquetOf(facts, sent);
   noteWarnings(
     transport,
