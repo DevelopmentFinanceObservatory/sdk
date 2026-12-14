@@ -20,9 +20,17 @@ def main() -> int:
     if subprocess.run(
         [*git, "merge-base", "--is-ancestor", source, "HEAD"], check=False
     ).returncode:
-        print(f"apis v2 does not yet include {source}", file=sys.stderr)
+        print(
+            f"The checked-out apis revision does not yet include {source}",
+            file=sys.stderr,
+        )
         return 1
-    for path in ("contract/openapi.json", "contract/client/strict-fields.json"):
+    for path in (
+        "contract/openapi.json",
+        "contract/client/served/SOURCE.json",
+        "contract/client/scenario-source.json",
+        "contract/client/strict-fields.json",
+    ):
         subprocess.run([*git, "cat-file", "-e", f"{source}:{path}"], check=True)
     return 0
 

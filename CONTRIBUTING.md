@@ -4,7 +4,7 @@
 
 - `python/` holds the `development-finance` package, which imports as `dfo`.
 - `typescript/` holds the `@developmentfinance/client` package.
-- `contract/` holds the client contract, a copy of the `dfo_client_contract` package data from the spec-kit repository at the commit `contract/SOURCE` names. Git tracks only `SOURCE`; `scripts/sync_contract.py` fetches the rest. Both clients generate code from the copy and replay its scenarios.
+- `contract/` holds the client contract, a copy of `contract/client` and `contract/openapi.json` from the apis repository at the commit `contract/SOURCE` names. Git tracks only `SOURCE`; `scripts/sync_contract.py` fetches the rest. Both clients generate code from the copy and replay its scenarios.
 - `scripts/` holds the tools shared by the clients.
 
 The root holds `.pre-commit-config.yaml` and `.github/workflows/`, which cover both packages.
@@ -82,23 +82,23 @@ pnpm --dir typescript generate
 
 ## Syncing the contract
 
-Git tracks only `contract/SOURCE`, the spec-kit commit the clients follow. The rest of `contract/` is fetched from the public spec-kit repository at that commit, and git ignores it:
+Git tracks only `contract/SOURCE`, the apis commit the clients follow. The rest of `contract/` is fetched from the public apis repository at that commit, and git ignores it:
 
 ```bash
 uv run --no-project --python '>=3.12' scripts/sync_contract.py
 ```
 
-The script downloads the GitHub archive of the commit, extracts the package data into `contract/` and the package's README, which states the contract's rules, to `contract/README.md`, and records the commit in `contract/.synced`. It does nothing when `.synced` already names `SOURCE`. It builds the copy in a scratch directory and swaps it in, so a failed download leaves the old copy in place. The Python tests, `scripts/gen_wire.py`, `scripts/gen_errors.py` and the TypeScript package scripts that read `contract/` run the fetch themselves when the copy is missing or `.synced` differs from `SOURCE`, and stop with the error when the fetch fails.
+The script downloads the GitHub archive of the commit, extracts the package data into `contract/` and the package's README, which states the contract's rules, to `contract/README.md`, and records the commit in `contract/.synced`. It skips the download when `.synced` names `SOURCE` and the schema and both source records are present. It builds the copy in a scratch directory and swaps it in, so a failed download leaves the old copy in place. The Python tests, `scripts/gen_wire.py`, `scripts/gen_errors.py` and the TypeScript package scripts that read `contract/` run the fetch themselves when the copy is missing or `.synced` differs from `SOURCE`, and stop with the error when the fetch fails.
 
-To move the clients to a new contract, change it in spec-kit, push the change, and write the new commit to `contract/SOURCE`. For a change that is not pushed yet, copy it from a spec-kit checkout:
+To move the clients to a new contract, change it in apis, push the change, and write the new commit to `contract/SOURCE`. For a change that is not pushed yet, copy it from an apis checkout:
 
 ```bash
-uv run --no-project --python '>=3.12' scripts/sync_contract.py --from ../spec-kit
+uv run --no-project --python '>=3.12' scripts/sync_contract.py --from ../apis
 ```
 
-That form copies the same files and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the package data or the README, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
+That form copies the same files and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the client files or served schema, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
 
-CI runs `scripts/check_contract_pin.py` on every change to `contract/SOURCE`. It fails unless `SOURCE` is the rev that dfo-apis `dev` pins for `dfo-spec-kit-client-contract`, or an ancestor of it. The clients replay only scenarios that dfo-apis checks.
+CI runs `scripts/check_contract_pin.py` on every change to `contract/SOURCE`. For a pull request into `v2`, merge the API change into apis `v2` first. The pinned revision must be reachable from that branch. Pull requests into `main` and release builds require that revision on apis `main`, the production deployment branch. The release preflight also exercises production endpoints.
 
 ## Generated code
 

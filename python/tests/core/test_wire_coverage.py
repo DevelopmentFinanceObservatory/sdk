@@ -40,7 +40,6 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
             "spec": "spec",
             "sources": "sources",
             "excluded_sources": None,
-            "dataset_options": None,
             "asked": None,
         },
     ),
@@ -67,8 +66,7 @@ COVERAGE: list[tuple[type, type, dict[str, str | None]]] = [
     (
         _types.NoDataPart,
         _wire.NoDataPart,
-        PART_MEMBERS
-        | {"no_data": "reason", "sources": "sources", "dataset_options": None},
+        PART_MEMBERS | {"no_data": "reason", "sources": "sources"},
     ),
     (
         _types.NoDataPart,

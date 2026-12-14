@@ -261,6 +261,9 @@ def _apis_archive(
     (package / "rules").mkdir(parents=True)
     (package / "rules" / "paths.json").write_text("{}")
     (package / "actions.json").write_text("[]")
+    (package / "served").mkdir()
+    (package / "served/SOURCE.json").write_text('{"commit":"schema"}')
+    (package / "scenario-source.json").write_text('{"commit":"recording"}')
     (top / "contract" / "openapi.json").write_text("{}")
     (package / "__init__.py").write_text("")
     (package / "py.typed").write_text("")
@@ -285,7 +288,7 @@ def test_the_fetch_copies_the_contract_files_once(
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
     monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
 
-    assert sync_contract.ensure_current() == 4
+    assert sync_contract.ensure_current() == 6
 
     files = sorted(
         path.relative_to(contract).as_posix()
@@ -298,8 +301,12 @@ def test_the_fetch_copies_the_contract_files_once(
         "SOURCE",
         "actions.json",
         "rules/paths.json",
+        "scenario-source.json",
+        "served/SOURCE.json",
         "served/openapi.json",
     ]
+    assert (contract / "served/SOURCE.json").read_text() == '{"commit":"schema"}'
+    assert (contract / "scenario-source.json").read_text() == '{"commit":"recording"}'
     assert (contract / "README.md").read_text() == "# Rules\n"
     (tmp_path / f"{_REV}.tar.gz").unlink()
     assert sync_contract.ensure_current() is None
@@ -351,3 +358,35 @@ def test_a_failed_fetch_leaves_the_copy_and_names_the_command(
         "SOURCE",
         "actions.json",
     ]
+
+
+@pytest.mark.parametrize("required", sync_contract.REQUIRED)
+def test_incomplete_checkout_preserves_previous_contract(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    required: str,
+) -> None:
+    contract = tmp_path / "contract"
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
+    sync_contract.fetch(_REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    missing = (
+        checkout / "contract/openapi.json"
+        if required == "served/openapi.json"
+        else checkout / sync_contract.PACKAGE_DATA / required
+    )
+    missing.unlink()
+    monkeypatch.setattr(
+        sync_contract,
+        "git",
+        lambda _, command, *_args: _OTHER_REV if command == "rev-parse" else "",
+    )
+    assert sync_contract.main(["--from", str(checkout)]) == 1
+    assert required in capsys.readouterr().err
+    assert sync_contract.source_rev() == _REV
+    assert sync_contract.is_current(_REV)
+    (contract / required).unlink()
+    assert sync_contract.ensure_current() == 6
+    assert sync_contract.is_current(_REV)

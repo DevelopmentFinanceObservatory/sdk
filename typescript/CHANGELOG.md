@@ -14,6 +14,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking** in `@developmentfinance/client/wire`. The API no longer exposes `DatasetOption` or the `dataset_options` field on `DefinitePart` and `NoDataPart`. Update imports for the other 18 renamed types using this table.
+
+| Previous name | New name |
+| --- | --- |
+| `DatasetsApiCapabilitiesCapabilities` | `DatasetsCapabilities` |
+| `DatasetsApiCapabilitiesCapabilityCaps` | `DatasetsCapabilityCaps` |
+| `DatasetsApiCapabilitiesCodeIndexStamp` | `DatasetsCodeIndexStamp` |
+| `DatasetsApiManifestModelsHeldBack` | `DatasetsHeldBack` |
+| `DatasetsApiManifestModelsReportedShare` | `DatasetsReportedShare` |
+| `GraphApiCapabilitiesCapabilities` | `GraphCapabilities` |
+| `GraphApiCapabilitiesCapabilityCaps` | `GraphCapabilityCaps` |
+| `GraphApiCapabilitiesCapabilityDoor` | `GraphCapabilityDoor` |
+| `GraphApiOriginModelsDataCommonsRef` | `GraphDataCommonsRef` |
+| `GraphApiResolveModelsResolveRequest` | `GraphResolveRequest` |
+| `SearchEngineCapabilitiesCapabilities` | `SearchCapabilities` |
+| `SearchEngineCapabilitiesCapabilityCaps` | `SearchCapabilityCaps` |
+| `SearchEngineCapabilitiesCapabilityDoor` | `SearchCapabilityDoor` |
+| `SearchEngineCapabilitiesCodeIndexStamp` | `SearchCodeIndexStamp` |
+| `SearchModelsCoverageHeldBack` | `HeldBack` |
+| `SearchModelsCoverageReportedShare` | `ReportedShare` |
+| `SearchModelsGrammarDataCommonsRef` | `DataCommonsRef` |
+| `SearchModelsRequestResolveRequest` | `ResolveRequest` |
+
 - The contract follows spec-kit `33e1a1d`, whose served document is captured from dfo-apis `46e53e5de`. It adds each answer part's `sources`, `entry` and `asked`, each candidates part's `reading_entries`, the placeholder entry's optional `restatement`, `form`, `bound_roles`, `direction_readings` and `untold_groups`, the `follow_source` scenario step, the `chosen` outcome of a choice that posts, and the `search-sources-offered`, `search-proxy-invalid-api-key` and `choose-beside-followed-source` scenarios, and re-records the scenarios at that commit.
 - A choice in an answer of several parts posts every part it leaves as the part's `entry`, unchanged, where Search sent one: the entry Search built to reproduce the part, with its origin, what was asked and its window. A part read from a followed source therefore keeps that source when another part is chosen. A part without an `entry` posts the entry built from the part, as before. A definite part whose reading is not the series code it was asked by posts its `entry` too, and the new answer checks it against that code again: the client carries each part's code through a choice or a follow, since Search restates no part it answers from an entry. `answer.toJSON()` keeps each part's `entry`, so a revived answer posts it too. The wire types in `@developmentfinance/client/wire` follow it: they add `PartSource`, `PartSourceYears`, `PartAsked`, `PartOrigin` and the other schemas the served document adds, and `DefinitePart`, `CandidatesPart`, `NoDataPart` and `UnsupportedPart` gain the optional members it adds, such as `sources`, `entry` and `origin`. `CatalogueResponse`'s `counts.by_origin` gains the required `un`.
 - A pick of a candidate with `answer.choose` posts the ready entry the part's `reading_entries` holds under the candidate's `spec_id`, unchanged, so the picked answer keeps what the question asked of the reading, its exclusions and its window. A part with no ready entry for the pick posts the identity built from the part, as before. Every other part's `entry` posts unchanged, a refused part's `placeholder` entry included, with members such as `restatement`, `form`, `bound_roles`, `direction_readings` and `untold_groups` that the client does not read.

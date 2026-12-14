@@ -5,7 +5,7 @@ on:
     branches: [main]
   # feat/** covers a stacked PR, whose base is the branch below it.
   pull_request:
-    branches: [main, 'feat/**']
+    branches: [main, v2, 'feat/**']
   # release.yml calls this with `all: true` on the tagged commit, so a release
   # publishes only after every job below passed on exactly what it ships.
   workflow_call:
@@ -335,16 +335,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out the API integration branch
+      # The release workflow calls this job with all=true. The production
+      # deployment comes from apis main, so v2 ancestry alone cannot release.
+      - name: Check out the API branch for this target
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: DevelopmentFinanceObservatory/apis
-          ref: v2
+          ref: ${{ (inputs.all || github.base_ref == 'main' || github.ref == 'refs/heads/main') && 'main' || 'v2' }}
           fetch-depth: 0
           path: apis
           persist-credentials: false
 
-      - name: Check that SOURCE belongs to apis v2
+      - name: Check that the target API branch includes SOURCE
         run: scripts/check_contract_pin.py apis
 
   # actionlint (with shellcheck over every run block) and zizmor read the files

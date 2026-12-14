@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contract"
 MARKER = ".synced"
+REQUIRED = ("served/SOURCE.json", "scenario-source.json", "served/openapi.json")
 ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.tar.gz"
 PACKAGE_DATA = PurePosixPath("contract/client")
 PACKAGE_README = PurePosixPath("contract/client/README.md")
@@ -57,11 +58,9 @@ def is_contract_file(path: PurePosixPath) -> bool:
 
 
 def destination(path: PurePosixPath) -> PurePosixPath | None:
-    """Where a apis file lands in the copy, or None when it stays out."""
+    """Where an apis file lands in the copy, or None when it stays out."""
     if path == PurePosixPath("contract/openapi.json"):
         return PurePosixPath("served/openapi.json")
-    if path == PACKAGE_DATA / "scenario-source.json":
-        return PurePosixPath("served/SOURCE.json")
     if path == PACKAGE_README:
         return PurePosixPath("README.md")
     if not path.is_relative_to(PACKAGE_DATA):
@@ -91,7 +90,9 @@ def source_rev() -> str:
 
 def is_current(rev: str) -> bool:
     """Whether `contract/` holds the copy of the commit `rev`."""
-    return recorded(MARKER) == rev
+    return recorded(MARKER) == rev and all(
+        (CONTRACT / name).is_file() for name in REQUIRED
+    )
 
 
 def install(rev: str, fill: Callable[[Path], int]) -> int:
@@ -104,6 +105,9 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
         staged = Path(tmp) / "contract"
         staged.mkdir()
         count = fill(staged)
+        for required in REQUIRED:
+            if not (staged / required).is_file():
+                raise FetchError(f"The apis contract at {rev} lacks {required}")
         (staged / "SOURCE").write_text(f"{rev}\n")
         (staged / MARKER).write_text(f"{rev}\n")
         previous = Path(tmp) / "previous"
@@ -120,7 +124,7 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
 
 
 def extract(archive: tarfile.TarFile, target: Path) -> int:
-    """Extract the contract files of a apis archive into `target`."""
+    """Extract the contract files of an apis archive into `target`."""
     count = 0
     for member in archive:
         # The archive holds one top-level directory, `apis-<rev>/`.
@@ -198,7 +202,7 @@ def require_current() -> None:
 
 
 def copy_checkout(apis: Path, rev: str) -> int:
-    """Replace `contract/` with the contract files of a apis checkout.
+    """Replace `contract/` with the contract files of an apis checkout.
 
     Returns:
         The number of files copied, the README included.
@@ -228,8 +232,8 @@ def main(argv: list[str] | None = None) -> int:
         "--from",
         dest="checkout",
         type=Path,
-        metavar="PATH_TO_SPEC_KIT",
-        help="copy from a apis checkout and write its HEAD to SOURCE",
+        metavar="PATH_TO_APIS",
+        help="copy from an apis checkout and write its HEAD to SOURCE",
     )
     parser.add_argument(
         "--allow-dirty",
@@ -263,12 +267,16 @@ def main(argv: list[str] | None = None) -> int:
     )
     if dirty and not args.allow_dirty:
         parser.error(
-            f"{PACKAGE_DATA} or {PACKAGE_README} has uncommitted changes, so "
+            f"{PACKAGE_DATA} or contract/openapi.json has uncommitted changes, so "
             "SOURCE would name a revision that does not hold them; commit first or "
             "pass --allow-dirty"
         )
     rev = git(apis, "rev-parse", "HEAD")
-    count = copy_checkout(apis, rev)
+    try:
+        count = copy_checkout(apis, rev)
+    except FetchError as error:
+        print(error, file=sys.stderr)
+        return 1
     print(f"copied {count} files at {rev}")
     return 0
 
