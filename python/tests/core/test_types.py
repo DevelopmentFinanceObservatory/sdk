@@ -43,6 +43,8 @@ def written(ref_json: dict[str, Any]) -> dict[str, Any]:
     `without_party_totals: true`, whichever spelling it was read in."""
     ref_json = json.loads(json.dumps(ref_json))
     for member in ref_json["members"]:
+        if "artifact" not in member:
+            continue
         rendering = member["artifact"]["rendering"]
         if rendering.pop("party_totals", None) is False:
             rendering.pop("without_party_totals", None)
