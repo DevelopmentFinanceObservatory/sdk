@@ -6402,6 +6402,8 @@ export interface components {
        * @default []
        */
       expand?: "members"[];
+      /** Trial Optional Field */
+      trial_optional_field?: string | null;
     };
     /** GroupNode */
     GroupNode: {

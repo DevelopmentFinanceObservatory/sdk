@@ -744,6 +744,7 @@ class GraphResolveRequest(TypedDict):
     ]
     code_system: NotRequired[str | None]
     expand: NotRequired[list[Literal["members"]]]
+    trial_optional_field: NotRequired[str | None]
 
 
 type ByItem = str
