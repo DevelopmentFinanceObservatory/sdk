@@ -457,7 +457,7 @@ A page shows data a data step built, with no server code, by reading a pinned re
 
 For questions a reader asks, run the client on your server and keep the key there. [Answer a question from a page](docs/web-apps.md#answer-a-question-from-a-page) builds a route that streams build progress as NDJSON, stops under the platform's time limit, and joins the build when the page posts again.
 
-A page on an origin the API's CORS lists can call the API itself with a publishable `dfo_p_` key. A page on any other origin calls your server route, or a proxy of the API on its own origin with `new Client({ baseUrl: "/api/v1" })`. In a browser page or worker the client refuses a secret `dfo_k_` key, which every visitor could read, with an `InvalidRequestError` (`invalid_argument`).
+Pages on `developmentfinance.org` call the API directly. A page on any other origin calls your server route, or a proxy of the API on its own origin with `new Client({ baseUrl: "/api/v1" })`. The website issues secret `dfo_k_` keys only, and in a browser page or worker the client refuses one, which every visitor could read, with an `InvalidRequestError` (`invalid_argument`).
 
 ## Keys and base URL
 

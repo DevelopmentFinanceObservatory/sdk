@@ -556,7 +556,7 @@ The route's `new Client()` reads `DFO_API_KEY` from the server's environment. Se
 
 Search, builds, and the other routes that spend a key answer browsers on `developmentfinance.org` alone. A page on another origin calls your own server route, such as the one above, or a proxy of the API on the page's origin with `new Client({ baseUrl: "/api/v1" })`. [The routes a page may call](#the-routes-a-page-may-call) lists the reads a page makes directly.
 
-A page that calls the API itself uses a publishable `dfo_p_` key. In a browser page or worker, `new Client()` throws an `InvalidRequestError` (`invalid_argument`) for a secret `dfo_k_` key from `apiKey`, and the first request rejects with it for one in `headers` or from `headerProvider`. No request leaves. `dangerouslyAllowBrowser: true` turns that check off, for a page only you can open.
+The website issues secret `dfo_k_` keys only, so a page sends no key. Pages on `developmentfinance.org` call the API directly, and a page on another origin calls your server route or a same-origin proxy. In a browser page or worker, `new Client()` throws an `InvalidRequestError` (`invalid_argument`) for a secret `dfo_k_` key from `apiKey`, and the first request rejects with it for one in `headers` or from `headerProvider`. No request leaves. `dangerouslyAllowBrowser: true` turns that check off, for a page only you can open.
 
 ## Next
 

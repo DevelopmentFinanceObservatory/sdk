@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The website proxy's `invalid_api_key` refusal, a 401 for a key the proxy does not know or one disabled, expired or malformed, throws `AuthenticationError` and is not retried.
 - The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) throw the class their action maps to.
 - The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.
+- The README and `docs/web-apps.md` say the website issues secret `dfo_k_` keys only, and drop the claim that a page can call the API with a publishable `dfo_p_` key. Pages on `developmentfinance.org` call the API directly, and a page on any other origin calls its own server route or a same-origin proxy with `new Client({ baseUrl: "/api/v1" })`. The client still accepts a `dfo_p_` key and refuses a `dfo_k_` key in a browser.
 
 ## [0.10.0] - 2026-12-04
 
