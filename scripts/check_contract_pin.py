@@ -1,43 +1,61 @@
 #!/usr/bin/env python3
-"""Fail unless `contract/SOURCE` is the spec-kit rev dfo-apis pins, or an ancestor.
+"""Verify the API pin against the integration branch or deployed revision."""
 
-    scripts/check_contract_pin.py PATH_TO_SPEC_KIT PATH_TO_APIS_PYPROJECT
-
-dfo-apis pins `dfo-spec-kit-client-contract` at a git rev. The scenarios in
-`contract/` are only worth replaying here when dfo-apis checks them too, which holds
-when `SOURCE` is that rev or an ancestor of it.
-"""
-
-import re
 import subprocess
 import sys
 from pathlib import Path
 
-SOURCE = Path(__file__).resolve().parent.parent / "contract" / "SOURCE"
-PIN_RE = re.compile(
-    r"dfo-spec-kit-client-contract\s*=\s*\{[^}]*\brev\s*=\s*\"([0-9a-f]{40})\""
+from sync_contract import REQUIRED, FetchError, git, source_rev
+
+# Recordings and examples belong to the pinned revision. The integration
+# branch must still carry the contract even if it has replaced those fixtures.
+CORE_FILES = (
+    "served/openapi.json",
+    "actions.json",
+    "client-codes.json",
+    "proxy-codes.json",
+    "warning-codes.json",
+    *(name for name in REQUIRED if name.endswith(".schema.json")),
 )
 
 
-def main() -> int:
-    if len(sys.argv) != 3:
-        print(__doc__, file=sys.stderr)
-        return 2
-    spec_kit, apis_pyproject = Path(sys.argv[1]), Path(sys.argv[2])
-    source = SOURCE.read_text().strip()
-    match = PIN_RE.search(apis_pyproject.read_text())
-    if match is None:
-        print(
-            f"no dfo-spec-kit-client-contract rev in {apis_pyproject}", file=sys.stderr
-        )
-        return 1
-    pin = match.group(1)
-    ancestor = subprocess.run(
-        ["git", "-C", str(spec_kit), "merge-base", "--is-ancestor", source, pin],
+def check_pin(checkout: Path, target: str = "HEAD") -> None:
+    """Reject missing history, an unrelated revision or a reverted contract."""
+    source = source_rev()
+    for ref in (source, target):
+        try:
+            git(checkout, "rev-parse", "--verify", f"{ref}^{{commit}}")
+        except subprocess.CalledProcessError as error:
+            raise FetchError(f"Cannot resolve {ref} in the apis checkout") from error
+    if subprocess.run(
+        ["git", "-C", str(checkout), "merge-base", "--is-ancestor", source, target],
         check=False,
-    )
-    if ancestor.returncode != 0:
-        print(f"SOURCE {source} is not {pin} or an ancestor of it", file=sys.stderr)
+    ).returncode:
+        raise FetchError(f"The apis revision {target} does not include {source}")
+    for ref, required in ((source, REQUIRED), (target, CORE_FILES)):
+        files = set(
+            git(
+                checkout, "ls-tree", "-r", "--name-only", ref, "--", "contract"
+            ).splitlines()
+        )
+        for name in required:
+            path = (
+                "contract/openapi.json"
+                if name == "served/openapi.json"
+                else f"contract/client/{name}"
+            )
+            if path not in files:
+                raise FetchError(f"apis at {ref} lacks {path}")
+
+
+def main() -> int:
+    if len(sys.argv) != 2:
+        print("usage: scripts/check_contract_pin.py PATH_TO_APIS", file=sys.stderr)
+        return 2
+    try:
+        check_pin(Path(sys.argv[1]))
+    except FetchError as error:
+        print(error, file=sys.stderr)
         return 1
     return 0
 

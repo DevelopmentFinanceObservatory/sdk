@@ -8,13 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
+- The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
+- The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.
 - `answer.follow(source, { part, signal, timeout })` reads a part from another of the sources Search lists for it and returns Search's new answer. `source` is a row's `key`, such as `"provenance/OECDDAC2A"`, its exact `label`, or its index in the part's `sources`, which holds only within that answer, and `part` names the part by its index or its variable text, needed only when several parts have a row to follow (offered, not current and carrying a request). The call posts the row's `request` to Search unchanged, in one request with no model call. The new answer checks every other part against the series code it was checked against before, and the followed part against none, since the followed source can publish the quantity under another code. A row that is the part's current source, is greyed, has any other status than `offered` or carries no request, a key that is not an index or a string or names no part or row or several rows, and a part that lists no sources throw `InvalidRequestError` (`choice_invalid`) before any request; a key that names no row gets the nearest key or label and the part's rows, each by key and label, and a label two rows share lists those rows. `String(answer)` and the `IncompleteAnswerError` message name the other sources each such part offers and the `answer.follow` call that reads the first.
 - `PartFacts.sources`, and so `answer.facts[i].sources` and `partFacts(part).sources`, holds the part's `PartSource`s, one per item of the part's `sources` in Search's order. A `PartSource` has `key`, `label`, `kind` (`SourceKind`), `status` (`SourceStatus`), `current`, `reason` (`SourceReason`), `measureLabel`, `measureDiffers`, `caveats` and `request`. `@developmentfinance/client/types` exports `PartSource`, `SourceKind`, `SourceStatus`, `SourceReason`, `SourceKey` and `FollowOptions`, and the wire type `DatasetResubmitInput` that `PartSource.request` names. The wire type of the same name stays in `@developmentfinance/client/wire`.
 - `answer.toJSON()` keeps each part's `sources`, so an answer read back with `Answer.fromJSON` follows a row as the live answer does.
 
 ### Changed
 
-- The contract follows spec-kit `33e1a1d`, whose served document is captured from dfo-apis `46e53e5de`. It adds each answer part's `sources`, `entry` and `asked`, each candidates part's `reading_entries`, the placeholder entry's optional `restatement`, `form`, `bound_roles`, `direction_readings` and `untold_groups`, the `follow_source` scenario step, the `chosen` outcome of a choice that posts, and the `search-sources-offered`, `search-proxy-invalid-api-key` and `choose-beside-followed-source` scenarios, and re-records the scenarios at that commit.
+- The contract follows apis `b77ea66bc`. The OpenAPI capture is from `a0384c157` and the scenario recordings are from `878b296d`. It adds each answer part's `sources`, `entry` and `asked`, each candidates part's `reading_entries`, the placeholder entry's optional `restatement`, `form`, `bound_roles`, `direction_readings` and `untold_groups`, the `follow_source` scenario step, the `chosen` outcome of a choice that posts, and the `search-sources-offered`, `search-proxy-invalid-api-key` and `choose-beside-followed-source` scenarios.
 - A choice in an answer of several parts posts every part it leaves as the part's `entry`, unchanged, where Search sent one: the entry Search built to reproduce the part, with its origin, what was asked and its window. A part read from a followed source therefore keeps that source when another part is chosen. A part without an `entry` posts the entry built from the part, as before. A definite part whose reading is not the series code it was asked by posts its `entry` too, and the new answer checks it against that code again: the client carries each part's code through a choice or a follow, since Search restates no part it answers from an entry. `answer.toJSON()` keeps each part's `entry`, so a revived answer posts it too. The wire types in `@developmentfinance/client/wire` follow it: they add `PartSource`, `PartSourceYears`, `PartAsked`, `PartOrigin` and the other schemas the served document adds, and `DefinitePart`, `CandidatesPart`, `NoDataPart` and `UnsupportedPart` gain the optional members it adds, such as `sources`, `entry` and `origin`. `CatalogueResponse`'s `counts.by_origin` gains the required `un`.
 - A pick of a candidate with `answer.choose` posts the ready entry the part's `reading_entries` holds under the candidate's `spec_id`, unchanged, so the picked answer keeps what the question asked of the reading, its exclusions and its window. A part with no ready entry for the pick posts the identity built from the part, as before. Every other part's `entry` posts unchanged, a refused part's `placeholder` entry included, with members such as `restatement`, `form`, `bound_roles`, `direction_readings` and `untold_groups` that the client does not read.
 - An answer that carries series codes, from a search by codes or a choice or follow in any answer whose parts name codes, writes them in `answer.toJSON()`, one per part and null for a part checked against none, such as a followed part. Codes that are distinct and none null, as a search by codes holds them, write format 2 as before. Codes with a null or with one code for two parts write the new format 3, and `AnswerJson` gains its variant; format 2's `codes` is `string[]`. `Answer.fromJSON` reads formats 1, 2 and 3. It holds format 2 to its released rules and throws `FormatError` (`format_invalid`) at `/codes` for a null code or one code twice there. Format 3 reads a null code, and two parts checked against one code. Readers before this release refuse format 3, so where Python and TypeScript share stored answers across releases, upgrade the readers before the writers. `answer.toJSON()` keeps each candidates part's `reading_entries`, and its members are copies, so a change to the written JSON leaves the answer as it was.
@@ -22,6 +25,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The website proxy's `invalid_api_key` refusal, a 401 for a key the proxy does not know or one disabled, expired or malformed, throws `AuthenticationError` and is not retried.
 - The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) throw the class their action maps to.
 - The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.
+
+#### Breaking wire changes
+
+Update imports of these 14 types from `@developmentfinance/client/wire` when upgrading from 0.10.0. Code constructing `FrameDimensionValuesResponse`, `FrameFilteredViewResponse`, `FrameStructuralViewResponse` or their `Newest` counterparts must supply `labels`.
+
+| Previous name | New name |
+| --- | --- |
+| `DatasetsApiCapabilitiesCapabilities` | `DatasetsCapabilities` |
+| `DatasetsApiCapabilitiesCapabilityCaps` | `DatasetsCapabilityCaps` |
+| `DatasetsApiCapabilitiesCodeIndexStamp` | `DatasetsCodeIndexStamp` |
+| `GraphApiCapabilitiesCapabilities` | `GraphCapabilities` |
+| `GraphApiCapabilitiesCapabilityCaps` | `GraphCapabilityCaps` |
+| `GraphApiCapabilitiesCapabilityDoor` | `GraphCapabilityDoor` |
+| `GraphApiOriginModelsDataCommonsRef` | `GraphDataCommonsRef` |
+| `GraphApiResolveModelsResolveRequest` | `GraphResolveRequest` |
+| `SearchEngineCapabilitiesCapabilities` | `SearchCapabilities` |
+| `SearchEngineCapabilitiesCapabilityCaps` | `SearchCapabilityCaps` |
+| `SearchEngineCapabilitiesCapabilityDoor` | `SearchCapabilityDoor` |
+| `SearchEngineCapabilitiesCodeIndexStamp` | `SearchCodeIndexStamp` |
+| `SearchModelsGrammarDataCommonsRef` | `DataCommonsRef` |
+| `SearchModelsRequestResolveRequest` | `ResolveRequest` |
+
+If you used the unreleased `v2` branch, 19 previous wire exports are gone. In addition to the 14 renames above, update these four imports.
+
+| Previous name | New name |
+| --- | --- |
+| `DatasetsApiManifestModelsHeldBack` | `DatasetsHeldBack` |
+| `DatasetsApiManifestModelsReportedShare` | `DatasetsReportedShare` |
+| `SearchModelsCoverageHeldBack` | `HeldBack` |
+| `SearchModelsCoverageReportedShare` | `ReportedShare` |
+
+The unreleased `DatasetOption` type and the `dataset_options` field on `DefinitePart` and `NoDataPart` were removed. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
 
 ## [0.10.0] - 2026-12-04
 
