@@ -34,6 +34,11 @@ with no key:
 6. The StatVar list. `lookup.stat_vars()` must return a complete list with rows,
    and a filter on a source its first row names must return rows. A failure
    means production does not serve `GET /graph/variables/table` anonymously.
+7. Following a source. A search for German ODA to Kenya must answer with a part
+   that offers another source row, and `answer.follow` with that row's key must
+   return a new answer whose part reads from the followed source. A failure means
+   production does not list a part's `sources` or does not answer the request a
+   row carries.
 
     cd python && uv run python ../scripts/release_preflight.py [--base-url URL]
 
@@ -69,6 +74,7 @@ RANKED = (
     "ODA from Germany, France and the United Kingdom to Kenya, Ghana and Nigeria, "
     "2018 to 2023"
 )
+FOLLOWED = "ODA from Germany to Kenya, 2015 to 2023"
 # The frame column the `destination` role reads in the ranked data.
 RECIPIENT = "financingRecipient"
 # The frame column the `origin` role reads.
@@ -85,6 +91,7 @@ RANK_FAILED = (
 )
 PER_REFUSED = "production does not rank per partition"
 STAT_VARS_REFUSED = "production does not serve the StatVar table"
+FOLLOW_REFUSED = "production does not follow a part's source"
 
 
 class PreflightError(Exception):
@@ -290,6 +297,40 @@ def check_stat_vars(client: Client) -> None:
     )
 
 
+def check_follow(client: Client) -> None:
+    """Follow the first source row a part offers and require an answer whose
+    part reads from that source."""
+    try:
+        answer = client.search(FOLLOWED)
+        offered = [
+            (index, row.key)
+            for index, part in enumerate(answer.parts)
+            for row in part.sources
+            if row.status == "offered" and not row.current and row.request is not None
+        ]
+        if not offered:
+            raise PreflightError(
+                f"{FOLLOW_REFUSED}: {len(answer.parts)} parts offer no source to"
+                f" follow, trace {answer.trace_id}"
+            )
+        index, key = offered[0]
+        followed = answer.follow(key, part=index)
+    except DfoError as error:
+        raise PreflightError(
+            f"{FOLLOW_REFUSED}: {type(error).__name__}: {error}"
+        ) from error
+    current = [row.key for row in followed.parts[index].sources if row.current]
+    if followed.trace_id == answer.trace_id or current != [key]:
+        raise PreflightError(
+            f"{FOLLOW_REFUSED}: following {key} gave the current sources {current},"
+            f" trace {followed.trace_id}"
+        )
+    print(
+        f"production follows a part's source: part {index} now reads {key},"
+        f" trace {followed.trace_id}"
+    )
+
+
 def expected_donors(
     table: pa.Table, *, window: tuple[int, int], limit: int
 ) -> dict[str, set[str]]:
@@ -364,6 +405,7 @@ def main() -> int:
             check_file_route(client, member, rows, headers)
             check_rank_per(client)
             check_stat_vars(client)
+            check_follow(client)
         except PreflightError as error:
             print(error, file=sys.stderr)
             return 1
