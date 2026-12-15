@@ -26,6 +26,7 @@
    "alternatives_truncated": false,
    "coverage": {
     "from": 2022,
+    "kind": "exact",
     "places": 110,
     "rows": 110,
     "rows_exact": true,
@@ -66,6 +67,7 @@
    "tokens": [
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "Gross disbursements"
@@ -86,11 +88,24 @@
     {
      "kind": "text",
      "segment": "heading",
-     "text": " from 137 providers for "
+     "text": " from "
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "137 providers"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " for "
     },
     {
      "about": "how:dac2aAidType",
      "kind": "slot",
+     "node": "DAC2aAidType206",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -120,6 +135,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -131,6 +147,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC2A",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC2a"

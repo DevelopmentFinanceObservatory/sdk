@@ -125,7 +125,7 @@ describe("the generated fixtures", () => {
       assert.equal(digest, row.v1_sha256, row.source);
     }
     const files = (await readdir(V2_DATA)).filter(
-      (name) => name.endsWith(".json") && name !== "manifest.json",
+      (name) => name.endsWith(".json") && name !== "manifest.json" && name !== "equality.json",
     );
     assert.deepEqual(new Set(files), new Set(ROWS.map((row) => row.v2)));
   });

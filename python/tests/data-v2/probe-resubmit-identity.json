@@ -31,6 +31,7 @@
    "alternatives_truncated": false,
    "coverage": {
     "from": 2020,
+    "kind": "exact",
     "places": 1,
     "rows": 4,
     "rows_exact": true,
@@ -132,12 +133,21 @@
    "status": "definite",
    "tokens": [
     {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
      "kind": "text",
      "segment": "heading",
-     "text": "Germany's "
+     "text": "'s "
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "gross ODA disbursements"
@@ -163,6 +173,7 @@
     {
      "about": "how:crsPurpose",
      "kind": "slot",
+     "node": "CRSPurposeCode12220",
      "origin": "asked",
      "segment": "heading",
      "text": "basic health care"
@@ -192,6 +203,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -203,6 +215,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDCreditorReportingSystem",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD Creditor Reporting System (CRS)"

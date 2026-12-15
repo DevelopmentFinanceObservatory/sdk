@@ -59,6 +59,7 @@
    "alternatives_truncated": false,
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "places": 1,
     "rows": 8,
     "rows_exact": false,
@@ -70,6 +71,10 @@
     "id": "spec_54d534ba9339c9ba2ccb2caeee849b89"
    },
    "index": 0,
+   "licence": {
+    "label": "OECD Terms and Conditions",
+    "url": "https://www.oecd.org/en/about/terms-conditions.html"
+   },
    "members": {
     "count": 1,
     "digest": "c2d373442ac21a31377df76cd343f156c72a530649757c399c6661cbf56c9a71",
@@ -80,12 +85,21 @@
    "status": "definite",
    "tokens": [
     {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
      "kind": "text",
      "segment": "heading",
-     "text": "Germany's "
+     "text": "'s "
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "net disbursements (bilateral flows)"
@@ -111,6 +125,7 @@
     {
      "about": "how:dac2aAidType",
      "kind": "slot",
+     "node": "DAC2aAidType206",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -140,6 +155,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -151,6 +167,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/ONEDAC2aBilateral",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC2a"
@@ -166,6 +183,10 @@
      "code": "query_qualifier_dropped",
      "detail": "The requested qualifier \"bilateral\" was not applied.",
      "severity": "degraded"
+    },
+    {
+     "code": "sums_components",
+     "severity": "info"
     }
    ]
   }

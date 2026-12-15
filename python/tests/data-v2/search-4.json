@@ -4,6 +4,7 @@
   {
    "coverage": {
     "from": 1970,
+    "kind": "exact",
     "places": 1,
     "rows": 55,
     "rows_exact": true,
@@ -43,6 +44,7 @@
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "external debt service"
@@ -50,7 +52,19 @@
     {
      "kind": "text",
      "segment": "heading",
-     "text": " owed to all creditors, "
+     "text": " owed to "
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "all creditors"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
     },
     {
      "about": "when:",
@@ -72,6 +86,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -83,6 +98,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
      "origin": "asked",
      "segment": "byline",
      "text": "World Bank International Debt Statistics (IDS)"

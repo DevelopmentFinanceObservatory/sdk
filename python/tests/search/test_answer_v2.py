@@ -85,7 +85,9 @@ def test_the_manifest_pairs_each_v2_answer_with_the_v1_fixture_it_projects() -> 
         )
         assert hashlib.sha256(compact.encode()).hexdigest() == row["v1_sha256"], row
     assert {row["v2"] for row in ROWS} == {
-        path.name for path in V2_DATA.glob("*.json") if path.name != "manifest.json"
+        path.name
+        for path in V2_DATA.glob("*.json")
+        if path.name not in {"manifest.json", "equality.json"}
     }
 
 

@@ -31,6 +31,7 @@
    "alternatives_truncated": false,
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "places": 1,
     "rows": 8,
     "rows_exact": true,
@@ -56,12 +57,21 @@
    "status": "definite",
    "tokens": [
     {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
      "kind": "text",
      "segment": "heading",
-     "text": "Germany's "
+     "text": "'s "
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "gross disbursements"
@@ -74,6 +84,7 @@
     {
      "about": "how:dac1AidType",
      "kind": "slot",
+     "node": "DAC1AidType1010",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -103,6 +114,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -114,6 +126,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC1",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC1"

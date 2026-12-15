@@ -4,6 +4,7 @@
   {
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "places": 1,
     "rows": 6,
     "rows_exact": true,
@@ -43,6 +44,7 @@
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "external debt service"
@@ -55,6 +57,7 @@
     {
      "about": "how:idsCreditorType",
      "kind": "slot",
+     "node": "IDSCreditorTypeMLAT",
      "origin": "asked",
      "segment": "heading",
      "text": "multilateral creditors"
@@ -84,6 +87,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -95,6 +99,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
      "origin": "asked",
      "segment": "byline",
      "text": "World Bank International Debt Statistics (IDS)"
@@ -113,6 +118,7 @@
   {
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "rows": 8,
     "rows_exact": true,
     "series": 1,
@@ -150,6 +156,7 @@
     },
     {
      "kind": "measure",
+     "node": "primaryIncome",
      "origin": "asked",
      "segment": "heading",
      "text": "gross national income"
@@ -179,6 +186,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -190,6 +198,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC1",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC1"
@@ -198,6 +207,12 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
+    },
+    {
+     "kind": "place",
+     "node": "country/DEU",
+     "origin": "asked",
+     "text": "Germany"
     }
    ]
   }
