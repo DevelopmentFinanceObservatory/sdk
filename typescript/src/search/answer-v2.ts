@@ -85,6 +85,12 @@ const RUN_STEPS = "run_steps";
 /** The v2 role each `role_text` a parsed entity posts reads as. */
 const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
 
+/** The v2 role each v1 flow role key in `open_roles` reads as. */
+const OPEN_ROLES: Readonly<Record<string, string>> = {
+  origin: "provider",
+  destination: "recipient",
+};
+
 /** The body `/v2/search/resolve` takes. */
 export type V2SearchBody = { readonly question: string } | { readonly parts: readonly object[] };
 
@@ -92,8 +98,8 @@ export type V2SearchBody = { readonly question: string } | { readonly parts: rea
  * The `/v2` parts body that asks what a parsed input from `parsedInput` asks, member for
  * member: `variable_text` is `text`, `source_code` `code`, `time_text` `time`, each entity a row
  * naming its `node` and its role (`from` as `provider`, `to` as `recipient`, none as `place`),
- * each source mention a `sources` row, and `open_roles` and `separate` are carried word for
- * word.
+ * each source mention a `sources` row, `open_roles` map `origin` to `provider` and
+ * `destination` to `recipient`, and `separate` is carried word for word.
  */
 export function partsBody(parsed: ParsedInput & { parts: readonly ParsedPart[] }): {
   parts: Record<string, unknown>[];
@@ -104,7 +110,8 @@ export function partsBody(parsed: ParsedInput & { parts: readonly ParsedPart[] }
 function partRequest(part: ParsedPart): Record<string, unknown> {
   const body: Record<string, unknown> = { text: part.variable_text };
   if (part.separate === true) body["separate"] = true;
-  if (part.open_roles && part.open_roles.length > 0) body["open_roles"] = [...part.open_roles];
+  if (part.open_roles && part.open_roles.length > 0)
+    body["open_roles"] = part.open_roles.map((role) => OPEN_ROLES[role] ?? role);
   if (part.entities && part.entities.length > 0) {
     body["entities"] = part.entities.map((entity) => ({
       text: entity.text,

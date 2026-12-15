@@ -364,6 +364,23 @@ describe("follow (mock route 5)", () => {
     assert.equal((next.toJSON() as { codes?: unknown }).codes?.toString(), [null].toString());
   });
 
+  test("a reading on a no-data part posts its dataset as a base", async () => {
+    const fixture = await v2Of("search-4.json");
+    const source = await v2Of("search-1.json");
+    const reading = (partsOf(source)[0]!["alternatives"] as Body[])[0]!;
+    const dataset = (reading["dataset"] as { id: string }).id;
+    const edited = {
+      ...fixture,
+      parts: [partsOf(fixture)[0], { ...partsOf(fixture)[1]!, alternatives: [reading] }],
+    };
+    conforms("Answer", edited);
+    const { fetch, seen } = mockFetch(answering(await describedAs(dataset)));
+    const answer = answerFromV2Body(edited, { transport: transportOf(fetch) }, "q");
+    assert.deepEqual(answer.facts[1]!.refusal!.alternatives, []);
+    await answer.follow(answer.facts[1]!.alternatives[0]!);
+    assert.deepEqual(posted(seen[0]!), { base: dataset });
+  });
+
   test("an alternative with an ask posts it as a new question", async () => {
     const fixture = await v2Of("search-4.json");
     const ask = { question: "official development assistance to Kenya" };

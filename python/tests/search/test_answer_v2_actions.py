@@ -205,6 +205,24 @@ async def test_following_a_measure_alternative_describes_its_dataset() -> None:
     assert got.datasets == (dataset,)
 
 
+async def test_following_a_reading_on_a_no_data_part_describes_its_dataset() -> None:
+    asked = copy.deepcopy(fixture("search-4.json"))
+    reading = fixture("search-1.json")["parts"][0]["alternatives"][0]
+    asked["parts"][1]["alternatives"] = [reading]
+    conforms(asked, "Answer")
+    dataset = reading["dataset"]["id"]
+    server = Server(served(described(dataset, fixture("search-1.json"), 0)))
+    answer = read(asked, server)
+    part = answer.parts[1]
+    assert isinstance(part, NoDataPart)
+    assert part.refusal is not None
+    assert part.refusal.alternatives == ()
+
+    await answer.follow(part.alternatives[0])
+
+    assert server.body(0) == {"base": dataset}
+
+
 def with_unit_edit(body: dict[str, Any]) -> dict[str, Any]:
     """`body` with the contract example's constant-dollar scope alternative on
     its first part, its edit based on that part's dataset."""

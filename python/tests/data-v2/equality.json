@@ -1172,7 +1172,7 @@
    "blocked": "",
    "class": "A",
    "comparator": "map",
-   "map": "identity=definite candidates=candidates placeholder=no_data/unsupported parsed=definite/candidates/no_data/unsupported",
+   "map": "identity=definite/no_data candidates=candidates placeholder=no_data/unsupported parsed=definite/candidates/no_data/unsupported",
    "member": "Part.entry",
    "read_by": "ai sdk-python sdk-typescript website",
    "v1_paths": "parts[].entry.entry_kind",

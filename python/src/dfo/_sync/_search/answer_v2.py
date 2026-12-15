@@ -99,6 +99,8 @@ _STATUSES = frozenset(
 _RUN_STEPS = "run_steps"
 # The v2 role each `role_text` a parsed entity posts reads as.
 _ROLES = {"from": "provider", "to": "recipient"}
+# The v2 role each v1 flow role key in `open_roles` reads as.
+_OPEN_ROLES = {"origin": "provider", "destination": "recipient"}
 
 
 def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
@@ -118,7 +120,7 @@ def _part_request(part: Mapping[str, Any]) -> dict[str, Any]:
     if part.get("separate"):
         body["separate"] = True
     if open_roles := part.get("open_roles"):
-        body["open_roles"] = list(open_roles)
+        body["open_roles"] = [_OPEN_ROLES.get(role, role) for role in open_roles]
     if entities := part.get("entities"):
         body["entities"] = [
             {
