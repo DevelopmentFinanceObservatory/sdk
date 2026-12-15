@@ -403,6 +403,13 @@ const STRUCTURED: CodeSearchOptions[] = [
   { codes: ["NY.GDP.MKTP.CD"], entities: { place: ["country/NGA"] }, window: "all" },
 ];
 
+test("a parts body posts open roles as v2 role words", () => {
+  const body = partsBody(
+    parsedInput({ codes: ["DT.TDS.MLAT.CD"], openRoles: ["origin", "destination"] }),
+  );
+  assert.deepEqual(body.parts[0]!["open_roles"], ["provider", "recipient"]);
+});
+
 describe(
   "request bodies match the /v2 contract",
   { skip: OPENAPI === undefined && "DFO_V2_OPENAPI names no /v2 contract" },

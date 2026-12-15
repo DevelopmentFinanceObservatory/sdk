@@ -78,6 +78,8 @@ V2_ANSWER_FORMAT = 4
 _DECLINED = "declined"
 # The v2 role each `role_text` a parsed entity posts reads as.
 _ROLES = {"from": "provider", "to": "recipient"}
+# The v2 role each v1 flow role key in `open_roles` reads as.
+_OPEN_ROLES = {"origin": "provider", "destination": "recipient"}
 
 
 def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
@@ -86,8 +88,9 @@ def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
 
     `variable_text` is `text`, `source_code` `code`, `time_text` `time`, each
     entity a row naming its `node` and its role (`from` as `provider`, `to` as
-    `recipient`, none as `place`), each source mention a `sources` row, and
-    `open_roles` and `separate` are carried word for word.
+    `recipient`, none as `place`), each source mention a `sources` row,
+    `open_roles` map `origin` to `provider` and `destination` to `recipient`, and
+    `separate` is carried word for word.
     """
     return {"parts": [_part_request(part) for part in parsed["parts"]]}
 
@@ -97,7 +100,7 @@ def _part_request(part: Mapping[str, Any]) -> dict[str, Any]:
     if part.get("separate"):
         body["separate"] = True
     if open_roles := part.get("open_roles"):
-        body["open_roles"] = list(open_roles)
+        body["open_roles"] = [_OPEN_ROLES.get(role, role) for role in open_roles]
     if entities := part.get("entities"):
         body["entities"] = [
             {
