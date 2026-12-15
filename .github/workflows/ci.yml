@@ -5,7 +5,7 @@ on:
     branches: [main, v2]
   # feat/** covers a stacked PR, whose base is the branch below it.
   pull_request:
-    branches: [main, v2, 'feat/**']
+    branches: [main, v2, 'feat/**', 'cc/**']
     types: [opened, synchronize, reopened, edited, ready_for_review]
   # release.yml calls this with `all: true` on the tagged commit, so a release
   # publishes only after every job below passed on exactly what it ships.
