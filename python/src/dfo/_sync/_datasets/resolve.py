@@ -141,7 +141,7 @@ from dfo._sync._datasets.operation import (
     read_built,
 )
 from dfo._sync._datasets.shares import shown_frame
-from dfo._sync._datasets.v2 import fetch_version
+from dfo._sync._datasets.v2 import fetch_version, fetch_versions
 from dfo._sync._http.transport import Transport, offline
 
 # Refusals after which the next step of a stored version's lookup order runs: the
@@ -808,12 +808,12 @@ def _fetch_v2_ref(
     strict: bool,
     timeout: CallTimeout,
 ) -> Dataset:
-    """Fetch a ref's one version member through the `/v2` data path: the exact
-    version, or with `latest` the dataset's latest version.
+    """Fetch every version member of a ref through the `/v2` data path: each
+    exact version, or with `latest` each dataset's latest version, as one
+    Dataset whose members follow the ref's order.
 
     Raises:
-        InvalidRequestError: The client was not built with `data_api="v2"`, or
-            the ref holds several members, which no frame holds together
+        InvalidRequestError: The client was not built with `data_api="v2"`
             (`invalid_argument`); no request is sent.
     """
     if transport.v2_base_url is None:
@@ -823,22 +823,12 @@ def _fetch_v2_ref(
             'with data_api="v2" fetches again; build one with data_api="v2", or '
             "set DFO_DATA_API=v2",
         )
-    match ref.members:
-        case (VersionRefMember() as member,):
-            pass
-        case _:
-            raise client_error(
-                INVALID_ARGUMENT,
-                f"A ref of /v2 versions holds one member, not {len(ref.members)}; "
-                "fetch each member's version on its own",
-            )
-    return fetch_version(
-        transport,
-        member.dataset,
-        version=None if latest else member.version,
-        strict=strict,
-        timeout=timeout,
-    )
+    versions = [
+        (member.dataset, None if latest else member.version)
+        for member in ref.members
+        if isinstance(member, VersionRefMember)
+    ]
+    return fetch_versions(transport, versions, strict=strict, timeout=timeout)
 
 
 def _dataset_members(ref: DatasetRef) -> tuple[RefMember, ...]:

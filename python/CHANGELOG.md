@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `answer.to_json()` keeps each part's `sources`, so an answer read back with `Answer.from_json` follows a row as the live answer does.
 - `data_api="v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. The default stays on `/api/v1`.
 - `DatasetRef` writes format 3, and the saved file writes format 4. A ref member can name a dataset and a content version without an artifact. The contract follows apis `e85654c18`.
+- `dfo.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `data.save` and `dfo.load` keep every member. A ref of one version returns the same Dataset as before.
 
 ### Changed
 

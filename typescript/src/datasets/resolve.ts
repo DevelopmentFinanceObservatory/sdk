@@ -75,7 +75,7 @@ import { shareIdIn, shownLine } from "./publication.ts";
 import type { Share, ShownFrame } from "./publication.ts";
 import { Recipe } from "./recipe.ts";
 import { shownFrame } from "./shares.ts";
-import { fetchVersion as fetchV2Version } from "./v2.ts";
+import { fetchVersion as fetchV2Version, fetchVersions as fetchV2Versions } from "./v2.ts";
 import type { Built, Manifest, Wait } from "./operation.ts";
 import {
   CONTENT_VERSION,
@@ -290,11 +290,11 @@ export async function fetchDataset(
 }
 
 /**
- * Fetches a ref's one version member through the `/v2` data path: the exact version, or with
- * `latest` the dataset's latest version.
+ * Fetches every version member of a ref through the `/v2` data path: each exact version, or with
+ * `latest` each dataset's latest version, as one Dataset whose members follow the ref's order.
  *
- * @throws {InvalidRequestError} The client was not built with `dataApi: "v2"`, or the ref holds
- *   several members, which no frame holds together (`invalid_argument`); no request is sent.
+ * @throws {InvalidRequestError} The client was not built with `dataApi: "v2"`
+ *   (`invalid_argument`); no request is sent.
  */
 function fetchV2Ref(
   transport: Transport,
@@ -315,17 +315,10 @@ function fetchV2Ref(
         'fetches again; build one with dataApi: "v2", or set DFO_DATA_API=v2.',
     );
   }
-  const [member, ...others] = ref.members;
-  if (member === undefined || others.length > 0 || !isVersionMember(member)) {
-    throw invalid(
-      `A ref of /v2 versions holds one member, not ${ref.members.length}; fetch each member's ` +
-        "version on its own.",
-    );
-  }
-  return fetchV2Version(transport, member.dataset, {
-    ...(latest ? {} : { version: member.version }),
-    ...options,
-  });
+  const versions = ref.members
+    .filter(isVersionMember)
+    .map(({ dataset, version }) => ({ dataset, ...(latest ? {} : { version }) }));
+  return fetchV2Versions(transport, versions, options);
 }
 
 /** A currency as a refusal's example call shows it: the caller's when it is a string. */
