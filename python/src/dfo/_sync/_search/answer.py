@@ -213,10 +213,10 @@ class Answer:
 
     @override
     def __repr__(self) -> str:
-        return _display.answer_text(self, codes=self._codes)
+        return _display.answer_text(self, codes=self._codes, v2=self._v2)
 
     def _repr_html_(self) -> str:
-        return _display.answer_html(self, codes=self._codes)
+        return _display.answer_html(self, codes=self._codes, v2=self._v2)
 
     def __getattr__(self, name: str) -> NoReturn:
         if name in _DATA_METHODS:
@@ -293,7 +293,7 @@ class Answer:
 
             with describing(trace_id):
                 return answer_from_v2_body(
-                    body,
+                    {name: value for name, value in body.items() if name != "trace_id"},
                     question=question,
                     source=source,
                     trace_id=trace_id,
@@ -710,13 +710,15 @@ class Answer:
             warn(hint)
         session = self._source()
         if self._v2:
+            from dfo._sync._search.answer_v2 import saved_gaps  # noqa: PLC0415 - answer_v2 imports this module
+
             dataset = fetch_version(
                 session.transport, self.datasets[0], strict=strict, timeout=timeout
             )
             return replace(
                 dataset,
                 complete=not self.gaps,
-                missing=self.gaps,
+                missing=saved_gaps(self.gaps),
                 question=self.question,
             )
         return fetch_members(
@@ -741,7 +743,7 @@ class Answer:
     def _incomplete_error(self) -> IncompleteAnswerError:
         error = client_error(
             ANSWER_INCOMPLETE,
-            _display.incomplete_message(self, codes=self._codes),
+            _display.incomplete_message(self, codes=self._codes, v2=self._v2),
             trace_id=self.trace_id,
         )
         error.answer = self

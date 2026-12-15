@@ -19,9 +19,11 @@ import httpx2
 import pytest
 
 from dfo._client.client import AsyncClient
-from dfo._core.errors import InvalidRequestError, SearchWarning
+from dfo._core.errors import ContractError, InvalidRequestError, SearchWarning
 from dfo._core.types import Alternative, CandidatesPart, DefinitePart, NoDataPart
+from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache
+from dfo._datasets.dataset import Provenance
 from dfo._datasets.fetch import Session
 from dfo._http.transport import AsyncTransport
 from dfo._search.answer import AsyncAnswer
@@ -364,7 +366,127 @@ async def test_fetch_of_several_datasets_names_one_fetch_each() -> None:
     server = Server()
     answer = read(fixture("probe-resubmit-candidate-chosen.json"), server)
     assert len(answer.datasets) == 2
+    assert repr(answer).splitlines()[-1] == (
+        "  Fetch each dataset: client.fetch(answer.datasets[0]), "
+        "client.fetch(answer.datasets[1])"
+    )
     with pytest.raises(InvalidRequestError, match=r"answer\.datasets\[1\]") as caught:
         await answer.fetch()
     assert caught.value.code == "invalid_argument"
     assert server.requests == []
+
+
+async def test_a_partial_fetch_saves_gaps_that_load() -> None:
+    asked = fixture("search-codes.json")
+    dataset = asked["parts"][0]["dataset"]["id"]
+    server = Server(
+        json_response(200, facts(dataset=dataset)), redirect(), parquet(FILE)
+    )
+    # Part 0 and the no-data part, so one dataset is fetched and one gap left.
+    answer = answer_from_v2_body(
+        {**asked, "parts": [asked["parts"][0], asked["parts"][2]]},
+        question=None,
+        source=client(server)._current,
+        codes=["DT.TDS.MLAT.CD", "XX.NOPE.CD"],
+    )
+    assert [gap.part_index for gap in answer.gaps] == [1]
+
+    got = await answer.fetch(partial=True)
+
+    assert got.missing == answer.gaps
+
+    def read_back(gaps: Any) -> list[tuple[Any, ...]]:
+        return [
+            (gap.part_index, gap.kind, gap.message, gap.part.status, gap.part.reason)
+            for gap in gaps
+        ]
+
+    assert read_back(load(got.to_bytes()).missing) == read_back(got.missing)
+    provenance = Provenance.from_json(got.provenance.to_json())
+    assert read_back(provenance.missing) == read_back(got.missing)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"parts": []},
+        {"parts": None},
+        {"status": "maybe"},
+        {"parts": [{"question": "aid"}]},
+    ],
+    ids=["no parts", "parts null", "unknown status", "part without status"],
+)
+def test_a_malformed_answer_is_a_contract_violation(change: dict[str, Any]) -> None:
+    body = {**fixture("search-oda-deu-ken.json"), **change}
+    with pytest.raises(ContractError) as caught:
+        answer_from_v2_body(body, question=None, source=client(Server())._current)
+    assert caught.value.code == "contract_violation"
+
+
+def test_format_4_keeps_the_trace_id() -> None:
+    asked = fixture("search-two-parts-candidates.json")
+    answer = answer_from_v2_body(
+        asked,
+        question=asked["question"],
+        source=client(Server())._current,
+        trace_id="trace-4f8Kq2",
+    )
+    revived = AsyncAnswer.from_json(answer.to_json(), client=client(Server()))
+    assert revived.trace_id == "trace-4f8Kq2"
+    assert revived.raw == asked
+    assert revived.to_json() == answer.to_json()
+
+
+def test_a_declined_answer_saves_no_codes() -> None:
+    declined = fixture("search-declined.json")
+    answer = answer_from_v2_body(
+        declined,
+        question=None,
+        source=client(Server())._current,
+        codes=["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
+    )
+    assert "codes" not in json.loads(answer.to_json())
+    revived = AsyncAnswer.from_json(answer.to_json(), client=client(Server()))
+    assert revived.kind == "declined"
+
+
+async def test_a_chosen_candidate_is_checked_against_no_code() -> None:
+    asked = fixture("search-two-parts-candidates.json")
+    chosen = fixture("probe-resubmit-candidate-chosen.json")
+    candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
+    server = Server(served(described(candidate, chosen, 1)))
+    answer = answer_from_v2_body(
+        asked,
+        question=None,
+        source=client(server)._current,
+        codes=[None, "DT.TDS.MLAT.CD"],
+    )
+
+    got = await answer.choose(0)
+
+    assert got.complete
+    assert got._codes == (None, None)
+
+
+async def test_a_part_in_place_keeps_both_answers_warnings_and_drops_its_next() -> None:
+    asked = fixture("search-two-parts-candidates.json")
+    chosen = fixture("probe-resubmit-candidate-chosen.json")
+    candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
+    kept = {"code": "kept", "severity": "warn", "detail": "Of the question."}
+    added = {"code": "added", "severity": "warn", "detail": "Of the dataset."}
+    run_steps = {"tool": "run_steps", "method": "POST", "href": "/v2/datasets"}
+    other = {"method": "GET", "href": "/v2/datasets"}
+    stepped = copy.deepcopy(asked)
+    stepped["parts"][1]["steps"] = [{"verb": "rank", "phrase": "top 5"}]
+    stepped["warnings"] = [kept]
+    stepped["next"] = [run_steps, other]
+    description = {**described(candidate, chosen, 1), "warnings": [kept, added]}
+    server = Server(served(description))
+    answer = read(stepped, server)
+
+    got = await answer.choose(0)
+
+    assert got.raw["warnings"] == [kept, added]
+    assert [notice.code for notice in got.warnings] == ["kept", "added"]
+    assert got.raw["next"] == [other]
+    conforms(got.raw, "Answer")

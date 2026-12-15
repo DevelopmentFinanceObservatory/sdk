@@ -30,6 +30,7 @@ import {
   InvalidRequestError,
 } from "../src/errors.ts";
 import { isKnownPart } from "../src/core/parts.ts";
+import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import { answerFromV2Body } from "../src/search/answer-v2.ts";
 import { Transport } from "../src/http/transport.ts";
@@ -507,6 +508,12 @@ describe("fetch", () => {
       dataset.missing.map((gap) => gap.partIndex),
       [1, 2],
     );
+    const readBack = (gaps: Dataset["missing"]) =>
+      gaps.map((gap) => [gap.partIndex, gap.kind, gap.message, gap.part.status]);
+    const loaded = await Dataset.fromBytes(await dataset.toBytes());
+    assert.deepEqual(readBack(loaded.missing), readBack(dataset.missing));
+    const provenance = Provenance.fromJSON(JSON.stringify(dataset.provenance));
+    assert.deepEqual(readBack(provenance.missing), readBack(dataset.missing));
   });
 
   test("an answer naming several datasets names the fetch of each", async () => {
@@ -517,6 +524,11 @@ describe("fetch", () => {
       "DT.TDS.BLAT.CD",
       "XX.NOPE.CD",
     ]);
+    assert.equal(
+      String(answer).split("\n").at(-1),
+      "  Or take each answered dataset: client.fetch(answer.datasets[0]), " +
+        "client.fetch(answer.datasets[1])",
+    );
     await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
       assert.ok(error instanceof InvalidRequestError);
       assert.match(
@@ -624,6 +636,70 @@ describe("toJSON and fromJSON at format 4", () => {
           clientOver(transportOf(mockFetch().fetch)),
         ),
       (error: unknown) => error instanceof FormatError && error.pointer === "/codes",
+    );
+  });
+});
+
+describe("an answer whose part is described in place", () => {
+  test("a chosen candidate is checked against no code", async () => {
+    const fixture = await v2Of("search-two-parts-candidates.json");
+    const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
+    const { fetch } = mockFetch(answering(await describedAs(chosen)));
+    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, null, null, [
+      null,
+      "DT.TDS.MLAT.CD",
+    ]);
+    const next = await answer.choose(0);
+    assert.equal(next.complete, true);
+    assert.deepEqual((next.toJSON() as { codes?: unknown }).codes, [null, null]);
+  });
+
+  test("keeps both answers' warnings and drops a run_steps request no part needs", async () => {
+    const fixture = await v2Of("search-two-parts-candidates.json");
+    const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
+    const kept = { code: "kept", severity: "warn", detail: "Of the question." };
+    const added = { code: "added", severity: "warn", detail: "Of the dataset." };
+    const runSteps = { tool: "run_steps", method: "POST", href: "/v2/datasets" };
+    const other = { method: "GET", href: "/v2/datasets" };
+    const stepped = structuredClone(fixture);
+    partsOf(stepped)[1]!["steps"] = [{ verb: "rank", phrase: "top 5" }];
+    stepped["warnings"] = [kept];
+    stepped["next"] = [runSteps, other];
+    const described = { ...(await describedAs(chosen)), warnings: [kept, added] };
+    const { fetch } = mockFetch(answering(described));
+    const answer = answerFromV2Body(stepped, { transport: transportOf(fetch) }, "q");
+    const next = await answer.choose(0);
+    assert.deepEqual(next.raw["warnings"], [kept, added]);
+    assert.deepEqual(
+      next.warnings.map((each) => each.code),
+      ["kept", "added"],
+    );
+    assert.deepEqual(next.raw["next"], [other]);
+    conforms("Answer", next.raw);
+  });
+});
+
+describe("format 4 and the reader", () => {
+  test("format 4 keeps the trace id", async () => {
+    const body = await v2Of("search-two-parts-candidates.json");
+    const client = clientOver(transportOf(mockFetch().fetch));
+    const answer = answerFromV2Body(
+      body,
+      { transport: transportOf(mockFetch().fetch) },
+      "q",
+      "trace-4f8Kq2",
+    );
+    const read = Answer.fromJSON(JSON.stringify(answer), client);
+    assert.equal(read.traceId, "trace-4f8Kq2");
+    assert.deepEqual(read.raw, body);
+    assert.deepEqual(read.toJSON(), answer.toJSON());
+  });
+
+  test("an unknown answer status is a contract violation", async () => {
+    const body = { ...(await v2Of("search-1.json")), status: "maybe" };
+    assert.throws(
+      () => answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q"),
+      (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
     );
   });
 });

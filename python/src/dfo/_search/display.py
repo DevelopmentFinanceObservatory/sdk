@@ -70,6 +70,8 @@ class AnswerView(Protocol):
     def complete(self) -> bool: ...
     @property
     def warnings(self) -> tuple[Notice, ...]: ...
+    @property
+    def datasets(self) -> tuple[str, ...]: ...
 
 
 def answered(parts: Sequence[Part], gaps: Iterable[Gap]) -> frozenset[int]:
@@ -105,10 +107,13 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     return [(code, line) for line, code in found.items()]
 
 
-def answer_text(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
+def answer_text(
+    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
+) -> str:
     """The answer as a reader sees it: the sentence, or what is missing. `codes`
     are the series codes its parts are checked against, None for a question in
-    words."""
+    words. `v2` marks an answer from `/v2/search/resolve`, whose fetch takes
+    one dataset, so one that names several shows a `client.fetch` per dataset."""
     if answer.kind != "resolution":
         return declined_text(answer.kind, answer.reason)
     if answer.complete:
@@ -118,15 +123,30 @@ def answer_text(answer: AnswerView, /, *, codes: Sequence[str | None] | None) ->
                 answer.sentence or "",
                 *(f"  {line}" for line in lines),
                 *_follow_lines(answer),
-                _FETCH_LINE,
+                f"  Fetch each dataset: {calls}"
+                if (calls := _per_dataset(answer, v2=v2))
+                else _FETCH_LINE,
             ]
         )
-    return _incomplete(answer, lead="Answered", codes=codes)
+    return _incomplete(answer, lead="Answered", codes=codes, v2=v2)
 
 
-def answer_html(answer: AnswerView, /, *, codes: Sequence[str | None] | None) -> str:
+def _per_dataset(answer: AnswerView, /, *, v2: bool) -> str | None:
+    """The `client.fetch` call of each dataset of a `/v2` answer that names
+    several, which its `fetch` refuses; None for any other answer."""
+    if not v2 or len(answer.datasets) < 2:
+        return None
+    return ", ".join(
+        f"client.fetch(answer.datasets[{index}])"
+        for index in range(len(answer.datasets))
+    )
+
+
+def answer_html(
+    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
+) -> str:
     """The answer for a notebook, with every server string escaped."""
-    head, _, rest = answer_text(answer, codes=codes).partition("\n")
+    head, _, rest = answer_text(answer, codes=codes, v2=v2).partition("\n")
     body = f"<pre>{html.escape(rest)}</pre>" if rest else ""
     return f'<div class="dfo-answer"><p>{html.escape(head)}</p>{body}</div>'
 
@@ -148,11 +168,11 @@ def declined_text(kind: str, reason: str | None, /) -> str:
 
 
 def incomplete_message(
-    answer: AnswerView, /, *, codes: Sequence[str | None] | None
+    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
 ) -> str:
     """The `IncompleteAnswerError` message: every gap and the line that settles it.
-    `codes` are as `answer_text` takes them."""
-    return _incomplete(answer, lead="Search answered", codes=codes)
+    `codes` and `v2` are as `answer_text` takes them."""
+    return _incomplete(answer, lead="Search answered", codes=codes, v2=v2)
 
 
 @contextmanager
@@ -196,7 +216,7 @@ def _plural(count: int, noun: str) -> str:
 
 
 def _incomplete(
-    answer: AnswerView, *, lead: str, codes: Sequence[str | None] | None
+    answer: AnswerView, *, lead: str, codes: Sequence[str | None] | None, v2: bool
 ) -> str:
     """What is answered and what is missing, with the calls that settle each gap."""
     gaps = {gap.part_index: gap for gap in answer.gaps}
@@ -220,7 +240,9 @@ def _incomplete(
         if (call := _choose_call(answer, gap, several=several)) is not None
     )
     lines.extend(_follow_lines(answer))
-    if count:
+    if calls := _per_dataset(answer, v2=v2):
+        lines.append(f"  Or take each answered dataset: {calls}")
+    elif count:
         noun = "part" if count == 1 else "parts"
         lines.append(f"  Or take the answered {noun}: answer.fetch(partial=True)")
     return _text_lines(lines)

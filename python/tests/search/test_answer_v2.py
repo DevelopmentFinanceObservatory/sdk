@@ -161,6 +161,18 @@ def test_a_code_part_whose_code_token_names_another_code_is_a_gap() -> None:
 
 # The facts an `Answer` shows, by kind, each read the same way from the v1 and
 # the v2 answer of one fixture.
+def _printed(answer: AsyncAnswer) -> str:
+    """The printed answer less its fetch line, which names the calls each
+    route's fetch takes: a /v2 answer naming several datasets shows one
+    `client.fetch` per dataset
+    (`test_fetch_of_several_datasets_names_one_fetch_each`)."""
+    return "\n".join(
+        line
+        for line in repr(answer).splitlines()
+        if not line.startswith(("  Fetch", "  Or take the answered", "  Or take each"))
+    )
+
+
 def _parts(answer: AsyncAnswer, read: Callable[[Any], object]) -> object:
     return [read(part) for part in answer.parts]
 
@@ -202,7 +214,7 @@ FACTS: dict[str, Callable[[AsyncAnswer], object]] = {
         [(n.code, n.severity) for n in a.warnings],
         _parts(a, lambda p: [(n.code, n.severity) for n in p.warnings]),
     ),
-    "printed": repr,
+    "printed": _printed,
 }
 
 

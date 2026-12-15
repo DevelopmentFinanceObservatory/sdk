@@ -71,6 +71,17 @@ import type { ParsedInput, ParsedPart } from "../wire.ts";
 export const RESOLVE_V2_PATH = "/search/resolve";
 /** The path under the client's `v2BaseUrl` an edit posts to: route 5, which stores it. */
 export const DATASETS_V2_PATH = "/datasets";
+/** The statuses `Answer.status` takes in the `/v2` contract. */
+const STATUSES: ReadonlySet<string> = new Set([
+  "definite",
+  "candidates",
+  "no_data",
+  "unsupported",
+  "mixed",
+  "declined",
+]);
+/** The tool of the `next` request a part with steps and a dataset adds. */
+const RUN_STEPS = "run_steps";
 /** The v2 role each `role_text` a parsed entity posts reads as. */
 const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
 
@@ -238,7 +249,8 @@ export async function chooseV2(
   options: SearchOptions,
 ): Promise<Answer> {
   if (chosen.kind === "candidate") {
-    return inPlace(answer, carried, gap.partIndex, chosen.spec.spec_id, carried.codes, options);
+    const codes = cleared(carried.codes, gap.partIndex);
+    return inPlace(answer, carried, gap.partIndex, chosen.spec.spec_id, codes, options);
   }
   // A `/v2` option's ask is the `data_query` of the refusal option it was read from.
   const at = gap.options.indexOf(chosen);
@@ -263,8 +275,7 @@ export async function followV2(
   options: SearchOptions,
 ): Promise<Answer> {
   const { index, alternative } = describing(answer.traceId, () => followed(answer, source, part));
-  const codes = carried.codes === null ? null : [...carried.codes];
-  if (codes !== null && index !== null) codes[index] = null;
+  const codes = cleared(carried.codes, index);
   const edit = alternative.raw["edit"];
   let dataset: string;
   if (isRecord(edit)) {
@@ -281,6 +292,31 @@ export async function followV2(
   return inPlace(answer, carried, index, dataset, codes, options);
 }
 
+/** `codes` with part `index`'s code cleared: a described dataset's part is the reader's choice,
+ *  checked against no code. */
+function cleared(
+  codes: readonly (string | null)[] | null,
+  index: number | null,
+): (string | null)[] | null {
+  if (codes === null) return null;
+  const copy = [...codes];
+  if (index !== null) copy[index] = null;
+  return copy;
+}
+
+/** The objects of two lists, each once, in order. */
+function joined(first: unknown, second: unknown): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  for (const item of [...objects(first), ...objects(second)]) {
+    const key = JSON.stringify(item);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
 /** Search's answer to an alternative's ask, a new question. */
 function asked(
   context: AnswerContext,
@@ -291,7 +327,10 @@ function asked(
 }
 
 /** `answer` with part `index` replaced by Search's description of `dataset`, or that
- *  description whole when `index` is null. */
+ *  description whole when `index` is null. The new answer's warnings are this answer's with the
+ *  description's added, and its `next` requests this answer's and the description's, less the
+ *  `run_steps` request when no part still has steps and a dataset, the condition under which
+ *  Search adds it. */
 async function inPlace(
   answer: Answer,
   carried: V2Carried,
@@ -310,10 +349,21 @@ async function inPlace(
   parts[index] = Object.hasOwn(fresh.part, "index") ? { ...fresh.part, index } : fresh.part;
   const statuses = new Set(parts.map((each) => (isRecord(each) ? each["status"] : undefined)));
   const body: Record<string, unknown> = Object.fromEntries(
-    Object.entries(answer.raw).filter(([member]) => member !== "sentence"),
+    Object.entries(answer.raw).filter(
+      ([member]) => member !== "sentence" && member !== "warnings" && member !== "next",
+    ),
   );
   body["status"] = statuses.size === 1 ? [...statuses][0] : "mixed";
   body["parts"] = parts;
+  const warnings = joined(answer.raw["warnings"], fresh.answer["warnings"]);
+  if (warnings.length > 0) body["warnings"] = warnings;
+  const stepped = parts.some(
+    (each) => isRecord(each) && list(each["steps"]).length > 0 && isRecord(each["dataset"]),
+  );
+  const requests = joined(answer.raw["next"], fresh.answer["next"]).filter(
+    (each) => stepped || each["tool"] !== RUN_STEPS,
+  );
+  if (requests.length > 0) body["next"] = requests;
   return describing(traceId, () =>
     answerFromV2Body(body, context, answer.question, traceId, codes ?? undefined),
   );
@@ -447,8 +497,8 @@ function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alter
  * Reads a decoded `/v2` answer into an `Answer` that holds a frozen copy of it as `raw`.
  * `codes` are as `answerFromBody` takes them; a question in words is checked against none.
  *
- * @throws {ContractError} The body is not an object, names no status, a declined answer names
- *   no refusal, a part is not an object or names no status, a definite part or a candidate names
+ * @throws {ContractError} The body is not an object, names no status or one the contract does not
+ *   give, a declined answer names no refusal, any other answer has no parts, a part is not an object or names no status, a definite part or a candidate names
  *   no dataset id, a no-data or unsupported part names no refusal, or, for a search by codes,
  *   the parts do not match the codes one to one (`contract_violation`).
  */
@@ -466,6 +516,12 @@ export function answerFromV2Body(
   const status = body["status"];
   if (typeof status !== "string") {
     throw violation("The Search answer names no status", "/status");
+  }
+  if (!STATUSES.has(status)) {
+    throw violation(
+      `The Search answer's status ${JSON.stringify(status)} is not one the /v2 contract gives`,
+      "/status",
+    );
   }
   const warnings = warningsOf(objects(body["warnings"]).map(warningOf));
   if (status === "declined") {

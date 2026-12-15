@@ -268,7 +268,14 @@ const FACTS: Record<string, (answer: Answer) => unknown> = {
     a.warnings.map((n) => [n.code, n.severity]),
     parts(a, (i) => a.facts[i]!.warnings.map((n) => [n.code, n.severity])),
   ],
-  printed: (a) => String(a),
+  // Less the fetch line, which names the calls each route's fetch takes: a /v2 answer naming
+  // several datasets shows one `client.fetch` per dataset ("an answer naming several datasets
+  // names the fetch of each").
+  printed: (a) =>
+    String(a)
+      .split("\n")
+      .filter((line) => !/^ {2}(Fetch|Or take the answered|Or take each)/.test(line))
+      .join("\n"),
 };
 
 const PAIRS = await Promise.all(ROWS.map(async (row) => [row.v2!, await pairOf(row)] as const));

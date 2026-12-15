@@ -536,7 +536,7 @@ export class Answer {
     const members = this.#members;
     if (this.gaps.length > 0 && (partial !== true || members.length === 0)) {
       throw clientError("answer_incomplete", {
-        detail: incompleteMessage(this, this.#codes),
+        detail: incompleteMessage(this, this.#codes, this.#v2),
         traceId: this.traceId,
         answer: this,
         gaps: this.gaps,
@@ -589,7 +589,7 @@ export class Answer {
     const { datasets } = this;
     if (this.gaps.length > 0 && (options.partial !== true || datasets.length === 0)) {
       throw clientError("answer_incomplete", {
-        detail: incompleteMessage(this, this.#codes),
+        detail: incompleteMessage(this, this.#codes, this.#v2),
         traceId: this.traceId,
         answer: this,
         gaps: this.gaps,
@@ -627,7 +627,7 @@ export class Answer {
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is
    *  missing and the calls that settle it. */
   toString(): string {
-    return answerText(this, this.#codes);
+    return answerText(this, this.#codes, this.#v2);
   }
 
   /** Node's `console.log` and `util.inspect` show the answer as `String(answer)` does. */
@@ -648,7 +648,7 @@ export class Answer {
    * its codes when it carries them, which a reader of formats 1 to 3 refuses.
    */
   toJSON(): AnswerJson {
-    if (this.#v2) return v2AnswerJson(this.question, this.raw, this.#codes);
+    if (this.#v2) return v2AnswerJson(this.question, this.raw, this.traceId, this.#codes);
     return answerJson(this.question, this.raw, this.traceId, this.#codes);
   }
 
@@ -686,8 +686,18 @@ export class Answer {
       });
     }
     const { version, question, body, traceId, codes } = readAnswerJson(value);
-    const read = version === V2_FORMAT_VERSION ? answerFromV2Body : answerFromBody;
-    return describing(traceId, () => read(body, context, question, traceId, codes ?? undefined));
+    if (version === V2_FORMAT_VERSION) {
+      // The trace id is the response's, written beside the `/v2` answer, which holds none.
+      const answer = Object.fromEntries(
+        Object.entries(body).filter(([member]) => member !== "trace_id"),
+      );
+      return describing(traceId, () =>
+        answerFromV2Body(answer, context, question, traceId, codes ?? undefined),
+      );
+    }
+    return describing(traceId, () =>
+      answerFromBody(body, context, question, traceId, codes ?? undefined),
+    );
   }
 }
 

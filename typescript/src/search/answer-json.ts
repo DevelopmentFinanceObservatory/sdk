@@ -19,7 +19,8 @@
  * written JSON leaves the answer it came from as it was.
  *
  * An answer from `/v2/search/resolve` is format 4: the same three members with the `/v2` answer
- * whole as `answer`, uncut, and `codes` when the answer carries them, held as format 3 holds
+ * whole as `answer`, uncut, with the answer's trace id as its `trace_id` when it has one, which
+ * a reader takes off again, and `codes` when the answer carries them, held as format 3 holds
  * them. A reader of formats 1 to 3 alone refuses it.
  */
 import { InvalidRequestError } from "../core/errors.ts";
@@ -148,14 +149,16 @@ export function answerJson(
     : { format_version: CODES_FORMAT_VERSION, question, answer, codes: searchable };
 }
 
-/** An answer from `/v2/search/resolve` in format 4: its body whole, as a copy, and its codes
- *  when it carries them. */
+/** An answer from `/v2/search/resolve` in format 4: its body whole, as a copy, its trace id as
+ *  `trace_id` when it has one, and its codes when it carries them. */
 export function v2AnswerJson(
   question: string | null,
   body: Readonly<Record<string, unknown>>,
+  traceId: string | null,
   codes: readonly (string | null)[] | null,
 ): AnswerJson {
   const answer = structuredClone(body) as Record<string, unknown>;
+  if (traceId !== null) answer["trace_id"] = traceId;
   return codes === null
     ? { format_version: V2_FORMAT_VERSION, question, answer }
     : { format_version: V2_FORMAT_VERSION, question, answer, codes: [...codes] };
