@@ -54,6 +54,7 @@ type Row = {
 
 const MANIFEST = JSON.parse(await readFile(new URL("manifest.json", V2_DATA), "utf8")) as {
   rows: Row[];
+  equality: Record<string, { different: number; different_pairs?: string[] }>;
 };
 const READABLE = new Set(["valid", "pending_contract_amendment"]);
 const ROWS = MANIFEST.rows.filter((row) => READABLE.has(row.status));
@@ -272,6 +273,67 @@ const FACTS: Record<string, (answer: Answer) => unknown> = {
 
 const PAIRS = await Promise.all(ROWS.map(async (row) => [row.v2!, await pairOf(row)] as const));
 
+type Behind = readonly [row: string, note: string];
+
+const REFUSAL: Behind = ["NoData.message", "decision 66 P9: v2 holds it inside refusal.detail"];
+const TOKENS: Behind = ["SentenceToken.text", "decision 66 P18: tokens are per part"];
+const BREADTH: Behind = ["BreadthDim.label", "decision 66 P3: breadth dimensions have no v2 home"];
+const ORDER: Behind = ["CandidateSet.ordering", "decision 66 P4: v2 ranks, v1 had no order"];
+const SUBSET = "value comparator is a subset (decision 63)";
+const CATALOGUE: Behind = [
+  "Resolution.kind",
+  "map: v1 catalogue is v2 declined, reason catalogue_question",
+];
+
+/**
+ * Per fact, the fixtures whose answers differ, each with the equality register rows
+ * (`python/tests/data-v2/equality.json`) behind the difference and the decision that approves it.
+ * A row is either listed in the manifest's `different_pairs` for the fixture, or equal there by
+ * its comparator.
+ */
+const EXPECTED_DIFFERENCES: Record<string, Record<string, Behind[]>> = {
+  kind: { "search-catalogue.json": [CATALOGUE] },
+  status: { "search-catalogue.json": [CATALOGUE] },
+  refusal: {
+    "probe-resubmit-placeholders.json": [REFUSAL],
+    "probe-resubmit-unit-rate-gap.json": [REFUSAL],
+    "search-4.json": [REFUSAL],
+    "search-codes.json": [REFUSAL],
+  },
+  warnings: {
+    "probe-resubmit-unit-constant.json": [["Warning.code", `v2 adds sums_components; ${SUBSET}`]],
+    "search-debt-stock-ken.json": [["Warning.code", `v2 adds loose_match; ${SUBSET}, decision 56`]],
+    "search-oda-deu-ken.json": [["Warning.code", `v2 adds sums_components; ${SUBSET}`]],
+  },
+  printed: {
+    "probe-resubmit-placeholders.json": [REFUSAL, TOKENS],
+    "probe-resubmit-unit-rate-gap.json": [REFUSAL],
+    "search-2.json": [ORDER],
+    "search-4.json": [
+      REFUSAL,
+      TOKENS,
+      BREADTH,
+      ["FacetOptions.options", "decision 66 P7: route 7 lists only options with a node"],
+    ],
+    "search-codes.json": [REFUSAL, TOKENS, BREADTH],
+    "search-two-parts-candidates.json": [ORDER, TOKENS, BREADTH],
+  },
+};
+
+/** The register rows behind a fixture's difference, each held by the manifest as different for
+ * that pair or as equal by its comparator. */
+function registerReason(fixture: string, rows: Behind[]): string {
+  for (const [row] of rows) {
+    const recorded = MANIFEST.equality[row];
+    assert.ok(
+      recorded !== undefined &&
+        (recorded.different_pairs?.includes(fixture) || recorded.different === 0),
+      `${row} is not recorded as different for ${fixture}`,
+    );
+  }
+  return `${fixture}: ${rows.map(([row, note]) => `${row} (${note})`).join("; ")}`;
+}
+
 describe("the v2 answer shows the v1 answer's facts", () => {
   for (const [fact, read] of Object.entries(FACTS)) {
     const differing = PAIRS.filter(([, [v1, v2]]) => {
@@ -281,15 +343,18 @@ describe("the v2 answer shows the v1 answer's facts", () => {
       } catch {
         return true;
       }
-    }).map(([name]) => name);
-    // A kind that differs on some pairs is expected to fail until apis's equality register
-    // states each member's comparator.
+    })
+      .map(([name]) => name)
+      .sort();
+    const expected = EXPECTED_DIFFERENCES[fact] ?? {};
+    // A difference is an expected failure naming the register rows behind it; a fixture that
+    // differs with no register row behind it fails.
     const todo =
       differing.length > 0
-        ? `${fact}: differs on ${differing.length} of ${PAIRS.length} fixtures (${differing.join(", ")})`
+        ? `${fact}: ${differing.map((name) => registerReason(name, expected[name] ?? [])).join(" | ")}`
         : undefined;
     test(fact, todo === undefined ? {} : { todo }, () => {
-      assert.deepEqual(differing, []);
+      assert.deepEqual(differing, Object.keys(expected).sort());
     });
   }
 });
