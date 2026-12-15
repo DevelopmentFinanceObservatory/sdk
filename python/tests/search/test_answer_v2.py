@@ -459,3 +459,8 @@ def test_a_parts_body_matches_the_contract(parsed: Mapping[str, Any]) -> None:
         "components": contract["components"],
     }
     jsonschema.Draft202012Validator(schema).validate(parts_body(parsed))
+
+
+def test_a_parts_body_posts_open_roles_as_v2_role_words() -> None:
+    parsed = parsed_input(["DT.TDS.MLAT.CD"], open_roles=["origin", "destination"])
+    assert parts_body(parsed)["parts"][0]["open_roles"] == ["provider", "recipient"]

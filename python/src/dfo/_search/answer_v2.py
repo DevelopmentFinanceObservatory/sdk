@@ -108,8 +108,9 @@ def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
 
     `variable_text` is `text`, `source_code` `code`, `time_text` `time`, each
     entity a row naming its `node` and its role (`from` as `provider`, `to` as
-    `recipient`, none as `place`), each source mention a `sources` row, and
-    `open_roles` and `separate` are carried word for word.
+    `recipient`, none as `place`), each source mention a `sources` row,
+    `open_roles` map `origin` to `provider` and `destination` to `recipient`, and
+    `separate` is carried word for word.
     """
     return {"parts": [_part_request(part) for part in parsed["parts"]]}
 
