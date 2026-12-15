@@ -1,5 +1,5 @@
 {
- "approved_list_sha256": "d4cef3916073c745a514b63bdf7064c882a6642b781b7db153e75b33b372e5ed",
+ "approved_list_sha256": "4a6bb92d1b629dd7eb80366564620fb8b3bee8ab3a73bf305f232fc0390f173e",
  "consumer": "sdk",
  "contract_sha256": "664a8339f1073a33a4edae80dd0151bb81a1d0a44ded4920b8b07b70a388e2ef",
  "differences": {
@@ -129,6 +129,15 @@
     "kind": "row",
     "name": "ProvenanceRef.ref",
     "part": 0
+   },
+   {
+    "kind": "surface",
+    "name": "ai_digest",
+    "part": 0,
+    "v1_only": {},
+    "v2_only": {
+     "warning:sums_components": "components_on_digest"
+    }
    }
   ],
   "probe-resubmit-unit-rate-gap.json": [
@@ -225,15 +234,6 @@
     "kind": "row",
     "name": "SourceCode.exact",
     "part": 0
-   },
-   {
-    "kind": "surface",
-    "name": "ai_digest",
-    "part": 0,
-    "v1_only": {},
-    "v2_only": {
-     "warning:loose_match": "flags_only_v2_states"
-    }
    }
   ],
   "search-declined.json": [
@@ -262,6 +262,15 @@
     "kind": "row",
     "name": "ProvenanceRef.ref",
     "part": 0
+   },
+   {
+    "kind": "surface",
+    "name": "ai_digest",
+    "part": 0,
+    "v1_only": {},
+    "v2_only": {
+     "warning:sums_components": "components_on_digest"
+    }
    }
   ],
   "search-top5.json": [
@@ -296,9 +305,9 @@
  "entries": {
   "breadth_has_no_home": "Breadth dimensions and the served count have no v2 member; coverage states rows only for an exact count.",
   "code_token_without_exact": "A v2 code token carries no exact flag.",
+  "components_on_digest": "ai's v1 digest has no reader for the stat_vars component flags, and v2 states them as the warnings sums_components and splices_components.",
   "declined_place_dropped": "A declined answer drops scope.place: the question names no data to show.",
   "elected_count_in_detail": "The refusal detail holds the v1 message, after the count of readings DFO elected and before the closing sentence when no dataset serves.",
-  "flags_only_v2_states": "loose_match and expanded_to_children appear only in v2; v1 held the first in spec confidence and dropped the second from its part.",
   "open_axis_values_at_the_cap": "An open axis lists its first values up to the contract's cap and states the distinct count.",
   "ordering_is_rank_order": "Candidates come in rank order with no ordering member.",
   "source_token_is_served_provenance": "The source token names the served facet's provenance; the upstream source is route 14's read.",

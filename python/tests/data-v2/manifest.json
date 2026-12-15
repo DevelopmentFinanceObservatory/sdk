@@ -1210,11 +1210,12 @@
  ],
  "surfaces": {
   "ai_digest": {
-   "different": 1,
+   "different": 2,
    "different_pairs": [
-    "search-debt-stock-ken.json"
+    "probe-resubmit-unit-constant.json",
+    "search-oda-deu-ken.json"
    ],
-   "equal": 22,
+   "equal": 21,
    "not_evidenced": 1
   },
   "also_available": {
