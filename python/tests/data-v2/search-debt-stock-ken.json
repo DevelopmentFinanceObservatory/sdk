@@ -30,7 +30,8 @@
    "members": {
     "count": 1,
     "digest": "828d307245f321b0ee7633320ace59c51864d5d68d721cdbe8336751f05377c8",
-    "exact": false
+    "exact": false,
+    "served": 1
    },
    "names": [
     {
@@ -78,7 +79,7 @@
     }
    ],
    "question": "external debt stocks",
-   "sentence": "Kenya's outstanding external debt owed to all creditors, 2015 to 2022. Current US dollars · World Bank International Debt Statistics (IDS).",
+   "sentence": "Kenya's outstanding external debt owed to all creditors, 2015 to 2022. Current US dollars · World Bank International Debt Statistics (IDS). Assumed: every creditor.",
    "status": "definite",
    "tokens": [
     {
@@ -159,6 +160,11 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "assumption",
+     "text": " Assumed: every creditor."
     }
    ],
    "warnings": [

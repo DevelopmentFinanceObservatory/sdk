@@ -14,6 +14,69 @@
      "relation": "measure",
      "rows": 8,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "Constant 2022 euros",
+     "params": {
+      "unit": {
+       "base_year": 2022,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_64b6d3e77a553a6899e238500f7d9fc4",
+      "set": {
+       "unit": {
+        "currency": "KES",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Kenyan shillings",
+     "params": {
+      "unit": {
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_64b6d3e77a553a6899e238500f7d9fc4",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "KES",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Kenyan shillings",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
@@ -38,7 +101,8 @@
    "members": {
     "count": 1,
     "digest": "c2d373442ac21a31377df76cd343f156c72a530649757c399c6661cbf56c9a71",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
    "names": [
     {
@@ -52,7 +116,7 @@
      "kind": "measure",
      "label": "net disbursements (bilateral flows)",
      "node": "amount",
-     "role": "asked"
+     "role": "assumed"
     },
     {
      "about": "where:",
@@ -108,7 +172,7 @@
     {
      "kind": "measure",
      "node": "amount",
-     "origin": "asked",
+     "origin": "assumed",
      "segment": "heading",
      "text": "net disbursements (bilateral flows)"
     },

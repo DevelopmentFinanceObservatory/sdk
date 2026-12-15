@@ -2,7 +2,7 @@
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "9601baad55d2156425763715670eed240d2b6153f5742abac1037a75d24cc43d",
+ "contract_sha256": "359dce5abcf0e69952343af53538450ca078d5717f0c34e965f239b2593ef7c8",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -749,8 +749,12 @@
    "v1_present": 9
   },
   "ResolvedSpec.rendered_sentence": {
-   "different": 0,
-   "equal": 13,
+   "different": 2,
+   "different_pairs": [
+    "search-debt-stock-ken.json",
+    "search-top5.json"
+   ],
+   "equal": 11,
    "not_evidenced": 5
   },
   "ResolvedSpec.sentence_plan": {

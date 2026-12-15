@@ -26,6 +26,109 @@
      "relation": "measure",
      "rows": 24,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "currency": "NGN",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Nigerian naira",
+     "params": {
+      "unit": {
+       "currency": "NGN",
+       "noun": "Nigerian naira",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "NGN",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Nigerian naira",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "NGN",
+       "noun": "Nigerian naira",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
@@ -50,7 +153,8 @@
    "members": {
     "count": 5,
     "digest": "9fd3643bbde505d9542fd3d090ddd549349765d12b6bad95b17271cbf297ea8c",
-    "exact": true
+    "exact": true,
+    "served": 21
    },
    "names": [
     {
@@ -64,7 +168,7 @@
      "kind": "measure",
      "label": "gross ODA disbursements",
      "node": "amount",
-     "role": "asked"
+     "role": "assumed"
     },
     {
      "about": "where:",
@@ -104,6 +208,7 @@
     {
      "axis": "crsCooperationModality",
      "distinct": 14,
+     "summable": true,
      "unstated": 2,
      "values": [
       {
@@ -151,6 +256,7 @@
     {
      "axis": "crsTypeOfFinance",
      "distinct": 5,
+     "summable": true,
      "unstated": 0,
      "values": [
       {
@@ -196,7 +302,7 @@
     {
      "kind": "measure",
      "node": "amount",
-     "origin": "asked",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross ODA disbursements"
     },
@@ -288,6 +394,121 @@
      "relation": "measure",
      "rows": 65,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "CDF",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Congolese francs",
+     "params": {
+      "unit": {
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1991,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "CDF",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Congolese francs",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1973,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
@@ -312,7 +533,8 @@
    "members": {
     "count": 1,
     "digest": "1a36e1a7292b1bfff95a5415de0be74cac7bb033217ed50e79faa8ce51a224c0",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
    "names": [
     {
@@ -326,7 +548,7 @@
      "kind": "measure",
      "label": "gross disbursements",
      "node": "amount",
-     "role": "asked"
+     "role": "assumed"
     },
     {
      "about": "where:",
@@ -382,7 +604,7 @@
     {
      "kind": "measure",
      "node": "amount",
-     "origin": "asked",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross disbursements"
     },

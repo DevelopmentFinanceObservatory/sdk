@@ -2,6 +2,64 @@
  "as_of": "2026-12-14",
  "parts": [
   {
+   "alternatives": [
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_4d95f936ca9c4df08ee0574ca8fd962e",
+      "set": {
+       "unit": {
+        "currency": "KES",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Kenyan shillings",
+     "params": {
+      "unit": {
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_4d95f936ca9c4df08ee0574ca8fd962e",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "KES",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Kenyan shillings",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    }
+   ],
+   "alternatives_truncated": false,
    "coverage": {
     "from": 2015,
     "kind": "exact",
@@ -23,7 +81,8 @@
    "members": {
     "count": 1,
     "digest": "f84d2c72bfb7a8cc544ac8fe144b5a1256ac848b42a9f48d21103fdffc1e78a8",
-    "exact": false
+    "exact": false,
+    "served": 1
    },
    "names": [
     {
@@ -158,6 +217,64 @@
    ]
   },
   {
+   "alternatives": [
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_6ae64a6becf265adedc16a42bf227beb",
+      "set": {
+       "unit": {
+        "currency": "KES",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Kenyan shillings",
+     "params": {
+      "unit": {
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_6ae64a6becf265adedc16a42bf227beb",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "KES",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Kenyan shillings",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    }
+   ],
+   "alternatives_truncated": false,
    "coverage": {
     "from": 2015,
     "kind": "exact",
@@ -179,7 +296,8 @@
    "members": {
     "count": 1,
     "digest": "3e6e1f45a7e86e15a89cb792a6701d4283df6aed5419320ee8ba992c4922c554",
-    "exact": false
+    "exact": false,
+    "served": 1
    },
    "names": [
     {

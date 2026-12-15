@@ -26,6 +26,61 @@
      "relation": "measure",
      "rows": 8,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_9228e0b343069b1ef9b7f8710c92b03f",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_9228e0b343069b1ef9b7f8710c92b03f",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
@@ -50,7 +105,8 @@
    "members": {
     "count": 1,
     "digest": "9a2c6c88a5c7db0a4c0a4c5ead745192971375fdca1fc6961c78a7097c05a801",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
    "names": [
     {
@@ -64,7 +120,7 @@
      "kind": "measure",
      "label": "gross disbursements",
      "node": "amount",
-     "role": "asked"
+     "role": "assumed"
     },
     {
      "about": "how:dac1AidType",
@@ -113,7 +169,7 @@
     {
      "kind": "measure",
      "node": "amount",
-     "origin": "asked",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross disbursements"
     },

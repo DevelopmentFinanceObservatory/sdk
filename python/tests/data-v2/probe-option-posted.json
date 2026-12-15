@@ -14,6 +14,121 @@
      "relation": "measure",
      "rows": 65,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "CDF",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Congolese francs",
+     "params": {
+      "unit": {
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1991,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "CDF",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Congolese francs",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1973,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
@@ -38,7 +153,8 @@
    "members": {
     "count": 1,
     "digest": "1a36e1a7292b1bfff95a5415de0be74cac7bb033217ed50e79faa8ce51a224c0",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
    "names": [
     {
@@ -52,7 +168,7 @@
      "kind": "measure",
      "label": "gross disbursements",
      "node": "amount",
-     "role": "asked"
+     "role": "assumed"
     },
     {
      "about": "where:",
@@ -108,7 +224,7 @@
     {
      "kind": "measure",
      "node": "amount",
-     "origin": "asked",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross disbursements"
     },
