@@ -162,7 +162,7 @@ describe("choose", () => {
     assert.equal(next.kind, "resolution");
   });
 
-  test("an option posts its ask and reads Search's answer to it", async () => {
+  test("an option posts its ask and reads Search's one-part answer in that part's place", async () => {
     const fixture = await v2Of("search-4.json");
     const ask = { question: "official development assistance to Kenya" };
     const noData = partsOf(fixture)[1]!;
@@ -187,8 +187,71 @@ describe("choose", () => {
     );
     const next = await answer.choose("ODA to Kenya");
     assert.deepEqual(posted(seen[0]!), ask);
+    // The review's two-part case: the option on part 1 keeps part 0's reading.
+    assert.equal(next.question, "q");
+    assert.deepEqual(next.raw["parts"], [partsOf(fixture)[0], { ...partsOf(reply)[0], index: 1 }]);
+    assert.deepEqual(next.datasets, [
+      partsOf(fixture)[0]!.dataset!.id,
+      partsOf(reply)[0]!.dataset!.id,
+    ]);
+    conforms("Answer", next.raw);
+  });
+
+  test("an option asked by code is checked against its code", async () => {
+    const fixture = await v2Of("search-4.json");
+    const ask = { parts: [{ text: "population", code: "SP.POP.TOTL" }] };
+    const noData = partsOf(fixture)[1]!;
+    const edited = {
+      ...fixture,
+      parts: [
+        partsOf(fixture)[0],
+        {
+          ...noData,
+          refusal: {
+            ...(noData["refusal"] as Body),
+            alternatives: [{ relation: "edit", label: "Population", ask }],
+          },
+        },
+      ],
+    };
+    const reply = await v2Of("search-oda-deu-ken.json");
+    const { fetch } = mockFetch(answering(reply));
+    const answer = answerFromV2Body(edited, { transport: transportOf(fetch) }, null, null, [
+      "DT.TDS.DECT.CD",
+      "XX.NOPE.CD",
+    ]);
+    const next = await answer.choose("Population", { part: 1 });
+    // The reply names no SP.POP.TOTL code, so the chosen part is a gap of its code.
+    assert.deepEqual(
+      next.gaps.map((gap) => gap.partIndex),
+      [0, 1],
+    );
+    assert.match(next.gaps[1]!.message, /SP\.POP\.TOTL/);
+  });
+
+  test("an option ask answered with several parts is a new answer", async () => {
+    const fixture = await v2Of("search-4.json");
+    const ask = { question: "aid and debt" };
+    const noData = partsOf(fixture)[1]!;
+    const edited = {
+      ...fixture,
+      parts: [
+        partsOf(fixture)[0],
+        {
+          ...noData,
+          refusal: {
+            ...(noData["refusal"] as Body),
+            alternatives: [{ relation: "edit", label: "Both", ask }],
+          },
+        },
+      ],
+    };
+    const reply = await v2Of("probe-resubmit-candidate-chosen.json");
+    const { fetch } = mockFetch(answering(reply));
+    const answer = answerFromV2Body(edited, { transport: transportOf(fetch) }, "q");
+    const next = await answer.choose("Both");
+    assert.deepEqual(next.raw, reply);
     assert.equal(next.question, ask.question);
-    assert.deepEqual(next.datasets, [partsOf(reply)[0]!.dataset!.id]);
   });
 
   test("a problem from Search raises by its action", async () => {
@@ -381,7 +444,7 @@ describe("follow (mock route 5)", () => {
     assert.deepEqual(posted(seen[0]!), { base: dataset });
   });
 
-  test("an alternative with an ask posts it as a new question", async () => {
+  test("an alternative with an ask reads Search's one-part answer in that part's place", async () => {
     const fixture = await v2Of("search-4.json");
     const ask = { question: "official development assistance to Kenya" };
     const noData = partsOf(fixture)[1]!;
@@ -404,7 +467,8 @@ describe("follow (mock route 5)", () => {
     const answer = answerFromV2Body(edited, { transport: transportOf(fetch) }, "q");
     const next = await answer.follow(answer.facts[1]!.refusal!.alternatives[0]!);
     assert.deepEqual(posted(seen[0]!), ask);
-    assert.equal(next.question, ask.question);
+    assert.equal(next.question, "q");
+    assert.deepEqual(next.raw["parts"], [partsOf(fixture)[0], { ...partsOf(reply)[0], index: 1 }]);
   });
 
   test("an answer from /api/v1 refuses an Alternative before any request", async () => {
@@ -557,6 +621,9 @@ describe("fetch", () => {
     assert.equal(seen.length, 0);
   });
 
+  // Narrowing, conversion and the long layout keep the /api/v1 path: the question is asked
+  // there, and that answer's fetch goes on through /api/v1, here refused at its first request
+  // after Search.
   for (const options of [
     { window: [2015, 2020] as [number, number] },
     { currency: "EUR" },
@@ -564,17 +631,56 @@ describe("fetch", () => {
     { partyTotals: true },
     { onProgress: () => undefined },
   ]) {
-    test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
-      const { answer, seen } = await answerOver("search-debt-stock-ken.json");
-      await assert.rejects(answer.fetch(options), (error: unknown) => {
-        assert.ok(error instanceof InvalidRequestError);
-        assert.equal(error.code, "invalid_argument");
-        assert.match(error.message, new RegExp(Object.keys(options)[0]!));
-        return true;
+    test(`reads ${Object.keys(options)[0]!} through /api/v1`, async () => {
+      const v1 = JSON.parse(
+        await readFile(new URL("../data/search-oda-deu-ken.json", V2_DATA), "utf8"),
+      ) as Body;
+      const refused = json({ code: "invalid_argument", status: 400, detail: "refused" }, 400, {
+        "content-type": "application/problem+json",
       });
-      assert.equal(seen.length, 0);
+      const { answer, seen, body } = await answerOver("search-oda-deu-ken.json", json(v1), refused);
+      await assert.rejects(answer.fetch(options));
+      assert.equal(seen[0]!.url, `${BASE}/search/resolve`);
+      assert.deepEqual((JSON.parse(seen[0]!.body!) as Body)["input"], {
+        kind: "raw_text",
+        query: body["question"],
+      });
+      assert.equal(seen.length, 2);
+      assert.ok(!seen[1]!.url.startsWith(V2));
     });
   }
+
+  test("several datasets read through /api/v1", async () => {
+    const v1 = JSON.parse(
+      await readFile(new URL("../data/probe-resubmit-candidate-chosen.json", V2_DATA), "utf8"),
+    ) as Body;
+    const refused = json({ code: "invalid_argument", status: 400, detail: "refused" }, 400, {
+      "content-type": "application/problem+json",
+    });
+    const { answer, seen } = await answerOver(
+      "probe-resubmit-candidate-chosen.json",
+      json(v1),
+      refused,
+    );
+    assert.equal(answer.datasets.length, 2);
+    await assert.rejects(answer.fetch());
+    assert.equal(seen[0]!.url, `${BASE}/search/resolve`);
+    assert.equal(seen.length, 2);
+  });
+
+  test("a fetch through /api/v1 refuses another reading", async () => {
+    const v1 = JSON.parse(
+      await readFile(new URL("../data/search-1.json", V2_DATA), "utf8"),
+    ) as Body;
+    const { answer, seen } = await answerOver("search-oda-deu-ken.json", json(v1));
+    await assert.rejects(answer.fetch({ window: "latest" }), (error: unknown) => {
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.code, "invalid_argument");
+      assert.match(error.message, /client\.fetch\(answer\.datasets\[0\]\)/);
+      return true;
+    });
+    assert.equal(seen.length, 1);
+  });
 
   test("a declined answer raises DeclinedError", async () => {
     const { answer, seen } = await answerOver("search-declined.json");

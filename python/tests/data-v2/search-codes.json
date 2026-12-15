@@ -25,6 +25,52 @@
     "digest": "f84d2c72bfb7a8cc544ac8fe144b5a1256ac848b42a9f48d21103fdffc1e78a8",
     "exact": false
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Kenya",
+     "node": "country/KEN",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "external debt service",
+     "node": "amount",
+     "role": "asked"
+    },
+    {
+     "about": "how:idsCreditorType",
+     "kind": "slot",
+     "label": "multilateral creditors",
+     "node": "IDSCreditorTypeMLAT",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2020",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "World Bank International Debt Statistics (IDS)",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
+     "role": "served"
+    },
+    {
+     "exact": true,
+     "kind": "code",
+     "text": "DT.TDS.MLAT.CD"
+    }
+   ],
    "question": "DT.TDS.MLAT.CD",
    "sentence": "Kenya's external debt service owed to multilateral creditors, 2015 to 2020. Current US dollars · World Bank International Debt Statistics (IDS).",
    "status": "definite",
@@ -108,10 +154,6 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
-    },
-    {
-     "kind": "code",
-     "text": "DT.TDS.MLAT.CD"
     }
    ]
   },
@@ -139,6 +181,52 @@
     "digest": "3e6e1f45a7e86e15a89cb792a6701d4283df6aed5419320ee8ba992c4922c554",
     "exact": false
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Kenya",
+     "node": "country/KEN",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "external debt service",
+     "node": "amount",
+     "role": "asked"
+    },
+    {
+     "about": "how:idsCreditorType",
+     "kind": "slot",
+     "label": "bilateral creditors",
+     "node": "IDSCreditorTypeBLAT",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2020",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "World Bank International Debt Statistics (IDS)",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
+     "role": "served"
+    },
+    {
+     "exact": true,
+     "kind": "code",
+     "text": "DT.TDS.BLAT.CD"
+    }
+   ],
    "question": "DT.TDS.BLAT.CD",
    "sentence": "Kenya's external debt service owed to bilateral creditors, 2015 to 2020. Current US dollars · World Bank International Debt Statistics (IDS).",
    "status": "definite",
@@ -222,15 +310,12 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
-    },
-    {
-     "kind": "code",
-     "text": "DT.TDS.BLAT.CD"
     }
    ]
   },
   {
    "index": 2,
+   "names": [],
    "question": "XX.NOPE.CD",
    "refusal": {
     "action": "stop",

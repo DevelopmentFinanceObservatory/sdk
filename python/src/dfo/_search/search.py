@@ -2,6 +2,7 @@
 understood."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import client_error
@@ -39,6 +40,8 @@ async def search(
     On a client built with `search_api="v2"`, a question posts
     `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
     `parts` body stating the same parts (`dfo._search.answer_v2.parts_body`).
+    The answer keeps the `/api/v1` input of the same search, which its `fetch`
+    posts to narrow, convert or stack its datasets.
 
     Args:
         session_source: Returns the session to post through, read when each
@@ -111,13 +114,14 @@ async def search(
         asked = [part["source_code"] for part in request["parts"]]
         with search_status(", ".join(asked)):
             if _searches_v2(session_source):
-                return await resolve_v2(
+                answer = await resolve_v2(
                     session_source,
                     parts_body(request),
                     question=None,
                     timeout=timeout,
                     codes=asked,
                 )
+                return replace(answer, _v1_request=request)
             return await resolve(
                 session_source, request, question=None, timeout=timeout, codes=asked
             )

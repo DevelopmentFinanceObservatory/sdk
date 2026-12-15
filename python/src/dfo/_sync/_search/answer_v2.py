@@ -30,21 +30,30 @@ reader puts the same fact:
 - a declined answer's refusal code is its `reason`, and its `next` requests
   are on `answer.refusal`.
 
-A part asked by a series code is checked against its tokens of kind `code`:
-a definite part whose code tokens are not that code alone is a gap of kind
-`no_data`, as in a `/api/v1` answer.
+A part's `tokens` are its sentence and are not read for references. A part
+asked by a series code is checked against its `names` of kind `code`: a
+definite part whose code names are not that code alone, each with `exact`
+true, is a gap of kind `no_data`, as in a `/api/v1` answer. A code name whose
+`exact` is false or missing leaves the gap, so `fetch` asks the reader to
+confirm the series.
 
 The actions on a `/v2` answer post to `/v2` alone:
 
 - a chosen candidate, or a followed alternative that names a dataset and
   carries no edit, posts `{"base": <dataset id>}` to `/v2/search/resolve`,
-  which describes that dataset as a one-part answer with no model call; the
-  new answer is this one with that part in place of the chosen one, its
-  status the parts' shared status and its sentence the parts' sentences;
+  which describes that dataset as a one-part answer with no model call; a
+  base body carries nothing else;
 - a followed alternative that carries an `edit` posts the edit to
   `POST /v2/datasets`, then the stored dataset's id as a `base`, as above;
-- a chosen option or a followed alternative that carries only an `ask` posts
-  the ask, a new question, and the new answer is Search's answer to it whole.
+- a chosen option, or a followed alternative that carries only an `ask`,
+  posts the ask.
+
+Each reply of one part replaces the chosen part alone (`replace_part`): the
+new answer keeps every other part as it was, and its status is the parts'
+shared status and its sentence the parts' sentences. An ask answered with
+another number of parts, or declined, and an alternative of a declined
+answer's refusal, are a new question, and the new answer is Search's answer
+to it whole.
 """
 
 import json
@@ -82,7 +91,7 @@ from dfo._core.types import (
 from dfo._datasets.build import response_json
 from dfo._search import display as _display
 from dfo._search.answer_json import V2_FORMAT_VERSION
-from dfo._search.structured import check_reply
+from dfo._search.structured import check_reply, held_code_gap
 from dfo._sync._datasets.fetch import SessionSource
 from dfo._sync._datasets.v2 import _object, _send, _unexpected
 from dfo._sync._search.answer import Answer, _gap
@@ -270,10 +279,11 @@ def _stored_edit(
 
 def choose_v2(answer: Answer, index: int, chosen: Candidate | Option, /) -> Answer:
     """The answer `answer.choose` returns for a `/v2` answer: a chosen candidate
-    described in place of part `index`, or a chosen option's ask answered."""
+    described in place of part `index`, or a chosen option's ask answered in
+    place of it."""
     if isinstance(chosen, Option):
-        return _asked(answer, chosen.data_query)
-    return _in_place(
+        return _asked(answer, index, chosen.data_query)
+    return _described_in_place(
         answer, index, chosen.spec.spec_id, codes=_cleared(answer._codes, index)
     )
 
@@ -304,22 +314,53 @@ def follow_v2(
     elif alternative.dataset is not None:
         dataset = alternative.dataset
     else:
-        return _asked(answer, alternative.raw["ask"])
-    return _in_place(answer, index, dataset, codes=codes)
+        return _asked(answer, index, alternative.raw["ask"])
+    return _described_in_place(answer, index, dataset, codes=codes)
 
 
-def _asked(answer: Answer, ask: Mapping[str, Any]) -> Answer:
-    """Search's answer to an alternative's ask, a new question."""
+def _asked(answer: Answer, index: int | None, ask: Mapping[str, Any]) -> Answer:
+    """Search's answer to an alternative's or option's ask, in place of part
+    `index` when it answers with one part, else whole, as a new question."""
     question = ask.get("question")
-    return resolve_v2(
-        answer._source,
-        ask,
-        question=question if isinstance(question, str) else None,
-        timeout=CLIENT_TIMEOUT,
-    )
+    question = question if isinstance(question, str) else None
+    body, trace_id = _post_answer(answer._source, ask, timeout=CLIENT_TIMEOUT)
+    parts = body.get("parts") if isinstance(body, Mapping) else None
+    if (
+        index is None
+        or not isinstance(body, Mapping)
+        or body.get("status") == _DECLINED
+        or not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], Mapping)
+    ):
+        with describing(trace_id):
+            return answer_from_v2_body(
+                body, question=question, source=answer._source, trace_id=trace_id
+            )
+    codes = _cleared(answer._codes, index)
+    if codes is not None:
+        codes[index] = _asked_code(ask)
+    with describing(trace_id):
+        return answer_from_v2_body(
+            replace_part(answer.raw, index, body),
+            question=answer.question,
+            source=answer._source,
+            trace_id=trace_id,
+            codes=codes,
+        )
 
 
-def _in_place(
+def _asked_code(ask: Mapping[str, Any]) -> str | None:
+    """The series code an ask of one part asks by, which its answer is checked
+    against; None for a question in words."""
+    parts = ask.get("parts")
+    if not isinstance(parts, list) or len(parts) != 1:
+        return None
+    code = _mapping(parts[0]).get("code")
+    return code if isinstance(code, str) and code else None
+
+
+def _described_in_place(
     answer: Answer,
     index: int | None,
     dataset: str,
@@ -327,20 +368,37 @@ def _in_place(
     codes: Sequence[str | None] | None,
 ) -> Answer:
     """`answer` with part `index` replaced by Search's description of
-    `dataset`, or that description whole when `index` is None.
-
-    The new answer's warnings are this answer's with the description's added,
-    and its `next` requests this answer's and the description's, less the
-    `run_steps` request when no part still has steps and a dataset, the
-    condition under which Search adds it."""
+    `dataset`, or that description whole when `index` is None."""
     described, trace_id = _described(answer._source, dataset, timeout=CLIENT_TIMEOUT)
     if index is None:
         with describing(trace_id):
             return answer_from_v2_body(
                 described, question=None, source=answer._source, trace_id=trace_id
             )
-    parts = list(answer.raw["parts"])
-    part = dict(described["parts"][0])
+    with describing(trace_id):
+        return answer_from_v2_body(
+            replace_part(answer.raw, index, described),
+            question=answer.question,
+            source=answer._source,
+            trace_id=trace_id,
+            codes=codes,
+        )
+
+
+def replace_part(
+    answer: Mapping[str, Any], index: int, reply: Mapping[str, Any], /
+) -> dict[str, Any]:
+    """The `/v2` answer body `answer` with part `index` replaced by the one part
+    of `reply`, and every other part kept as it is.
+
+    The new body's status is the parts' shared status, else `mixed`, and it has
+    no `sentence`, so the reader joins the parts' sentences. Its warnings are
+    `answer`'s with `reply`'s added, each once, and its `next` requests
+    `answer`'s and `reply`'s, less the `run_steps` request when no part still
+    has steps and a dataset, the condition under which Search adds it.
+    """
+    parts = list(answer["parts"])
+    part = dict(reply["parts"][0])
     if "index" in part:
         part["index"] = index
     parts[index] = part
@@ -348,13 +406,13 @@ def _in_place(
     body: dict[str, Any] = {
         **{
             name: value
-            for name, value in answer.raw.items()
+            for name, value in answer.items()
             if name not in ("sentence", "warnings", "next")
         },
         "status": statuses.pop() if len(statuses) == 1 else "mixed",
         "parts": parts,
     }
-    if warnings := _joined(answer.raw.get("warnings"), described.get("warnings")):
+    if warnings := _joined(answer.get("warnings"), reply.get("warnings")):
         body["warnings"] = warnings
     stepped = any(
         isinstance(each, Mapping) and each.get("steps") and each.get("dataset")
@@ -362,18 +420,11 @@ def _in_place(
     )
     if requests := [
         each
-        for each in _joined(answer.raw.get("next"), described.get("next"))
+        for each in _joined(answer.get("next"), reply.get("next"))
         if stepped or each.get("tool") != _RUN_STEPS
     ]:
         body["next"] = requests
-    with describing(trace_id):
-        return answer_from_v2_body(
-            body,
-            question=answer.question,
-            source=answer._source,
-            trace_id=trace_id,
-            codes=codes,
-        )
+    return body
 
 
 def _joined(first: object, second: object) -> list[Mapping[str, Any]]:
@@ -828,30 +879,23 @@ def _v1_spec(spec: Spec) -> dict[str, Any]:
 
 
 def _code_gap(index: int, part: Part, code: str | None) -> Gap | None:
-    """The gap a definite part asked by `code` leaves when its tokens of kind
-    `code` are not that code alone. None when they are, or no code was asked."""
+    """The gap a definite part asked by `code` leaves when its `names` of kind
+    `code` are not that code alone, each with `exact` true. None when they are,
+    or no code was asked."""
     if code is None or not isinstance(part, DefinitePart):
         return None
     held = [
-        token.get("text")
-        for token in _objects(part.raw.get("tokens"))
-        if token.get("kind") == "code"
+        {"code": name.get("text"), "exact": name.get("exact")}
+        for name in _objects(part.raw.get("names"))
+        if name.get("kind") == "code"
     ]
-    if held and all(
-        isinstance(each, str) and each.upper() == code.upper() for each in held
-    ):
-        return None
-    fact = (
-        f"Search's reading for series code {cited(code)} names "
-        + (", ".join(cited(each) for each in held) if held else "no series code")
-        + ", so it may hold another series"
+    return held_code_gap(
+        index,
+        part,
+        code,
+        held,
+        take=f"client.fetch(answer.parts[{index}].spec.spec_id)",
     )
-    exits = (
-        f"Narrow it with variable= or source=, as in dfo.search(codes=[{cited(code)}], "
-        f"source=...), or take the reading as it is: "
-        f"client.fetch(answer.parts[{index}].spec.spec_id)"
-    )
-    return Gap(index, part, "no_data", f"{fact}. {exits}")
 
 
 def _refusal(value: object, pointer: str) -> Refusal | None:

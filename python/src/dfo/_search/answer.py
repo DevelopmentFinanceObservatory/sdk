@@ -205,6 +205,11 @@ class AsyncAnswer:
     # Whether the answer came from `/v2/search/resolve`, so its actions go
     # through `/v2`.
     _v2: bool = field(default=False, compare=False)
+    # The `/api/v1` Search input that asks what a `/v2` answer's search asked,
+    # which `fetch` posts to narrow, convert or stack its datasets; None when
+    # the question in words stands for it, or for an answer read back from
+    # JSON.
+    _v1_request: Mapping[str, Any] | None = field(default=None, compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
     # cannot import the client layer.
@@ -325,8 +330,9 @@ class AsyncAnswer:
         `{"base": <its dataset id>}`, which Search answers with that dataset's
         part and no model call; the new answer is this one with that part in
         place of the chosen one, and its sentence joins the parts' sentences.
-        A chosen option posts its ask, a new question, and the new answer is
-        Search's answer to it.
+        A chosen option posts its ask; an answer of one part takes the chosen
+        part's place the same way, and any other answer is Search's answer
+        to a new question, whole.
 
         Raises:
             InvalidRequestError: No part, or more than one when `part` is None,
@@ -418,8 +424,10 @@ class AsyncAnswer:
         carries an `edit` posts the edit to `POST /v2/datasets` and then the
         stored dataset's id the same way. The new answer is this one with
         that part in place of the followed one. An alternative that carries
-        only an `ask` posts it, a new question, and the new answer is Search's
-        answer to it. An alternative the part reads already, or one not
+        only an `ask` posts it, and an answer of one part takes the followed
+        part's place the same way; any other answer, and the answer to an
+        alternative of a declined answer's refusal, is Search's answer to a
+        new question, whole. An alternative the part reads already, or one not
         available, is refused.
 
         Raises:
@@ -580,10 +588,16 @@ class AsyncAnswer:
 
         An answer from `/v2/search/resolve` fetches the latest version of its
         one dataset through the `/v2` data path, as `client.fetch` fetches a
-        dataset id, and returns it in the frame layout. It takes `partial`,
-        `strict` and `timeout` alone, and an answer whose parts name several
-        datasets is fetched one dataset at a time, with
-        `client.fetch(answer.datasets[i])`.
+        dataset id, and returns it in the frame layout.
+
+        Deprecated: a fetch of a `/v2` answer that narrows (`window`,
+        `entities`, `facets`, `party_totals`), converts (`currency`,
+        `price_basis`, `base_year`), asks the `long` layout or progress, or
+        stacks several datasets, reads through `/api/v1`. It asks the same
+        search there and fetches that answer, and is refused when the
+        `/api/v1` answer names other datasets than this one. This path closes
+        with `/api/v1`; fetch each dataset with
+        `client.fetch(answer.datasets[i])` instead.
 
         Args:
             partial: Build the parts that have a reading when others do not. The
@@ -633,10 +647,10 @@ class AsyncAnswer:
                 question.
             DataWarning: `strict` is True and a manifest carries a warning
                 above `info`.
-            InvalidRequestError: For an answer from `/v2/search/resolve`, an
-                argument other than `partial`, `strict` and `timeout`, or a
-                `layout` other than `frame`, or parts that name several
-                datasets. `layout="frame"` with several readings;
+            InvalidRequestError: For an answer from `/v2/search/resolve` read
+                through `/api/v1`, the `/api/v1` answer names other datasets,
+                or the answer holds no search to ask there.
+                `layout="frame"` with several readings;
                 `strict` is not a bool or `progress` neither a bool nor None;
                 `window`, `entities`, `facets` or the conversion is malformed;
                 `entities` holds a match that did not resolve; or `entities`
@@ -652,35 +666,12 @@ class AsyncAnswer:
         """
         # The conversion's arguments are the caller's to fix, so they are
         # checked before what the answer itself lacks.
-        if self._v2:
-            given = [
-                name
-                for name, value in (
-                    ("window", window is not None),
-                    ("entities", entities is not None),
-                    ("facets", facets is not None),
-                    ("currency", currency is not None),
-                    ("price_basis", price_basis is not None),
-                    ("base_year", base_year is not None),
-                    ("layout", layout not in (None, "frame")),
-                    ("party_totals", party_totals is not False),
-                    ("progress", progress is not None),
-                )
-                if value
-            ]
-            if given:
-                raise client_error(
-                    INVALID_ARGUMENT,
-                    "A fetch of an answer from /v2/search/resolve takes partial, "
-                    f"strict and timeout alone, not {', '.join(given)}",
-                )
-        else:
-            unit_request(
-                currency=currency,
-                price_basis=price_basis,
-                base_year=base_year,
-                facets=facets,
-            )
+        unit_request(
+            currency=currency,
+            price_basis=price_basis,
+            base_year=base_year,
+            facets=facets,
+        )
         if self.kind != _strict.RESOLUTION_KIND:
             raise client_error(
                 ANSWER_DECLINED,
@@ -694,16 +685,36 @@ class AsyncAnswer:
         members = self._readings
         if self.gaps and (not partial or not (self.datasets if self._v2 else members)):
             raise self._incomplete_error()
-        if self._v2 and len(self.datasets) > 1:
-            raise client_error(
-                INVALID_ARGUMENT,
-                f"The parts of this answer name {len(self.datasets)} datasets, and "
-                "a /v2 dataset is fetched one at a time: "
-                + ", ".join(
-                    f"client.fetch(answer.datasets[{index}])"
-                    for index in range(len(self.datasets))
-                ),
-                trace_id=self.trace_id,
+        if self._v2 and (
+            len(self.datasets) > 1
+            or any(
+                (
+                    window is not None,
+                    entities is not None,
+                    facets is not None,
+                    currency is not None,
+                    price_basis is not None,
+                    base_year is not None,
+                    layout not in (None, "frame"),
+                    party_totals,
+                    progress is not None,
+                )
+            )
+        ):
+            v1 = await self._read_through_v1()
+            return await v1.fetch(
+                partial=partial,
+                window=window,
+                entities=entities,
+                facets=facets,
+                currency=currency,
+                price_basis=price_basis,
+                base_year=base_year,
+                strict=strict,
+                layout=layout,
+                party_totals=party_totals,
+                timeout=timeout,
+                progress=progress,
             )
         if (hint := _search_warning(self)) is not None:
             if strict:
@@ -740,6 +751,49 @@ class AsyncAnswer:
             base_year=base_year,
             question=self.question,
         )
+
+    async def _read_through_v1(self) -> AsyncAnswer:
+        """This `/v2` answer's search asked again of `/api/v1`, for a fetch the
+        `/v2` data path does not serve.
+
+        Raises:
+            InvalidRequestError: The answer holds no search to ask, or the
+                `/api/v1` answer names other datasets or gaps
+                (`invalid_argument`).
+        """
+        request = self._v1_request or (
+            {"kind": "raw_text", "query": self.question}
+            if self.question is not None
+            else None
+        )
+        each = ", ".join(
+            f"client.fetch(answer.datasets[{index}])"
+            for index in range(len(self.datasets))
+        )
+        if request is None:
+            raise client_error(
+                INVALID_ARGUMENT,
+                "This answer from /v2/search/resolve holds no search to ask "
+                f"/api/v1 for the fetch; fetch each dataset: {each}",
+                trace_id=self.trace_id,
+            )
+        v1 = await resolve(
+            self._source,
+            request,
+            question=self.question,
+            timeout=CLIENT_TIMEOUT,
+            codes=self._codes,
+        )
+        gaps = [gap.part_index for gap in self.gaps]
+        if v1.datasets != self.datasets or [g.part_index for g in v1.gaps] != gaps:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"Search at /api/v1 reads this question as {list(v1.datasets)}, "
+                f"not as this answer's {list(self.datasets)}, so the fetch cannot "
+                f"narrow, convert or stack them; fetch each dataset: {each}",
+                trace_id=v1.trace_id,
+            )
+        return v1
 
     def _incomplete_error(self) -> IncompleteAnswerError:
         error = client_error(

@@ -26,7 +26,8 @@ const CODE_SEARCH_OPTIONS = declareOptions<CodeSearchOptions>("client.search", {
  *
  * On a client built with `searchApi: "v2"`, a question posts `{"question": ...}` to
  * `/v2/search/resolve`, and a search by codes posts a `parts` body stating the same parts
- * (`partsBody`).
+ * (`partsBody`). The answer keeps the `/api/v1` input of the same search, which its `fetch` posts
+ * to narrow, convert or stack its datasets.
  *
  * @throws {InvalidRequestError} The question is not a string, is empty or only whitespace, or
  *   holds a lone surrogate, which UTF-8 cannot encode; a question comes with a key of a search
@@ -115,7 +116,9 @@ async function searchCodes(context: AnswerContext, search: CodeSearchOptions): P
   const input = parsedInput(checked);
   const codes = input.parts.map((part) => part.source_code ?? "");
   const call = { ...present({ signal, timeout }), question: null, codes };
-  if (context.transport.searchV2) return resolveV2Answer(context, partsBody(input), call);
+  if (context.transport.searchV2) {
+    return resolveV2Answer(context, partsBody(input), { ...call, v1Request: input });
+  }
   return resolveAnswer(context, input, call);
 }
 

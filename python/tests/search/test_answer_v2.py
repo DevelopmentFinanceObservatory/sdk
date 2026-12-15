@@ -18,7 +18,12 @@ import httpx2
 import pytest
 
 from dfo._client.client import AsyncClient
-from dfo._core.errors import InvalidRequestError, RateLimitError
+from dfo._core.errors import (
+    DeclinedError,
+    IncompleteAnswerError,
+    InvalidRequestError,
+    RateLimitError,
+)
 from dfo._core.types import (
     CandidatesPart,
     DefinitePart,
@@ -61,7 +66,9 @@ def _v1_envelope(row: Mapping[str, Any]) -> Any:
     return json.loads((DATA.parent.parent.parent / row["source"]).read_text())
 
 
-def _pair(row: Mapping[str, Any]) -> tuple[AsyncAnswer, AsyncAnswer]:
+def _pair(
+    row: Mapping[str, Any], source: Callable[[], Session] = _source
+) -> tuple[AsyncAnswer, AsyncAnswer]:
     """The v1 and v2 answers of one manifest row, read as a search by codes
     when every v1 part names a code, else as a question in words."""
     v1 = _v1_envelope(row)
@@ -71,8 +78,8 @@ def _pair(row: Mapping[str, Any]) -> tuple[AsyncAnswer, AsyncAnswer]:
     asked = codes if plain.parts and all(codes) else None
     question = None if asked else v2["question"]
     return (
-        answer_from_body(v1, question=question, source=_source, codes=asked),
-        answer_from_v2_body(v2, question=question, source=_source, codes=asked),
+        answer_from_body(v1, question=question, source=source, codes=asked),
+        answer_from_v2_body(v2, question=question, source=source, codes=asked),
     )
 
 
@@ -149,7 +156,7 @@ def test_loose_match_keeps_its_params() -> None:
     assert [n.params for n in loose] == [{"label": "Outstanding external debt"}]
 
 
-def test_a_code_part_whose_code_token_names_another_code_is_a_gap() -> None:
+def test_a_code_part_whose_code_name_names_another_code_is_a_gap() -> None:
     body = json.loads((V2_DATA / "search-codes.json").read_text())
     codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"]
     answer = answer_from_v2_body(body, question=None, source=_source, codes=codes)
@@ -160,15 +167,59 @@ def test_a_code_part_whose_code_token_names_another_code_is_a_gap() -> None:
     assert answer.datasets == (body["parts"][0]["dataset"]["id"],)
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda name: name.update(exact=False),
+        lambda name: name.pop("exact"),
+        lambda name: name.update(text="DT.TDS.BLAT.CD"),
+    ],
+    ids=["inexact", "exactness unknown", "another code"],
+)
+def test_a_code_part_is_confirmed_only_by_an_exact_code_name(
+    change: Callable[[dict[str, Any]], object],
+) -> None:
+    """The same code text with `exact` false or missing leaves the gap a v1
+    answer leaves for an inexact series, so `fetch` asks the reader to confirm
+    it."""
+    body = json.loads((V2_DATA / "search-codes.json").read_text())
+    codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
+    exact = answer_from_v2_body(body, question=None, source=_source, codes=codes)
+    assert [gap.part_index for gap in exact.gaps] == [2]
+    (name,) = [n for n in body["parts"][0]["names"] if n["kind"] == "code"]
+    change(name)
+    answer = answer_from_v2_body(body, question=None, source=_source, codes=codes)
+    assert [(gap.part_index, gap.kind) for gap in answer.gaps] == [
+        (0, "no_data"),
+        (2, "no_data"),
+    ]
+    assert answer.datasets == (body["parts"][1]["dataset"]["id"],)
+
+
+def test_a_code_part_reads_its_names_and_not_its_tokens() -> None:
+    body = json.loads((V2_DATA / "search-codes.json").read_text())
+    part = body["parts"][0]
+    part["tokens"] = [
+        *part.get("tokens", []),
+        {"kind": "code", "text": "DT.TDS.MLAT.CD", "segment": "byline"},
+    ]
+    part["names"] = [n for n in part["names"] if n["kind"] != "code"]
+    codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
+    answer = answer_from_v2_body(body, question=None, source=_source, codes=codes)
+    assert [gap.part_index for gap in answer.gaps] == [0, 2]
+
+
 # The facts an `Answer` shows, by kind, each read the same way from the v1 and
 # the v2 answer of one fixture.
 def _parts(answer: AsyncAnswer, read: Callable[[Any], object]) -> object:
     return [read(part) for part in answer.parts]
 
 
-# `equality.json` holds the register rows the SDK reads and, per v2 file, the
-# differences dfo-apis records between the pair, each approved by an entry.
+# `equality.json` holds the register rows the SDK reads; per v2 file, the
+# differences dfo-apis records between the pair, each approved by an entry; and
+# per v2 file and part, the keys each SDK surface may offer on one side only.
 EQUALITY = json.loads((V2_DATA / "equality.json").read_text())
+assert EQUALITY["format"] == 3
 REGISTER = {row["member"]: row for row in EQUALITY["rows"]}
 
 
@@ -320,7 +371,7 @@ def _recorded(rows: frozenset[str]) -> set[str]:
     return {
         name
         for name, items in EQUALITY["differences"].items()
-        if any(item["kind"] == "row" and item["name"] in rows for item in items)
+        if any(item["name"] in rows for item in items)
     }
 
 
@@ -341,6 +392,82 @@ def test_the_v2_answer_shows_the_v1_answers_facts(fact: str) -> None:
         if not same(read((pair := _pair(row))[0]), read(pair[1]))
     }
     assert differing == _recorded(rows) & {row["v2"] for row in ROWS}
+
+
+class _FetchedError(Exception):
+    """A fetch got past every confirmation and reached the session."""
+
+
+def _fetching() -> Session:
+    raise _FetchedError
+
+
+async def _confirmations(answer: AsyncAnswer) -> list[set[str]]:
+    """The confirmations `fetch` asks before any request, per part, as surface
+    keys: the gaps its `IncompleteAnswerError` carries, a definite part's as
+    `code:<the series code it was asked by>`, a choice's as
+    `candidate:<dataset id>` for each candidate, and a refusal's as
+    `refusal:<code>`. A fetch that reaches the session asks none."""
+    keys: list[set[str]] = [set() for _ in answer.parts]
+    try:
+        await answer.fetch()
+    except (_FetchedError, DeclinedError):
+        return keys
+    except IncompleteAnswerError as error:
+        checked = answer._codes or [asked_code(part) for part in answer.parts]
+        for gap in error.gaps:
+            match gap.part:
+                case DefinitePart():
+                    keys[gap.part_index].add(f"code:{checked[gap.part_index]}")
+                case CandidatesPart(candidates):
+                    keys[gap.part_index].update(
+                        f"candidate:{c.spec.spec_id}" for c in candidates
+                    )
+                case NoDataPart(reason) | UnsupportedPart(reason):
+                    keys[gap.part_index].add(f"refusal:{reason}")
+        return keys
+    raise AssertionError("a fetch with no confirmation reached the session")
+
+
+@pytest.mark.filterwarnings("ignore::dfo._core.errors.SearchWarning")
+@pytest.mark.parametrize("row", ROWS, ids=[row["v2"] for row in ROWS])
+async def test_the_v2_answer_asks_the_v1_answers_confirmations(
+    row: Mapping[str, Any],
+) -> None:
+    """The confirmations surface, computed by `fetch` on both answers of a
+    pair, differs only by the keys `may_differ` licenses on each side."""
+    v1, v2 = _pair(row, _fetching)
+    left, right = await _confirmations(v1), await _confirmations(v2)
+    licensed = EQUALITY["may_differ"].get(row["v2"], [])
+    for index, (a, b) in enumerate(zip(left, right, strict=True)):
+        sides = (licensed[index] if index < len(licensed) else {}).get(
+            "confirmations", {"v1_only": {}, "v2_only": {}}
+        )
+        assert a - b <= sides["v1_only"].keys(), (index, a - b)
+        assert b - a <= sides["v2_only"].keys(), (index, b - a)
+
+
+@pytest.mark.filterwarnings("ignore::dfo._core.errors.SearchWarning")
+async def test_an_inexact_series_is_a_confirmation_v2_shares_with_v1() -> None:
+    """The review's probe: one code text, `exact` false on both sides. v1 asks
+    to confirm the series, and so does v2."""
+    (row,) = [row for row in ROWS if row["v2"] == "search-codes.json"]
+    v1_body = _v1_envelope(row)
+    v1_body["parts"][0]["spec"]["resolved"]["stat_vars"]["source_codes"][0]["exact"] = (
+        False
+    )
+    v2_body = json.loads((V2_DATA / row["v2"]).read_text())
+    (name,) = [n for n in v2_body["parts"][0]["names"] if n["kind"] == "code"]
+    name["exact"] = False
+    codes = [
+        asked_code(p)
+        for p in answer_from_body(v1_body, question="q", source=_source).parts
+    ]
+    v1 = answer_from_body(v1_body, question=None, source=_fetching, codes=codes)
+    v2 = answer_from_v2_body(v2_body, question=None, source=_fetching, codes=codes)
+    left, right = await _confirmations(v1), await _confirmations(v2)
+    assert f"code:{codes[0]}" in left[0]
+    assert left == right
 
 
 def test_search_api_v2_needs_data_api_v2(monkeypatch: pytest.MonkeyPatch) -> None:

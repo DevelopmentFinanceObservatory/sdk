@@ -2,7 +2,7 @@
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "1599c8141f536179c35ee9995b4248f24b996f5ac5de8e032b6a398066ed887c",
+ "contract_sha256": "9601baad55d2156425763715670eed240d2b6153f5742abac1037a75d24cc43d",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -915,14 +915,9 @@
    "not_evidenced": 14
   },
   "SourceCode.exact": {
-   "different": 3,
-   "different_pairs": [
-    "probe-resubmit-code-part.json",
-    "search-codes.json",
-    "search-debt-stock-ken.json"
-   ],
-   "equal": 0,
-   "not_evidenced": 15
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
   },
   "SourceRef.label": {
    "v1_present": 13
@@ -1031,7 +1026,7 @@
    "not_evidenced": 18
   }
  },
- "format": 2,
+ "format": 3,
  "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
  "route_auto": 0.6,
  "route_offer": 0.3,
@@ -1208,36 +1203,5 @@
    "v1_sha256": "6da264642ce9b46ab0c7eaf55933a03bf1b9ee2fe9e326710c6a42830acd67f8"
   }
  ],
- "surfaces": {
-  "ai_digest": {
-   "different": 2,
-   "different_pairs": [
-    "probe-resubmit-unit-constant.json",
-    "search-oda-deu-ken.json"
-   ],
-   "equal": 21,
-   "not_evidenced": 1
-  },
-  "also_available": {
-   "different": 0,
-   "equal": 0,
-   "not_evidenced": 24
-  },
-  "measure_menu": {
-   "different": 0,
-   "equal": 9,
-   "not_evidenced": 15
-  },
-  "no_data_callout": {
-   "different": 0,
-   "equal": 5,
-   "not_evidenced": 19
-  },
-  "why_panel": {
-   "different": 0,
-   "equal": 18,
-   "not_evidenced": 6
-  }
- },
  "unrecorded": 0
 }

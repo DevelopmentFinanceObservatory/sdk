@@ -14,9 +14,11 @@
  * - a definite part's `dataset` is its `spec`, which holds the dataset id as `spec_id`, an
  *   empty `identity`, and the part's sentence as `resolved.rendered_sentence`; `answer.datasets`
  *   lists the ids, and `answer.specs` is empty, since no spec holds a definition to build from;
- * - a part's tokens of kind `code` are its spec's `resolved.stat_vars.source_codes`, each marked
- *   exact, so a part asked by a series code is a gap of kind `no_data` unless its code tokens
- *   name that code alone;
+ * - a part's `tokens` are its sentence and are not read for references; its `names` of kind
+ *   `code` are its spec's `resolved.stat_vars.source_codes`, each with its `exact` flag, so a part
+ *   asked by a series code is a gap of kind `no_data` unless its code names name that code alone,
+ *   each with `exact` true; a code name whose `exact` is false or missing leaves the gap, so
+ *   `fetch` asks the reader to confirm the series;
  * - a candidate's `dataset` is its spec, its `sentence` the spec's sentence, and its `reason`
  *   the candidate's `reason`;
  * - a part's `question` is its `variable_text`, `sentence` its `rendered_sentence`, `steps` its
@@ -38,12 +40,15 @@
  *
  * - a chosen candidate, or a followed alternative that names a dataset and carries no edit,
  *   posts `{"base": <dataset id>}` to `/v2/search/resolve`, which describes that dataset as a
- *   one-part answer with no model call; the new answer is this one with that part in place of
- *   the chosen one, its status the parts' shared status and its sentence the parts' sentences;
+ *   one-part answer with no model call; a base body carries nothing else;
  * - a followed alternative that carries an `edit` posts the edit to `POST /v2/datasets`, then
  *   the stored dataset's id as a `base`, as above;
- * - a chosen option, or a followed alternative that carries only an `ask`, posts the ask, a new
- *   question, and the new answer is Search's answer to it whole;
+ * - a chosen option, or a followed alternative that carries only an `ask`, posts the ask;
+ * - each reply of one part replaces the chosen part alone (`replacePart`): the new answer keeps
+ *   every other part as it was, its status the parts' shared status and its sentence the parts'
+ *   sentences. An ask answered with another number of parts, or declined, and an alternative of
+ *   a declined answer's refusal, are a new question, and the new answer is Search's answer to it
+ *   whole;
  * - `fetch` fetches the latest version of the answer's one dataset, as `client.fetch` fetches a
  *   dataset id;
  * - `toJSON` writes format 4, the answer whole.
@@ -139,11 +144,15 @@ function partRequest(part: ParsedPart): Record<string, unknown> {
 export async function resolveV2Answer(
   context: AnswerContext,
   body: V2SearchBody | Readonly<Record<string, unknown>>,
-  options: SearchOptions & { question: string | null; codes?: readonly (string | null)[] },
+  options: SearchOptions & {
+    question: string | null;
+    codes?: readonly (string | null)[];
+    v1Request?: ParsedInput;
+  },
 ): Promise<Answer> {
   const { answer, traceId } = await postAnswer(context.transport, body, options);
   return describing(traceId, () =>
-    answerFromV2Body(answer, context, options.question, traceId, options.codes),
+    answerFromV2Body(answer, context, options.question, traceId, options.codes, options.v1Request),
   );
 }
 
@@ -247,7 +256,7 @@ export type V2Carried = {
 };
 
 /** The answer `answer.choose` returns for a `/v2` answer: a chosen candidate described in place
- *  of its part, or a chosen option's ask answered. */
+ *  of its part, or a chosen option's ask answered in place of it. */
 export async function chooseV2(
   answer: Answer,
   carried: V2Carried,
@@ -270,7 +279,7 @@ export async function chooseV2(
       traceId: answer.traceId,
     });
   }
-  return asked(carried.context, query, options);
+  return asked(answer, carried, gap.partIndex, query, options);
 }
 
 /** The answer `answer.follow` returns for a `/v2` answer. */
@@ -291,7 +300,9 @@ export async function followV2(
     dataset = alternative.dataset;
   } else {
     return asked(
-      carried.context,
+      answer,
+      carried,
+      index,
       alternative.raw["ask"] as Readonly<Record<string, unknown>>,
       options,
     );
@@ -324,20 +335,53 @@ function joined(first: unknown, second: unknown): Record<string, unknown>[] {
   return out;
 }
 
-/** Search's answer to an alternative's ask, a new question. */
-function asked(
-  context: AnswerContext,
+/** Search's answer to an alternative's or option's ask, in place of part `index` when it answers
+ *  with one part, else whole, as a new question. */
+async function asked(
+  answer: Answer,
+  carried: V2Carried,
+  index: number | null,
   ask: Readonly<Record<string, unknown>>,
   options: SearchOptions,
 ): Promise<Answer> {
-  return resolveV2Answer(context, ask, { ...options, question: text(ask["question"]) });
+  const { context } = carried;
+  const question = text(ask["question"]);
+  const reply = await postAnswer(context.transport, ask, options);
+  const { traceId } = reply;
+  const parts = reply.answer["parts"];
+  if (
+    index === null ||
+    reply.answer["status"] === "declined" ||
+    !Array.isArray(parts) ||
+    parts.length !== 1 ||
+    !isRecord(parts[0])
+  ) {
+    return describing(traceId, () => answerFromV2Body(reply.answer, context, question, traceId));
+  }
+  const codes = cleared(carried.codes, index);
+  if (codes !== null) codes[index] = askedCode(ask);
+  return describing(traceId, () =>
+    answerFromV2Body(
+      replacePart(answer.raw, index, reply.answer),
+      context,
+      answer.question,
+      traceId,
+      codes ?? undefined,
+    ),
+  );
+}
+
+/** The series code an ask of one part asks by, which its answer is checked against; null for a
+ *  question in words. */
+function askedCode(ask: Readonly<Record<string, unknown>>): string | null {
+  const parts = list(ask["parts"]);
+  const part = parts.length === 1 ? parts[0] : undefined;
+  const code = isRecord(part) ? text(part["code"]) : null;
+  return code === "" ? null : code;
 }
 
 /** `answer` with part `index` replaced by Search's description of `dataset`, or that
- *  description whole when `index` is null. The new answer's warnings are this answer's with the
- *  description's added, and its `next` requests this answer's and the description's, less the
- *  `run_steps` request when no part still has steps and a dataset, the condition under which
- *  Search adds it. */
+ *  description whole when `index` is null. */
 async function inPlace(
   answer: Answer,
   carried: V2Carried,
@@ -352,28 +396,52 @@ async function inPlace(
   if (index === null) {
     return describing(traceId, () => answerFromV2Body(fresh.answer, context, null, traceId));
   }
-  const parts = [...list(answer.raw["parts"])];
-  parts[index] = Object.hasOwn(fresh.part, "index") ? { ...fresh.part, index } : fresh.part;
+  return describing(traceId, () =>
+    answerFromV2Body(
+      replacePart(answer.raw, index, fresh.answer),
+      context,
+      answer.question,
+      traceId,
+      codes ?? undefined,
+    ),
+  );
+}
+
+/**
+ * The `/v2` answer body `answer` with part `index` replaced by the one part of `reply`, and every
+ * other part kept as it is.
+ *
+ * The new body's status is the parts' shared status, else `mixed`, and it has no `sentence`, so
+ * the reader joins the parts' sentences. Its warnings are `answer`'s with `reply`'s added, each
+ * once, and its `next` requests `answer`'s and `reply`'s, less the `run_steps` request when no
+ * part still has steps and a dataset, the condition under which Search adds it.
+ */
+export function replacePart(
+  answer: Readonly<Record<string, unknown>>,
+  index: number,
+  reply: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const part = list(reply["parts"])[0] as Readonly<Record<string, unknown>>;
+  const parts = [...list(answer["parts"])];
+  parts[index] = Object.hasOwn(part, "index") ? { ...part, index } : part;
   const statuses = new Set(parts.map((each) => (isRecord(each) ? each["status"] : undefined)));
   const body: Record<string, unknown> = Object.fromEntries(
-    Object.entries(answer.raw).filter(
+    Object.entries(answer).filter(
       ([member]) => member !== "sentence" && member !== "warnings" && member !== "next",
     ),
   );
   body["status"] = statuses.size === 1 ? [...statuses][0] : "mixed";
   body["parts"] = parts;
-  const warnings = joined(answer.raw["warnings"], fresh.answer["warnings"]);
+  const warnings = joined(answer["warnings"], reply["warnings"]);
   if (warnings.length > 0) body["warnings"] = warnings;
   const stepped = parts.some(
     (each) => isRecord(each) && list(each["steps"]).length > 0 && isRecord(each["dataset"]),
   );
-  const requests = joined(answer.raw["next"], fresh.answer["next"]).filter(
+  const requests = joined(answer["next"], reply["next"]).filter(
     (each) => stepped || each["tool"] !== RUN_STEPS,
   );
   if (requests.length > 0) body["next"] = requests;
-  return describing(traceId, () =>
-    answerFromV2Body(body, context, answer.question, traceId, codes ?? undefined),
-  );
+  return body;
 }
 
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
@@ -515,6 +583,7 @@ export function answerFromV2Body(
   question: string | null,
   traceId: string | null = null,
   codes?: readonly (string | null)[],
+  v1Request?: ParsedInput,
 ): Answer {
   if (!isRecord(value)) {
     throw clientError("contract_violation", { detail: "The Search answer is not an object." });
@@ -579,6 +648,7 @@ export function answerFromV2Body(
     context,
     codes,
     v2: true,
+    v1Request: v1Request ?? null,
   });
 }
 
@@ -620,7 +690,7 @@ function partOf(value: unknown, pointer: string): Part {
     case "definite":
       return asPart({
         ...common,
-        spec: specOf(datasetId(value["dataset"], `${pointer}/dataset`), sentence, value["tokens"]),
+        spec: specOf(datasetId(value["dataset"], `${pointer}/dataset`), sentence, value["names"]),
       });
     case "candidates": {
       const candidates = objects(value["candidates"]);
@@ -672,18 +742,15 @@ function partOf(value: unknown, pointer: string): Part {
 }
 
 /** A spec holding the dataset id, no definition, the part's sentence, and the series codes its
- *  tokens of kind `code` name. */
-function specOf(id: string, sentence: string | null, tokens: unknown): Record<string, unknown> {
-  const codes = objects(tokens).flatMap((token) =>
-    token["kind"] === "code" && typeof token["text"] === "string" ? [token["text"]] : [],
+ *  `names` of kind `code` name, each exact only where the name says `exact: true`. */
+function specOf(id: string, sentence: string | null, names: unknown): Record<string, unknown> {
+  const codes = objects(names).flatMap((name) =>
+    name["kind"] === "code" ? [{ code: name["text"], exact: name["exact"] === true }] : [],
   );
   return {
     spec_id: id,
     definition: { spec_id: id, identity: {} },
-    resolved: {
-      rendered_sentence: sentence,
-      stat_vars: { source_codes: codes.map((code) => ({ code, exact: true })) },
-    },
+    resolved: { rendered_sentence: sentence, stat_vars: { source_codes: codes } },
   };
 }
 

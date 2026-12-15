@@ -25,6 +25,52 @@
     "digest": "f84d2c72bfb7a8cc544ac8fe144b5a1256ac848b42a9f48d21103fdffc1e78a8",
     "exact": false
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Kenya",
+     "node": "country/KEN",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "external debt service",
+     "node": "amount",
+     "role": "asked"
+    },
+    {
+     "about": "how:idsCreditorType",
+     "kind": "slot",
+     "label": "multilateral creditors",
+     "node": "IDSCreditorTypeMLAT",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2020",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "World Bank International Debt Statistics (IDS)",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
+     "role": "served"
+    },
+    {
+     "exact": true,
+     "kind": "code",
+     "text": "DT.TDS.MLAT.CD"
+    }
+   ],
    "question": "DT.TDS.MLAT.CD",
    "sentence": "Kenya's external debt service owed to multilateral creditors, 2015 to 2020. Current US dollars · World Bank International Debt Statistics (IDS).",
    "status": "definite",
@@ -108,10 +154,6 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
-    },
-    {
-     "kind": "code",
-     "text": "DT.TDS.MLAT.CD"
     }
    ]
   },
@@ -138,6 +180,45 @@
     "digest": "e118bc2c1c5ac817a6d4a269c5276b7d2c74f3033dde9cad5925de58239c55b4",
     "exact": true
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "place",
+     "label": "Germany",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "gross national income",
+     "node": "primaryIncome",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2022",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC1",
+     "node": "provenance/OECDDAC1",
+     "role": "provider_reported"
+    },
+    {
+     "kind": "place",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    }
+   ],
    "question": "gross national income",
    "sentence": "Germany's gross national income, 2015 to 2022. Current US dollars · OECD DAC1.",
    "status": "definite",
@@ -207,12 +288,6 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
-    },
-    {
-     "kind": "place",
-     "node": "country/DEU",
-     "origin": "asked",
-     "text": "Germany"
     }
    ]
   }

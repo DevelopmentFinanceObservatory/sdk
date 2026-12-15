@@ -3,6 +3,7 @@
  "parts": [
   {
    "index": 0,
+   "names": [],
    "question": "GDP",
    "refusal": {
     "action": "stop",
@@ -28,6 +29,7 @@
   },
   {
    "index": 1,
+   "names": [],
    "question": "ODA disbursements",
    "refusal": {
     "action": "stop",

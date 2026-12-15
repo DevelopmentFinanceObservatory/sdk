@@ -31,6 +31,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 The generated wire module removes `DatasetOption` and the `dataset_options` field on `DefinitePart` and `NoDataPart`. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
 
+A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
+
+In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
+
+Deprecated: `fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress`, or of an answer whose parts name several datasets, asks the same search of `/api/v1` and fetches that answer, where it raised `InvalidRequestError` before. It raises `InvalidRequestError` (`invalid_argument`) when the `/api/v1` answer names other datasets. This path closes with `/api/v1`; fetch each dataset with `client.fetch(answer.datasets[i])`.
+
 ## [0.10.0] - 2026-12-04
 
 ### Added

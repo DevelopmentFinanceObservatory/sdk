@@ -245,6 +245,9 @@ type AnswerInit = {
   /** Whether the answer came from `/v2/search/resolve`, whose parts name datasets and hold no
    *  spec to build from. */
   v2?: boolean;
+  /** The `/api/v1` Search input that asks what a `/v2` answer's search by codes asked, which
+   *  `fetch` posts to narrow, convert or stack its datasets. */
+  v1Request?: ParsedInput | null;
 };
 
 /** The context each client's answers use, for `Answer.fromJSON`. */
@@ -314,6 +317,9 @@ export class Answer {
   readonly #members: readonly MemberRequest[];
   /** Whether the answer came from `/v2/search/resolve`. */
   readonly #v2: boolean;
+  /** The `/api/v1` input of a `/v2` answer's search by codes; null when the question in words
+   *  stands for it, or for an answer read back from JSON. */
+  readonly #v1Request: ParsedInput | null;
 
   /** @internal Answers come from `client.search`. This constructor is the client's. */
   constructor(init: AnswerInit) {
@@ -325,6 +331,7 @@ export class Answer {
     this.reason = init.reason ?? null;
     this.refusal = init.refusal ?? null;
     this.#v2 = init.v2 === true;
+    this.#v1Request = init.v1Request ?? null;
     this.warnings = init.warnings ?? [];
     this.timedOut = init.timedOut ?? false;
     this.diagnostics = init.diagnostics ?? {};
@@ -501,16 +508,21 @@ export class Answer {
    *
    * An answer from `/v2/search/resolve` fetches the latest version of its one dataset through
    * the `/v2` data path, as `client.fetch` fetches a dataset id, and returns it in the frame
-   * layout. It takes `partial`, `strict`, `timeout`, `signal` and `layout: "frame"` alone, and an
-   * answer whose parts name several datasets is fetched one dataset at a time, with
-   * `client.fetch(answer.datasets[i])`.
+   * layout.
+   *
+   * Deprecated for an answer from `/v2/search/resolve`: a fetch that narrows (`window`,
+   * `entities`, `facets`, `partyTotals`), converts (`currency`, `priceBasis`, `baseYear`), asks
+   * the `long` layout or progress, or stacks several datasets, reads through `/api/v1`. It asks
+   * the same search there and fetches that answer, and is refused when the `/api/v1` answer names
+   * other datasets than this one. This path closes with `/api/v1`; fetch each dataset with
+   * `client.fetch(answer.datasets[i])` instead.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
    *   narrowing breaks its rule, names a role a reading does not take, which names each
    *   reading's roles, or holds a `Match` that did not resolve, or a conversion option breaks
    *   its rule, before any request (`invalid_argument`). For an answer from
-   *   `/v2/search/resolve`, an option other than those it takes, before any request, or parts
-   *   that name several datasets (`invalid_argument`).
+   *   `/v2/search/resolve` read through `/api/v1`, the `/api/v1` answer names other datasets, or
+   *   the answer holds no search to ask there (`invalid_argument`).
    * @throws {DeclinedError} Search declined the question or answered with the catalogue.
    * @throws {IncompleteAnswerError} A part has no reading and `partial` is false, or no part has
    *   one.
@@ -562,24 +574,22 @@ export class Answer {
     return fetchConverted(this.#context.transport, members, fetching, request, build);
   }
 
-  /** `fetch` for an answer from `/v2/search/resolve`: its one dataset's latest version. */
+  /** `fetch` for an answer from `/v2/search/resolve`: its one dataset's latest version, or,
+   *  for what the `/v2` data path does not serve, the same search's `/api/v1` answer fetched. */
   async #fetchV2(options: AnswerFetchOptions): Promise<Dataset> {
-    const given = Object.entries(options).flatMap(([name, value]) =>
-      value === undefined ||
-      V2_FETCH_OPTIONS.has(name) ||
-      (name === "layout" && value === "frame") ||
-      (name === "partyTotals" && value === false)
-        ? []
-        : [name],
+    checkedConversion(
+      { currency: options.currency, priceBasis: options.priceBasis, baseYear: options.baseYear },
+      options.facets,
     );
-    if (given.length > 0) {
-      throw clientError("invalid_argument", {
-        detail:
-          "A fetch of an answer from /v2/search/resolve takes partial, strict, timeout, signal " +
-          `and layout: "frame" alone, not ${given.join(", ")}.`,
-        traceId: this.traceId,
-      });
-    }
+    const narrowed = Object.entries(options).some(
+      ([name, value]) =>
+        !(
+          value === undefined ||
+          V2_FETCH_OPTIONS.has(name) ||
+          (name === "layout" && value === "frame") ||
+          (name === "partyTotals" && value === false)
+        ),
+    );
     if (this.kind !== "resolution") {
       throw clientError("answer_declined", {
         detail: declinedText(this.kind, this.reason),
@@ -595,15 +605,9 @@ export class Answer {
         gaps: this.gaps,
       });
     }
-    if (datasets.length > 1) {
-      throw clientError("invalid_argument", {
-        detail:
-          `The parts of this answer name ${datasets.length} datasets, and a /v2 dataset is ` +
-          "fetched one at a time: " +
-          datasets.map((_, index) => `client.fetch(answer.datasets[${index}])`).join(", ") +
-          ".",
-        traceId: this.traceId,
-      });
+    if (narrowed || datasets.length > 1) {
+      const v1 = await this.#readThroughV1(options);
+      return v1.fetch(options);
     }
     const hints = readingHints(this, { departures: true });
     if (hints.length > 0) {
@@ -622,6 +626,46 @@ export class Answer {
       missing: this.gaps,
       question: this.question,
     });
+  }
+
+  /**
+   * This `/v2` answer's search asked again of `/api/v1`, for a fetch the `/v2` data path does not
+   * serve.
+   *
+   * @throws {InvalidRequestError} The answer holds no search to ask, or the `/api/v1` answer
+   *   names other datasets or gaps (`invalid_argument`).
+   */
+  async #readThroughV1(options: AnswerFetchOptions): Promise<Answer> {
+    const request: RawTextInput | ParsedInput | null =
+      this.#v1Request ??
+      (this.question === null ? null : { kind: "raw_text", query: this.question });
+    const each = this.datasets
+      .map((_, index) => `client.fetch(answer.datasets[${index}])`)
+      .join(", ");
+    if (request === null) {
+      throw clientError("invalid_argument", {
+        detail:
+          "This answer from /v2/search/resolve holds no search to ask /api/v1 for the fetch; " +
+          `fetch each dataset: ${each}.`,
+        traceId: this.traceId,
+      });
+    }
+    const v1 = await resolveAnswer(this.#context, request, {
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      question: this.question,
+      ...(this.#codes === null ? {} : { codes: this.#codes }),
+    });
+    const gaps = (answer: Answer): string => JSON.stringify(answer.gaps.map((g) => g.partIndex));
+    if (JSON.stringify(v1.datasets) !== JSON.stringify(this.datasets) || gaps(v1) !== gaps(this)) {
+      throw clientError("invalid_argument", {
+        detail:
+          `Search at /api/v1 reads this question as ${JSON.stringify(v1.datasets)}, not as this ` +
+          `answer's ${JSON.stringify(this.datasets)}, so the fetch cannot narrow, convert or ` +
+          `stack them; fetch each dataset: ${each}.`,
+        traceId: v1.traceId,
+      });
+    }
+    return v1;
   }
 
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is

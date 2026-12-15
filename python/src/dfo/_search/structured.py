@@ -152,15 +152,30 @@ def code_gap(index: int, part: Part, code: str | None) -> Gap | None:
     """The gap a definite part asked by `code` leaves when its reading is not that
     code's series alone. None when it is, or when no code was asked.
 
-    Every entry of the spec's `resolved.stat_vars.source_codes` must be an object
-    naming `code`, compared upper-cased as Search compares codes, with `exact`
-    true. A spec that lists no code, or has no `resolved.stat_vars`, is not
-    known to be the code's series, so it leaves a gap, in a live reply and in
-    an answer read back from JSON alike.
+    The entries are the spec's `resolved.stat_vars.source_codes`, checked by
+    `held_code_gap`. A spec that has no `resolved.stat_vars` is not known to be
+    the code's series, so it leaves a gap, in a live reply and in an answer read
+    back from JSON alike.
     """
     if code is None or not isinstance(part, DefinitePart):
         return None
-    held = _source_codes(part)
+    return held_code_gap(
+        index,
+        part,
+        code,
+        _source_codes(part),
+        take=f"dfo.fetch(answer.parts[{index}].spec)",
+    )
+
+
+def held_code_gap(
+    index: int, part: Part, code: str, held: Sequence[object], /, *, take: str
+) -> Gap | None:
+    """The gap a part asked by `code` leaves unless every entry of `held` is an
+    object naming `code`, compared upper-cased as Search compares codes, with
+    `exact` true. An empty `held`, or an entry whose `exact` is false or
+    missing, leaves a gap: the reading is not known to be the code's series
+    alone. `take` is the call that fetches the reading as it is."""
     if held and all(_exact(entry, code) for entry in held):
         return None
     if not held:
@@ -176,8 +191,7 @@ def code_gap(index: int, part: Part, code: str | None) -> Gap | None:
         )
     exits = (
         f"Narrow it with variable= or source=, as in dfo.search(codes=[{cited(code)}], "
-        f"source=...), or take the reading as it is: "
-        f"dfo.fetch(answer.parts[{index}].spec)"
+        f"source=...), or take the reading as it is: {take}"
     )
     return Gap(index, part, "no_data", f"{fact}. {exits}")
 
