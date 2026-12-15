@@ -2,7 +2,7 @@
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "359dce5abcf0e69952343af53538450ca078d5717f0c34e965f239b2593ef7c8",
+ "contract_sha256": "f4dac8a561679eb168b9ce2563f59b7955986de82ca6043aed870e61f9cf8e20",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -121,22 +121,52 @@
    "v1_present": 1
   },
   "ConversionCurrency.base_year_max": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ConversionCurrency.base_year_min": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ConversionCurrency.code": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ConversionCurrency.constant_years": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ConversionCurrency.current_years": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ConversionCurrency.noun": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "Coverage.kind": {
    "different": 0,
@@ -771,7 +801,12 @@
    "v1_present": 13
   },
   "ResolvedSpec.unit_conversion": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "ResolvedStatVars.source_codes": {
    "different": 0,
@@ -984,10 +1019,20 @@
    "not_evidenced": 18
   },
   "UnitConversion.currencies": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "UnitConversion.default_base_year": {
-   "v1_present": 12
+   "different": 1,
+   "different_pairs": [
+    "search-4.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 6
   },
   "Unsupported.cause": {
    "different": 0,
