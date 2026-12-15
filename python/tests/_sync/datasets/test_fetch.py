@@ -1017,8 +1017,14 @@ OMITTED = {
 
 
 DEGRADED = {"code": "date_coverage_partial", "severity": "degraded", "message": "cut"}
+STATED = {
+    "code": "stated_choice_not_applied",
+    "severity": "info",
+    "message": "The question named a provider the answer leaves out.",
+}
 SEARCH_ONLY = [
     (SearchWarning, "deflator_missing_omitted"),
+    (SearchWarning, "stated_choice_not_applied"),
     (SearchWarning, "date_coverage_partial"),
 ]
 
@@ -1031,6 +1037,7 @@ SEARCH_ONLY = [
             [OMITTED],
             [
                 (DataWarning, "deflator_missing_omitted"),
+                (SearchWarning, "stated_choice_not_applied"),
                 (SearchWarning, "date_coverage_partial"),
             ],
         ),
@@ -1044,7 +1051,7 @@ def test_a_conversion_warning_is_issued_once(
 ) -> None:
     reply = load("probe-resubmit-unit-constant.json")
     info = {"code": "unit_conversion_applied", "severity": "info", "message": "x"}
-    reply["parts"][0]["warnings"] = [OMITTED, info, DEGRADED, OMITTED]
+    reply["parts"][0]["warnings"] = [OMITTED, info, STATED, DEGRADED, OMITTED]
     server = Server(
         json_response(200, reply),
         json_response(200, converted_manifest(warnings=manifest_warnings)),

@@ -56,7 +56,7 @@ import { DEFAULT_MAX_BYTES, passedDeadline } from "../http/transport.ts";
 import type { Target, Transport } from "../http/transport.ts";
 import type { EntityGroup, Notice } from "../wire.ts";
 import type { Part } from "../core/parts.ts";
-import { DataWarning, SearchWarning } from "../core/warnings.ts";
+import { DataWarning, isShown, SearchWarning } from "../core/warnings.ts";
 import { isRecord, list, present, text } from "../core/json.ts";
 import { COLUMN_ROLE_KEYS } from "../generated/role-keys.ts";
 import { nearest } from "../core/nearest.ts";
@@ -930,8 +930,8 @@ export async function finish(
 /**
  * Issues Search's warnings about a converted reading once it is built, before its download: the warnings of the
  * resubmit that gave the built reading its sentence when there was one, else the conversion's.
- * Only `warn` and `degraded` warnings are issued, each code once, and a code the member's
- * manifest already issued is skipped. Under strict the first raises.
+ * Only `warn` and `degraded` warnings and `info` warnings in `SHOWN_INFO_CODES` are issued, each
+ * code once, and a code the member's manifest already issued is skipped. Under strict the first raises.
  *
  * @throws {SearchWarning} `strict` is true and a warning is left to issue.
  */
@@ -948,8 +948,9 @@ function noteConversion(
       .filter(({ severity }) => severity !== "info")
       .map(({ code }) => code),
   );
-  for (const { code, severity, message } of warnings) {
-    if ((severity !== "warn" && severity !== "degraded") || issued.has(code)) continue;
+  for (const notice of warnings) {
+    const { code, message } = notice;
+    if (!isShown(notice) || issued.has(code)) continue;
     issued.add(code);
     const warning = new SearchWarning(code, `${converted.label}: ${message}`, traceId);
     if (strict) throw warning;

@@ -1140,19 +1140,16 @@ def _request_text(request: UnitRequest) -> str:
     return f"{request.currency} at current prices"
 
 
-# The severities of a Search warning a conversion issues.
-_ISSUED_SEVERITIES = frozenset({"warn", "degraded"})
-
-
 def _search_warnings(
     notices: Sequence[Notice], label: str, trace_id: str | None
 ) -> tuple[SearchWarning, ...]:
-    """A part's `warn` and `degraded` warnings as `SearchWarning`s, once per
-    code, each message led by `label`."""
+    """A part's `warn` and `degraded` warnings and its `info` warnings in
+    `SHOWN_INFO_CODES` as `SearchWarning`s, once per code, each message led by
+    `label`."""
     seen: set[str] = set()
     warned = []
     for notice in notices:
-        if notice.severity not in _ISSUED_SEVERITIES or notice.code in seen:
+        if not notice.shown or notice.code in seen:
             continue
         seen.add(notice.code)
         warned.append(

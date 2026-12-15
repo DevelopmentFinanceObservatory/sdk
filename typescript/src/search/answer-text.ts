@@ -10,9 +10,8 @@ import { partFacts } from "../core/parse.ts";
 import { definiteParts, partSentence, partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
 import { inline } from "../core/text.ts";
+import { isShown } from "../core/warnings.ts";
 import type { Notice } from "../wire.ts";
-
-const SHOWN_SEVERITIES = new Set(["warn", "degraded"]);
 
 const DECLINED_REASONS: Readonly<Record<string, string>> = {
   out_of_scope:
@@ -31,9 +30,10 @@ export type Hint = { readonly code: string; readonly line: string };
 
 /**
  * How the answered parts differ from the question: each computation Search did not run, each
- * `warn` and `degraded` warning of the answer and its answered parts and, with `departures`, each
- * departure. Search's sentence already closes with the departures, so the display leaves them
- * out. `info` warnings stay hidden. Each line passes through `inline`.
+ * `warn` and `degraded` warning of the answer and its answered parts, each `info` warning whose
+ * code is in `SHOWN_INFO_CODES` and, with `departures`, each departure. Search's sentence already
+ * closes with the departures, so the display leaves them out. Other `info` warnings stay hidden.
+ * Each line passes through `inline`.
  */
 export function readingHints(answer: Answer, { departures }: { departures: boolean }): Hint[] {
   const found = new Map<string, string>();
@@ -42,8 +42,8 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
     if (!found.has(shown)) found.set(shown, code);
   };
   const addNotices = (warnings: readonly Notice[]): void => {
-    for (const { code, severity, message } of warnings) {
-      if (SHOWN_SEVERITIES.has(severity) && message) add(`Note: ${message}`, code);
+    for (const notice of warnings) {
+      if (isShown(notice) && notice.message) add(`Note: ${notice.message}`, notice.code);
     }
   };
   for (const part of definiteParts(answer.parts.filter((_, index) => isAnswered(answer, index)))) {
@@ -127,6 +127,9 @@ function gapText(answer: Answer, lead: string, codes: readonly (string | null)[]
     const gap = gaps.get(index);
     if (gap === undefined) {
       lines.push(`  answered ${name}: ${partSentence(part) ?? ""}`.trimEnd());
+      for (const notice of definiteParts([part]).flatMap((p) => partFacts(p).warnings)) {
+        if (isShown(notice) && notice.message) lines.push(`    Note: ${notice.message}`);
+      }
       continue;
     }
     lines.push(`  missing  ${name}: ${gap.message}`);
