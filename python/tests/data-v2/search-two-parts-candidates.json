@@ -178,6 +178,12 @@
    "status": "candidates",
    "tokens": [
     {
+     "kind": "measure",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Gross national income"
+    },
+    {
      "kind": "text",
      "segment": "heading",
      "text": "3 readings. Germany's primary income for gross of fixed capital consumption."

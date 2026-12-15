@@ -2,7 +2,7 @@
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "895cc8a90cee0d8e4c86295bfac2f94aa444859eac415443cc7ac73d0033cea1",
+ "contract_sha256": "664a8339f1073a33a4edae80dd0151bb81a1d0a44ded4920b8b07b70a388e2ef",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -1237,5 +1237,6 @@
    "equal": 18,
    "not_evidenced": 6
   }
- }
+ },
+ "unrecorded": 0
 }

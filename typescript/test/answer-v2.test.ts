@@ -54,7 +54,6 @@ type Row = {
 
 const MANIFEST = JSON.parse(await readFile(new URL("manifest.json", V2_DATA), "utf8")) as {
   rows: Row[];
-  equality: Record<string, { different: number; different_pairs?: string[] }>;
 };
 const READABLE = new Set(["valid", "pending_contract_amendment"]);
 const ROWS = MANIFEST.rows.filter((row) => READABLE.has(row.status));
@@ -230,138 +229,176 @@ describe("the generated fixtures", () => {
   });
 });
 
-/** Each fact an `Answer` shows, by kind, read the same way from the v1 and the v2 answer. */
+/** `equality.json` holds the register rows the SDK reads and, per v2 file, the differences
+ *  dfo-apis records between the pair, each approved by an entry. */
+const EQUALITY = JSON.parse(await readFile(new URL("equality.json", V2_DATA), "utf8")) as {
+  rows: { member: string; map: string }[];
+  differences: Record<string, { kind: string; name: string }[]>;
+};
+const REGISTER = new Map(EQUALITY.rows.map((row) => [row.member, row]));
+
+/** A `map` row's table: each v1 value and the v2 values it may become. */
+function mapOf(member: string): Map<string, Set<string>> {
+  return new Map(
+    REGISTER.get(member)!
+      .map.split(/\s+/)
+      .filter(Boolean)
+      .map((pair) => {
+        const [key = "", values = ""] = pair.split("=");
+        return [key, new Set(values.split("/"))] as const;
+      }),
+  );
+}
+
+const KIND = mapOf("Resolution.kind");
+
+const isSame = (left: unknown, right: unknown): boolean => {
+  try {
+    assert.deepEqual(left, right);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether every item of `left` is deeply equal to an item of `right`. */
+const among = (left: unknown[], right: unknown[]): boolean =>
+  left.every((item) => right.some((other) => isSame(item, other)));
+
+/** Each fact an `Answer` shows: how it reads one answer, the register rows it shows, and the
+ *  rows' comparator, deep equality where it is equality. */
+type Fact = {
+  read: (answer: Answer) => unknown;
+  rows: string[];
+  same?: (v1: unknown, v2: unknown) => boolean;
+};
+
 const parts = (answer: Answer, read: (index: number) => unknown): unknown[] =>
   answer.parts.map((_, index) => read(index));
 
-const FACTS: Record<string, (answer: Answer) => unknown> = {
-  kind: (a) => [a.kind, a.reason],
-  status: (a) => [a.status, a.parts.map((p) => p.status)],
-  sentence: (a) => a.sentence,
-  "part sentence": (a) => a.parts.map(partSentence),
-  "variable text": (a) => a.parts.map(partText),
-  dataset: (a) => a.datasets,
-  candidates: (a) =>
-    a.gaps.map((gap) =>
-      gap.kind === "choice"
-        ? gap.options.map((o) => (o.kind === "candidate" ? o.spec.spec_id : o.label))
-        : null,
-    ),
-  refusal: (a) =>
-    a.parts.map((p) =>
-      isKnownPart(p) && p.status === "no_data"
-        ? [p.no_data.reason, p.no_data["message"] ?? null]
-        : isKnownPart(p) && p.status === "unsupported"
-          ? [p.unsupported.code, p.unsupported["detail"] ?? null]
+const FACTS: Record<string, Fact> = {
+  // `Resolution.kind` by its `map` comparator: the v1 kind becomes the v2 answer's status;
+  // `DeclinedAnswer.reason` by `value`, a v1 answer with no reason showing nothing to compare.
+  kind: {
+    read: (a) => [a.kind, a.reason, a.status],
+    rows: ["Resolution.kind", "DeclinedAnswer.reason"],
+    same: (v1, v2) => {
+      const [kind, reason] = v1 as [string, string | null];
+      const [, v2Reason, v2Status] = v2 as [string, string | null, string];
+      return (KIND.get(kind)?.has(v2Status) ?? false) && (reason === null || reason === v2Reason);
+    },
+  },
+  // `Resolution.status` and `Part.status` by `value`. A v1 answer that is not a resolution
+  // states its kind as its status, which `Resolution.kind` maps.
+  status: {
+    read: (a) => [a.status, a.parts.map((p) => p.status)],
+    rows: ["Resolution.status", "Part.status"],
+    same: (v1, v2) => {
+      const [status, statuses] = v1 as [string, string[]];
+      const [v2Status, v2Statuses] = v2 as [string, string[]];
+      return isSame(statuses, v2Statuses) && (KIND.get(status) ?? new Set([status])).has(v2Status);
+    },
+  },
+  sentence: {
+    read: (a) => a.sentence,
+    rows: ["Resolution.rendered_sentence", "Resolution.sentence_plan"],
+  },
+  "part sentence": {
+    read: (a) => a.parts.map(partSentence),
+    rows: ["Part.rendered_sentence", "ResolvedSpec.rendered_sentence"],
+  },
+  "variable text": { read: (a) => a.parts.map(partText), rows: ["Part.variable_text"] },
+  dataset: { read: (a) => a.datasets, rows: ["Part.spec", "Spec.spec_id"] },
+  candidates: {
+    read: (a) =>
+      a.gaps.map((gap) =>
+        gap.kind === "choice"
+          ? gap.options.map((o) => (o.kind === "candidate" ? o.spec.spec_id : o.label))
           : null,
-    ),
-  gaps: (a) => a.gaps.map((gap) => [gap.partIndex, gap.kind]),
-  assumptions: (a) =>
-    parts(a, (i) => (a.facts[i]!.assumptions ?? []).map((x) => [x.kind, x.binding_ref, x.text])),
-  departures: (a) =>
-    parts(a, (i) =>
-      a.facts[i]!.departures.map((d) => [d.code, d.text, d.asked ?? null, d.shown ?? null]),
-    ),
-  operations: (a) =>
-    parts(a, (i) => a.facts[i]!.operations.map((o) => [o.verb, o.phrase, o.over ?? null])),
-  warnings: (a) => [
-    a.warnings.map((n) => [n.code, n.severity]),
-    parts(a, (i) => a.facts[i]!.warnings.map((n) => [n.code, n.severity])),
-  ],
-  // Less the fetch line, which names the calls each route's fetch takes: a /v2 answer naming
-  // several datasets shows one `client.fetch` per dataset ("an answer naming several datasets
-  // names the fetch of each").
-  printed: (a) =>
-    String(a)
-      .split("\n")
-      .filter((line) => !/^ {2}(Fetch|Or take the answered|Or take each)/.test(line))
-      .join("\n"),
+      ),
+    rows: ["Part.candidates", "CandidateSet.specs"],
+  },
+  refusal: {
+    read: (a) =>
+      a.parts.map((p) =>
+        isKnownPart(p) && p.status === "no_data"
+          ? [p.no_data.reason, p.no_data["message"] ?? null]
+          : isKnownPart(p) && p.status === "unsupported"
+            ? [p.unsupported.code, p.unsupported["detail"] ?? null]
+            : null,
+      ),
+    rows: ["NoData.reason", "NoData.message", "Unsupported.code", "Unsupported.detail"],
+  },
+  gaps: {
+    read: (a) => a.gaps.map((gap) => [gap.partIndex, gap.kind]),
+    rows: ["Part.entry", "Part.status"],
+  },
+  assumptions: {
+    read: (a) =>
+      parts(a, (i) => (a.facts[i]!.assumptions ?? []).map((x) => [x.kind, x.binding_ref, x.text])),
+    rows: ["Assumption.kind", "Assumption.binding_ref", "Assumption.text"],
+  },
+  departures: {
+    read: (a) =>
+      parts(a, (i) =>
+        a.facts[i]!.departures.map((d) => [d.code, d.text, d.asked ?? null, d.shown ?? null]),
+      ),
+    rows: ["Departure.code", "Departure.text", "Departure.asked", "Departure.shown"],
+  },
+  operations: {
+    read: (a) =>
+      parts(a, (i) => a.facts[i]!.operations.map((o) => [o.verb, o.phrase, o.over ?? null])),
+    rows: ["Operation.verb", "Operation.phrase", "Operation.over"],
+  },
+  // `Warning.code` and `Warning.severity` by `value`, answer-wide and per part: the v1
+  // warnings are among the v2 warnings.
+  warnings: {
+    read: (a) => [
+      a.warnings.map((n) => [n.code, n.severity]),
+      parts(a, (i) => a.facts[i]!.warnings.map((n) => [n.code, n.severity])),
+    ],
+    rows: ["Warning.code", "Warning.severity", "Diagnostics.warnings"],
+    same: (v1, v2) => {
+      const [answer, byPart] = v1 as [unknown[], unknown[][]];
+      const [v2Answer, v2ByPart] = v2 as [unknown[], unknown[][]];
+      return (
+        among(answer, v2Answer) &&
+        byPart.length === v2ByPart.length &&
+        byPart.every((left, index) => among(left, v2ByPart[index]!))
+      );
+    },
+  },
+  // The printout is a line the SDK derives, and derived lines are not compared.
 };
 
 const PAIRS = await Promise.all(ROWS.map(async (row) => [row.v2!, await pairOf(row)] as const));
 
-type Behind = readonly [row: string, note: string];
-
-const REFUSAL: Behind = ["NoData.message", "decision 66 P9: v2 holds it inside refusal.detail"];
-const TOKENS: Behind = ["SentenceToken.text", "decision 66 P18: tokens are per part"];
-const BREADTH: Behind = ["BreadthDim.label", "decision 66 P3: breadth dimensions have no v2 home"];
-const ORDER: Behind = ["CandidateSet.ordering", "decision 66 P4: v2 ranks, v1 had no order"];
-const SUBSET = "value comparator is a subset (decision 63)";
-const CATALOGUE: Behind = [
-  "Resolution.kind",
-  "map: v1 catalogue is v2 declined, reason catalogue_question",
-];
-
-/**
- * Per fact, the fixtures whose answers differ, each with the equality register rows
- * (`python/tests/data-v2/equality.json`) behind the difference and the decision that approves it.
- * A row is either listed in the manifest's `different_pairs` for the fixture, or equal there by
- * its comparator.
- */
-const EXPECTED_DIFFERENCES: Record<string, Record<string, Behind[]>> = {
-  kind: { "search-catalogue.json": [CATALOGUE] },
-  status: { "search-catalogue.json": [CATALOGUE] },
-  refusal: {
-    "probe-resubmit-placeholders.json": [REFUSAL],
-    "probe-resubmit-unit-rate-gap.json": [REFUSAL],
-    "search-4.json": [REFUSAL],
-    "search-codes.json": [REFUSAL],
-  },
-  warnings: {
-    "probe-resubmit-unit-constant.json": [["Warning.code", `v2 adds sums_components; ${SUBSET}`]],
-    "search-debt-stock-ken.json": [["Warning.code", `v2 adds loose_match; ${SUBSET}, decision 56`]],
-    "search-oda-deu-ken.json": [["Warning.code", `v2 adds sums_components; ${SUBSET}`]],
-  },
-  printed: {
-    "probe-resubmit-placeholders.json": [REFUSAL, TOKENS],
-    "probe-resubmit-unit-rate-gap.json": [REFUSAL],
-    "search-2.json": [ORDER],
-    "search-4.json": [
-      REFUSAL,
-      TOKENS,
-      BREADTH,
-      ["FacetOptions.options", "decision 66 P7: route 7 lists only options with a node"],
-    ],
-    "search-codes.json": [REFUSAL, TOKENS, BREADTH],
-    "search-two-parts-candidates.json": [ORDER, TOKENS, BREADTH],
-  },
-};
-
-/** The register rows behind a fixture's difference, each held by the manifest as different for
- * that pair or as equal by its comparator. */
-function registerReason(fixture: string, rows: Behind[]): string {
-  for (const [row] of rows) {
-    const recorded = MANIFEST.equality[row];
-    assert.ok(
-      recorded !== undefined &&
-        (recorded.different_pairs?.includes(fixture) || recorded.different === 0),
-      `${row} is not recorded as different for ${fixture}`,
-    );
-  }
-  return `${fixture}: ${rows.map(([row, note]) => `${row} (${note})`).join("; ")}`;
-}
+/** The v2 files whose recorded differences hold one of `rows`. */
+const recorded = (rows: string[]): string[] =>
+  Object.entries(EQUALITY.differences)
+    .filter(
+      ([name, items]) =>
+        PAIRS.some(([file]) => file === name) &&
+        items.some((item) => item.kind === "row" && rows.includes(item.name)),
+    )
+    .map(([name]) => name)
+    .sort();
 
 describe("the v2 answer shows the v1 answer's facts", () => {
-  for (const [fact, read] of Object.entries(FACTS)) {
-    const differing = PAIRS.filter(([, [v1, v2]]) => {
-      try {
-        assert.deepEqual(read(v2), read(v1));
-        return false;
-      } catch {
-        return true;
-      }
-    })
-      .map(([name]) => name)
-      .sort();
-    const expected = EXPECTED_DIFFERENCES[fact] ?? {};
-    // A difference is an expected failure naming the register rows behind it; a fixture that
-    // differs with no register row behind it fails.
-    const todo =
-      differing.length > 0
-        ? `${fact}: ${differing.map((name) => registerReason(name, expected[name] ?? [])).join(" | ")}`
-        : undefined;
-    test(fact, todo === undefined ? {} : { todo }, () => {
-      assert.deepEqual(differing, Object.keys(expected).sort());
+  test("the facts show only register rows", () => {
+    for (const fact of Object.values(FACTS)) {
+      for (const row of fact.rows) assert.ok(REGISTER.has(row), row);
+    }
+  });
+
+  // The pairs that differ by the rows' comparator are those whose differences
+  // `equality.json` records on the fact's rows.
+  for (const [fact, { read, rows, same = isSame }] of Object.entries(FACTS)) {
+    test(fact, () => {
+      const differing = PAIRS.filter(([, [v1, v2]]) => !same(read(v1), read(v2)))
+        .map(([name]) => name)
+        .sort();
+      assert.deepEqual(differing, recorded(rows));
     });
   }
 });
