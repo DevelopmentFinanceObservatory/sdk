@@ -591,7 +591,8 @@ class Alternative:
         rows: The rows the reading holds, when the server counts them.
         rows_exact: Whether `rows` is exact.
         raw: The server's alternative object, decoded and untouched; an `edit`
-            alternative's `edit` and `ask` are here.
+            alternative's `edit` and `ask` are here. Two alternatives are
+            equal only when their objects are, since `follow` posts it.
     """
 
     relation: str
@@ -608,7 +609,7 @@ class Alternative:
     caveats: tuple[str, ...] = ()
     rows: int | None = None
     rows_exact: bool | None = None
-    raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
+    raw: Mapping[str, Any] = field(default_factory=dict, hash=False)
 
     @override
     def __repr__(self) -> str:

@@ -49,6 +49,14 @@
  *   sentences. An ask answered with another number of parts, or declined, and an alternative of
  *   a declined answer's refusal, are a new question, and the new answer is Search's answer to it
  *   whole;
+ * - each reply is checked against the series codes of the request posted (`requestCodes`): a
+ *   part an ask asks by a code is a gap unless its code names name that code alone, each with
+ *   `exact` true, whatever the answer it came from carried, and a described dataset's part is
+ *   checked against none;
+ * - an `Alternative` binds to its own place in the answer, and `follow` posts the server object
+ *   the answer holds;
+ * - an answer a reply replaced a part of holds no `/api/v1` search, so a `fetch` that would
+ *   read through `/api/v1` is refused;
  * - `fetch` fetches the latest version of the answer's one dataset, as `client.fetch` fetches a
  *   dataset id;
  * - `toJSON` writes format 4, the answer whole.
@@ -349,6 +357,7 @@ async function asked(
   const reply = await postAnswer(context.transport, ask, options);
   const { traceId } = reply;
   const parts = reply.answer["parts"];
+  const asks = requestCodes(ask);
   if (
     index === null ||
     reply.answer["status"] === "declined" ||
@@ -356,28 +365,36 @@ async function asked(
     parts.length !== 1 ||
     !isRecord(parts[0])
   ) {
-    return describing(traceId, () => answerFromV2Body(reply.answer, context, question, traceId));
+    return describing(traceId, () =>
+      answerFromV2Body(reply.answer, context, question, traceId, asks ?? undefined),
+    );
   }
-  const codes = cleared(carried.codes, index);
-  if (codes !== null) codes[index] = askedCode(ask);
+  const codes = carried.codes === null ? answer.parts.map(() => null) : [...carried.codes];
+  codes[index] = asks?.length === 1 ? asks[0]! : null;
   return describing(traceId, () =>
     answerFromV2Body(
       replacePart(answer.raw, index, reply.answer),
       context,
       answer.question,
       traceId,
-      codes ?? undefined,
+      carried.codes === null && codes.every((code) => code === null) ? undefined : codes,
+      null,
     ),
   );
 }
 
-/** The series code an ask of one part asks by, which its answer is checked against; null for a
- *  question in words. */
-function askedCode(ask: Readonly<Record<string, unknown>>): string | null {
-  const parts = list(ask["parts"]);
-  const part = parts.length === 1 ? parts[0] : undefined;
-  const code = isRecord(part) ? text(part["code"]) : null;
-  return code === "" ? null : code;
+/**
+ * The series code each part of a submitted `/v2` request asks by, in part order, null for a
+ * part that names none; null for a request with no part that names a code, such as a question
+ * in words or a `base`. The answer to the request is checked against these codes whatever the
+ * answer it came from carried.
+ */
+export function requestCodes(request: Readonly<Record<string, unknown>>): (string | null)[] | null {
+  const codes = list(request["parts"]).map((part) => {
+    const code = isRecord(part) ? text(part["code"]) : null;
+    return code === "" ? null : code;
+  });
+  return codes.some((code) => code !== null) ? codes : null;
 }
 
 /** `answer` with part `index` replaced by Search's description of `dataset`, or that
@@ -403,6 +420,7 @@ async function inPlace(
       answer.question,
       traceId,
       codes ?? undefined,
+      null,
     ),
   );
 }
@@ -481,9 +499,9 @@ function followed(
   return { index, alternative };
 }
 
-/** Whether two alternatives are one: the same object, or read from equal server objects. */
-const same = (a: Alternative, b: Alternative): boolean =>
-  a === b || JSON.stringify(a.raw) === JSON.stringify(b.raw);
+/** Whether two alternatives were read from equal server objects. */
+const equal = (a: Alternative, b: Alternative): boolean =>
+  JSON.stringify(a.raw) === JSON.stringify(b.raw);
 
 /** The alternatives a part offers: its own and its refusal's. */
 function offered(answer: Answer, index: number): readonly Alternative[] {
@@ -491,25 +509,42 @@ function offered(answer: Answer, index: number): readonly Alternative[] {
   return [...facts.alternatives, ...(facts.refusal?.alternatives ?? [])];
 }
 
-/** The part that offers `alternative`, null for the refusal of a declined answer; `part` names
- *  it, else the first that offers it. */
+/**
+ * The part that offers `alternative`, null for the refusal of a declined answer, and the
+ * alternative as this answer holds it, whose server object `follow` posts. `part` names the
+ * part, else the alternative's own place in this answer binds it: the object itself, else the
+ * one alternative read from an equal server object. A copy equal to alternatives of several
+ * places is refused, since each would replace another part.
+ */
 function held(
   answer: Answer,
   alternative: Alternative,
   part: ChoiceKey | undefined,
 ): { index: number | null; alternative: Alternative } {
-  const indices =
+  const indices: (number | null)[] =
     part === undefined ? answer.parts.map((_, at) => at) : [partIndex(answer.parts, [], part)];
-  for (const index of indices) {
-    const found = offered(answer, index).find((each) => same(each, alternative));
-    if (found !== undefined) return { index, alternative: found };
+  if (part === undefined && answer.refusal !== null) indices.push(null);
+  const places = indices.flatMap((index) =>
+    (index === null ? answer.refusal!.alternatives : offered(answer, index)).map((each) => ({
+      index,
+      alternative: each,
+    })),
+  );
+  const own = places.find((place) => place.alternative === alternative);
+  if (own !== undefined) return own;
+  const found = places.filter((place) => equal(place.alternative, alternative));
+  const named = JSON.stringify(alternative.label);
+  const at = new Set(found.map((place) => place.index));
+  if (at.size === 1) return found[0]!;
+  if (at.size > 1) {
+    const listed = [...at].map((index) => (index === null ? "the refusal" : `part ${index}`));
+    throw refuse(
+      `${named} is an alternative of ${listed.join(" and ")}; name the part: ` +
+        "answer.follow(alternative, { part }).",
+    );
   }
-  if (part === undefined && answer.refusal !== null) {
-    const found = answer.refusal.alternatives.find((each) => same(each, alternative));
-    if (found !== undefined) return { index: null, alternative: found };
-  }
-  const at = part === undefined ? "this answer" : `part ${indices[0]!}`;
-  throw refuse(`${JSON.stringify(alternative.label)} is not an alternative of ${at}.`);
+  const where = part === undefined ? "this answer" : `part ${String(indices[0])}`;
+  throw refuse(`${named} is not an alternative of ${where}.`);
 }
 
 /** Whether an alternative names a dataset, carries an edit, or carries an ask to follow. */
@@ -571,6 +606,8 @@ function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alter
 /**
  * Reads a decoded `/v2` answer into an `Answer` that holds a frozen copy of it as `raw`.
  * `codes` are as `answerFromBody` takes them; a question in words is checked against none.
+ * `v1Request` is the `/api/v1` input a narrowing `fetch` asks, null for none; left out, the
+ * question in words, if any, is that input.
  *
  * @throws {ContractError} The body is not an object, names no status or one the contract does not
  *   give, a declined answer names no refusal, any other answer has no parts, a part is not an object or names no status, a definite part or a candidate names
@@ -583,7 +620,7 @@ export function answerFromV2Body(
   question: string | null,
   traceId: string | null = null,
   codes?: readonly (string | null)[],
-  v1Request?: ParsedInput,
+  v1Request?: Readonly<Record<string, unknown>> | null,
 ): Answer {
   if (!isRecord(value)) {
     throw clientError("contract_violation", { detail: "The Search answer is not an object." });
@@ -648,7 +685,7 @@ export function answerFromV2Body(
     context,
     codes,
     v2: true,
-    v1Request: v1Request ?? null,
+    ...(v1Request === undefined ? {} : { v1Request }),
   });
 }
 

@@ -21,10 +21,15 @@ the body reads back as the response read.
 
 An answer from `/v2/search/resolve` is format 4: the same three members with
 the `/v2` answer whole as `answer`, and `codes` when the answer carries them,
-held as format 3 holds them. A reader of formats 1 to 3 alone refuses it.
+held as format 3 holds them. `v1_request` is the `/api/v1` Search input a fetch
+that narrows, converts or stacks the answer asks: an object for a search by
+codes, and null for an answer a choice or follow settled, which no `/api/v1`
+search asks again. Without it, the question in words, if any, is that input. A
+reader of formats 1 to 3 alone refuses format 4.
 """
 
 from collections.abc import Mapping, Sequence
+from types import EllipsisType
 from typing import Any, Final, Literal
 
 from dfo._core.base_error import message_of
@@ -96,6 +101,7 @@ KEPT: Final[Kept] = {
 
 _MEMBERS = ("format_version", "question", "answer")
 _CODES = "codes"
+_V1_REQUEST = "v1_request"
 
 
 def cut(value: object, kept: Kept, /) -> object:
@@ -153,21 +159,34 @@ def _searchable(codes: Sequence[str | None]) -> bool:
     return True
 
 
+def question_request(question: str | None, /) -> dict[str, str] | None:
+    """The `/api/v1` Search input a question in words stands for; None
+    without one."""
+    return None if question is None else {"kind": "raw_text", "query": question}
+
+
 def read_answer_json(
     text: str | bytes, /
 ) -> tuple[str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None]:
-    """`read_versioned_answer_json` without the format version."""
-    return read_versioned_answer_json(text)[1:]
+    """`read_versioned_answer_json` without the format version and the
+    `/api/v1` input."""
+    return read_versioned_answer_json(text)[1:5]
 
 
 def read_versioned_answer_json(
     text: str | bytes, /
 ) -> tuple[
-    int, str | None, Mapping[str, Any], str | None, tuple[str | None, ...] | None
+    int,
+    str | None,
+    Mapping[str, Any],
+    str | None,
+    tuple[str | None, ...] | None,
+    Mapping[str, Any] | EllipsisType | None,
 ]:
-    """The format version, the question, the body, its trace id and the codes
-    its parts were asked by, from text in the answer format. The codes are None
-    when the text holds none.
+    """The format version, the question, the body, its trace id, the codes its
+    parts were asked by, and the `/api/v1` input, from text in the answer
+    format. The codes are None when the text holds none, and the input `...`
+    when it holds no `v1_request`.
 
     The body is not checked here; the caller reads it as a Search response, a
     `/v2` answer at format 4.
@@ -179,10 +198,12 @@ def read_versioned_answer_json(
             `question` is not a string or null, its `answer` is not an object,
             or its `codes` do not hold one per part of the answer: at format 2
             codes `search(codes=...)` takes, distinct and none null, and at
-            formats 3 and 4 non-blank strings or nulls (`format_invalid`).
+            formats 3 and 4 non-blank strings or nulls, or it holds a
+            `v1_request` outside format 4 or one that is not an object or null
+            (`format_invalid`).
     """
     obj = decode(text)
-    check_keys(obj, "", required=_MEMBERS, allowed=(_CODES,))
+    check_keys(obj, "", required=_MEMBERS, allowed=(_CODES, _V1_REQUEST))
     version = obj["format_version"]
     if not is_integer(version) or version not in _VERSIONS:
         raise FormatError(
@@ -199,6 +220,17 @@ def read_versioned_answer_json(
         raise FormatError(
             "format_invalid", f"/{_CODES}", f"not in format {FORMAT_VERSION}"
         )
+    v1_request = obj.get(_V1_REQUEST, ...)
+    if v1_request is not ... and version != V2_FORMAT_VERSION:
+        raise FormatError(
+            "format_invalid", f"/{_V1_REQUEST}", f"not in format {version}"
+        )
+    if (
+        v1_request is not ...
+        and v1_request is not None
+        and not isinstance(v1_request, dict)
+    ):
+        raise FormatError("format_invalid", f"/{_V1_REQUEST}", "not an object or null")
     question = obj["question"]
     if question is not None and not isinstance(question, str):
         raise FormatError("format_invalid", "/question", "not a string or null")
@@ -215,7 +247,7 @@ def read_versioned_answer_json(
         if version == CODES_FORMAT_VERSION
         else _read_part_codes(obj[_CODES], body)
     )
-    return version, question, body, trace_id, codes
+    return version, question, body, trace_id, codes, v1_request
 
 
 _VERSIONS: Final = (

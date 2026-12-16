@@ -9,7 +9,13 @@
  *
  * An answer from `/v2/search/resolve` acts through `/v2`, as the `answer-v2` module says.
  */
-import { answerJson, readAnswerJson, V2_FORMAT_VERSION, v2AnswerJson } from "./answer-json.ts";
+import {
+  answerJson,
+  questionRequest,
+  readAnswerJson,
+  V2_FORMAT_VERSION,
+  v2AnswerJson,
+} from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
 import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
 import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
@@ -245,9 +251,11 @@ type AnswerInit = {
   /** Whether the answer came from `/v2/search/resolve`, whose parts name datasets and hold no
    *  spec to build from. */
   v2?: boolean;
-  /** The `/api/v1` Search input that asks what a `/v2` answer's search by codes asked, which
-   *  `fetch` posts to narrow, convert or stack its datasets. */
-  v1Request?: ParsedInput | null;
+  /** The `/api/v1` Search input that asks what a `/v2` answer asked, which `fetch` posts to
+   *  narrow, convert or stack its datasets: a search by codes' parsed input, or null for an
+   *  answer a choice or follow settled, which no `/api/v1` search asks again. Left out, the
+   *  question in words, if any, is that input. */
+  v1Request?: Readonly<Record<string, unknown>> | null;
 };
 
 /** The context each client's answers use, for `Answer.fromJSON`. */
@@ -317,9 +325,9 @@ export class Answer {
   readonly #members: readonly MemberRequest[];
   /** Whether the answer came from `/v2/search/resolve`. */
   readonly #v2: boolean;
-  /** The `/api/v1` input of a `/v2` answer's search by codes; null when the question in words
-   *  stands for it, or for an answer read back from JSON. */
-  readonly #v1Request: ParsedInput | null;
+  /** The `/api/v1` Search input that asks what a `/v2` answer asked; null when none does, as for
+   *  an answer a choice or follow settled. */
+  readonly #v1Request: Readonly<Record<string, unknown>> | null;
 
   /** @internal Answers come from `client.search`. This constructor is the client's. */
   constructor(init: AnswerInit) {
@@ -331,7 +339,8 @@ export class Answer {
     this.reason = init.reason ?? null;
     this.refusal = init.refusal ?? null;
     this.#v2 = init.v2 === true;
-    this.#v1Request = init.v1Request ?? null;
+    this.#v1Request =
+      init.v1Request === undefined ? questionRequest(init.question) : init.v1Request;
     this.warnings = init.warnings ?? [];
     this.timedOut = init.timedOut ?? false;
     this.diagnostics = init.diagnostics ?? {};
@@ -514,15 +523,17 @@ export class Answer {
    * `entities`, `facets`, `partyTotals`), converts (`currency`, `priceBasis`, `baseYear`), asks
    * the `long` layout or progress, or stacks several datasets, reads through `/api/v1`. It asks
    * the same search there and fetches that answer, and is refused when the `/api/v1` answer names
-   * other datasets than this one. This path closes with `/api/v1`; fetch each dataset with
-   * `client.fetch(answer.datasets[i])` instead.
+   * other datasets than this one. An answer a choice or follow settled holds no search to ask
+   * again, so such a fetch of it is refused before any request. This path closes with
+   * `/api/v1`; fetch each dataset with `client.fetch(answer.datasets[i])` instead.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
    *   narrowing breaks its rule, names a role a reading does not take, which names each
    *   reading's roles, or holds a `Match` that did not resolve, or a conversion option breaks
    *   its rule, before any request (`invalid_argument`). For an answer from
    *   `/v2/search/resolve` read through `/api/v1`, the `/api/v1` answer names other datasets, or
-   *   the answer holds no search to ask there (`invalid_argument`).
+   *   the answer holds no search to ask there, as after a choice or follow
+   *   (`invalid_argument`).
    * @throws {DeclinedError} Search declined the question or answered with the catalogue.
    * @throws {IncompleteAnswerError} A part has no reading and `partial` is false, or no part has
    *   one.
@@ -636,17 +647,16 @@ export class Answer {
    *   names other datasets or gaps (`invalid_argument`).
    */
   async #readThroughV1(options: AnswerFetchOptions): Promise<Answer> {
-    const request: RawTextInput | ParsedInput | null =
-      this.#v1Request ??
-      (this.question === null ? null : { kind: "raw_text", query: this.question });
+    const request = this.#v1Request as RawTextInput | ParsedInput | null;
     const each = this.datasets
       .map((_, index) => `client.fetch(answer.datasets[${index}])`)
       .join(", ");
     if (request === null) {
       throw clientError("invalid_argument", {
         detail:
-          "This answer from /v2/search/resolve holds no search to ask /api/v1 for the fetch; " +
-          `fetch each dataset: ${each}.`,
+          "This answer from /v2/search/resolve holds no search to ask /api/v1 for the fetch, " +
+          "since a choice or follow settled it or it answers no question; fetch each " +
+          `dataset: ${each}.`,
         traceId: this.traceId,
       });
     }
@@ -692,7 +702,9 @@ export class Answer {
    * its codes when it carries them, which a reader of formats 1 to 3 refuses.
    */
   toJSON(): AnswerJson {
-    if (this.#v2) return v2AnswerJson(this.question, this.raw, this.traceId, this.#codes);
+    if (this.#v2) {
+      return v2AnswerJson(this.question, this.raw, this.traceId, this.#codes, this.#v1Request);
+    }
     return answerJson(this.question, this.raw, this.traceId, this.#codes);
   }
 
@@ -704,8 +716,8 @@ export class Answer {
    *
    * The check proves the body is well formed, not that it came from Search. `choose`, `follow`
    * and `fetch` post what the answer holds: each part's spec and identity, a place option's
-   * `data_query`, and a source row's `request`, which `follow` posts exactly as the JSON gives
-   * it. So a forged body can send any spec definition, parsed input or `dataset_resubmit` input
+   * `data_query`, a source row's `request`, which `follow` posts exactly as the JSON gives
+   * it, and format 4's `v1_request`, which a narrowing `fetch` posts to Search. So a forged body can send any spec definition, parsed input or `dataset_resubmit` input
    * to Search and the build route, under the client's key. With a public-tier key that costs quota, which a
    * question route already exposes, so rate-limit both routes per visitor. With a key scoped
    * beyond the public tier, keep the answer on the server, stored under a random id that the
@@ -729,14 +741,14 @@ export class Answer {
           "Answer.fromJSON needs the client its requests go through: Answer.fromJSON(value, client).",
       });
     }
-    const { version, question, body, traceId, codes } = readAnswerJson(value);
+    const { version, question, body, traceId, codes, v1Request } = readAnswerJson(value);
     if (version === V2_FORMAT_VERSION) {
       // The trace id is the response's, written beside the `/v2` answer, which holds none.
       const answer = Object.fromEntries(
         Object.entries(body).filter(([member]) => member !== "trace_id"),
       );
       return describing(traceId, () =>
-        answerFromV2Body(answer, context, question, traceId, codes ?? undefined),
+        answerFromV2Body(answer, context, question, traceId, codes ?? undefined, v1Request),
       );
     }
     return describing(traceId, () =>

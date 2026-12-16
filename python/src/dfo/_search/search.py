@@ -2,7 +2,6 @@
 understood."""
 
 from collections.abc import Sequence
-from dataclasses import replace
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import client_error
@@ -114,14 +113,14 @@ async def search(
         asked = [part["source_code"] for part in request["parts"]]
         with search_status(", ".join(asked)):
             if _searches_v2(session_source):
-                answer = await resolve_v2(
+                return await resolve_v2(
                     session_source,
                     parts_body(request),
                     question=None,
                     timeout=timeout,
                     codes=asked,
+                    v1_request=request,
                 )
-                return replace(answer, _v1_request=request)
             return await resolve(
                 session_source, request, question=None, timeout=timeout, codes=asked
             )

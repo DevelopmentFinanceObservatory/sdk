@@ -53,12 +53,21 @@ shared status and its sentence the parts' sentences. An ask answered with
 another number of parts, or declined, and an alternative of a declined
 answer's refusal, are a new question, and the new answer is Search's answer
 to it whole.
+
+Each reply is checked against the series codes of the request posted
+(`request_codes`): a part an ask asks by a code is a gap unless its code names
+name that code alone, each with `exact` true, whatever the answer it came from
+carried, and a described dataset's part is checked against none. An
+`Alternative` binds to its own place in the answer, and `follow` posts the
+server object the answer holds. An answer a reply replaced a part of holds no
+`/api/v1` search, so a `fetch` that would read through `/api/v1` is refused.
 """
 
 import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from types import EllipsisType
 from typing import Any
 
 from dfo._core.codes import CHOICE_INVALID, CONTRACT_VIOLATION, UNEXPECTED_RESPONSE
@@ -92,7 +101,7 @@ from dfo._datasets.fetch import SessionSource
 from dfo._datasets.v2 import _object, _send, _unexpected
 from dfo._search import display as _display
 from dfo._search.answer import AsyncAnswer, _gap
-from dfo._search.answer_json import V2_FORMAT_VERSION
+from dfo._search.answer_json import V2_FORMAT_VERSION, question_request
 from dfo._search.structured import check_reply, held_code_gap
 
 RESOLVE_V2_PATH = "/search/resolve"
@@ -156,6 +165,7 @@ async def resolve_v2(
     question: str | None,
     timeout: CallTimeout,
     codes: Sequence[str | None] | None = None,
+    v1_request: Mapping[str, Any] | EllipsisType = ...,
 ) -> AsyncAnswer:
     """Post one body to `/v2/search/resolve` and read the answer.
 
@@ -167,6 +177,8 @@ async def resolve_v2(
         timeout: As `dfo._search.answer.resolve` takes it.
         codes: The series code each part is checked against, in part order,
             for a search by codes.
+        v1_request: The `/api/v1` input of a search by codes, which a
+            narrowing `fetch` asks; left out, the question stands for it.
 
     Raises:
         DfoError: The server answered a problem, mapped by its `action`.
@@ -176,7 +188,12 @@ async def resolve_v2(
     answer, trace_id = await _post_answer(source, body, timeout=timeout)
     with describing(trace_id):
         return answer_from_v2_body(
-            answer, question=question, source=source, trace_id=trace_id, codes=codes
+            answer,
+            question=question,
+            source=source,
+            trace_id=trace_id,
+            codes=codes,
+            v1_request=v1_request,
         )
 
 
@@ -328,6 +345,7 @@ async def _asked(
     question = question if isinstance(question, str) else None
     body, trace_id = await _post_answer(answer._source, ask, timeout=CLIENT_TIMEOUT)
     parts = body.get("parts") if isinstance(body, Mapping) else None
+    asks = request_codes(ask)
     if (
         index is None
         or not isinstance(body, Mapping)
@@ -338,29 +356,39 @@ async def _asked(
     ):
         with describing(trace_id):
             return answer_from_v2_body(
-                body, question=question, source=answer._source, trace_id=trace_id
+                body,
+                question=question,
+                source=answer._source,
+                trace_id=trace_id,
+                codes=asks,
             )
-    codes = _cleared(answer._codes, index)
-    if codes is not None:
-        codes[index] = _asked_code(ask)
+    codes: list[str | None] = (
+        [None] * len(answer.parts) if answer._codes is None else list(answer._codes)
+    )
+    codes[index] = asks[0] if asks is not None and len(asks) == 1 else None
     with describing(trace_id):
         return answer_from_v2_body(
             replace_part(answer.raw, index, body),
             question=answer.question,
             source=answer._source,
             trace_id=trace_id,
-            codes=codes,
+            codes=None if answer._codes is None and not any(codes) else codes,
+            v1_request=None,
         )
 
 
-def _asked_code(ask: Mapping[str, Any]) -> str | None:
-    """The series code an ask of one part asks by, which its answer is checked
-    against; None for a question in words."""
-    parts = ask.get("parts")
-    if not isinstance(parts, list) or len(parts) != 1:
-        return None
-    code = _mapping(parts[0]).get("code")
-    return code if isinstance(code, str) and code else None
+def request_codes(request: Mapping[str, Any], /) -> list[str | None] | None:
+    """The series code each part of a submitted `/v2` request asks by, in part
+    order, None for a part that names none; None for a request with no part that
+    names a code, such as a question in words or a `base`. The answer to the
+    request is checked against these codes whatever the answer it came from
+    carried."""
+    parts = request.get("parts")
+    codes = [
+        code if isinstance(code := _mapping(part).get("code"), str) and code else None
+        for part in (parts if isinstance(parts, list) else [])
+    ]
+    return codes if any(codes) else None
 
 
 async def _described_in_place(
@@ -387,6 +415,7 @@ async def _described_in_place(
             source=answer._source,
             trace_id=trace_id,
             codes=codes,
+            v1_request=None,
         )
 
 
@@ -477,21 +506,39 @@ def _held(
     answer: AsyncAnswer, alternative: Alternative, part: int | str | None
 ) -> tuple[int | None, Alternative]:
     """The part that offers `alternative`, None for the refusal of a declined
-    answer; `part` names it, else the first that offers it."""
+    answer, and the alternative as this answer holds it, whose server object
+    `follow` posts.
+
+    `part` names the part, else the alternative's own place in this answer
+    binds it: the object itself, else the one place with an equal alternative.
+    A copy equal to alternatives of several places is refused, since each would
+    replace another part.
+    """
     indices = range(len(answer.parts)) if part is None else (answer._part_named(part),)
-    for index in indices:
-        if alternative in _offered(answer.parts[index]):
-            return index, alternative
-    if (
-        part is None
-        and answer.refusal is not None
-        and alternative in answer.refusal.alternatives
-    ):
-        return None, alternative
-    at = "this answer" if part is None else f"part {indices[0]}"
-    raise client_error(
-        CHOICE_INVALID, f"{cited(alternative.label)} is not an alternative of {at}."
-    )
+    places: list[tuple[int | None, Alternative]] = [
+        (index, each) for index in indices for each in _offered(answer.parts[index])
+    ]
+    if part is None and answer.refusal is not None:
+        places += [(None, each) for each in answer.refusal.alternatives]
+    for place in places:
+        if place[1] is alternative:
+            return place
+    found = [place for place in places if place[1] == alternative]
+    at = list(dict.fromkeys(index for index, _ in found))
+    if len(at) == 1:
+        return found[0]
+    named = cited(alternative.label)
+    if at:
+        listed = " and ".join(
+            "the refusal" if index is None else f"part {index}" for index in at
+        )
+        raise client_error(
+            CHOICE_INVALID,
+            f"{named} is an alternative of {listed}; name the part: "
+            "answer.follow(alternative, part=part).",
+        )
+    where = "this answer" if part is None else f"part {indices[0]}"
+    raise client_error(CHOICE_INVALID, f"{named} is not an alternative of {where}.")
 
 
 def _offered(part: Part) -> tuple[Alternative, ...]:
@@ -578,11 +625,14 @@ def answer_from_v2_body(
     source: SessionSource,
     trace_id: str | None = None,
     codes: Sequence[str | None] | None = None,
+    v1_request: Mapping[str, Any] | EllipsisType | None = ...,
 ) -> AsyncAnswer:
     """Read a decoded `/v2` answer into an `AsyncAnswer`.
 
     `codes` are as `dfo._search.answer.answer_from_body` takes them. A question
-    in words is checked against no code.
+    in words is checked against no code. `v1_request` is the `/api/v1` input a
+    narrowing `fetch` asks, None for none; left out, the question in words, if
+    any, is that input.
 
     Raises:
         ContractError: The body is not an object, its status is not one the
@@ -593,6 +643,7 @@ def answer_from_v2_body(
     """
     if not isinstance(body, Mapping):
         raise client_error(CONTRACT_VIOLATION, "The Search answer is not an object")
+    fallback = question_request(question) if v1_request is ... else v1_request
     status = body.get("status")
     if not isinstance(status, str):
         raise client_error(CONTRACT_VIOLATION, "The Search answer names no status")
@@ -620,8 +671,9 @@ def answer_from_v2_body(
             trace_id=trace_id,
             raw=body,
             _source=source,
-            _json=_saved(question, body, None, trace_id),
+            _json=_saved(question, body, None, trace_id, fallback),
             _v2=True,
+            _v1_request=fallback,
         )
     listed = body.get("parts")
     if not isinstance(listed, list) or not listed:
@@ -670,8 +722,9 @@ def answer_from_v2_body(
         raw=body,
         _source=source,
         _codes=tuple(codes) if codes is not None else None,
-        _json=_saved(question, body, codes, trace_id),
+        _json=_saved(question, body, codes, trace_id, fallback),
         _v2=True,
+        _v1_request=fallback,
     )
 
 
@@ -680,9 +733,11 @@ def _saved(
     body: Mapping[str, Any],
     codes: Sequence[str | None] | None,
     trace_id: str | None,
+    v1_request: Mapping[str, Any] | None,
 ) -> str:
     """The answer as `to_json` writes it: format 4, holding the answer whole
-    with its trace id as `trace_id`, which `from_json` takes off again."""
+    with its trace id as `trace_id`, which `from_json` takes off again, and its
+    `/api/v1` input as `v1_request` when the question does not stand for it."""
     saved: dict[str, Any] = {
         "format_version": V2_FORMAT_VERSION,
         "question": question,
@@ -690,6 +745,8 @@ def _saved(
     }
     if codes is not None:
         saved["codes"] = list(codes)
+    if v1_request != question_request(question):
+        saved["v1_request"] = v1_request
     return json.dumps(saved, ensure_ascii=False)
 
 

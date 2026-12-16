@@ -206,10 +206,9 @@ class Answer:
     # Whether the answer came from `/v2/search/resolve`, so its actions go
     # through `/v2`.
     _v2: bool = field(default=False, compare=False)
-    # The `/api/v1` Search input that asks what a `/v2` answer's search asked,
-    # which `fetch` posts to narrow, convert or stack its datasets; None when
-    # the question in words stands for it, or for an answer read back from
-    # JSON.
+    # The `/api/v1` Search input that asks what a `/v2` answer asked, which
+    # `fetch` posts to narrow, convert or stack its datasets; None when none
+    # does, as for an answer a choice or follow settled.
     _v1_request: Mapping[str, Any] | None = field(default=None, compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
@@ -257,8 +256,8 @@ class Answer:
         The answer reads as a fresh Search response does, with the same checks,
         and holds no more than the JSON does: `choose` posts back each part's
         spec and identity and a place option's `data_query` as the JSON gives
-        them, and `follow` posts a source row's `request` exactly as the JSON
-        gives it. JSON from a web page can therefore send any spec, parsed input
+        them, `follow` posts a source row's `request` exactly as the JSON gives
+        it, and a narrowing `fetch` posts format 4's `v1_request`. JSON from a web page can therefore send any spec, parsed input
         or `dataset_resubmit` input to Search and the build route through the
         client's key. With a public-tier
         key that costs quota, so rate-limit the routes per visitor; with a key
@@ -282,7 +281,9 @@ class Answer:
             InvalidRequestError: `client` is None and no default client is
                 set (`invalid_argument`).
         """
-        version, question, body, trace_id, codes = read_versioned_answer_json(text)
+        version, question, body, trace_id, codes, v1_request = (
+            read_versioned_answer_json(text)
+        )
         if client is not None:
             source = client._current
         elif cls._default_source is not None:
@@ -303,6 +304,7 @@ class Answer:
                     source=source,
                     trace_id=trace_id,
                     codes=codes,
+                    v1_request=v1_request,
                 )
         with describing(trace_id):
             return answer_from_body(
@@ -594,9 +596,10 @@ class Answer:
         `price_basis`, `base_year`), asks the `long` layout or progress, or
         stacks several datasets, reads through `/api/v1`. It asks the same
         search there and fetches that answer, and is refused when the
-        `/api/v1` answer names other datasets than this one. This path closes
-        with `/api/v1`; fetch each dataset with
-        `client.fetch(answer.datasets[i])` instead.
+        `/api/v1` answer names other datasets than this one. An answer a
+        choice or follow settled holds no search to ask again, so such a fetch
+        of it is refused before any request. This path closes with `/api/v1`;
+        fetch each dataset with `client.fetch(answer.datasets[i])` instead.
 
         Args:
             partial: Build the parts that have a reading when others do not. The
@@ -648,7 +651,8 @@ class Answer:
                 above `info`.
             InvalidRequestError: For an answer from `/v2/search/resolve` read
                 through `/api/v1`, the `/api/v1` answer names other datasets,
-                or the answer holds no search to ask there.
+                or the answer holds no search to ask there, as after a choice
+                or follow.
                 `layout="frame"` with several readings;
                 `strict` is not a bool or `progress` neither a bool nor None;
                 `window`, `entities`, `facets` or the conversion is malformed;
@@ -760,11 +764,7 @@ class Answer:
                 `/api/v1` answer names other datasets or gaps
                 (`invalid_argument`).
         """
-        request = self._v1_request or (
-            {"kind": "raw_text", "query": self.question}
-            if self.question is not None
-            else None
-        )
+        request = self._v1_request
         each = ", ".join(
             f"client.fetch(answer.datasets[{index}])"
             for index in range(len(self.datasets))
@@ -773,7 +773,8 @@ class Answer:
             raise client_error(
                 INVALID_ARGUMENT,
                 "This answer from /v2/search/resolve holds no search to ask "
-                f"/api/v1 for the fetch; fetch each dataset: {each}",
+                "/api/v1 for the fetch, since a choice or follow settled it or "
+                f"it answers no question; fetch each dataset: {each}",
                 trace_id=self.trace_id,
             )
         v1 = resolve(

@@ -12,6 +12,7 @@ import copy
 import json
 import os
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -343,12 +344,17 @@ async def test_choosing_an_option_replaces_that_part_and_keeps_the_others() -> N
     assert got.raw["parts"][0] == asked["parts"][0]
     assert got.raw["parts"][1] == {**reply["parts"][0], "index": 1}
     assert got.question == answer.question
-    assert got._codes is None
+    # The ask names a code that the reply's part does not, so that part is a gap.
+    assert got._codes == (None, "SP.POP.TOTL")
+    assert [gap.part_index for gap in got.gaps] == [1]
     conforms(got.raw, "Answer")
 
 
 async def test_an_option_ask_answered_with_several_parts_is_a_new_answer() -> None:
-    asked = with_part_option(fixture("search-4.json"), 1)
+    asked = copy.deepcopy(fixture("search-4.json"))
+    asked["parts"][1]["refusal"]["alternatives"] = [
+        {"relation": "edit", "label": "Both", "ask": {"question": "aid and debt"}}
+    ]
     reply = fixture("probe-resubmit-candidate-chosen.json")
     server = Server(served(reply))
     answer = read(asked, server)
@@ -356,6 +362,20 @@ async def test_an_option_ask_answered_with_several_parts_is_a_new_answer() -> No
     got = await answer.choose(0, part=1)
 
     assert got.raw == reply
+    assert got.question == "aid and debt"
+
+
+async def test_a_code_ask_answered_with_another_number_of_parts_is_a_violation() -> (
+    None
+):
+    asked = with_part_option(fixture("search-4.json"), 1)
+    server = Server(served(fixture("probe-resubmit-candidate-chosen.json")))
+    answer = read(asked, server)
+
+    with pytest.raises(ContractError) as caught:
+        await answer.choose(0, part=1)
+
+    assert caught.value.code == "contract_violation"
 
 
 async def test_an_option_asked_by_code_is_checked_against_its_code() -> None:
@@ -376,6 +396,122 @@ async def test_an_option_asked_by_code_is_checked_against_its_code() -> None:
     got = await answer.choose(0, part=1)
 
     assert got._codes == ("DT.TDS.DECT.CD", "SP.POP.TOTL")
+
+
+@pytest.mark.parametrize("exact", [False, True])
+async def test_an_option_asked_by_code_in_an_answer_to_words_checks_the_reply(
+    exact: bool,
+) -> None:
+    """The review's probe: a question in words carries no codes, and the
+    option's ask names one, so the reply is checked against it."""
+    asked = with_part_option(fixture("search-4.json"), 1)
+    reply = described(EDITED, fixture("search-1.json"), 0)
+    reply["parts"][0]["names"] = [
+        {"kind": "code", "text": "SP.POP.TOTL", "exact": exact}
+    ]
+    server = Server(served(reply))
+    answer = AsyncAnswer.from_json(
+        json.dumps({"format_version": 4, "question": "q", "answer": asked}),
+        client=client(server),
+    )
+
+    got = await answer.choose(0, part=1)
+
+    assert server.body(0) == {"parts": [{"text": "population", "code": "SP.POP.TOTL"}]}
+    assert [gap.part_index for gap in got.gaps] == ([] if exact else [1])
+    assert got.complete is exact
+    revived = AsyncAnswer.from_json(got.to_json(), client=client(Server()))
+    assert [gap.part_index for gap in revived.gaps] == ([] if exact else [1])
+
+
+async def test_an_alternative_binds_to_its_own_part_over_an_equal_earlier_one() -> None:
+    asked = copy.deepcopy(fixture("search-4.json"))
+    source = fixture("search-1.json")
+    reading = source["parts"][0]["alternatives"][0]
+    for part in asked["parts"]:
+        part["alternatives"] = [copy.deepcopy(reading)]
+    conforms(asked, "Answer")
+    dataset = reading["dataset"]["id"]
+    server = Server(
+        served(described(dataset, source, 0)), served(described(dataset, source, 0))
+    )
+    answer = read(asked, server)
+    supplied = answer.parts[1].alternatives[0]
+    assert supplied == answer.parts[0].alternatives[0]
+
+    got = await answer.follow(supplied)
+
+    assert server.body(0) == {"base": dataset}
+    assert got.raw["parts"][0] == asked["parts"][0]
+    assert got.raw["parts"][1]["status"] == "definite"
+    copied = copy.deepcopy(supplied)
+    with pytest.raises(InvalidRequestError, match="part 0 and part 1") as caught:
+        await answer.follow(copied)
+    assert caught.value.code == "choice_invalid"
+    assert len(server.requests) == 1
+    named = await answer.follow(copied, part=1)
+    assert named.raw["parts"][0] == asked["parts"][0]
+
+
+async def test_follow_posts_the_stored_action_over_an_equal_looking_copy() -> None:
+    """An alternative whose object differs is another alternative: Python
+    equality includes it, so a lookalike with another edit is refused."""
+    asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
+    server = Server()
+    answer = read(asked, server)
+    stored = answer.parts[0].alternatives[0]
+    forged = replace(stored, raw={**stored.raw, "edit": {"base": EDITED}})
+    assert forged != stored
+
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(forged)
+
+    assert caught.value.code == "choice_invalid"
+    assert server.requests == []
+
+
+async def test_an_answer_a_choice_settled_refuses_a_fetch_through_v1() -> None:
+    asked = fixture("search-two-parts-candidates.json")
+    chosen = fixture("probe-resubmit-candidate-chosen.json")
+    candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
+    server = Server(served(described(candidate, chosen, 1)))
+    answer = read(asked, server)
+
+    got = await answer.choose(0)
+
+    assert len(got.datasets) == 2
+    saved = json.loads(got.to_json())
+    assert saved["v1_request"] is None
+    revived = AsyncAnswer.from_json(got.to_json(), client=client(server))
+    for settled in (got, revived):
+        with pytest.raises(
+            InvalidRequestError, match=r"answer\.datasets\[1\]"
+        ) as caught:
+            await settled.fetch()
+        assert caught.value.code == "invalid_argument"
+    assert len(server.requests) == 1
+
+
+async def test_a_search_by_codes_keeps_its_v1_input_through_format_4() -> None:
+    v1 = json.loads((DATA / "search-1.json").read_text())
+    request = {
+        "kind": "parsed",
+        "parts": [{"variable_text": "debt", "source_code": "DT.X"}],
+    }
+    server = Server(json_response(200, v1))
+    answer = answer_from_v2_body(
+        fixture("search-oda-deu-ken.json"),
+        question=None,
+        source=client(server)._current,
+        v1_request=request,
+    )
+    assert json.loads(answer.to_json())["v1_request"] == request
+    revived = AsyncAnswer.from_json(answer.to_json(), client=client(server))
+
+    with pytest.raises(InvalidRequestError):
+        await revived.fetch(window="latest")
+
+    assert server.body(0)["input"] == request
 
 
 def test_replace_part_keeps_every_other_part() -> None:
