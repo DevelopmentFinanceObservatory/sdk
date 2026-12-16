@@ -72,6 +72,10 @@ type SourceKind = Literal["default", "equivalent", "same_series"]
 # Whether a source row can answer the question: `offered` or `greyed`.
 type SourceStatus = Literal["offered", "greyed"]
 
+# Who fixed the value an alternative offers: the question (`asked`), dfo-apis
+# (`assumed`) or a described dataset (`held`).
+type SettledBy = Literal["asked", "assumed", "held"]
+
 # Why a greyed source row cannot answer the question.
 type SourceReason = Literal[
     "source_excluded",
@@ -578,6 +582,11 @@ class Alternative:
         node: The graph node the alternative binds, when it names one.
         active: For a `scope` alternative, whether the part reads it now.
         available: For a `scope` alternative, whether it can be read.
+        settled_by: Who fixed the value, on a `scope` alternative of the unit
+            axis and any other alternative that carries it: `asked` (the
+            question fixed it), `assumed` (dfo-apis chose it) or `held` (a
+            described dataset holds it); another string from a newer server;
+            None where the server leaves it out.
         caveats: Codes for how the alternative's figures differ.
         rows: The rows the reading holds, when the server counts them.
         rows_exact: Whether `rows` is exact.
@@ -595,6 +604,7 @@ class Alternative:
     node: str | None = None
     active: bool | None = None
     available: bool | None = None
+    settled_by: SettledBy | str | None = None
     caveats: tuple[str, ...] = ()
     rows: int | None = None
     rows_exact: bool | None = None

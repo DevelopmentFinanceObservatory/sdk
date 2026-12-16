@@ -231,6 +231,7 @@ test("each entry point exports these names and no others", async () => {
       "Row",
       "RunOptions",
       "SearchOptions",
+      "SettledBy",
       "Severity",
       "ShareFetchOptions",
       "ShareOfOptions",

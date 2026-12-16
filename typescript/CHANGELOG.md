@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `Alternative.settledBy` says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); Null where the server leaves it out. `@developmentfinance/client/types` exports `SettledBy`.
 - `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
 - The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
 - The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.

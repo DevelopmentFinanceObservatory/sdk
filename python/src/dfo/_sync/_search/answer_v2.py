@@ -937,6 +937,7 @@ def _alternatives(value: object) -> tuple[Alternative, ...]:
             node=_text(item.get("node")),
             active=_flag(item.get("active")),
             available=_flag(item.get("available")),
+            settled_by=_text(item.get("settled_by")),
             caveats=tuple(
                 each for each in _list(item, "caveats") if isinstance(each, str)
             ),

@@ -25,7 +25,7 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 origin groups its `origin` takes.
 
 `Severity`, `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason`,
-`ResolveKind`, `SourceKind`, `SourceStatus` and `SourceReason` are the values the served contract lists for each field. A
+`ResolveKind`, `SettledBy`, `SourceKind`, `SourceStatus` and `SourceReason` are the values the served contract lists for each field. A
 field the client reads takes `Name | str`, since a newer server can send a value
 the contract does not list yet; an option the client takes, such as `kinds`,
 takes `Name`.
@@ -75,6 +75,7 @@ from dfo._core.types import (
     Refusal,
     Rendering,
     RequestedOperation,
+    SettledBy,
     SourceKind,
     SourceReason,
     SourceStatus,
@@ -188,6 +189,7 @@ __all__ = [
     "ResolvedPeriod",
     "Root",
     "Served",
+    "SettledBy",
     "Severity",
     "Share",
     "ShareTarget",

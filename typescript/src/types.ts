@@ -122,6 +122,7 @@ export type {
   PartFacts,
   PartSource,
   Refusal,
+  SettledBy,
   SourceKind,
   SourceReason,
   SourceStatus,

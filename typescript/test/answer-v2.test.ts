@@ -45,7 +45,7 @@ const V2_DATA = new URL("python/tests/data-v2/", ROOT);
 type WirePart = {
   status: string;
   dataset: { id: string };
-  alternatives?: { relation: string }[];
+  alternatives?: { relation: string; settled_by?: string }[];
   candidates: { dataset: { id: string }; reason?: string }[];
   refusal: { code: string };
 };
@@ -155,6 +155,10 @@ describe("the generated fixtures", () => {
         assert.deepEqual(
           facts.alternatives.map((each) => each.relation),
           (sent.alternatives ?? []).map((each) => each.relation),
+        );
+        assert.deepEqual(
+          facts.alternatives.map((each) => each.settledBy),
+          (sent.alternatives ?? []).map((each) => each.settled_by ?? null),
         );
         switch (part.status) {
           case "definite":

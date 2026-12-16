@@ -120,6 +120,8 @@ def test_every_generated_answer_reads(row: Mapping[str, Any]) -> None:
                 assert reason == wire["refusal"]["code"] == part.refusal.code
         relations = [a["relation"] for a in wire.get("alternatives", [])]
         assert [a.relation for a in part.alternatives] == relations
+        settled = [a.get("settled_by") for a in wire.get("alternatives", [])]
+        assert [a.settled_by for a in part.alternatives] == settled
     assert answer.datasets == tuple(
         dict.fromkeys(
             part.spec.spec_id
