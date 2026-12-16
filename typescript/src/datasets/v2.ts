@@ -22,7 +22,15 @@
  * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
  * `fetchVersions` fetches several versions, one after another under one deadline, into one
  * Dataset of a member each. A 308 from any of these routes is followed with the same method and
- * body, at most `MOVES_MAX` times.
+ * body, at most `MOVES_MAX` times. `servedIdentity` reads the version the facts must name from the
+ * URL the facts came from, so an exact version the server moved to its kept version is the kept
+ * version's member, which records the requested ids as `movedFrom`. Requests the server moved to
+ * one version make one member.
+ *
+ * An exact version that answers `410 version_expired` is rebuilt once: the problem's `next` names
+ * the version request with `rebuild=` the expired `cv_`, which the fetch sends as it sends the
+ * latest version's. A rebuild that returns the same `cv_` gives its member; one that returns
+ * another raises `VersionUnavailableError`, downloading nothing.
  *
  * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
  * `Transport.fetchSigned` asks the rows URL again with `follow` and the browser follows the
@@ -44,6 +52,7 @@ import {
   InvalidRequestError,
   messageOf,
   NotFoundError,
+  optionsOf,
   PermissionDeniedError,
   RateLimitError,
   ServerError,
@@ -51,7 +60,8 @@ import {
   VersionUnavailableError,
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
-import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import type { VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import { Dataset, type FetchedMember } from "./dataset.ts";
@@ -115,6 +125,7 @@ export function v2Error(error: DfoError): DfoError {
   });
 }
 
+/** A response and the URL it came from, after every move the request followed. */
 export type Sent = { response: RawResponse; url: URL };
 
 export type V2Call = { deadline: number; signal?: AbortSignal | undefined };
@@ -195,7 +206,7 @@ export async function send(
       follow = true;
       continue;
     }
-    if (response.status !== 308) return { response, url };
+    if (response.status !== 308) return { response, url: response.endedUrl ?? url };
     moves += 1;
     if (moves > MOVES_MAX) {
       throw clientError("contract_violation", {
@@ -235,6 +246,43 @@ export function objectOf(sent: Sent): Record<string, unknown> {
 }
 
 const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+
+/** The dataset and version ids a facts route's path names: `.../datasets/{id}/versions/{cv}`,
+ *  or `.../datasets/{id}/versions` for the version request, which names no version. */
+const FACTS_PATH = /\/datasets\/([^/]+)\/versions(?:\/([^/]+))?$/;
+
+/**
+ * The dataset version a facts response served: the facts' `dataset` and `id`, which must be the
+ * ids the path of the URL the response came from names, after every 308 the request followed.
+ * The version request's path names the dataset alone. A request the server never moved ends on
+ * the URL it named, so its facts must name the version it asked for.
+ *
+ * @throws {ContractError} The URL is not a facts route, or the facts name another dataset or
+ *   version than its path (`contract_violation`).
+ */
+export function servedIdentity(
+  sent: Sent,
+  facts: Readonly<Record<string, unknown>>,
+): VersionRefMember {
+  const named = FACTS_PATH.exec(sent.url.pathname);
+  const dataset = facts["dataset"];
+  const version = facts["id"];
+  if (
+    named === null ||
+    typeof dataset !== "string" ||
+    typeof version !== "string" ||
+    dataset !== named[1] ||
+    (named[2] !== undefined && version !== named[2])
+  ) {
+    throw clientError("contract_violation", {
+      detail:
+        `${sent.url.pathname} answered the facts of ${JSON.stringify(dataset)} at ` +
+        `${JSON.stringify(version)}, which its path does not name.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
+  return { dataset, version };
+}
 
 /** The rows URL and SHA-256 hex of the facts' canonical Parquet. */
 function parquetOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
@@ -441,6 +489,8 @@ export async function datasetFromFacts(
  * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
  * @throws {ContractError} A response the contract does not give, or facts of another version
  *   than `version`.
+ * @throws {VersionUnavailableError} `version` has expired and its rebuild refused, or returned
+ *   another version, which `newestVersion` names (`version_expired`).
  * @throws {DfoError} A problem, mapped by its `action` and status.
  */
 export function fetchVersion(
@@ -487,13 +537,69 @@ export async function fetchVersions(
     });
   }
   const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
-  const members: FetchedMember[] = [];
+  // Members keyed by the version the server served, so requests it moved to one version make one
+  // member, which answers each and downloads its file once.
+  const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
   let fetchedAt: Date | undefined;
-  for (const { dataset, version } of versions) {
-    members.push(await versionMember(transport, base, dataset, version, { strict, call }));
+  for (const [index, requested] of versions.entries()) {
+    const read = await versionFacts(transport, base, requested, call);
+    const { dataset, version } = read.served;
+    const moves = movesOf(requested, read.served);
+    const held = members.get(`${dataset} ${version}`);
+    if (held !== undefined) {
+      members.set(`${dataset} ${version}`, {
+        member: withMoves(held.member, moves),
+        requested: held.requested,
+      });
+      continue;
+    }
+    const other = [...members.values()].find(({ member }) => member.spec.spec_id === dataset);
+    if (other !== undefined) {
+      throw new FormatError(
+        "repeated_spec_id",
+        `/members/${index}/dataset`,
+        `${requestText(requested)} was served as ${dataset} at ${version}, and ` +
+          `${requestText(other.requested)} as ${dataset} at ${other.member.contentVersion}; ` +
+          "a ref holds each dataset once, so fetch them in separate refs",
+      );
+    }
+    const member = await memberOf(transport, read.facts, read.sent, moves, { strict, call });
     fetchedAt ??= new Date();
+    members.set(`${dataset} ${version}`, { member, requested });
   }
-  return Dataset.create(members, { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) });
+  return Dataset.create(
+    [...members.values()].map(({ member }) => member),
+    { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) },
+  );
+}
+
+/** One version a `/v2` fetch asks for: a dataset's exact version, or its latest. */
+type RequestedVersion = { dataset: string; version?: string | undefined };
+
+/** A requested version as an error names it: `spec_… at cv_…`, or `spec_… (latest)`. */
+const requestText = ({ dataset, version }: RequestedVersion): string =>
+  version === undefined ? `${dataset} (latest)` : `${dataset} at ${version}`;
+
+/** The requested exact version, when the server served another in its place. */
+function movesOf(requested: RequestedVersion, served: VersionRefMember): VersionRefMember[] {
+  const { dataset, version } = requested;
+  if (version === undefined) return [];
+  return dataset === served.dataset && version === served.version ? [] : [{ dataset, version }];
+}
+
+/** `member` with `moves` added to the requested ids it records, each pair once. */
+function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): FetchedMember {
+  const movedFrom = [...(member.movedFrom ?? [])];
+  for (const move of moves) {
+    if (
+      !movedFrom.some(
+        ({ dataset, version }) => dataset === move.dataset && version === move.version,
+      )
+    ) {
+      movedFrom.push(move);
+    }
+  }
+  return movedFrom.length === 0 ? member : { ...member, movedFrom };
 }
 
 /** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
@@ -511,33 +617,63 @@ function checkIds(datasetId: unknown, version: unknown): void {
   }
 }
 
-/** The member of one version: its facts, read at the exact version or through the version
- *  request, and its canonical Parquet. */
-async function versionMember(
+/** A version's facts, the response that carried them, and the version `servedIdentity` reads
+ *  from the URL it came from. */
+type ServedFacts = { facts: Record<string, unknown>; sent: Sent; served: VersionRefMember };
+
+/** The facts of one requested version, read at the exact version or through the version
+ *  request. An exact version that answers `410 version_expired` is rebuilt once through the
+ *  request its problem's `next` names, as `expiredRebuild` reads it. */
+async function versionFacts(
   transport: Transport,
   base: URL,
-  datasetId: string,
-  version: string | undefined,
-  options: { strict: boolean; call: V2Call },
-): Promise<FetchedMember> {
-  const { call } = options;
-  if (version !== undefined) {
-    const sent = await send(
+  { dataset, version }: RequestedVersion,
+  call: V2Call,
+): Promise<ServedFacts> {
+  const read = (sent: Sent): ServedFacts => {
+    const facts = objectOf(sent);
+    return { facts, sent, served: servedIdentity(sent, facts) };
+  };
+  if (version === undefined) {
+    return read(
+      await versionRequest(
+        transport,
+        new URL(`${base.href}/datasets/${dataset}/versions`),
+        {},
+        call,
+      ),
+    );
+  }
+  let sent: Sent;
+  try {
+    sent = await send(
       transport,
       "GET",
-      new URL(`${base.href}/datasets/${datasetId}/versions/${version}`),
+      new URL(`${base.href}/datasets/${dataset}/versions/${version}`),
       call,
     );
-    if (sent.response.status !== 200) throw unexpected(sent, "GET");
-    return memberOf(transport, objectOf(sent), sent, version, options);
+  } catch (failure) {
+    const rebuild = expiredRebuild(transport, base, failure, version);
+    if (rebuild === null) throw failure;
+    const rebuilt = read(await versionRequest(transport, rebuild.url, rebuild.body, call));
+    if (rebuilt.served.version !== version) {
+      throw rebuiltElsewhere(rebuild.expired, { dataset, version }, rebuilt.served.version);
+    }
+    return rebuilt;
   }
-  let sent = await send(
-    transport,
-    "POST",
-    new URL(`${base.href}/datasets/${datasetId}/versions`),
-    call,
-    { json: {}, wait: true },
-  );
+  if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  return read(sent);
+}
+
+/** Sends the version request at `url` with `body` and returns the response that holds the
+ *  facts: its 200 or 201, or the version a 202's job built, read at the job's result. */
+async function versionRequest(
+  transport: Transport,
+  url: URL,
+  body: Record<string, unknown>,
+  call: V2Call,
+): Promise<Sent> {
+  let sent = await send(transport, "POST", url, call, { json: body, wait: true });
   if (sent.response.status === 202) {
     const href = await finishedJob(transport, objectOf(sent), sent, call);
     sent = await send(transport, "GET", transport.originUrl(href), call);
@@ -545,30 +681,76 @@ async function versionMember(
   } else if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");
   }
-  return memberOf(transport, objectOf(sent), sent, undefined, options);
+  return sent;
+}
+
+/** The version request a `410 version_expired` for `version` names in its problem's `next`:
+ *  a POST on the API's origin to a dataset's `/versions` under the v2 base URL, whose `rebuild`
+ *  is `version`. Null for any other failure, or when `next` names no such request. */
+function expiredRebuild(
+  transport: Transport,
+  base: URL,
+  failure: unknown,
+  version: string,
+): { url: URL; body: Record<string, unknown>; expired: DfoError } | null {
+  if (!(failure instanceof DfoError) || failure.status !== 410) return null;
+  if (failure.code !== "version_expired") return null;
+  for (const entry of list(failure.problem?.["next"])) {
+    const next = objectAt(entry);
+    const href = next["href"];
+    if (next["method"] !== "POST" || typeof href !== "string") continue;
+    let url: URL;
+    try {
+      url = transport.originUrl(href);
+    } catch {
+      continue;
+    }
+    // Exactly one rebuild= value, the version that expired.
+    const rebuilds = url.searchParams.getAll("rebuild");
+    if (
+      url.pathname.startsWith(`${base.pathname}/datasets/`) &&
+      /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(base.pathname.length)) &&
+      rebuilds.length === 1 &&
+      rebuilds[0] === version
+    ) {
+      return { url, body: isRecord(next["body"]) ? next["body"] : {}, expired: failure };
+    }
+  }
+  return null;
+}
+
+/** The error of an expired version whose rebuild returned another version, `built`: the
+ *  `version_expired` refusal, naming the version the rebuild returned as the newest. */
+function rebuiltElsewhere(
+  expired: DfoError,
+  { dataset, version }: VersionRefMember,
+  built: unknown,
+): VersionUnavailableError {
+  const newest = typeof built === "string" ? built : null;
+  return new VersionUnavailableError({
+    ...optionsOf(expired),
+    detail:
+      `${dataset} at ${version} can no longer be fetched: its rebuild returned ` +
+      `${JSON.stringify(built)}. Fetch the dataset's latest version to read newer data.`,
+    retryable: false,
+    retryAfterMs: null,
+    newestVersion: newest,
+  });
 }
 
 /**
- * The member of a version's facts and the canonical Parquet they name.
+ * The member of a version's facts and the canonical Parquet they name, recording `movedFrom`, the
+ * requested exact versions the server moved to this one, when there are any.
  *
- * @throws {ContractError} The facts name another version than `version`, when given, or no
- *   Parquet file (`contract_violation`).
+ * @throws {ContractError} The facts name no Parquet file (`contract_violation`).
  */
 async function memberOf(
   transport: Transport,
   facts: Record<string, unknown>,
   sent: Sent,
-  version: string | undefined,
+  movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  if (version !== undefined && facts["id"] !== version) {
-    throw clientError("contract_violation", {
-      detail:
-        `${sent.url.pathname} answered the facts of ${JSON.stringify(facts["id"])}, ` +
-        `not ${version}.`,
-      traceId: traceIdOf(sent.response.headers),
-    });
-  }
   const { href, sha256 } = parquetOf(facts, sent);
   noteWarnings(
     transport,
@@ -584,5 +766,6 @@ async function memberOf(
         `${sha256}.`,
     });
   }
-  return memberFromFacts(facts, data, digest);
+  const member = memberFromFacts(facts, data, digest);
+  return movedFrom.length === 0 ? member : { ...member, movedFrom };
 }

@@ -242,6 +242,8 @@ class FetchedMember:
             when the cache recorded no time for it.
         from_cache: Whether `data` was read from the cache.
         v2: Whether the version came through the `/v2` data path.
+        moved_from: The exact versions a `/v2` fetch asked for that the server
+            moved to this one.
     """
 
     parts: tuple[str, ...]
@@ -256,6 +258,7 @@ class FetchedMember:
     fetched_at: datetime | None = None
     from_cache: bool = False
     v2: bool = False
+    moved_from: tuple[VersionRefMember, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1651,6 +1654,7 @@ def build_dataset(
                 pinned=pinned,
                 held_until=held_until,
                 _v2=fetched.v2,
+                _moved_from=fetched.moved_from,
             )
         )
         warnings.extend(parse_notices(fetched.manifest.get("warnings")))

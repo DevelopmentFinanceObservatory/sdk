@@ -20,7 +20,7 @@ import {
   ServerError,
   VersionUnavailableError,
 } from "../src/core/errors.ts";
-import { DatasetRef, isVersionMember } from "../src/core/ref.ts";
+import { DatasetRef, FormatError, isVersionMember } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
@@ -335,6 +335,17 @@ describe("a /v2 fetch", () => {
     assert.equal(data.members[0]!.spec.spec_id, DATASET);
   });
 
+  test("a rows 302 to another host is refused before any request", async () => {
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      moved("https://elsewhere.example/object", 302),
+      file(),
+    );
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+    assert.equal(error.code, "contract_violation");
+    assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
+  });
+
   test("refuses a file that misses its digest", async () => {
     const { fetch } = mockFetch(json(facts()), signedRedirect, file(new Uint8Array([1, 2, 3])));
     const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
@@ -532,6 +543,81 @@ describe("one version through /api/v1 and /v2", () => {
   });
 });
 
+describe("an expired exact version", () => {
+  const expired = problemOf(
+    410,
+    "version_expired",
+    "fix",
+    {},
+    {
+      next: [
+        { method: "GET", href: `/v2/datasets/${DATASET}` },
+        {
+          method: "POST",
+          href: `/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
+          tool: "get_data",
+        },
+      ],
+    },
+  );
+  const rebuild = `POST ${VERSIONS}?rebuild=${VERSION}`;
+
+  test("an expired exact version rebuilds through next", async () => {
+    const { fetch, seen } = mockFetch(expired, json(facts(), 201), signedRedirect, file());
+    const data = await fetchVersion(transportOf(fetch), DATASET, { version: VERSION });
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild, `GET ${ROWS}`, `GET ${SIGNED}`]);
+    assert.equal(seen[1]!.body, "{}");
+    assert.equal(seen[1]!.headers.get("prefer"), "wait=60");
+    await assertVersion(data);
+  });
+
+  test("raises a rebuild's version_replaced and asks once", async () => {
+    const { fetch, seen } = mockFetch(expired, problemOf(410, "version_replaced", "fix"));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_replaced");
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild]);
+  });
+
+  test("raises a rebuild that returns another version and downloads nothing", async () => {
+    const other = `cv_${"5".repeat(32)}`;
+    const { fetch, seen } = mockFetch(expired, json({ ...facts(), id: other }, 201));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_expired");
+    assert.equal(error.newestVersion, other);
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild]);
+  });
+
+  const versions = `/v2/datasets/${DATASET}/versions`;
+  for (const [name, next] of [
+    [
+      "another origin",
+      { method: "POST", href: `https://elsewhere.example${versions}?rebuild=${VERSION}` },
+    ],
+    ["another cv_", { method: "POST", href: `${versions}?rebuild=cv_${"6".repeat(32)}` }],
+    ["no rebuild=", { method: "POST", href: versions }],
+    [
+      "two rebuild= values",
+      { method: "POST", href: `${versions}?rebuild=${VERSION}&rebuild=${VERSION}` },
+    ],
+    ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data?rebuild=${VERSION}` }],
+    ["a GET", { method: "GET", href: `${versions}?rebuild=${VERSION}` }],
+  ] as const) {
+    test(`raises the 410 when next names ${name}, asking nothing more`, async () => {
+      const { fetch, seen } = mockFetch(
+        problemOf(410, "version_expired", "fix", {}, { next: [next] }),
+      );
+      const error = await rejection(
+        fetchVersion(transportOf(fetch), DATASET, { version: VERSION }),
+      );
+      assert.ok(error instanceof VersionUnavailableError);
+      assert.equal(error.code, "version_expired");
+      assert.equal(seen.length, 1);
+    });
+  }
+});
+
 describe("a ref of a /v2 version", () => {
   /** `VERSION` of `DATASET`, fetched through the version request. */
   async function v2Dataset(): Promise<Dataset> {
@@ -575,6 +661,94 @@ describe("a ref of a /v2 version", () => {
     const { fetch } = mockFetch(json(facts({ stored: true })));
     const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
     assert.equal(error.code, "contract_violation");
+  });
+
+  test("fetch of an old cv follows the move to the kept version", async () => {
+    const oldVersion = `cv_${"3".repeat(32)}`;
+    const old = new DatasetRef([{ dataset: OLD_ID, version: oldVersion }]);
+    const { fetch, seen } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(old);
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `GET ${V2}/datasets/${OLD_ID}/versions/${oldVersion}`,
+      `GET ${VERSION_URL}`,
+    ]);
+    assert.deepEqual(
+      data.members.map((member) => [member.spec.spec_id, member.contentVersion]),
+      [[DATASET, VERSION]],
+    );
+    assert.deepEqual(data.ref.members, [
+      { dataset: DATASET, version: VERSION, movedFrom: [{ dataset: OLD_ID, version: oldVersion }] },
+    ]);
+    assert.deepEqual(JSON.parse(JSON.stringify(data.ref)), {
+      format_version: 3,
+      members: [{ dataset: DATASET, version: VERSION }],
+    });
+    assert.ok(data.ref.sameData(old));
+    assert.ok(old.sameData(data.ref));
+    assert.ok(!data.ref.equals(old));
+  });
+
+  test("two refs that move to one dataset save and load", async () => {
+    const olds = [`cv_${"3".repeat(32)}`, `cv_${"4".repeat(32)}`];
+    const second = "spec_5d1c0e3f2b4a69788796a5b4c3d2e1f0";
+    const ref = new DatasetRef([
+      { dataset: OLD_ID, version: olds[0]! },
+      { dataset: second, version: olds[1]! },
+    ]);
+    const { fetch, seen } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(ref);
+    assert.equal(calls(seen).filter((call) => call === `GET ${SIGNED}`).length, 1);
+    assert.equal(data.members.length, 1);
+    assert.deepEqual(data.ref.members, [
+      {
+        dataset: DATASET,
+        version: VERSION,
+        movedFrom: [
+          { dataset: OLD_ID, version: olds[0] },
+          { dataset: second, version: olds[1] },
+        ],
+      },
+    ]);
+    const reopened = DatasetRef.fromJSON(JSON.stringify(data.ref));
+    assert.deepEqual(reopened.members, [{ dataset: DATASET, version: VERSION }]);
+    assert.ok((await Dataset.fromBytes(await data.toBytes())).ref.equals(reopened));
+  });
+
+  test("two refs that move to one dataset at two versions are refused", async () => {
+    const olds = [`cv_${"3".repeat(32)}`, `cv_${"4".repeat(32)}`];
+    const second = "spec_5d1c0e3f2b4a69788796a5b4c3d2e1f0";
+    const ref = new DatasetRef([
+      { dataset: OLD_ID, version: olds[0]! },
+      { dataset: second, version: olds[1]! },
+    ]);
+    const { fetch, seen } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+      moved(`/v2/datasets/${DATASET}/versions/${OTHER_VERSION}`, 308),
+      json({ ...facts({ stored: true }), id: OTHER_VERSION }),
+    );
+    const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
+    assert.ok(error instanceof FormatError);
+    assert.equal(error.code, "repeated_spec_id");
+    assert.equal(error.pointer, "/members/1/dataset");
+    for (const id of [OLD_ID, olds[0]!, second, olds[1]!, DATASET, VERSION, OTHER_VERSION]) {
+      assert.ok(error.message.includes(id), id);
+    }
+    assert.equal(seen.length, 6);
   });
 
   test("is refused on a v1 client, which names dataApi, without a request", async () => {
@@ -666,6 +840,30 @@ describe("a /v2 fetch in a browser", () => {
     assert.deepEqual(modes, ["manual", "follow"]);
     assert.equal(seen[1]!.body, "{}");
     await assertVersion(data);
+  });
+
+  test("a followed request carries no caller header", async () => {
+    const { fetch, seen } = mockFetch(
+      opaqueRedirect,
+      () => endedAt(json(facts())(), VERSIONS),
+      signedRedirect,
+      file(),
+    );
+    const transport = transportOf(fetch, {
+      defaultHeaders: { "x-team": "research" },
+      headerProvider: () => ({ "x-session": "s1" }),
+    });
+    await fetchVersion(transport, OLD_ID);
+    const [first, followed] = seen;
+    assert.equal(first!.headers.get("x-team"), "research");
+    assert.equal(first!.headers.get("x-session"), "s1");
+    const allowed = new Set(["authorization", "accept", "content-type", "prefer"]);
+    const sent = [...followed!.headers.keys()];
+    assert.deepEqual(
+      sent.filter((name) => !allowed.has(name)),
+      [],
+    );
+    assert.equal(followed!.headers.get("prefer"), "wait=60");
   });
 
   test("refuses a followed 308 that ends off the API's origin", async () => {

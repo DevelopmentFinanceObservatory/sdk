@@ -22,7 +22,17 @@ it is on the storage host. The file must hash to the facts'
 `files.parquet.sha256`. `dataset_from_versions` makes the `Dataset` from the
 facts and the file. `fetch_versions` fetches several versions, one after
 another under one deadline, into one Dataset of a member each. A 308 from any of these routes is followed with the same method
-and body, at most `_MOVES_MAX` times.
+and body, at most `_MOVES_MAX` times. `served_identity` reads the version the
+facts must name from the URL the facts came from, so an exact version the
+server moved to its kept version is the kept version's member, which records
+the requested ids as `moved_from`. Requests the server moved to one version
+make one member.
+
+An exact version that answers `410 version_expired` is rebuilt once: the
+problem's `next` names the version request with `rebuild=` the expired `cv_`,
+which the fetch sends as it sends the latest version's. A rebuild that returns
+the same `cv_` gives its member; one that returns another raises
+`VersionUnavailableError`, downloading nothing.
 
 A problem maps by its `action`: `retry` is retryable and keeps the class of its
 status, `fix` raises `InvalidRequestError` and `stop` `PermissionDeniedError`,
@@ -33,9 +43,11 @@ retryable refusal, such as `503 service_unavailable` with cause
 client's `max_retries` allows.
 """
 
+import dataclasses
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx2
 
@@ -56,10 +68,10 @@ from dfo._core.errors import (
     recast,
     status_class,
 )
-from dfo._core.refs import OPS_ID
+from dfo._core.refs import OPS_ID, VersionRefMember
 from dfo._core.refusals import problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CONTENT_VERSION, SPEC_ID
+from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
@@ -250,6 +262,45 @@ def _object_at(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+# The dataset and version ids a facts route's path names:
+# `.../datasets/{id}/versions/{cv}`, or `.../datasets/{id}/versions` for the
+# version request, which names no version.
+_FACTS_PATH = re.compile(r"/datasets/([^/]+)/versions(?:/([^/]+))?")
+
+
+def served_identity(
+    response: httpx2.Response, facts: Mapping[str, Any]
+) -> VersionRefMember:
+    """The dataset version a facts response served: the facts' `dataset` and
+    `id`, which must be the ids the path of the URL the response came from
+    names, after every 308 the request followed. The version request's path
+    names the dataset alone. A request the server never moved ends on the URL
+    it named, so its facts must name the version it asked for.
+
+    Raises:
+        ContractError: The URL is not a facts route, or the facts name another
+            dataset or version than its path (`contract_violation`).
+    """
+    path = response.request.url.path
+    named = _FACTS_PATH.search(path)
+    dataset, version = facts.get("dataset"), facts.get("id")
+    if (
+        named is None
+        or named.end() != len(path)
+        or not isinstance(dataset, str)
+        or not isinstance(version, str)
+        or dataset != named[1]
+        or (named[2] is not None and version != named[2])
+    ):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"{path} answered the facts of {dataset!r} at {version!r}, which its "
+            "path does not name",
+            trace_id=trace_id_of(response),
+        )
+    return VersionRefMember(dataset=dataset, version=version)
+
+
 def _job_problem(
     job: Mapping[str, Any], response: httpx2.Response, origin: str
 ) -> DfoError:
@@ -360,6 +411,9 @@ async def fetch_version(
             (`digest_mismatch`).
         ContractError: A response the contract does not give, or facts of
             another version than `version`.
+        VersionUnavailableError: `version` has expired and its rebuild refused,
+            or returned another version, which `newest_version` names
+            (`version_expired`).
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
     return await fetch_versions(
@@ -407,13 +461,64 @@ async def fetch_versions(
             'A /v2 fetch needs a client built with data_api="v2"',
         )
     deadline = transport.deadline(transport.call_timeout(timeout))
-    members = [
-        await _version_member(
-            transport, dataset_id, version, strict=strict, deadline=deadline
+    # Members keyed by the version the server served, so requests it moved to
+    # one version make one member, which answers each and downloads its file once.
+    members: dict[tuple[str, str], tuple[FetchedMember, tuple[str, str | None]]] = {}
+    for index, (dataset_id, version) in enumerate(versions):
+        facts, response, served = await _version_facts(
+            transport, dataset_id, version, deadline=deadline
         )
-        for dataset_id, version in versions
-    ]
-    return await async_offload(dataset_from_versions, members, caller=transport.caller)
+        moves = _moves((dataset_id, version), served)
+        key = (served.dataset, served.version)
+        if (held := members.get(key)) is not None:
+            members[key] = (_with_moves(held[0], moves), held[1])
+            continue
+        for member, requested in members.values():
+            if member.spec.spec_id == served.dataset:
+                raise FormatError(
+                    "repeated_spec_id",
+                    f"/members/{index}/dataset",
+                    f"{_request_text((dataset_id, version))} was served as "
+                    f"{served.dataset} at {served.version}, and "
+                    f"{_request_text(requested)} as {served.dataset} at "
+                    f"{member.content_version}; a ref holds each dataset once, so "
+                    "fetch them in separate refs",
+                )
+        member = await _member(
+            transport, facts, response, moves, strict=strict, deadline=deadline
+        )
+        members[key] = (member, (dataset_id, version))
+    return await async_offload(
+        dataset_from_versions,
+        [member for member, _ in members.values()],
+        caller=transport.caller,
+    )
+
+
+def _request_text(requested: tuple[str, str | None]) -> str:
+    """A requested version as an error names it: `spec_… at cv_…`, or
+    `spec_… (latest)`."""
+    dataset_id, version = requested
+    return f"{dataset_id} (latest)" if version is None else f"{dataset_id} at {version}"
+
+
+def _moves(
+    requested: tuple[str, str | None], served: VersionRefMember
+) -> tuple[VersionRefMember, ...]:
+    """The requested exact version, when the server served another in its place."""
+    dataset_id, version = requested
+    if version is None or (dataset_id, version) == (served.dataset, served.version):
+        return ()
+    return (VersionRefMember(dataset=dataset_id, version=version),)
+
+
+def _with_moves(
+    member: FetchedMember, moves: Sequence[VersionRefMember]
+) -> FetchedMember:
+    """`member` with `moves` added to the requested ids it records, each once."""
+    moved_from = list(member.moved_from)
+    moved_from.extend(move for move in moves if move not in moved_from)
+    return dataclasses.replace(member, moved_from=tuple(moved_from))
 
 
 def _check_ids(dataset_id: object, version: object) -> None:
@@ -434,45 +539,65 @@ def _check_ids(dataset_id: object, version: object) -> None:
         )
 
 
-async def _version_member(
+async def _version_facts(
     transport: AsyncTransport,
     dataset_id: str,
     version: str | None,
     *,
-    strict: bool,
     deadline: float | None,
-) -> FetchedMember:
-    """The member of one version: its facts, read at the exact version or
-    through the version request, and its canonical Parquet."""
+) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
+    """The facts of one requested version, the response that carried them, and
+    the version `served_identity` reads from the URL it came from. The facts are
+    read at the exact version or through the version request. An exact version
+    that answers `410 version_expired` is rebuilt once through the request its
+    problem's `next` names, as `_expired_rebuild` reads it."""
     base = transport.v2_base_url
-    if version is not None:
+    if version is None:
+        response = await _version_request(
+            transport, f"{base}/datasets/{dataset_id}/versions", {}, deadline
+        )
+        facts = _object(response)
+        return facts, response, served_identity(response, facts)
+    try:
         response = await _send(
             transport,
             "GET",
             f"{base}/datasets/{dataset_id}/versions/{version}",
             deadline=deadline,
         )
-        if response.status_code != 200:
-            raise _unexpected(response)
-        return await _member(
-            transport,
-            _object(response),
-            response,
-            version,
-            strict=strict,
-            deadline=deadline,
-        )
+    except DfoError as failure:
+        rebuild = _expired_rebuild(transport, failure, version)
+        if rebuild is None:
+            raise
+        url, body = rebuild
+        response = await _version_request(transport, url, body, deadline)
+        facts = _object(response)
+        served = served_identity(response, facts)
+        if served.version != version:
+            requested = VersionRefMember(dataset=dataset_id, version=version)
+            raise _rebuilt_elsewhere(failure, requested, served.version) from None
+        return facts, response, served
+    if response.status_code != 200:
+        raise _unexpected(response)
+    facts = _object(response)
+    return facts, response, served_identity(response, facts)
+
+
+async def _version_request(
+    transport: AsyncTransport,
+    url: str,
+    body: Mapping[str, Any],
+    deadline: float | None,
+) -> httpx2.Response:
+    """Send the version request at `url` with `body` and return the response
+    that holds the facts: its 200 or 201, or the version a 202's job built,
+    read at the job's result."""
     response = await _send(
-        transport,
-        "POST",
-        f"{base}/datasets/{dataset_id}/versions",
-        deadline=deadline,
-        json={},
-        wait=True,
+        transport, "POST", url, deadline=deadline, json=body, wait=True
     )
     match response.status_code:
         case 200 | 201:
-            pass
+            return response
         case 202:
             href = await _finished_job(transport, _object(response), response, deadline)
             response = await _send(
@@ -480,40 +605,82 @@ async def _version_member(
             )
             if response.status_code != 200:
                 raise _unexpected(response)
+            return response
         case _:
             raise _unexpected(response)
-    return await _member(
-        transport,
-        _object(response),
-        response,
-        None,
-        strict=strict,
-        deadline=deadline,
+
+
+def _expired_rebuild(
+    transport: AsyncTransport, failure: DfoError, version: str
+) -> tuple[str, Mapping[str, Any]] | None:
+    """The version request a `410 version_expired` for `version` names in its
+    problem's `next`, as its URL and body: a POST on the API's origin to a
+    dataset's `/versions` under the v2 base URL, whose `rebuild` is `version`.
+    None for any other failure, or when `next` names no such request."""
+    if failure.status != 410 or failure.code != "version_expired":
+        return None
+    problem = failure.problem if isinstance(failure.problem, Mapping) else {}
+    entries = problem.get("next")
+    base_path = urlsplit(str(transport.v2_base_url)).path
+    for entry in entries if isinstance(entries, list) else ():
+        next_request = _object_at(entry)
+        href = next_request.get("href")
+        if next_request.get("method") != "POST" or not isinstance(href, str):
+            continue
+        try:
+            url = transport.origin_url(href)
+        except DfoError:
+            continue
+        parts = urlsplit(url)
+        if (
+            parts.path.startswith(f"{base_path}/datasets/")
+            and _REBUILD_PATH.fullmatch(parts.path.removeprefix(base_path))
+            and parse_qs(parts.query, keep_blank_values=True).get("rebuild")
+            == [version]
+        ):
+            return url, _object_at(next_request.get("body"))
+    return None
+
+
+# The path of a dataset's version request under the v2 base URL.
+_REBUILD_PATH = re.compile(r"/datasets/[^/]+/versions")
+
+
+def _rebuilt_elsewhere(
+    expired: DfoError, requested: VersionRefMember, built: object
+) -> VersionUnavailableError:
+    """The error of an expired version whose rebuild returned another version,
+    `built`: the `version_expired` refusal, naming the version the rebuild
+    returned as the newest."""
+    error = recast(
+        expired,
+        VersionUnavailableError,
+        message=f"{requested.dataset} at {requested.version} can no longer be "
+        f"fetched: its rebuild returned {built!r}. Fetch the dataset's latest "
+        "version to read newer data.",
+        retryable=False,
+        retry_after=None,
     )
+    error.newest_version = built if isinstance(built, str) else None
+    return error
 
 
 async def _member(
     transport: AsyncTransport,
     facts: Mapping[str, Any],
     response: httpx2.Response,
-    version: str | None,
+    moved_from: tuple[VersionRefMember, ...],
     *,
     strict: bool,
     deadline: float | None,
 ) -> FetchedMember:
-    """The member of a version's facts and the canonical Parquet they name.
+    """The member of a version's facts and the canonical Parquet they name,
+    recording `moved_from`, the requested exact versions the server moved to
+    this one, when there are any.
 
     Raises:
-        ContractError: The facts name another version than `version`, when
-            given, or no Parquet file (`contract_violation`).
+        ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    if version is not None and facts.get("id") != version:
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"{response.request.url.path} answered the facts of "
-            f"{facts.get('id')!r}, not {version}",
-            trace_id=trace_id_of(response),
-        )
     href, sha256 = _parquet(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     data = await _rows(transport, transport.origin_url(href), deadline)
@@ -525,4 +692,5 @@ async def _member(
             f"The Parquet file hashes to {digest}, not the sha256 its version's "
             f"facts give, {sha256}",
         )
-    return member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    return dataclasses.replace(member, moved_from=moved_from) if moved_from else member

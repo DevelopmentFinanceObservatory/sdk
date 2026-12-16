@@ -96,10 +96,16 @@ class VersionRefMember:
     Attributes:
         dataset: The dataset's id, `spec_<hex>`.
         version: The version's id, `cv_<hex>`.
+        moved_from: The exact versions a fetch asked for that the server moved
+            to this one, which holds the same rows. `same_data` counts a ref
+            naming any of them as the same data, and `==` leaves them out. The
+            stored format writes the served ids alone, so a ref read from JSON
+            has none.
     """
 
     dataset: str
     version: str
+    moved_from: tuple["VersionRefMember", ...] = field(default=(), compare=False)
 
     @override
     def __repr__(self) -> str:
@@ -143,6 +149,11 @@ class Member:
     # Whether the version came through the `/v2` data path, so its ref member
     # is a `VersionRefMember`.
     _v2: bool = field(default=False, repr=False)
+    # The exact versions a `/v2` fetch asked for that the server moved to this
+    # one. A saved file keeps the served ids alone.
+    _moved_from: tuple[VersionRefMember, ...] = field(
+        default=(), repr=False, compare=False
+    )
 
     @override
     def __repr__(self) -> str:
@@ -159,7 +170,9 @@ class Member:
         version fetched through the `/v2` data path."""
         if self._v2:
             return VersionRefMember(
-                dataset=self.spec.spec_id, version=self.content_version
+                dataset=self.spec.spec_id,
+                version=self.content_version,
+                moved_from=self._moved_from,
             )
         return RefMember(
             parts=self.parts,
@@ -473,7 +486,8 @@ class DatasetRef:
         The refs hold as many members, and at each position both members are
         derived members with the same output digest, both are dataset members
         with the same version and the same party-totals cut, or both are version
-        members of the same version. Recipes, roots,
+        members of the same version, or of a version the server moved to the
+        other, as `moved_from` records it. Recipes, roots,
         execution identities, layouts and file formats stay out, so an engine
         release or an upstream rebuild that moves no number keeps it true.
 
@@ -586,9 +600,18 @@ def _identity(member: AnyRefMember) -> tuple[object, ...]:
     return versions
 
 
+def _moved_to(source: VersionRefMember, target: VersionRefMember) -> bool:
+    """Whether version member `source` is `target`, or one the server moved to
+    `target`."""
+    return source.version == target.version or any(
+        (move.dataset, move.version) == (source.dataset, source.version)
+        for move in target.moved_from
+    )
+
+
 def _same_output(mine: AnyRefMember, theirs: AnyRefMember) -> bool:
     if isinstance(mine, VersionRefMember) and isinstance(theirs, VersionRefMember):
-        return mine.version == theirs.version
+        return _moved_to(mine, theirs) or _moved_to(theirs, mine)
     if isinstance(mine, DerivedRefMember) and isinstance(theirs, DerivedRefMember):
         return mine.output_digest == theirs.output_digest
     if isinstance(mine, RefMember) and isinstance(theirs, RefMember):

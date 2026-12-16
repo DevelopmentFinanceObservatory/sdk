@@ -584,17 +584,23 @@ export class RawResponse {
   readonly body: Uint8Array;
   /** Whether the response is a redirect a browser hid, whose `Location` no code can read. */
   readonly opaqueRedirect: boolean;
+  /** The URL a followed redirect ended on, or null when the request followed none. */
+  readonly endedUrl: URL | null;
 
   constructor(
     status: number,
     headers: Headers,
     body: Uint8Array,
-    { opaqueRedirect = false }: { opaqueRedirect?: boolean } = {},
+    {
+      opaqueRedirect = false,
+      endedUrl = null,
+    }: { opaqueRedirect?: boolean; endedUrl?: URL | null } = {},
   ) {
     this.status = status;
     this.headers = headers;
     this.body = body;
     this.opaqueRedirect = opaqueRedirect;
+    this.endedUrl = endedUrl;
   }
 
   /** The body decoded as UTF-8. */
@@ -1241,7 +1247,8 @@ export class Transport {
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
    *  redirect is returned to the caller, a browser's opaque one included, and so is a 304 with
    *  `notModified`. With `follow`, the runtime follows a redirect, which must end on the
-   *  request's origin, as a browser follows one whose `Location` it hides. With `bodyStall`, a 200's body
+   *  request's origin, as a browser follows one whose `Location` it hides. Such a request carries
+   *  the key, `accept`, `content-type` and a `prefer` the call names, and no other header. With `bodyStall`, a 200's body
    *  reads as `locate` reads one. `cache: "reload"` asks the network and skips the browser's
    *  HTTP cache, for bytes that cache may have served stale.
    *
@@ -1258,6 +1265,7 @@ export class Transport {
     const { response, body } = await this.#send(options);
     return new RawResponse(response.status, response.headers, body, {
       opaqueRedirect: response.type === "opaqueredirect",
+      endedUrl: options.follow === true && response.url ? new URL(response.url) : null,
     });
   }
 
@@ -1299,27 +1307,45 @@ export class Transport {
         traceId,
       });
     }
-    let signed: URL;
+    const signed = this.fileTarget(location, new URL(response.url || target), { key, traceId });
+    return { signed, follow: false };
+  }
+
+  /**
+   * The URL a files route's redirect sends a download to: `location` resolved against `from`,
+   * which must be on the API's origin or the storage host. `locate` reads a 302's `Location`
+   * through it, and `fetchSigned` checks its own URL through it before any request, so no
+   * download reaches another host.
+   *
+   * @throws {ContractError} The URL is on neither the API's origin nor the storage host
+   *   (`contract_violation`).
+   * @throws {ContractError} `location` is not a URL, such as one with a malformed IPv6 host or
+   *   port (`unexpected_response`).
+   */
+  fileTarget(
+    location: string,
+    from: URL,
+    { key, traceId = null }: { key?: string | undefined; traceId?: string | null } = {},
+  ): URL {
+    let target: URL;
     try {
-      signed = new URL(location, response.url || target);
+      target = new URL(location, from);
     } catch (error) {
       throw clientError("unexpected_response", {
-        status: response.status,
-        detail: `The redirect from ${target.pathname} has a Location that is not a URL.`,
+        detail: `The redirect from ${from.pathname} has a Location that is not a URL.`,
         traceId,
         cause: error,
       });
     }
-    if (signed.origin !== this.baseUrl.origin && signed.origin !== STORAGE_ORIGIN) {
+    if (target.origin !== this.baseUrl.origin && target.origin !== STORAGE_ORIGIN) {
       throw clientError("contract_violation", {
         traceId,
         detail:
-          `The redirect from ${target.pathname} is on ${quotedOrigin(signed.origin, key)}, which is ` +
-          `neither the ` +
-          `API's origin nor ${STORAGE_ORIGIN}.`,
+          `The redirect from ${from.pathname} is on ${quotedOrigin(target.origin, key)}, which ` +
+          `is neither the API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
-    return { signed, follow: false };
+    return target;
   }
 
   /**
@@ -1335,7 +1361,8 @@ export class Transport {
    * issue no warning, since they come from wherever the redirect led. The followed response must
    * end on the API's origin or the storage host.
    *
-   * @throws {ContractError} A followed redirect ended on another host (`contract_violation`).
+   * @throws {ContractError} The URL is on neither the API's origin nor the storage host, and no
+   *   request is sent; a followed redirect ended on another host (`contract_violation`).
    * @throws {ServerError} The host answered other than 200 (`download_failed`), or a 2xx body
    *   past `maxBytes`, `DEFAULT_MAX_BYTES` by default, or a redirect's past `JSON_BODY_MAX_BYTES`
    *   (`response_too_large`).
@@ -1351,6 +1378,8 @@ export class Transport {
     const { headers, key } = follow
       ? await this.#keyHeader(url, options)
       : await this.#headers("GET", url, options);
+    // The URL is checked before any request, whoever named it.
+    this.fileTarget(url.href, url, { key });
     const outcome = await this.#attempt(
       url,
       { ...options, maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES },
@@ -1418,7 +1447,10 @@ export class Transport {
     let failure: unknown;
 
     for (let attempt = 0; ; attempt += 1) {
-      const { headers, key } = await this.#headers(method, url, options);
+      const { headers, key } =
+        options.follow === true
+          ? await this.#followedHeaders(url, options)
+          : await this.#headers(method, url, options);
       const outcome = await this.#attempt(url, options, {
         method,
         headers,
@@ -1552,6 +1584,27 @@ export class Transport {
     if (options.json !== undefined) headers.set("content-type", "application/json");
     setHeaders(headers, Object.entries(options.headers ?? {}), "the call's headers");
     headers.set(CLIENT_HEADER, ownIdentity());
+    return this.#keyHeader(url, options, headers);
+  }
+
+  /**
+   * The headers of a request whose redirect the runtime follows to a destination the client
+   * cannot see before it is sent: the key and the headers the client sets itself, `accept`,
+   * `content-type` for a JSON body, and a `prefer` the call names. The `headers` option, the
+   * `headerProvider` and the client's identity header are left out, so nothing the caller
+   * supplied reaches the redirect's target. The browser drops the key across origins.
+   */
+  async #followedHeaders(
+    url: URL,
+    options: CallOptions & Pick<RequestOptions, "json" | "headers">,
+  ): Promise<{ headers: Headers; key: string | undefined }> {
+    const headers = new Headers();
+    if (url.origin !== this.baseUrl.origin) return { headers, key: undefined };
+    this.#limit(url, options);
+    headers.set("accept", "application/json");
+    if (options.json !== undefined) headers.set("content-type", "application/json");
+    const prefer = new Headers(options.headers ?? {}).get("prefer");
+    if (prefer !== null) headers.set("prefer", prefer);
     return this.#keyHeader(url, options, headers);
   }
 
