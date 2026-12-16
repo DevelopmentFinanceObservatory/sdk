@@ -119,6 +119,10 @@ export type VersionRefMember = {
   readonly dataset: string;
   /** The version's id, `cv_…`. */
   readonly version: string;
+  /** The exact versions a fetch asked for that the server moved to this one, which holds the
+   *  same rows. `sameData` counts a ref naming any of them as the same data. The stored format
+   *  writes the served ids alone, so a ref read from JSON has none. */
+  readonly movedFrom?: readonly VersionRefMember[];
 };
 
 /** A member of a ref, of any of its kinds. Public signatures spell the union out, so the type
@@ -436,11 +440,18 @@ function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
   );
 }
 
+/** Whether version member `from` is `to`, or one the server moved to `to`. */
+const movedTo = (from: VersionRefMember, to: VersionRefMember): boolean =>
+  from.version === to.version ||
+  (to.movedFrom ?? []).some(
+    ({ dataset, version }) => dataset === from.dataset && version === from.version,
+  );
+
 /** Whether two members hold the same output: derived members with one output digest, dataset
  *  members at one version with the same party-totals cut, or version members of one version. */
 function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
   if (isVersionMember(a) || isVersionMember(b)) {
-    return isVersionMember(a) && isVersionMember(b) && a.version === b.version;
+    return isVersionMember(a) && isVersionMember(b) && (movedTo(a, b) || movedTo(b, a));
   }
   if (isDerived(a) && isDerived(b)) return a.outputDigest === b.outputDigest;
   if (isDerived(a) || isDerived(b)) return false;
@@ -490,7 +501,8 @@ export class DatasetRef {
   /**
    * Whether `other` holds the same output: as many members, and at each position derived members
    * with the same output digest, dataset members at the same version with the same party-totals
-   * cut, or version members of the same version. Recipes, roots, execution identities, layouts and file formats are left
+   * cut, or version members of the same version, or of a version the server moved to the other,
+   * as `movedFrom` records it. Recipes, roots, execution identities, layouts and file formats are left
    * out, so an engine release or an upstream rebuild that moves no number keeps it true.
    *
    * @throws {InvalidRequestError} `other` is not a `DatasetRef` (`invalid_argument`).
