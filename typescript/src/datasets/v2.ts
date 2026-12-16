@@ -19,9 +19,15 @@
  *
  * The rows URL answers 302 to a signed URL, which `Transport.fetchSigned` fetches with no client
  * header when it is on the storage host. The file must hash to the facts'
- * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file. A
- * 308 from any of these routes is followed with the same method and body, at most `MOVES_MAX`
- * times.
+ * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
+ * `fetchVersions` fetches several versions, one after another under one deadline, into one
+ * Dataset of a member each. A 308 from any of these routes is followed with the same method and
+ * body, at most `MOVES_MAX` times.
+ *
+ * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
+ * `Transport.fetchSigned` asks the rows URL again with `follow` and the browser follows the
+ * redirect to the file. On any other route, the request is sent again with `follow` and the
+ * browser follows the 308 on the API's origin.
  *
  * A problem maps by its `action`: `retry` is retryable and keeps the class of its status, `fix`
  * raises `InvalidRequestError` and `stop` `PermissionDeniedError`, except that a 401 raises
@@ -48,7 +54,7 @@ import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
-import { Dataset } from "./dataset.ts";
+import { Dataset, type FetchedMember } from "./dataset.ts";
 import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
 
 /** The longest `Prefer: wait` the contract takes, in seconds. */
@@ -134,7 +140,8 @@ function locationOf({ response, url }: Sent, method: string): string {
 }
 
 /** Sends one `/v2` request, following a 308 and retrying a retryable refusal. `attemptTimeout`
- *  bounds one attempt that sends no `Prefer: wait`; the transport's by default. */
+ *  bounds one attempt that sends no `Prefer: wait`; the transport's by default. A browser's opaque
+ *  redirect is returned with `keepOpaque`, and otherwise sent again for the browser to follow. */
 export async function send(
   transport: Transport,
   method: string,
@@ -144,10 +151,12 @@ export async function send(
     json,
     wait = false,
     attemptTimeout,
-  }: { json?: unknown; wait?: boolean; attemptTimeout?: number } = {},
+    keepOpaque = false,
+  }: { json?: unknown; wait?: boolean; attemptTimeout?: number; keepOpaque?: boolean } = {},
 ): Promise<Sent> {
   let attempt = 0;
   let moves = 0;
+  let follow = false;
   for (;;) {
     const seconds = wait ? waitSeconds(transport, call.deadline) : undefined;
     let response: RawResponse;
@@ -167,6 +176,7 @@ export async function send(
         deadline: call.deadline,
         signal: call.signal,
         maxRetries: 0,
+        ...(follow ? { follow } : {}),
       });
     } catch (failure) {
       if (!(failure instanceof DfoError)) throw failure;
@@ -178,6 +188,11 @@ export async function send(
       if (pause === undefined) throw error;
       await transport.sleep(pause, call.signal);
       attempt += 1;
+      continue;
+    }
+    if (response.opaqueRedirect && !keepOpaque && !follow) {
+      // A browser hid the redirect's Location, so the browser follows it.
+      follow = true;
       continue;
     }
     if (response.status !== 308) return { response, url };
@@ -295,21 +310,25 @@ async function finishedJob(
   }
 }
 
-/** Downloads a file through its rows URL, which answers 302 to a signed URL. */
+/** Downloads a file through its rows URL, which answers 302 to a signed URL. In a browser, which
+ *  hides the 302's `Location`, the rows URL is asked again and the browser follows the redirect. */
 async function rows(
   transport: Transport,
   url: URL,
   call: V2Call,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const sent = await send(transport, "GET", url, call);
-  if (sent.response.status !== 302) throw unexpected(sent, "GET");
-  const signed = new URL(locationOf(sent, "GET"));
-  return transport.fetchSigned(signed, {
+  const sent = await send(transport, "GET", url, call, { keepOpaque: true });
+  const download = {
     deadline: call.deadline,
     signal: call.signal,
     attemptTimeout: Infinity,
     stall: DOWNLOAD_STALL_MS,
-  });
+  };
+  if (sent.response.opaqueRedirect) {
+    return transport.fetchSigned(sent.url, { ...download, follow: true });
+  }
+  if (sent.response.status !== 302) throw unexpected(sent, "GET");
+  return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
 /** The members of a v1 manifest that `Dataset.create` reads, from a version's facts:
@@ -351,11 +370,11 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
 }
 
 /**
- * The Dataset of one `/v2` version: its facts and its canonical Parquet, the frame as DFO stores
- * it, one column per axis with node ids and codes and no label column. That file holds the rows
- * a `/api/v1` fetch with `layout: "frame"` holds, so the Dataset is the frame layout. The CSV
- * holds the same rows with label and code columns after them, every cell as text, so it
- * reproduces neither v1 layout.
+ * The member `Dataset.create` reads for one `/v2` version: its facts and its canonical Parquet,
+ * the frame as DFO stores it, one column per axis with node ids and codes and no label column.
+ * That file holds the rows a `/api/v1` fetch with `layout: "frame"` holds, so the Dataset is the
+ * frame layout. The CSV holds the same rows with label and code columns after them, every cell
+ * as text, so it reproduces neither v1 layout.
  *
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
  * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
@@ -364,13 +383,13 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
  * and `heldUntil`, both unknown on route 10's facts, which have neither.
  *
  * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
- *   (`contract_violation`); the Parquet breaks a rule `Dataset.create` checks.
+ *   (`contract_violation`).
  */
-export async function datasetFromFacts(
+export function memberFromFacts(
   facts: Readonly<Record<string, unknown>>,
   data: Uint8Array,
-  { digest, fetchedAt }: { digest: string; fetchedAt: Date },
-): Promise<Dataset> {
+  digest: string,
+): FetchedMember {
   const version = facts["id"];
   const dataset = facts["dataset"];
   if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
@@ -383,22 +402,32 @@ export async function datasetFromFacts(
       detail: `The version's facts name no spec_ id at /dataset: ${JSON.stringify(dataset)}.`,
     });
   }
-  return Dataset.create(
-    [
-      {
-        parts: [],
-        spec: { spec_id: dataset, definition: {} },
-        sentence: text(facts["sentence"]) ?? "",
-        contentVersion: version,
-        manifest: factsManifest(facts),
-        digest,
-        rendering: renderingFor(LAYOUT),
-        data,
-        v2: true,
-      },
-    ],
-    { layout: LAYOUT, fetchedAt },
-  );
+  return {
+    parts: [],
+    spec: { spec_id: dataset, definition: {} },
+    sentence: text(facts["sentence"]) ?? "",
+    contentVersion: version,
+    manifest: factsManifest(facts),
+    digest,
+    rendering: renderingFor(LAYOUT),
+    data,
+    v2: true,
+  };
+}
+
+/**
+ * The Dataset of one `/v2` version: its facts and its canonical Parquet, read by
+ * `memberFromFacts`.
+ *
+ * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
+ *   (`contract_violation`); the Parquet breaks a rule `Dataset.create` checks.
+ */
+export async function datasetFromFacts(
+  facts: Readonly<Record<string, unknown>>,
+  data: Uint8Array,
+  { digest, fetchedAt }: { digest: string; fetchedAt: Date },
+): Promise<Dataset> {
+  return Dataset.create([memberFromFacts(facts, data, digest)], { layout: LAYOUT, fetchedAt });
 }
 
 /**
@@ -414,21 +443,62 @@ export async function datasetFromFacts(
  *   than `version`.
  * @throws {DfoError} A problem, mapped by its `action` and status.
  */
-export async function fetchVersion(
+export function fetchVersion(
   transport: Transport,
   datasetId: string,
-  {
-    version,
-    strict = false,
-    timeout,
-    signal,
-  }: {
-    version?: string | undefined;
-    strict?: boolean | undefined;
-    timeout?: number | undefined;
-    signal?: AbortSignal | undefined;
-  } = {},
+  { version, ...options }: { version?: string | undefined } & FetchVersionsOptions = {},
 ): Promise<Dataset> {
+  return fetchVersions(transport, [{ dataset: datasetId, version }], options);
+}
+
+/** The options of `fetchVersion` and `fetchVersions`. */
+export type FetchVersionsOptions = {
+  strict?: boolean | undefined;
+  /** The longest the whole fetch takes, in milliseconds, every version included. */
+  timeout?: number | undefined;
+  signal?: AbortSignal | undefined;
+};
+
+/**
+ * Fetches several dataset versions through the `/v2` data path, one after another under one
+ * deadline, into one Dataset of a member each in the order given. An undefined `version` fetches
+ * the dataset's latest. Several versions stack under a first column `part`, each member's rows
+ * holding its sentence.
+ *
+ * @throws {InvalidRequestError} No versions, a malformed id, or no v2 base URL
+ *   (`invalid_argument`); no request is sent.
+ * @throws {DfoError} As for `fetchVersion`, from the first version that fails.
+ * @throws {ContractError} As for `fetchVersion`, or two versions hold a column whose types
+ *   cannot widen to one (`contract_violation`).
+ */
+export async function fetchVersions(
+  transport: Transport,
+  versions: readonly { dataset: string; version?: string | undefined }[],
+  { strict = false, timeout, signal }: FetchVersionsOptions = {},
+): Promise<Dataset> {
+  if (versions.length === 0) {
+    throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
+  }
+  for (const { dataset, version } of versions) checkIds(dataset, version);
+  const base = transport.v2BaseUrl;
+  if (base === null) {
+    throw clientError("invalid_argument", {
+      detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
+    });
+  }
+  const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+  const members: FetchedMember[] = [];
+  let fetchedAt: Date | undefined;
+  for (const { dataset, version } of versions) {
+    members.push(await versionMember(transport, base, dataset, version, { strict, call }));
+    fetchedAt ??= new Date();
+  }
+  return Dataset.create(members, { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) });
+}
+
+/** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
+ *  undefined nor a `cv_` id (`invalid_argument`). */
+function checkIds(datasetId: unknown, version: unknown): void {
   if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
     throw clientError("invalid_argument", {
       detail: `A /v2 fetch takes a spec_ or ops_ id, not ${JSON.stringify(datasetId)}.`,
@@ -439,13 +509,18 @@ export async function fetchVersion(
       detail: `A /v2 version is a cv_ id, not ${JSON.stringify(version)}.`,
     });
   }
-  const base = transport.v2BaseUrl;
-  if (base === null) {
-    throw clientError("invalid_argument", {
-      detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
-    });
-  }
-  const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+}
+
+/** The member of one version: its facts, read at the exact version or through the version
+ *  request, and its canonical Parquet. */
+async function versionMember(
+  transport: Transport,
+  base: URL,
+  datasetId: string,
+  version: string | undefined,
+  options: { strict: boolean; call: V2Call },
+): Promise<FetchedMember> {
+  const { call } = options;
   if (version !== undefined) {
     const sent = await send(
       transport,
@@ -454,7 +529,7 @@ export async function fetchVersion(
       call,
     );
     if (sent.response.status !== 200) throw unexpected(sent, "GET");
-    return datasetOf(transport, objectOf(sent), sent, version, { strict, call });
+    return memberOf(transport, objectOf(sent), sent, version, options);
   }
   let sent = await send(
     transport,
@@ -470,22 +545,22 @@ export async function fetchVersion(
   } else if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");
   }
-  return datasetOf(transport, objectOf(sent), sent, undefined, { strict, call });
+  return memberOf(transport, objectOf(sent), sent, undefined, options);
 }
 
 /**
- * The Dataset of a version's facts and the canonical Parquet they name.
+ * The member of a version's facts and the canonical Parquet they name.
  *
  * @throws {ContractError} The facts name another version than `version`, when given, or no
  *   Parquet file (`contract_violation`).
  */
-async function datasetOf(
+async function memberOf(
   transport: Transport,
   facts: Record<string, unknown>,
   sent: Sent,
   version: string | undefined,
   { strict, call }: { strict: boolean; call: V2Call },
-): Promise<Dataset> {
+): Promise<FetchedMember> {
   if (version !== undefined && facts["id"] !== version) {
     throw clientError("contract_violation", {
       detail:
@@ -501,7 +576,6 @@ async function datasetOf(
     strict,
   );
   const data = await rows(transport, transport.originUrl(href), call);
-  const fetchedAt = new Date();
   const digest = await digestOf(data);
   if (digest !== `sha256:${sha256}`) {
     throw clientError(DIGEST_MISMATCH, {
@@ -510,5 +584,5 @@ async function datasetOf(
         `${sha256}.`,
     });
   }
-  return datasetFromFacts(facts, data, { digest, fetchedAt });
+  return memberFromFacts(facts, data, digest);
 }

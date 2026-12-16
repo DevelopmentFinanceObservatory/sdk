@@ -7,8 +7,9 @@ and codes, no label column. That file is the rows a `/api/v1` fetch with
 cell types of a v1 frame. The CSV holds the same rows with label and code columns
 after them, every cell as text, so it reproduces neither v1 layout.
 
-`dataset_from_facts` reads the facts into the manifest members `build_dataset`
-reads, so a `/v2` Dataset is made by the code that makes a `/api/v1` one:
+`member_from_facts` reads the facts into the manifest members `build_dataset`
+reads, so a `/v2` Dataset is made by the code that makes a `/api/v1` one, and
+several versions stack into one Dataset as a `/api/v1` ref's members stack:
 
 - the member's spec is the facts' `dataset`, with the facts' `sentence` and an
   empty definition, since the facts carry no definition;
@@ -82,6 +83,74 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
     return manifest
 
 
+def member_from_facts(
+    facts: Mapping[str, Any],
+    data: bytes,
+    *,
+    digest: str,
+    fetched_at: datetime,
+) -> FetchedMember:
+    """The member `build_dataset` reads for one `/v2` version: its facts and its
+    canonical Parquet.
+
+    Args:
+        facts: The version's facts, as route 8 or route 10 served them.
+        data: The canonical Parquet's bytes, already checked against the facts'
+            `files.parquet.sha256`.
+        digest: The SHA-256 of `data`, `sha256:<hex>`.
+        fetched_at: When `data` left the server.
+
+    Raises:
+        ContractError: The facts' `id` is not a version id or their `dataset` not
+            a spec id (`contract_violation`).
+    """
+    version, dataset = facts.get("id"), facts.get("dataset")
+    if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"The version's facts name no cv_ id at /id: {version!r}",
+        )
+    if not isinstance(dataset, str) or not SPEC_ID.fullmatch(dataset):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"The version's facts name no spec_ id at /dataset: {dataset!r}",
+        )
+    sentence = _text(facts.get("sentence")) or ""
+    return FetchedMember(
+        parts=(),
+        spec=Spec(dataset, {}, sentence or None),
+        sentence=sentence,
+        content_version=version,
+        manifest=facts_manifest(facts),
+        digest=digest,
+        data=data,
+        rendering=rendering_for(LAYOUT, party_totals=True),
+        fetched_at=fetched_at,
+        v2=True,
+    )
+
+
+def dataset_from_versions(
+    members: Sequence[FetchedMember], *, caller: str = "dfo"
+) -> Dataset:
+    """The Dataset of one or more `/v2` versions, in the order given. Several
+    versions stack into one table whose first column, `part`, holds each
+    version's sentence, as the members of a `/api/v1` ref stack.
+
+    Raises:
+        ContractError: A Parquet breaks a rule `build_dataset` checks, or two
+            versions hold a column whose types cannot widen to one.
+    """
+    return build_dataset(
+        members,
+        layout=LAYOUT,
+        complete=True,
+        missing=(),
+        stale=False,
+        caller=caller,
+    )
+
+
 def dataset_from_facts(
     facts: Mapping[str, Any],
     data: bytes,
@@ -105,35 +174,5 @@ def dataset_from_facts(
             a spec id (`contract_violation`); the Parquet breaks a rule
             `build_dataset` checks.
     """
-    version, dataset = facts.get("id"), facts.get("dataset")
-    if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"The version's facts name no cv_ id at /id: {version!r}",
-        )
-    if not isinstance(dataset, str) or not SPEC_ID.fullmatch(dataset):
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"The version's facts name no spec_ id at /dataset: {dataset!r}",
-        )
-    sentence = _text(facts.get("sentence")) or ""
-    member = FetchedMember(
-        parts=(),
-        spec=Spec(dataset, {}, sentence or None),
-        sentence=sentence,
-        content_version=version,
-        manifest=facts_manifest(facts),
-        digest=digest,
-        data=data,
-        rendering=rendering_for(LAYOUT, party_totals=True),
-        fetched_at=fetched_at,
-        v2=True,
-    )
-    return build_dataset(
-        [member],
-        layout=LAYOUT,
-        complete=True,
-        missing=(),
-        stale=False,
-        caller=caller,
-    )
+    member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    return dataset_from_versions([member], caller=caller)

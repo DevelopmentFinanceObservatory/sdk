@@ -9,7 +9,9 @@ this file, so the sync client passes the same tests.
 import hashlib
 import io
 import json
+import re
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -40,6 +42,7 @@ from dfo._datasets.fetch import Session
 from dfo._datasets.resolve import fetch
 from dfo._datasets.v2 import fetch_version
 from dfo._http.transport import AsyncTransport
+from tests._data import CONTRACT
 from tests._fetch_support import (
     BASE,
     ORIGIN,
@@ -700,3 +703,136 @@ async def test_a_saved_v2_dataset_loads_with_its_ref_and_provenance() -> None:
     assert loaded.members == data.members
     assert loaded.to_arrow().equals(data.to_arrow())
     assert Provenance.from_json(data.provenance.to_json()) == data.provenance
+
+
+def member_parquet(dataset: str) -> bytes:
+    """A canonical frame of two rows whose `stat_var` names `dataset`, so each
+    version's rows differ."""
+    table = pa.table(
+        {
+            "time_period": ["2022", "2023"],
+            "value": [1.5, 2.5],
+            "stat_var": [f"dcid:{dataset}"] * 2,
+        }
+    )
+    sink = io.BytesIO()
+    pq.write_table(table, sink)
+    return sink.getvalue()
+
+
+_VERSION_PATH = re.compile(r"/v2/datasets/(spec_\w+)/versions(?:/(cv_\w+))?(/data)?")
+
+
+class VersionServer:
+    """Serves the facts and canonical Parquet of any version a request names, at
+    its exact id or through the version request, which answers `latest`. Any
+    other request gets a 404 problem."""
+
+    def __init__(self, latest: str = VERSION) -> None:
+        self.latest = latest
+        self.requests: list[httpx2.Request] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        url = request.url
+        if url.host == "storage.googleapis.com":
+            dataset = url.path.rsplit("/", 2)[-2]
+            return parquet(member_parquet(dataset))
+        found = _VERSION_PATH.fullmatch(url.path)
+        if found is None:
+            return problem_response(404, "not_found", "stop")
+        dataset, version, rows = found.groups()
+        if rows:
+            return redirect(
+                f"https://storage.googleapis.com/bucket/{dataset}/{version}"
+            )
+        body = facts(member_parquet(dataset), dataset=dataset)
+        body["id"] = version or self.latest
+        body["sentence"] = f"The rows of {dataset}."
+        body["files"]["parquet"]["href"] = (
+            f"/v2/datasets/{dataset}/versions/{body['id']}/data?format=parquet"
+        )
+        return json_response(200, body)
+
+
+SECOND = "spec_cb5baa4161de718f18583060674dbca6"
+OTHER_VERSION = "cv_fedcba9876543210fedcba9876543210"
+TWO = DatasetRef(
+    (
+        VersionRefMember(dataset=DATASET, version=VERSION),
+        VersionRefMember(dataset=SECOND, version=OTHER_VERSION),
+    )
+)
+
+
+async def test_a_ref_of_two_versions_fetches_each_into_one_dataset() -> None:
+    server = VersionServer()
+    async with v2_client(server) as client:
+        data = await client.fetch(TWO)
+    assert [f"{r.method} {r.url.copy_with(query=None)}" for r in server.requests] == [
+        f"GET {VERSION_URL}",
+        f"GET {ROWS}",
+        f"GET https://storage.googleapis.com/bucket/{DATASET}/{VERSION}",
+        f"GET {V2}/datasets/{SECOND}/versions/{OTHER_VERSION}",
+        f"GET {V2}/datasets/{SECOND}/versions/{OTHER_VERSION}/data",
+        f"GET https://storage.googleapis.com/bucket/{SECOND}/{OTHER_VERSION}",
+    ]
+    assert [(m.spec.spec_id, m.content_version) for m in data.members] == [
+        (DATASET, VERSION),
+        (SECOND, OTHER_VERSION),
+    ]
+    assert data.ref == TWO
+    table = data.to_arrow()
+    assert table.column_names[0] == "part"
+    assert (
+        table.column("part").to_pylist()
+        == [f"The rows of {DATASET}."] * 2 + [f"The rows of {SECOND}."] * 2
+    )
+    assert (
+        table.column("stat_var").to_pylist()
+        == [f"dcid:{DATASET}"] * 2 + [f"dcid:{SECOND}"] * 2
+    )
+    loaded = load(data.to_bytes())
+    assert loaded.ref == TWO
+    assert loaded.members == data.members
+    assert loaded.to_arrow().equals(table)
+
+
+async def test_latest_fetches_each_dataset_of_a_ref_in_its_order() -> None:
+    server = VersionServer(latest="cv_" + "2" * 32)
+    async with v2_client(server) as client:
+        data = await client.fetch(TWO, latest=True)
+    posts = [r for r in server.requests if r.method == "POST"]
+    assert [p.url.path for p in posts] == [
+        f"/v2/datasets/{DATASET}/versions",
+        f"/v2/datasets/{SECOND}/versions",
+    ]
+    assert [(m.spec.spec_id, m.content_version) for m in data.members] == [
+        (DATASET, "cv_" + "2" * 32),
+        (SECOND, "cv_" + "2" * 32),
+    ]
+
+
+REF_VECTORS = sorted(
+    path
+    for path in (CONTRACT / "refs").glob("*.json")
+    if json.loads(path.read_text()).get("expect") == "accept"
+)
+
+
+@pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
+async def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
+    """A ref the contract accepts is fetched, not refused before a request: a ref
+    of versions to a Dataset of each version in the ref's order, and any other
+    ref as far as the server's refusal of the versions it names."""
+    ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
+    server = VersionServer()
+    async with v2_client(server) as client:
+        if not all(isinstance(m, VersionRefMember) for m in ref.members):
+            with pytest.raises(DfoError) as caught:
+                await client.fetch(ref)
+            assert server.requests, caught.value
+            return
+        data = await client.fetch(ref)
+    assert data.ref == ref
+    assert load(data.to_bytes()).ref == ref

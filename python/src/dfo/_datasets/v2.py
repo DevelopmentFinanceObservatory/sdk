@@ -19,8 +19,9 @@ its facts. It answers in one of three ways:
 The rows URL (`GET .../versions/{cv}/data?format=parquet`) answers 302 to a
 signed URL, which `AsyncTransport.download` fetches with no client header when
 it is on the storage host. The file must hash to the facts'
-`files.parquet.sha256`. `dataset_from_facts` makes the `Dataset` from the facts
-and the file. A 308 from any of these routes is followed with the same method
+`files.parquet.sha256`. `dataset_from_versions` makes the `Dataset` from the
+facts and the file. `fetch_versions` fetches several versions, one after
+another under one deadline, into one Dataset of a member each. A 308 from any of these routes is followed with the same method
 and body, at most `_MOVES_MAX` times.
 
 A problem maps by its `action`: `retry` is retryable and keeps the class of its
@@ -32,7 +33,7 @@ retryable refusal, such as `503 service_unavailable` with cause
 client's `max_retries` allows.
 """
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -61,9 +62,13 @@ from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
-from dfo._datasets.dataset import Dataset, fetch_time
+from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
 from dfo._datasets.fetch import note_warnings
-from dfo._datasets.version_facts import dataset_from_facts, facts_manifest
+from dfo._datasets.version_facts import (
+    dataset_from_versions,
+    facts_manifest,
+    member_from_facts,
+)
 from dfo._http.hooks import async_offload
 from dfo._http.transport import AsyncTransport
 
@@ -344,7 +349,7 @@ async def fetch_version(
 
     Returns:
         The version as a Dataset of one member in the frame layout, made by
-        `dataset_from_facts`.
+        `dataset_from_versions`.
 
     Raises:
         InvalidRequestError: `dataset_id` is not a `spec_` or `ops_` id,
@@ -357,7 +362,63 @@ async def fetch_version(
             another version than `version`.
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
+    return await fetch_versions(
+        transport, [(dataset_id, version)], strict=strict, timeout=timeout
+    )
+
+
+async def fetch_versions(
+    transport: AsyncTransport,
+    versions: Sequence[tuple[str, str | None]],
+    *,
+    strict: bool = False,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Dataset:
+    """Fetch several dataset versions through the `/v2` data path, one after
+    another, into one Dataset of a member each, in the order given.
+
+    Args:
+        transport: A transport whose `v2_base_url` is set.
+        versions: One `(dataset_id, version)` pair per member, as
+            `fetch_version` takes them; a None version fetches the latest.
+        strict: As for `fetch_version`.
+        timeout: The longest the whole fetch takes, in seconds, every version
+            included; None waits as long as the builds take.
+
+    Returns:
+        The versions as one Dataset in the frame layout. Several versions stack
+        under a first column `part`, each member's rows holding its sentence.
+
+    Raises:
+        InvalidRequestError: No versions, a malformed id, or no v2 base URL
+            (`invalid_argument`); no request is sent.
+        DfoError: As for `fetch_version`, from the first version that fails.
+        ContractError: As for `fetch_version`, or two versions hold a column
+            whose types cannot widen to one (`contract_violation`).
+    """
     check_strict(strict)
+    if not versions:
+        raise client_error(INVALID_ARGUMENT, "A /v2 fetch names at least one version")
+    for dataset_id, version in versions:
+        _check_ids(dataset_id, version)
+    if transport.v2_base_url is None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            'A /v2 fetch needs a client built with data_api="v2"',
+        )
+    deadline = transport.deadline(transport.call_timeout(timeout))
+    members = [
+        await _version_member(
+            transport, dataset_id, version, strict=strict, deadline=deadline
+        )
+        for dataset_id, version in versions
+    ]
+    return await async_offload(dataset_from_versions, members, caller=transport.caller)
+
+
+def _check_ids(dataset_id: object, version: object) -> None:
+    """Refuse a dataset id that is not a `spec_` or `ops_` id, or a version that
+    is neither None nor a `cv_` id (`invalid_argument`)."""
     if not isinstance(dataset_id, str) or not (
         SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id)
     ):
@@ -371,13 +432,19 @@ async def fetch_version(
         raise client_error(
             INVALID_ARGUMENT, f"A /v2 version is a cv_ id, not {version!r}"
         )
+
+
+async def _version_member(
+    transport: AsyncTransport,
+    dataset_id: str,
+    version: str | None,
+    *,
+    strict: bool,
+    deadline: float | None,
+) -> FetchedMember:
+    """The member of one version: its facts, read at the exact version or
+    through the version request, and its canonical Parquet."""
     base = transport.v2_base_url
-    if base is None:
-        raise client_error(
-            INVALID_ARGUMENT,
-            'A /v2 fetch needs a client built with data_api="v2"',
-        )
-    deadline = transport.deadline(transport.call_timeout(timeout))
     if version is not None:
         response = await _send(
             transport,
@@ -387,7 +454,7 @@ async def fetch_version(
         )
         if response.status_code != 200:
             raise _unexpected(response)
-        return await _dataset(
+        return await _member(
             transport,
             _object(response),
             response,
@@ -415,7 +482,7 @@ async def fetch_version(
                 raise _unexpected(response)
         case _:
             raise _unexpected(response)
-    return await _dataset(
+    return await _member(
         transport,
         _object(response),
         response,
@@ -425,7 +492,7 @@ async def fetch_version(
     )
 
 
-async def _dataset(
+async def _member(
     transport: AsyncTransport,
     facts: Mapping[str, Any],
     response: httpx2.Response,
@@ -433,8 +500,8 @@ async def _dataset(
     *,
     strict: bool,
     deadline: float | None,
-) -> Dataset:
-    """The Dataset of a version's facts and the canonical Parquet they name.
+) -> FetchedMember:
+    """The member of a version's facts and the canonical Parquet they name.
 
     Raises:
         ContractError: The facts name another version than `version`, when
@@ -458,11 +525,4 @@ async def _dataset(
             f"The Parquet file hashes to {digest}, not the sha256 its version's "
             f"facts give, {sha256}",
         )
-    return await async_offload(
-        dataset_from_facts,
-        facts,
-        data,
-        digest=digest,
-        fetched_at=fetched_at,
-        caller=transport.caller,
-    )
+    return member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
