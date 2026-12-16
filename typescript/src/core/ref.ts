@@ -457,8 +457,9 @@ function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
  *  reads a ref of one derived member as the exact frame it names. When DFO no longer stores that
  *  frame, it computes the recipe again on the root versions the ref names.
  *  `client.fetch(ref, { latest: true })` computes the recipe on its datasets' newest versions. A
- *  ref of version members, which a client built with `dataApi: "v2"` fetched, holds one member
- *  and fetches through the `/v2` data path. */
+ *  ref of version members names one or more `/v2` dataset versions; a client built with
+ *  `dataApi: "v2"` fetches each through the `/v2` data path, into one Dataset of a member each in
+ *  the ref's order. */
 export class DatasetRef {
   readonly members: readonly (RefMember | DerivedRefMember | VersionRefMember)[];
 

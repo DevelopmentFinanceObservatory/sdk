@@ -17,6 +17,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `answer.toJSON()` keeps each part's `sources`, so an answer read back with `Answer.fromJSON` follows a row as the live answer does.
 - `dataApi: "v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. The default stays on `/api/v1`.
 - `DatasetRef` writes format 3, and the saved file writes format 4. The contract follows apis `e85654c18`.
+- `client.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `toBytes()` and `Dataset.fromBytes` keep every member. A ref of one version returns the same Dataset as before.
+- In a browser, a `/v2` fetch reads the file the rows URL redirects to: the browser hides the 302's `Location`, so the client asks the rows URL again and lets the browser follow the redirect to the storage host. A 308 on a facts route that the browser hides is followed by the browser too. `RawResponse.opaqueRedirect` says whether a response is such a hidden redirect.
 - `DatasetRef.members` now includes `VersionRefMember`, a member that names a dataset and a content version without a `spec`. Code that reads `.spec` from a member narrows with `isDatasetMember` first.
 
 ### Changed

@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readdir } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import { parquetWriteBuffer } from "hyparquet-writer";
@@ -19,7 +20,7 @@ import {
   ServerError,
   VersionUnavailableError,
 } from "../src/core/errors.ts";
-import { DatasetRef } from "../src/core/ref.ts";
+import { DatasetRef, isVersionMember } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
@@ -28,7 +29,7 @@ import { fetchDataset } from "../src/datasets/resolve.ts";
 import { fetchVersion } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
+import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
 import type { Seen } from "./support.ts";
 
 const ORIGIN = "https://api.example.org";
@@ -613,4 +614,205 @@ describe("a ref of a /v2 version", () => {
     assert.ok(provenance.equals(data.provenance));
     assert.deepEqual(provenance.members, data.members);
   });
+});
+
+/** A response a browser gives for a redirect it hid: an opaque redirect, whose `Location` no code
+ *  can read. Node's `Response` takes no status 0, so the double keeps 200 and sets the type. */
+const opaqueRedirect = (): Response =>
+  Object.defineProperty(new Response(null, { status: 200 }), "type", { value: "opaqueredirect" });
+
+/** `response` as the browser gives it after following a redirect to `url`. */
+const endedAt = (response: Response, url: string): Response =>
+  Object.defineProperty(response, "url", { value: url });
+
+describe("a /v2 fetch in a browser", () => {
+  test("lets the browser follow the rows URL's hidden 302 to the file", async () => {
+    const modes: (RequestRedirect | undefined)[] = [];
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      (_, init) => {
+        modes.push(init.redirect);
+        return opaqueRedirect();
+      },
+      (_, init) => {
+        modes.push(init.redirect);
+        return endedAt(file()(), SIGNED);
+      },
+    );
+    const data = await fetchVersion(transportOf(fetch), DATASET);
+    assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`, `GET ${ROWS}`]);
+    assert.deepEqual(modes, ["manual", "follow"]);
+    assert.equal(seen[2]!.headers.get("x-dfo-client"), null);
+    await assertVersion(data);
+  });
+
+  test("lets the browser follow a hidden 308 with the same method and body", async () => {
+    const modes: (RequestRedirect | undefined)[] = [];
+    const { fetch, seen } = mockFetch(
+      (_, init) => {
+        modes.push(init.redirect);
+        return opaqueRedirect();
+      },
+      (_, init) => {
+        modes.push(init.redirect);
+        return endedAt(json(facts())(), VERSIONS);
+      },
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch), OLD_ID);
+    const post = `POST ${V2}/datasets/${OLD_ID}/versions`;
+    assert.deepEqual(calls(seen), [post, post, `GET ${ROWS}`, `GET ${SIGNED}`]);
+    assert.deepEqual(modes, ["manual", "follow"]);
+    assert.equal(seen[1]!.body, "{}");
+    await assertVersion(data);
+  });
+
+  test("refuses a followed 308 that ends off the API's origin", async () => {
+    const { fetch, seen } = mockFetch(opaqueRedirect, () =>
+      endedAt(json(facts())(), "https://elsewhere.example/v2/x"),
+    );
+    const error = await rejection(fetchVersion(transportOf(fetch), OLD_ID));
+    assert.equal(error.code, "contract_violation");
+    assert.equal(seen.length, 2);
+  });
+});
+
+/** A canonical frame of two rows whose `stat_var` names `dataset`, so each version's rows
+ *  differ. */
+const memberFile = (dataset: string): Uint8Array =>
+  new Uint8Array(
+    parquetWriteBuffer({
+      columnData: [
+        { name: "time_period", data: ["2022", "2023"] },
+        { name: "value", data: [1.5, 2.5] },
+        { name: "stat_var", data: [`dcid:${dataset}`, `dcid:${dataset}`] },
+      ],
+    }),
+  );
+
+const VERSION_PATH = /^\/v2\/datasets\/(spec_\w+)\/versions(?:\/(cv_\w+))?(\/data)?$/;
+
+/** A `fetch` that serves the facts and canonical Parquet of any version a request names, at its
+ *  exact id or through the version request, which answers `latest`. Any other request gets a
+ *  404 problem. */
+function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen: Seen[] } {
+  const seen: Seen[] = [];
+  const fetch: typeof globalThis.fetch = (input, init = {}) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    seen.push({
+      url: url.href,
+      method: init.method ?? "GET",
+      headers: new Headers(init.headers),
+      body: typeof init.body === "string" ? init.body : undefined,
+    });
+    if (url.host === "storage.googleapis.com") {
+      return Promise.resolve(file(memberFile(url.pathname.split("/").at(-2)!))());
+    }
+    const found = VERSION_PATH.exec(url.pathname);
+    if (found === null) return Promise.resolve(problemOf(404, "not_found", "stop")());
+    const [, dataset, version, rowsPath] = found as unknown as [string, string, string?, string?];
+    if (rowsPath !== undefined) {
+      return Promise.resolve(
+        moved(`https://storage.googleapis.com/bucket/${dataset}/${version}`, 302)(),
+      );
+    }
+    const id = version ?? latest;
+    const body = facts({ data: memberFile(dataset), dataset });
+    const parquet = (body["files"] as { parquet: Record<string, unknown> }).parquet;
+    parquet["href"] = `/v2/datasets/${dataset}/versions/${id}/data?format=parquet`;
+    return Promise.resolve(json({ ...body, id, sentence: `The rows of ${dataset}.` })());
+  };
+  return { fetch, seen };
+}
+
+const SECOND = "spec_cb5baa4161de718f18583060674dbca6";
+const OTHER_VERSION = "cv_fedcba9876543210fedcba9876543210";
+const TWO = new DatasetRef([
+  { dataset: DATASET, version: VERSION },
+  { dataset: SECOND, version: OTHER_VERSION },
+]);
+
+describe("a ref of several /v2 versions", () => {
+  test("fetches each version into one dataset in the ref's order", async () => {
+    const { fetch, seen } = versionServer();
+    const data = await clientOver(transportOf(fetch)).fetch(TWO);
+    assert.deepEqual(calls(seen), [
+      `GET ${VERSION_URL}`,
+      `GET ${ROWS}`,
+      `GET https://storage.googleapis.com/bucket/${DATASET}/${VERSION}`,
+      `GET ${V2}/datasets/${SECOND}/versions/${OTHER_VERSION}`,
+      `GET ${V2}/datasets/${SECOND}/versions/${OTHER_VERSION}/data?format=parquet`,
+      `GET https://storage.googleapis.com/bucket/${SECOND}/${OTHER_VERSION}`,
+    ]);
+    assert.deepEqual(
+      data.members.map((member) => [member.spec.spec_id, member.contentVersion]),
+      [
+        [DATASET, VERSION],
+        [SECOND, OTHER_VERSION],
+      ],
+    );
+    assert.ok(data.ref.equals(TWO));
+    const rows = await data.toRows();
+    assert.deepEqual(
+      rows.map((row) => [row["part"], row["stat_var"]]),
+      [
+        [`The rows of ${DATASET}.`, `dcid:${DATASET}`],
+        [`The rows of ${DATASET}.`, `dcid:${DATASET}`],
+        [`The rows of ${SECOND}.`, `dcid:${SECOND}`],
+        [`The rows of ${SECOND}.`, `dcid:${SECOND}`],
+      ],
+    );
+    const loaded = await Dataset.fromBytes(await data.toBytes());
+    assert.ok(loaded.ref.equals(TWO));
+    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(await loaded.toRows(), rows);
+  });
+
+  test("with latest fetches each dataset's latest version in the ref's order", async () => {
+    const latest = `cv_${"2".repeat(32)}`;
+    const { fetch, seen } = versionServer(latest);
+    const data = await clientOver(transportOf(fetch)).fetch(TWO, { latest: true });
+    assert.deepEqual(
+      seen.filter(({ method }) => method === "POST").map(({ url }) => url),
+      [`${V2}/datasets/${DATASET}/versions`, `${V2}/datasets/${SECOND}/versions`],
+    );
+    assert.deepEqual(
+      data.members.map((member) => [member.spec.spec_id, member.contentVersion]),
+      [
+        [DATASET, latest],
+        [SECOND, latest],
+      ],
+    );
+  });
+});
+
+describe("every DatasetRef the contract accepts", async () => {
+  const names = (await readdir(new URL("../../contract/refs/", import.meta.url))).filter((name) =>
+    name.endsWith(".json"),
+  );
+  const records = await Promise.all(
+    names.map((name) =>
+      contractJson<{ name: string; ref: unknown; expect?: string }>(`refs/${name}`),
+    ),
+  );
+  const accepted = records.filter((record) => record.expect === "accept");
+  assert.ok(accepted.length > 0, "the contract accepts no ref");
+  for (const record of accepted) {
+    // A ref of versions fetches to a Dataset of each version in the ref's order, and any other
+    // ref as far as the server's refusal of the versions it names, never refused before a request.
+    test(`is fetched: ${record.name}`, async () => {
+      const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
+      const { fetch, seen } = versionServer();
+      const client = clientOver(transportOf(fetch));
+      if (!ref.members.every(isVersionMember)) {
+        const error = await rejection(client.fetch(ref));
+        assert.ok(seen.length > 0, String(error));
+        return;
+      }
+      const data = await client.fetch(ref);
+      assert.ok(data.ref.equals(ref));
+      assert.ok((await Dataset.fromBytes(await data.toBytes())).ref.equals(ref));
+    });
+  }
 });

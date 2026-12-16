@@ -582,11 +582,19 @@ export class RawResponse {
   readonly headers: Headers;
   /** The body's bytes. */
   readonly body: Uint8Array;
+  /** Whether the response is a redirect a browser hid, whose `Location` no code can read. */
+  readonly opaqueRedirect: boolean;
 
-  constructor(status: number, headers: Headers, body: Uint8Array) {
+  constructor(
+    status: number,
+    headers: Headers,
+    body: Uint8Array,
+    { opaqueRedirect = false }: { opaqueRedirect?: boolean } = {},
+  ) {
     this.status = status;
     this.headers = headers;
     this.body = body;
+    this.opaqueRedirect = opaqueRedirect;
   }
 
   /** The body decoded as UTF-8. */
@@ -1231,14 +1239,26 @@ export class Transport {
   }
 
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
-   *  redirect is returned to the caller, and so is a 304 with `notModified`. With `bodyStall`,
-   *  a 200's body reads as `locate` reads one. `cache: "reload"` asks the network and skips the
-   *  browser's HTTP cache, for bytes that cache may have served stale. */
+   *  redirect is returned to the caller, a browser's opaque one included, and so is a 304 with
+   *  `notModified`. With `follow`, the runtime follows a redirect, which must end on the
+   *  request's origin, as a browser follows one whose `Location` it hides. With `bodyStall`, a 200's body
+   *  reads as `locate` reads one. `cache: "reload"` asks the network and skips the browser's
+   *  HTTP cache, for bytes that cache may have served stale.
+   *
+   *  @throws {ContractError} With `follow`, the redirect ended off the request's origin
+   *    (`contract_violation`). */
   async requestRaw(
-    options: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
+    options: RequestOptions & {
+      bodyStall?: number;
+      notModified?: boolean;
+      cache?: "reload";
+      follow?: boolean;
+    },
   ): Promise<RawResponse> {
     const { response, body } = await this.#send(options);
-    return new RawResponse(response.status, response.headers, body);
+    return new RawResponse(response.status, response.headers, body, {
+      opaqueRedirect: response.type === "opaqueredirect",
+    });
   }
 
   /**
@@ -1363,8 +1383,8 @@ export class Transport {
 
   /**
    * Sends one request with retries, returning a 2xx response, a redirect, or with `notModified`
-   * a 304, with its body, the key it carried and the URL it went to. A redirect is never
-   * followed. A 2xx body is read no further than `maxBytes`, any other no further than
+   * a 304, with its body, the key it carried and the URL it went to. A redirect is followed
+   * only with `follow`, and must then end on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further than
    * `JSON_BODY_MAX_BYTES`.
    *
    * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
@@ -1373,7 +1393,12 @@ export class Transport {
    * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
    */
   async #send(
-    request: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
+    request: RequestOptions & {
+      bodyStall?: number;
+      notModified?: boolean;
+      cache?: "reload";
+      follow?: boolean;
+    },
   ): Promise<Received & { key: string | undefined; url: URL }> {
     request.signal?.throwIfAborted();
     const options = { ...request, deadline: request.deadline ?? this.callDeadline() };
@@ -1397,7 +1422,7 @@ export class Transport {
       const outcome = await this.#attempt(url, options, {
         method,
         headers,
-        redirect: "manual",
+        redirect: options.follow === true ? "follow" : "manual",
         ...(body === undefined ? {} : { body }),
         ...(options.cache === undefined ? {} : { cache: options.cache }),
       });
@@ -1407,6 +1432,15 @@ export class Transport {
         error = outcome;
       } else {
         const { response, body } = outcome;
+        const ended = options.follow === true && response.url ? new URL(response.url) : url;
+        if (ended.origin !== url.origin) {
+          throw clientError("contract_violation", {
+            status: response.status,
+            detail:
+              `The redirect from ${url.pathname} ended on ${quotedOrigin(ended.origin, key)}, ` +
+              "which is not the origin it was sent to.",
+          });
+        }
         this.#warnFromHeaders(response.headers, url, key);
         // Only a refusal's body is null, so a 2xx or redirect always has one.
         if (

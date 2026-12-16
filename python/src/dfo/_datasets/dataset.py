@@ -1609,7 +1609,8 @@ def build_dataset(
         freshness: How new a `latest="stored"` fetch's versions are, or None.
 
     Raises:
-        ValueError: No members, or several members in the frame layout.
+        ValueError: No members, or several members in the frame layout that
+            are not all `/v2` versions.
         ContractError: A member's artifact is not Parquet
             (`unexpected_response`); an artifact breaks the rules above, a
             member's manifest does not list its artifact and the member names
@@ -1620,8 +1621,9 @@ def build_dataset(
 
     if not members:
         raise ValueError("a dataset needs at least one member")
-    if layout == "frame" and len(members) > 1:
-        raise ValueError("the frame layout holds one member")
+    # An `/api/v1` frame holds one reading; `/v2` versions, each a frame, stack.
+    if layout == "frame" and len(members) > 1 and not all(m.v2 for m in members):
+        raise ValueError("the frame layout holds one member, or several /v2 versions")
     # A member with no rendering of its own reads as the plain rendering. Fetches,
     # mints and resolves always pass one, so only hand-built members reach this.
     plain = rendering_for(layout, party_totals=True)

@@ -695,8 +695,13 @@ export class Dataset {
     options: DatasetOptions,
   ): Promise<Dataset> {
     if (members.length === 0) throw new TypeError("A dataset needs at least one member.");
-    if (options.layout === "frame" && members.length > 1) {
-      throw new TypeError("The frame layout holds one member.");
+    // An `/api/v1` frame holds one reading; `/v2` versions, each a frame, stack.
+    if (
+      options.layout === "frame" &&
+      members.length > 1 &&
+      !members.every((member) => "v2" in member)
+    ) {
+      throw new TypeError("The frame layout holds one member, or several /v2 versions.");
     }
     const data = members.map((member) => new Uint8Array(member.data));
     const parts = data.map((bytes, index) => {
