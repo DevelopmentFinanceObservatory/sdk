@@ -546,17 +546,23 @@ export class RawResponse {
   readonly body: Uint8Array;
   /** Whether the response is a redirect a browser hid, whose `Location` no code can read. */
   readonly opaqueRedirect: boolean;
+  /** The URL a followed redirect ended on, or null when the request followed none. */
+  readonly endedUrl: URL | null;
 
   constructor(
     status: number,
     headers: Headers,
     body: Uint8Array,
-    { opaqueRedirect = false }: { opaqueRedirect?: boolean } = {},
+    {
+      opaqueRedirect = false,
+      endedUrl = null,
+    }: { opaqueRedirect?: boolean; endedUrl?: URL | null } = {},
   ) {
     this.status = status;
     this.headers = headers;
     this.body = body;
     this.opaqueRedirect = opaqueRedirect;
+    this.endedUrl = endedUrl;
   }
 
   /** The body decoded as UTF-8. */
@@ -1210,6 +1216,7 @@ export class Transport {
     const { response, body } = await this.#send(options);
     return new RawResponse(response.status, response.headers, body, {
       opaqueRedirect: response.type === "opaqueredirect",
+      endedUrl: options.follow === true && response.url ? new URL(response.url) : null,
     });
   }
 

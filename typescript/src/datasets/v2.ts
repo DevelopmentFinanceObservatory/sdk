@@ -22,7 +22,10 @@
  * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
  * `fetchVersions` fetches several versions, one after another under one deadline, into one
  * Dataset of a member each. A 308 from any of these routes is followed with the same method and
- * body, at most `MOVES_MAX` times.
+ * body, at most `MOVES_MAX` times. `servedIdentity` reads the version the facts must name from the
+ * URL the facts came from, so an exact version the server moved to its kept version is the kept
+ * version's member, which records the requested ids as `movedFrom`. Requests the server moved to
+ * one version make one member.
  *
  * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
  * `Transport.fetchSigned` asks the rows URL again with `follow` and the browser follows the
@@ -52,6 +55,7 @@ import {
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import type { VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import { Dataset, type FetchedMember } from "./dataset.ts";
@@ -115,6 +119,7 @@ export function v2Error(error: DfoError): DfoError {
   });
 }
 
+/** A response and the URL it came from, after every move the request followed. */
 type Sent = { response: RawResponse; url: URL };
 
 type V2Call = { deadline: number; signal?: AbortSignal | undefined };
@@ -191,7 +196,7 @@ async function send(
       follow = true;
       continue;
     }
-    if (response.status !== 308) return { response, url };
+    if (response.status !== 308) return { response, url: response.endedUrl ?? url };
     moves += 1;
     if (moves > MOVES_MAX) {
       throw clientError("contract_violation", {
@@ -231,6 +236,43 @@ function objectOf(sent: Sent): Record<string, unknown> {
 }
 
 const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+
+/** The dataset and version ids a facts route's path names: `.../datasets/{id}/versions/{cv}`,
+ *  or `.../datasets/{id}/versions` for the version request, which names no version. */
+const FACTS_PATH = /\/datasets\/([^/]+)\/versions(?:\/([^/]+))?$/;
+
+/**
+ * The dataset version a facts response served: the facts' `dataset` and `id`, which must be the
+ * ids the path of the URL the response came from names, after every 308 the request followed.
+ * The version request's path names the dataset alone. A request the server never moved ends on
+ * the URL it named, so its facts must name the version it asked for.
+ *
+ * @throws {ContractError} The URL is not a facts route, or the facts name another dataset or
+ *   version than its path (`contract_violation`).
+ */
+export function servedIdentity(
+  sent: Sent,
+  facts: Readonly<Record<string, unknown>>,
+): VersionRefMember {
+  const named = FACTS_PATH.exec(sent.url.pathname);
+  const dataset = facts["dataset"];
+  const version = facts["id"];
+  if (
+    named === null ||
+    typeof dataset !== "string" ||
+    typeof version !== "string" ||
+    dataset !== named[1] ||
+    (named[2] !== undefined && version !== named[2])
+  ) {
+    throw clientError("contract_violation", {
+      detail:
+        `${sent.url.pathname} answered the facts of ${JSON.stringify(dataset)} at ` +
+        `${JSON.stringify(version)}, which its path does not name.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
+  return { dataset, version };
+}
 
 /** The rows URL and SHA-256 hex of the facts' canonical Parquet. */
 function parquetOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
@@ -483,13 +525,36 @@ export async function fetchVersions(
     });
   }
   const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
-  const members: FetchedMember[] = [];
+  // Members keyed by the version the server served, so two requests it moved to one version
+  // make one member, which answers both.
+  const members = new Map<string, FetchedMember>();
   let fetchedAt: Date | undefined;
   for (const { dataset, version } of versions) {
-    members.push(await versionMember(transport, base, dataset, version, { strict, call }));
+    const member = await versionMember(transport, base, dataset, version, { strict, call });
     fetchedAt ??= new Date();
+    const key = `${member.spec.spec_id} ${member.contentVersion}`;
+    const held = members.get(key);
+    members.set(key, held === undefined ? member : withMoves(held, member.movedFrom ?? []));
   }
-  return Dataset.create(members, { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) });
+  return Dataset.create([...members.values()], {
+    layout: LAYOUT,
+    ...(fetchedAt ? { fetchedAt } : {}),
+  });
+}
+
+/** `member` with `moves` added to the requested ids it records, each pair once. */
+function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): FetchedMember {
+  const movedFrom = [...(member.movedFrom ?? [])];
+  for (const move of moves) {
+    if (
+      !movedFrom.some(
+        ({ dataset, version }) => dataset === move.dataset && version === move.version,
+      )
+    ) {
+      movedFrom.push(move);
+    }
+  }
+  return movedFrom.length === 0 ? member : { ...member, movedFrom };
 }
 
 /** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
@@ -525,7 +590,7 @@ async function versionMember(
       call,
     );
     if (sent.response.status !== 200) throw unexpected(sent, "GET");
-    return memberOf(transport, objectOf(sent), sent, version, options);
+    return memberOf(transport, objectOf(sent), sent, { dataset: datasetId, version }, options);
   }
   let sent = await send(
     transport,
@@ -545,26 +610,25 @@ async function versionMember(
 }
 
 /**
- * The member of a version's facts and the canonical Parquet they name.
+ * The member of a version's facts and the canonical Parquet they name. The facts must be those of
+ * the version `servedIdentity` reads from the URL the response came from. When the server moved
+ * the `requested` exact version to another, the member records the requested ids as
+ * `movedFrom`.
  *
- * @throws {ContractError} The facts name another version than `version`, when given, or no
+ * @throws {ContractError} The facts name another version than the URL they came from, or no
  *   Parquet file (`contract_violation`).
  */
 async function memberOf(
   transport: Transport,
   facts: Record<string, unknown>,
   sent: Sent,
-  version: string | undefined,
+  requested: VersionRefMember | undefined,
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  if (version !== undefined && facts["id"] !== version) {
-    throw clientError("contract_violation", {
-      detail:
-        `${sent.url.pathname} answered the facts of ${JSON.stringify(facts["id"])}, ` +
-        `not ${version}.`,
-      traceId: traceIdOf(sent.response.headers),
-    });
-  }
+  const served = servedIdentity(sent, facts);
+  const moved =
+    requested !== undefined &&
+    (requested.dataset !== served.dataset || requested.version !== served.version);
   const { href, sha256 } = parquetOf(facts, sent);
   noteWarnings(
     transport,
@@ -580,5 +644,6 @@ async function memberOf(
         `${sha256}.`,
     });
   }
-  return memberFromFacts(facts, data, digest);
+  const member = memberFromFacts(facts, data, digest);
+  return moved ? { ...member, movedFrom: [requested] } : member;
 }

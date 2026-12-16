@@ -25,6 +25,7 @@ import type {
   Rendering,
   ResolvedPeriod,
   Spec,
+  VersionRefMember,
 } from "../core/ref.ts";
 import { manifestWarningsOf } from "../core/parse.ts";
 import type { PartFacts } from "../core/parse.ts";
@@ -106,6 +107,9 @@ export type Member = {
   /** Present when the version came through the `/v2` data path, so its ref member is a
    *  `VersionRefMember`. */
   readonly v2?: true;
+  /** The exact versions a `/v2` fetch asked for that the server moved to this one, when it moved
+   *  any. A saved file keeps the served ids alone. */
+  readonly movedFrom?: readonly VersionRefMember[];
 };
 
 /** How long DFO keeps a member's version: whether it is pinned, and when it stops being
@@ -285,6 +289,8 @@ export type FetchedMember = {
   readonly answerFacts?: readonly PartFacts[];
   /** Present when the version came through the `/v2` data path. */
   readonly v2?: true;
+  /** The exact versions a `/v2` fetch asked for that the server moved to this one. */
+  readonly movedFrom?: readonly VersionRefMember[];
 };
 
 /** A derived frame, downloaded and checked against its digest, ready to join a dataset. */
@@ -494,6 +500,7 @@ function stateOf(members: readonly MemberInput[], options: DatasetOptions): Data
       rendering: member.rendering,
       ...retention,
       ...(member.v2 === true ? { v2: true } : {}),
+      ...(member.movedFrom === undefined ? {} : { movedFrom: member.movedFrom }),
     };
   });
   const manifests = members.map((member) => member.manifest);
@@ -1375,7 +1382,11 @@ function refOf(members: readonly (Member | DerivedMember)[]): DatasetRef {
       isDerived(member)
         ? derivedRefMember(member)
         : member.v2 === true
-          ? { dataset: member.spec.spec_id, version: member.contentVersion }
+          ? {
+              dataset: member.spec.spec_id,
+              version: member.contentVersion,
+              ...(member.movedFrom === undefined ? {} : { movedFrom: member.movedFrom }),
+            }
           : {
               parts: member.parts,
               sentence: member.sentence,

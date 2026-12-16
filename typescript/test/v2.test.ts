@@ -577,6 +577,70 @@ describe("a ref of a /v2 version", () => {
     assert.equal(error.code, "contract_violation");
   });
 
+  test("fetch of an old cv follows the move to the kept version", async () => {
+    const oldVersion = `cv_${"3".repeat(32)}`;
+    const old = new DatasetRef([{ dataset: OLD_ID, version: oldVersion }]);
+    const { fetch, seen } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(old);
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `GET ${V2}/datasets/${OLD_ID}/versions/${oldVersion}`,
+      `GET ${VERSION_URL}`,
+    ]);
+    assert.deepEqual(
+      data.members.map((member) => [member.spec.spec_id, member.contentVersion]),
+      [[DATASET, VERSION]],
+    );
+    assert.deepEqual(data.ref.members, [
+      { dataset: DATASET, version: VERSION, movedFrom: [{ dataset: OLD_ID, version: oldVersion }] },
+    ]);
+    assert.deepEqual(JSON.parse(JSON.stringify(data.ref)), {
+      format_version: 3,
+      members: [{ dataset: DATASET, version: VERSION }],
+    });
+    assert.ok(data.ref.sameData(old));
+    assert.ok(old.sameData(data.ref));
+    assert.ok(!data.ref.equals(old));
+  });
+
+  test("two refs that move to one dataset save and load", async () => {
+    const olds = [`cv_${"3".repeat(32)}`, `cv_${"4".repeat(32)}`];
+    const second = "spec_5d1c0e3f2b4a69788796a5b4c3d2e1f0";
+    const ref = new DatasetRef([
+      { dataset: OLD_ID, version: olds[0]! },
+      { dataset: second, version: olds[1]! },
+    ]);
+    const { fetch } = mockFetch(
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+      moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(ref);
+    assert.equal(data.members.length, 1);
+    assert.deepEqual(data.ref.members, [
+      {
+        dataset: DATASET,
+        version: VERSION,
+        movedFrom: [
+          { dataset: OLD_ID, version: olds[0] },
+          { dataset: second, version: olds[1] },
+        ],
+      },
+    ]);
+    const reopened = DatasetRef.fromJSON(JSON.stringify(data.ref));
+    assert.deepEqual(reopened.members, [{ dataset: DATASET, version: VERSION }]);
+    assert.ok((await Dataset.fromBytes(await data.toBytes())).ref.equals(reopened));
+  });
+
   test("is refused on a v1 client, which names dataApi, without a request", async () => {
     const data = await v2Dataset();
     const { fetch, seen } = mockFetch();

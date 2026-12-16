@@ -673,6 +673,65 @@ async def test_facts_of_another_version_than_the_ref_names_are_refused() -> None
     assert caught.value.code == "contract_violation"
 
 
+async def test_fetch_old_cv_follows_move() -> None:
+    old_version = "cv_" + "3" * 32
+    old = DatasetRef((VersionRefMember(dataset=OLD_ID, version=old_version),))
+    server = Server(
+        moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
+        json_response(200, facts(stored=True)),
+        redirect(),
+        parquet(FILE),
+    )
+    async with v2_client(server) as client:
+        data = await client.fetch(old)
+    assert calls(server)[:2] == [
+        f"GET {V2}/datasets/{OLD_ID}/versions/{old_version}",
+        f"GET {VERSION_URL}",
+    ]
+    assert [(m.spec.spec_id, m.content_version) for m in data.members] == [
+        (DATASET, VERSION)
+    ]
+    (member,) = data.ref.members
+    assert isinstance(member, VersionRefMember)
+    assert member.moved_from == old.members
+    assert json.loads(data.ref.to_json())["members"] == [
+        {"dataset": DATASET, "version": VERSION}
+    ]
+    assert data.ref.same_data(old)
+    assert old.same_data(data.ref)
+    assert data.ref != old
+
+
+async def test_two_refs_that_move_to_one_dataset_save_and_load() -> None:
+    olds = (
+        VersionRefMember(dataset=OLD_ID, version="cv_" + "3" * 32),
+        VersionRefMember(
+            dataset="spec_5d1c0e3f2b4a69788796a5b4c3d2e1f0", version="cv_" + "4" * 32
+        ),
+    )
+    server = Server(
+        *(
+            response
+            for _ in olds
+            for response in (
+                moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
+                json_response(200, facts(stored=True)),
+                redirect(),
+                parquet(FILE),
+            )
+        )
+    )
+    async with v2_client(server) as client:
+        data = await client.fetch(DatasetRef(olds))
+    assert len(data.members) == 1
+    (member,) = data.ref.members
+    assert isinstance(member, VersionRefMember)
+    assert member.moved_from == olds
+    reopened = DatasetRef.from_json(data.ref.to_json())
+    assert reopened.members == (VersionRefMember(dataset=DATASET, version=VERSION),)
+    assert load(data.to_bytes()).ref == reopened
+
+
 async def test_a_v1_client_refuses_a_v2_ref_naming_data_api() -> None:
     data = await _v2_dataset()
     server = Server()

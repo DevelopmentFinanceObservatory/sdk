@@ -22,7 +22,11 @@ it is on the storage host. The file must hash to the facts'
 `files.parquet.sha256`. `dataset_from_versions` makes the `Dataset` from the
 facts and the file. `fetch_versions` fetches several versions, one after
 another under one deadline, into one Dataset of a member each. A 308 from any of these routes is followed with the same method
-and body, at most `_MOVES_MAX` times.
+and body, at most `_MOVES_MAX` times. `served_identity` reads the version the
+facts must name from the URL the facts came from, so an exact version the
+server moved to its kept version is the kept version's member, which records
+the requested ids as `moved_from`. Requests the server moved to one version
+make one member.
 
 A problem maps by its `action`: `retry` is retryable and keeps the class of its
 status, `fix` raises `InvalidRequestError` and `stop` `PermissionDeniedError`,
@@ -33,6 +37,8 @@ retryable refusal, such as `503 service_unavailable` with cause
 client's `max_retries` allows.
 """
 
+import dataclasses
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -56,7 +62,7 @@ from dfo._core.errors import (
     recast,
     status_class,
 )
-from dfo._core.refs import OPS_ID
+from dfo._core.refs import OPS_ID, VersionRefMember
 from dfo._core.refusals import problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID
@@ -246,6 +252,45 @@ def _object_at(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
 
 
+# The dataset and version ids a facts route's path names:
+# `.../datasets/{id}/versions/{cv}`, or `.../datasets/{id}/versions` for the
+# version request, which names no version.
+_FACTS_PATH = re.compile(r"/datasets/([^/]+)/versions(?:/([^/]+))?")
+
+
+def served_identity(
+    response: httpx2.Response, facts: Mapping[str, Any]
+) -> VersionRefMember:
+    """The dataset version a facts response served: the facts' `dataset` and
+    `id`, which must be the ids the path of the URL the response came from
+    names, after every 308 the request followed. The version request's path
+    names the dataset alone. A request the server never moved ends on the URL
+    it named, so its facts must name the version it asked for.
+
+    Raises:
+        ContractError: The URL is not a facts route, or the facts name another
+            dataset or version than its path (`contract_violation`).
+    """
+    path = response.request.url.path
+    named = _FACTS_PATH.search(path)
+    dataset, version = facts.get("dataset"), facts.get("id")
+    if (
+        named is None
+        or named.end() != len(path)
+        or not isinstance(dataset, str)
+        or not isinstance(version, str)
+        or dataset != named[1]
+        or (named[2] is not None and version != named[2])
+    ):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"{path} answered the facts of {dataset!r} at {version!r}, which its "
+            "path does not name",
+            trace_id=trace_id_of(response),
+        )
+    return VersionRefMember(dataset=dataset, version=version)
+
+
 def _job_problem(
     job: Mapping[str, Any], response: httpx2.Response, origin: str
 ) -> DfoError:
@@ -403,13 +448,28 @@ async def fetch_versions(
             'A /v2 fetch needs a client built with data_api="v2"',
         )
     deadline = transport.deadline(transport.call_timeout(timeout))
-    members = [
-        await _version_member(
+    # Members keyed by the version the server served, so two requests it moved
+    # to one version make one member, which answers both.
+    members: dict[tuple[str, str], FetchedMember] = {}
+    for dataset_id, version in versions:
+        member = await _version_member(
             transport, dataset_id, version, strict=strict, deadline=deadline
         )
-        for dataset_id, version in versions
-    ]
-    return await async_offload(dataset_from_versions, members, caller=transport.caller)
+        key = (member.spec.spec_id, member.content_version)
+        held = members.get(key)
+        members[key] = member if held is None else _with_moves(held, member.moved_from)
+    return await async_offload(
+        dataset_from_versions, list(members.values()), caller=transport.caller
+    )
+
+
+def _with_moves(
+    member: FetchedMember, moves: Sequence[VersionRefMember]
+) -> FetchedMember:
+    """`member` with `moves` added to the requested ids it records, each once."""
+    moved_from = list(member.moved_from)
+    moved_from.extend(move for move in moves if move not in moved_from)
+    return dataclasses.replace(member, moved_from=tuple(moved_from))
 
 
 def _check_ids(dataset_id: object, version: object) -> None:
@@ -454,7 +514,7 @@ async def _version_member(
             transport,
             _object(response),
             response,
-            version,
+            VersionRefMember(dataset=dataset_id, version=version),
             strict=strict,
             deadline=deadline,
         )
@@ -492,24 +552,22 @@ async def _member(
     transport: AsyncTransport,
     facts: Mapping[str, Any],
     response: httpx2.Response,
-    version: str | None,
+    requested: VersionRefMember | None,
     *,
     strict: bool,
     deadline: float | None,
 ) -> FetchedMember:
     """The member of a version's facts and the canonical Parquet they name.
 
+    The facts must be those of the version `served_identity` reads from the URL
+    the response came from. When the server moved the `requested` exact version
+    to another, the member records the requested ids as `moved_from`.
+
     Raises:
-        ContractError: The facts name another version than `version`, when
-            given, or no Parquet file (`contract_violation`).
+        ContractError: The facts name another version than the URL they came
+            from, or no Parquet file (`contract_violation`).
     """
-    if version is not None and facts.get("id") != version:
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"{response.request.url.path} answered the facts of "
-            f"{facts.get('id')!r}, not {version}",
-            trace_id=trace_id_of(response),
-        )
+    served = served_identity(response, facts)
     href, sha256 = _parquet(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     data = await _rows(transport, transport.origin_url(href), deadline)
@@ -521,4 +579,7 @@ async def _member(
             f"The Parquet file hashes to {digest}, not the sha256 its version's "
             f"facts give, {sha256}",
         )
-    return member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    if requested is None or requested == served:
+        return member
+    return dataclasses.replace(member, moved_from=(requested,))
