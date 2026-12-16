@@ -28,6 +28,12 @@ server moved to its kept version is the kept version's member, which records
 the requested ids as `moved_from`. Requests the server moved to one version
 make one member.
 
+An exact version that answers `410 version_expired` is rebuilt once: the
+problem's `next` names the version request with `rebuild=` the expired `cv_`,
+which the fetch sends as it sends the latest version's. A rebuild that returns
+the same `cv_` gives its member; one that returns another raises
+`VersionUnavailableError`, downloading nothing.
+
 A problem maps by its `action`: `retry` is retryable and keeps the class of its
 status, `fix` raises `InvalidRequestError` and `stop` `PermissionDeniedError`,
 except that a 401 raises `AuthenticationError`, a 404 `NotFoundError` and a 410
@@ -41,7 +47,7 @@ import dataclasses
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx2
 
@@ -401,6 +407,9 @@ async def fetch_version(
             (`digest_mismatch`).
         ContractError: A response the contract does not give, or facts of
             another version than `version`.
+        VersionUnavailableError: `version` has expired and its rebuild refused,
+            or returned another version, which `newest_version` names
+            (`version_expired`).
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
     return await fetch_versions(
@@ -499,36 +508,69 @@ async def _version_member(
     deadline: float | None,
 ) -> FetchedMember:
     """The member of one version: its facts, read at the exact version or
-    through the version request, and its canonical Parquet."""
+    through the version request, and its canonical Parquet. An exact version
+    that answers `410 version_expired` is rebuilt once through the request its
+    problem's `next` names, as `_expired_rebuild` reads it."""
     base = transport.v2_base_url
-    if version is not None:
+    if version is None:
+        response = await _version_request(
+            transport, f"{base}/datasets/{dataset_id}/versions", {}, deadline
+        )
+        return await _member(
+            transport,
+            _object(response),
+            response,
+            None,
+            strict=strict,
+            deadline=deadline,
+        )
+    requested = VersionRefMember(dataset=dataset_id, version=version)
+    try:
         response = await _send(
             transport,
             "GET",
             f"{base}/datasets/{dataset_id}/versions/{version}",
             deadline=deadline,
         )
-        if response.status_code != 200:
-            raise _unexpected(response)
+    except DfoError as failure:
+        rebuild = _expired_rebuild(transport, failure, version)
+        if rebuild is None:
+            raise
+        url, body = rebuild
+        response = await _version_request(transport, url, body, deadline)
+        facts = _object(response)
+        if facts.get("id") != version:
+            raise _rebuilt_elsewhere(failure, requested, facts.get("id")) from None
         return await _member(
-            transport,
-            _object(response),
-            response,
-            VersionRefMember(dataset=dataset_id, version=version),
-            strict=strict,
-            deadline=deadline,
+            transport, facts, response, requested, strict=strict, deadline=deadline
         )
-    response = await _send(
+    if response.status_code != 200:
+        raise _unexpected(response)
+    return await _member(
         transport,
-        "POST",
-        f"{base}/datasets/{dataset_id}/versions",
+        _object(response),
+        response,
+        requested,
+        strict=strict,
         deadline=deadline,
-        json={},
-        wait=True,
+    )
+
+
+async def _version_request(
+    transport: AsyncTransport,
+    url: str,
+    body: Mapping[str, Any],
+    deadline: float | None,
+) -> httpx2.Response:
+    """Send the version request at `url` with `body` and return the response
+    that holds the facts: its 200 or 201, or the version a 202's job built,
+    read at the job's result."""
+    response = await _send(
+        transport, "POST", url, deadline=deadline, json=body, wait=True
     )
     match response.status_code:
         case 200 | 201:
-            pass
+            return response
         case 202:
             href = await _finished_job(transport, _object(response), response, deadline)
             response = await _send(
@@ -536,16 +578,63 @@ async def _version_member(
             )
             if response.status_code != 200:
                 raise _unexpected(response)
+            return response
         case _:
             raise _unexpected(response)
-    return await _member(
-        transport,
-        _object(response),
-        response,
-        None,
-        strict=strict,
-        deadline=deadline,
+
+
+def _expired_rebuild(
+    transport: AsyncTransport, failure: DfoError, version: str
+) -> tuple[str, Mapping[str, Any]] | None:
+    """The version request a `410 version_expired` for `version` names in its
+    problem's `next`, as its URL and body: a POST on the API's origin to a
+    dataset's `/versions` under the v2 base URL, whose `rebuild` is `version`.
+    None for any other failure, or when `next` names no such request."""
+    if failure.status != 410 or failure.code != "version_expired":
+        return None
+    problem = failure.problem if isinstance(failure.problem, Mapping) else {}
+    entries = problem.get("next")
+    base_path = urlsplit(str(transport.v2_base_url)).path
+    for entry in entries if isinstance(entries, list) else ():
+        next_request = _object_at(entry)
+        href = next_request.get("href")
+        if next_request.get("method") != "POST" or not isinstance(href, str):
+            continue
+        try:
+            url = transport.origin_url(href)
+        except DfoError:
+            continue
+        parts = urlsplit(url)
+        if (
+            parts.path.startswith(f"{base_path}/datasets/")
+            and _REBUILD_PATH.fullmatch(parts.path.removeprefix(base_path))
+            and parse_qs(parts.query).get("rebuild") == [version]
+        ):
+            return url, _object_at(next_request.get("body"))
+    return None
+
+
+# The path of a dataset's version request under the v2 base URL.
+_REBUILD_PATH = re.compile(r"/datasets/[^/]+/versions")
+
+
+def _rebuilt_elsewhere(
+    expired: DfoError, requested: VersionRefMember, built: object
+) -> VersionUnavailableError:
+    """The error of an expired version whose rebuild returned another version,
+    `built`: the `version_expired` refusal, naming the version the rebuild
+    returned as the newest."""
+    error = recast(
+        expired,
+        VersionUnavailableError,
+        message=f"{requested.dataset} at {requested.version} can no longer be "
+        f"fetched: its rebuild returned {built!r}. Fetch the dataset's latest "
+        "version to read newer data.",
+        retryable=False,
+        retry_after=None,
     )
+    error.newest_version = built if isinstance(built, str) else None
+    return error
 
 
 async def _member(

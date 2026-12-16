@@ -27,6 +27,11 @@
  * version's member, which records the requested ids as `movedFrom`. Requests the server moved to
  * one version make one member.
  *
+ * An exact version that answers `410 version_expired` is rebuilt once: the problem's `next` names
+ * the version request with `rebuild=` the expired `cv_`, which the fetch sends as it sends the
+ * latest version's. A rebuild that returns the same `cv_` gives its member; one that returns
+ * another raises `VersionUnavailableError`, downloading nothing.
+ *
  * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
  * `Transport.fetchSigned` asks the rows URL again with `follow` and the browser follows the
  * redirect to the file. On any other route, the request is sent again with `follow` and the
@@ -47,6 +52,7 @@ import {
   InvalidRequestError,
   messageOf,
   NotFoundError,
+  optionsOf,
   PermissionDeniedError,
   RateLimitError,
   ServerError,
@@ -479,6 +485,8 @@ export async function datasetFromFacts(
  * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
  * @throws {ContractError} A response the contract does not give, or facts of another version
  *   than `version`.
+ * @throws {VersionUnavailableError} `version` has expired and its rebuild refused, or returned
+ *   another version, which `newestVersion` names (`version_expired`).
  * @throws {DfoError} A problem, mapped by its `action` and status.
  */
 export function fetchVersion(
@@ -573,7 +581,8 @@ function checkIds(datasetId: unknown, version: unknown): void {
 }
 
 /** The member of one version: its facts, read at the exact version or through the version
- *  request, and its canonical Parquet. */
+ *  request, and its canonical Parquet. An exact version that answers `410 version_expired` is
+ *  rebuilt once through the request its problem's `next` names, as `expiredRebuild` reads it. */
 async function versionMember(
   transport: Transport,
   base: URL,
@@ -582,23 +591,45 @@ async function versionMember(
   options: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
   const { call } = options;
-  if (version !== undefined) {
-    const sent = await send(
+  if (version === undefined) {
+    const sent = await versionRequest(
+      transport,
+      new URL(`${base.href}/datasets/${datasetId}/versions`),
+      {},
+      call,
+    );
+    return memberOf(transport, objectOf(sent), sent, undefined, options);
+  }
+  const requested = { dataset: datasetId, version };
+  let sent: Sent;
+  try {
+    sent = await send(
       transport,
       "GET",
       new URL(`${base.href}/datasets/${datasetId}/versions/${version}`),
       call,
     );
-    if (sent.response.status !== 200) throw unexpected(sent, "GET");
-    return memberOf(transport, objectOf(sent), sent, { dataset: datasetId, version }, options);
+  } catch (failure) {
+    const rebuild = expiredRebuild(transport, base, failure, version);
+    if (rebuild === null) throw failure;
+    sent = await versionRequest(transport, rebuild.url, rebuild.body, call);
+    const facts = objectOf(sent);
+    if (facts["id"] !== version) throw rebuiltElsewhere(rebuild.expired, requested, facts["id"]);
+    return memberOf(transport, facts, sent, requested, options);
   }
-  let sent = await send(
-    transport,
-    "POST",
-    new URL(`${base.href}/datasets/${datasetId}/versions`),
-    call,
-    { json: {}, wait: true },
-  );
+  if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  return memberOf(transport, objectOf(sent), sent, requested, options);
+}
+
+/** Sends the version request at `url` with `body` and returns the response that holds the
+ *  facts: its 200 or 201, or the version a 202's job built, read at the job's result. */
+async function versionRequest(
+  transport: Transport,
+  url: URL,
+  body: Record<string, unknown>,
+  call: V2Call,
+): Promise<Sent> {
+  let sent = await send(transport, "POST", url, call, { json: body, wait: true });
   if (sent.response.status === 202) {
     const href = await finishedJob(transport, objectOf(sent), sent, call);
     sent = await send(transport, "GET", transport.originUrl(href), call);
@@ -606,7 +637,58 @@ async function versionMember(
   } else if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");
   }
-  return memberOf(transport, objectOf(sent), sent, undefined, options);
+  return sent;
+}
+
+/** The version request a `410 version_expired` for `version` names in its problem's `next`:
+ *  a POST on the API's origin to a dataset's `/versions` under the v2 base URL, whose `rebuild`
+ *  is `version`. Null for any other failure, or when `next` names no such request. */
+function expiredRebuild(
+  transport: Transport,
+  base: URL,
+  failure: unknown,
+  version: string,
+): { url: URL; body: Record<string, unknown>; expired: DfoError } | null {
+  if (!(failure instanceof DfoError) || failure.status !== 410) return null;
+  if (failure.code !== "version_expired") return null;
+  for (const entry of list(failure.problem?.["next"])) {
+    const next = objectAt(entry);
+    const href = next["href"];
+    if (next["method"] !== "POST" || typeof href !== "string") continue;
+    let url: URL;
+    try {
+      url = transport.originUrl(href);
+    } catch {
+      continue;
+    }
+    if (
+      url.pathname.startsWith(`${base.pathname}/datasets/`) &&
+      /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(base.pathname.length)) &&
+      url.searchParams.get("rebuild") === version
+    ) {
+      return { url, body: isRecord(next["body"]) ? next["body"] : {}, expired: failure };
+    }
+  }
+  return null;
+}
+
+/** The error of an expired version whose rebuild returned another version, `built`: the
+ *  `version_expired` refusal, naming the version the rebuild returned as the newest. */
+function rebuiltElsewhere(
+  expired: DfoError,
+  { dataset, version }: VersionRefMember,
+  built: unknown,
+): VersionUnavailableError {
+  const newest = typeof built === "string" ? built : null;
+  return new VersionUnavailableError({
+    ...optionsOf(expired),
+    detail:
+      `${dataset} at ${version} can no longer be fetched: its rebuild returned ` +
+      `${JSON.stringify(built)}. Fetch the dataset's latest version to read newer data.`,
+    retryable: false,
+    retryAfterMs: null,
+    newestVersion: newest,
+  });
 }
 
 /**

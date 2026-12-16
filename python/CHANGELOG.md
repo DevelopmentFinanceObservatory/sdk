@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `DatasetRef` writes format 3, and the saved file writes format 4. A ref member can name a dataset and a content version without an artifact. The contract follows apis `e85654c18`.
 - `dfo.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `data.save` and `dfo.load` keep every member. A ref of one version returns the same Dataset as before.
 - A `/v2` fetch of an exact version that the server moves with a 308 to its kept version returns the kept version. The Dataset's ref names the served ids, and each moved `VersionRefMember` lists the requested ids in `moved_from`, so `ref.same_data(old)` is true; the stored format writes the served ids alone. Requests that the server moves to one version make one member.
+- A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with `rebuild=` the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
 
 ### Changed
 

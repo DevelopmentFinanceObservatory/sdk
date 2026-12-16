@@ -416,6 +416,68 @@ def test_facts_without_a_parquet_or_ids_are_refused(
     assert caught.value.code == "contract_violation"
 
 
+REBUILD = f"POST {VERSIONS}?rebuild={VERSION}"
+
+
+def expired(
+    href: str = f"/v2/datasets/{DATASET}/versions?rebuild={VERSION}",
+) -> httpx2.Response:
+    return problem_response(
+        410,
+        "version_expired",
+        "fix",
+        next=[
+            {"method": "GET", "href": f"/v2/datasets/{DATASET}"},
+            {"method": "POST", "href": href, "tool": "get_data"},
+        ],
+    )
+
+
+def test_an_expired_exact_version_rebuilds_through_next() -> None:
+    server = Server(expired(), json_response(201, facts()), redirect(), parquet(FILE))
+    with make(server) as transport:
+        got = fetch_version(transport, DATASET, version=VERSION)
+    assert calls(server) == [
+        f"GET {VERSION_URL}",
+        REBUILD,
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+    ]
+    assert server.requests[1].content == b"{}"
+    assert server.requests[1].headers["prefer"] == "wait=60"
+    assert_version(got)
+
+
+def test_a_rebuild_version_replaced_raises_and_asks_once() -> None:
+    server = Server(expired(), problem_response(410, "version_replaced", "fix"))
+    with make(server) as transport:
+        with pytest.raises(VersionUnavailableError) as caught:
+            fetch_version(transport, DATASET, version=VERSION)
+    assert caught.value.code == "version_replaced"
+    assert calls(server) == [f"GET {VERSION_URL}", REBUILD]
+
+
+def test_a_rebuild_of_another_version_raises_and_downloads_nothing() -> None:
+    other = "cv_" + "5" * 32
+    server = Server(expired(), json_response(201, facts() | {"id": other}))
+    with make(server) as transport:
+        with pytest.raises(VersionUnavailableError) as caught:
+            fetch_version(transport, DATASET, version=VERSION)
+    assert caught.value.code == "version_expired"
+    assert caught.value.newest_version == other
+    assert calls(server) == [f"GET {VERSION_URL}", REBUILD]
+
+
+def test_an_expired_version_without_its_rebuild_in_next_raises() -> None:
+    elsewhere = f"https://elsewhere.example/v2/datasets/{DATASET}/versions"
+    server = Server(expired(f"{elsewhere}?rebuild={VERSION}"))
+    with make(server) as transport:
+        with pytest.raises(VersionUnavailableError) as caught:
+            fetch_version(transport, DATASET, version=VERSION)
+    assert caught.value.code == "version_expired"
+    assert len(server.requests) == 1
+
+
 def test_a_v2_base_url_moves_every_v2_path_under_it() -> None:
     base = f"{ORIGIN}/w/T01-run/v2"
     body = facts()

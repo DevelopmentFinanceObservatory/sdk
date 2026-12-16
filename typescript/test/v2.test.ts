@@ -543,6 +543,75 @@ describe("one version through /api/v1 and /v2", () => {
   });
 });
 
+describe("an expired exact version", () => {
+  const expired = problemOf(
+    410,
+    "version_expired",
+    "fix",
+    {},
+    {
+      next: [
+        { method: "GET", href: `/v2/datasets/${DATASET}` },
+        {
+          method: "POST",
+          href: `/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
+          tool: "get_data",
+        },
+      ],
+    },
+  );
+  const rebuild = `POST ${VERSIONS}?rebuild=${VERSION}`;
+
+  test("an expired exact version rebuilds through next", async () => {
+    const { fetch, seen } = mockFetch(expired, json(facts(), 201), signedRedirect, file());
+    const data = await fetchVersion(transportOf(fetch), DATASET, { version: VERSION });
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild, `GET ${ROWS}`, `GET ${SIGNED}`]);
+    assert.equal(seen[1]!.body, "{}");
+    assert.equal(seen[1]!.headers.get("prefer"), "wait=60");
+    await assertVersion(data);
+  });
+
+  test("raises a rebuild's version_replaced and asks once", async () => {
+    const { fetch, seen } = mockFetch(expired, problemOf(410, "version_replaced", "fix"));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_replaced");
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild]);
+  });
+
+  test("raises a rebuild that returns another version and downloads nothing", async () => {
+    const other = `cv_${"5".repeat(32)}`;
+    const { fetch, seen } = mockFetch(expired, json({ ...facts(), id: other }, 201));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_expired");
+    assert.equal(error.newestVersion, other);
+    assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild]);
+  });
+
+  test("raises the 410 when next names no rebuild of the version", async () => {
+    const elsewhere = problemOf(
+      410,
+      "version_expired",
+      "fix",
+      {},
+      {
+        next: [
+          {
+            method: "POST",
+            href: `https://elsewhere.example/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
+          },
+        ],
+      },
+    );
+    const { fetch, seen } = mockFetch(elsewhere);
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_expired");
+    assert.equal(seen.length, 1);
+  });
+});
+
 describe("a ref of a /v2 version", () => {
   /** `VERSION` of `DATASET`, fetched through the version request. */
   async function v2Dataset(): Promise<Dataset> {
