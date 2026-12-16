@@ -71,7 +71,7 @@ from dfo._core.errors import (
 from dfo._core.refs import OPS_ID, VersionRefMember
 from dfo._core.refusals import problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CONTENT_VERSION, SPEC_ID
+from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
@@ -457,19 +457,55 @@ async def fetch_versions(
             'A /v2 fetch needs a client built with data_api="v2"',
         )
     deadline = transport.deadline(transport.call_timeout(timeout))
-    # Members keyed by the version the server served, so two requests it moved
-    # to one version make one member, which answers both.
-    members: dict[tuple[str, str], FetchedMember] = {}
-    for dataset_id, version in versions:
-        member = await _version_member(
-            transport, dataset_id, version, strict=strict, deadline=deadline
+    # Members keyed by the version the server served, so requests it moved to
+    # one version make one member, which answers each and downloads its file once.
+    members: dict[tuple[str, str], tuple[FetchedMember, tuple[str, str | None]]] = {}
+    for index, (dataset_id, version) in enumerate(versions):
+        facts, response, served = await _version_facts(
+            transport, dataset_id, version, deadline=deadline
         )
-        key = (member.spec.spec_id, member.content_version)
-        held = members.get(key)
-        members[key] = member if held is None else _with_moves(held, member.moved_from)
+        moves = _moves((dataset_id, version), served)
+        key = (served.dataset, served.version)
+        if (held := members.get(key)) is not None:
+            members[key] = (_with_moves(held[0], moves), held[1])
+            continue
+        for member, requested in members.values():
+            if member.spec.spec_id == served.dataset:
+                raise FormatError(
+                    "repeated_spec_id",
+                    f"/members/{index}/dataset",
+                    f"{_request_text((dataset_id, version))} was served as "
+                    f"{served.dataset} at {served.version}, and "
+                    f"{_request_text(requested)} as {served.dataset} at "
+                    f"{member.content_version}; a ref holds each dataset once, so "
+                    "fetch them in separate refs",
+                )
+        member = await _member(
+            transport, facts, response, moves, strict=strict, deadline=deadline
+        )
+        members[key] = (member, (dataset_id, version))
     return await async_offload(
-        dataset_from_versions, list(members.values()), caller=transport.caller
+        dataset_from_versions,
+        [member for member, _ in members.values()],
+        caller=transport.caller,
     )
+
+
+def _request_text(requested: tuple[str, str | None]) -> str:
+    """A requested version as an error names it: `spec_… at cv_…`, or
+    `spec_… (latest)`."""
+    dataset_id, version = requested
+    return f"{dataset_id} (latest)" if version is None else f"{dataset_id} at {version}"
+
+
+def _moves(
+    requested: tuple[str, str | None], served: VersionRefMember
+) -> tuple[VersionRefMember, ...]:
+    """The requested exact version, when the server served another in its place."""
+    dataset_id, version = requested
+    if version is None or (dataset_id, version) == (served.dataset, served.version):
+        return ()
+    return (VersionRefMember(dataset=dataset_id, version=version),)
 
 
 def _with_moves(
@@ -499,16 +535,16 @@ def _check_ids(dataset_id: object, version: object) -> None:
         )
 
 
-async def _version_member(
+async def _version_facts(
     transport: AsyncTransport,
     dataset_id: str,
     version: str | None,
     *,
-    strict: bool,
     deadline: float | None,
-) -> FetchedMember:
-    """The member of one version: its facts, read at the exact version or
-    through the version request, and its canonical Parquet. An exact version
+) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
+    """The facts of one requested version, the response that carried them, and
+    the version `served_identity` reads from the URL it came from. The facts are
+    read at the exact version or through the version request. An exact version
     that answers `410 version_expired` is rebuilt once through the request its
     problem's `next` names, as `_expired_rebuild` reads it."""
     base = transport.v2_base_url
@@ -516,15 +552,8 @@ async def _version_member(
         response = await _version_request(
             transport, f"{base}/datasets/{dataset_id}/versions", {}, deadline
         )
-        return await _member(
-            transport,
-            _object(response),
-            response,
-            None,
-            strict=strict,
-            deadline=deadline,
-        )
-    requested = VersionRefMember(dataset=dataset_id, version=version)
+        facts = _object(response)
+        return facts, response, served_identity(response, facts)
     try:
         response = await _send(
             transport,
@@ -539,21 +568,15 @@ async def _version_member(
         url, body = rebuild
         response = await _version_request(transport, url, body, deadline)
         facts = _object(response)
-        if facts.get("id") != version:
-            raise _rebuilt_elsewhere(failure, requested, facts.get("id")) from None
-        return await _member(
-            transport, facts, response, requested, strict=strict, deadline=deadline
-        )
+        served = served_identity(response, facts)
+        if served.version != version:
+            requested = VersionRefMember(dataset=dataset_id, version=version)
+            raise _rebuilt_elsewhere(failure, requested, served.version) from None
+        return facts, response, served
     if response.status_code != 200:
         raise _unexpected(response)
-    return await _member(
-        transport,
-        _object(response),
-        response,
-        requested,
-        strict=strict,
-        deadline=deadline,
-    )
+    facts = _object(response)
+    return facts, response, served_identity(response, facts)
 
 
 async def _version_request(
@@ -608,7 +631,8 @@ def _expired_rebuild(
         if (
             parts.path.startswith(f"{base_path}/datasets/")
             and _REBUILD_PATH.fullmatch(parts.path.removeprefix(base_path))
-            and parse_qs(parts.query).get("rebuild") == [version]
+            and parse_qs(parts.query, keep_blank_values=True).get("rebuild")
+            == [version]
         ):
             return url, _object_at(next_request.get("body"))
     return None
@@ -641,22 +665,18 @@ async def _member(
     transport: AsyncTransport,
     facts: Mapping[str, Any],
     response: httpx2.Response,
-    requested: VersionRefMember | None,
+    moved_from: tuple[VersionRefMember, ...],
     *,
     strict: bool,
     deadline: float | None,
 ) -> FetchedMember:
-    """The member of a version's facts and the canonical Parquet they name.
-
-    The facts must be those of the version `served_identity` reads from the URL
-    the response came from. When the server moved the `requested` exact version
-    to another, the member records the requested ids as `moved_from`.
+    """The member of a version's facts and the canonical Parquet they name,
+    recording `moved_from`, the requested exact versions the server moved to
+    this one, when there are any.
 
     Raises:
-        ContractError: The facts name another version than the URL they came
-            from, or no Parquet file (`contract_violation`).
+        ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    served = served_identity(response, facts)
     href, sha256 = _parquet(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     data = await _rows(transport, transport.origin_url(href), deadline)
@@ -669,6 +689,4 @@ async def _member(
             f"facts give, {sha256}",
         )
     member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
-    if requested is None or requested == served:
-        return member
-    return dataclasses.replace(member, moved_from=(requested,))
+    return dataclasses.replace(member, moved_from=moved_from) if moved_from else member

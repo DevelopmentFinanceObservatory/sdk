@@ -34,7 +34,7 @@ from dfo._core.errors import (
 )
 from dfo._core.parse import parse_spec
 from dfo._core.refs import DatasetRef, VersionRefMember
-from dfo._core.types import Rendering, Spec
+from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
 from dfo._datasets.dataset import Dataset, Provenance
@@ -417,10 +417,12 @@ def test_facts_without_a_parquet_or_ids_are_refused(
 
 
 REBUILD = f"POST {VERSIONS}?rebuild={VERSION}"
+VERSIONS_PATH = f"/v2/datasets/{DATASET}/versions"
 
 
 def expired(
     href: str = f"/v2/datasets/{DATASET}/versions?rebuild={VERSION}",
+    method: str = "POST",
 ) -> httpx2.Response:
     return problem_response(
         410,
@@ -428,7 +430,7 @@ def expired(
         "fix",
         next=[
             {"method": "GET", "href": f"/v2/datasets/{DATASET}"},
-            {"method": "POST", "href": href, "tool": "get_data"},
+            {"method": method, "href": href, "tool": "get_data"},
         ],
     )
 
@@ -468,9 +470,29 @@ def test_a_rebuild_of_another_version_raises_and_downloads_nothing() -> None:
     assert calls(server) == [f"GET {VERSION_URL}", REBUILD]
 
 
-def test_an_expired_version_without_its_rebuild_in_next_raises() -> None:
-    elsewhere = f"https://elsewhere.example/v2/datasets/{DATASET}/versions"
-    server = Server(expired(f"{elsewhere}?rebuild={VERSION}"))
+@pytest.mark.parametrize(
+    ("href", "method"),
+    [
+        (f"https://elsewhere.example{VERSIONS_PATH}?rebuild={VERSION}", "POST"),
+        (f"{VERSIONS_PATH}?rebuild=cv_{'6' * 32}", "POST"),
+        (VERSIONS_PATH, "POST"),
+        (f"{VERSIONS_PATH}?rebuild={VERSION}&rebuild={VERSION}", "POST"),
+        (f"{VERSIONS_PATH}/{VERSION}/data?rebuild={VERSION}", "POST"),
+        (f"{VERSIONS_PATH}?rebuild={VERSION}", "GET"),
+    ],
+    ids=[
+        "another-origin",
+        "another-cv",
+        "no-rebuild",
+        "two-rebuild-values",
+        "rows-path",
+        "get",
+    ],
+)
+def test_an_expired_version_without_its_rebuild_in_next_raises(
+    href: str, method: str
+) -> None:
+    server = Server(expired(href, method))
     with make(server) as transport:
         with pytest.raises(VersionUnavailableError) as caught:
             fetch_version(transport, DATASET, version=VERSION)
@@ -782,19 +804,16 @@ def test_two_refs_that_move_to_one_dataset_save_and_load() -> None:
         ),
     )
     server = Server(
-        *(
-            response
-            for _ in olds
-            for response in (
-                moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
-                json_response(200, facts(stored=True)),
-                redirect(),
-                parquet(FILE),
-            )
-        )
+        moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
+        json_response(200, facts(stored=True)),
+        redirect(),
+        parquet(FILE),
+        moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
+        json_response(200, facts(stored=True)),
     )
     with v2_client(server) as client:
         data = client.fetch(DatasetRef(olds))
+    assert calls(server).count(f"GET {SIGNED}") == 1
     assert len(data.members) == 1
     (member,) = data.ref.members
     assert isinstance(member, VersionRefMember)
@@ -802,6 +821,32 @@ def test_two_refs_that_move_to_one_dataset_save_and_load() -> None:
     reopened = DatasetRef.from_json(data.ref.to_json())
     assert reopened.members == (VersionRefMember(dataset=DATASET, version=VERSION),)
     assert load(data.to_bytes()).ref == reopened
+
+
+def test_two_refs_that_move_to_one_dataset_at_two_versions_are_refused() -> None:
+    olds = (
+        VersionRefMember(dataset=OLD_ID, version="cv_" + "3" * 32),
+        VersionRefMember(
+            dataset="spec_5d1c0e3f2b4a69788796a5b4c3d2e1f0", version="cv_" + "4" * 32
+        ),
+    )
+    server = Server(
+        moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
+        json_response(200, facts(stored=True)),
+        redirect(),
+        parquet(FILE),
+        moved(f"/v2/datasets/{DATASET}/versions/{OTHER_VERSION}", 308),
+        json_response(200, facts(stored=True) | {"id": OTHER_VERSION}),
+    )
+    with v2_client(server) as client:
+        with pytest.raises(FormatError) as caught:
+            client.fetch(DatasetRef(olds))
+    assert caught.value.code == "repeated_spec_id"
+    assert caught.value.pointer == "/members/1/dataset"
+    named = (*(name for old in olds for name in (old.dataset, old.version)), DATASET)
+    for name in (*named, VERSION, OTHER_VERSION):
+        assert name in str(caught.value)
+    assert len(server.requests) == 6
 
 
 def test_a_v1_client_refuses_a_v2_ref_naming_data_api() -> None:

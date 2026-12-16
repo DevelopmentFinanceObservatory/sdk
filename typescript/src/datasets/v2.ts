@@ -60,7 +60,7 @@ import {
   VersionUnavailableError,
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
-import { CONTENT_VERSION, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
 import type { VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
@@ -533,21 +533,54 @@ export async function fetchVersions(
     });
   }
   const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
-  // Members keyed by the version the server served, so two requests it moved to one version
-  // make one member, which answers both.
-  const members = new Map<string, FetchedMember>();
+  // Members keyed by the version the server served, so requests it moved to one version make one
+  // member, which answers each and downloads its file once.
+  const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
   let fetchedAt: Date | undefined;
-  for (const { dataset, version } of versions) {
-    const member = await versionMember(transport, base, dataset, version, { strict, call });
+  for (const [index, requested] of versions.entries()) {
+    const read = await versionFacts(transport, base, requested, call);
+    const { dataset, version } = read.served;
+    const moves = movesOf(requested, read.served);
+    const held = members.get(`${dataset} ${version}`);
+    if (held !== undefined) {
+      members.set(`${dataset} ${version}`, {
+        member: withMoves(held.member, moves),
+        requested: held.requested,
+      });
+      continue;
+    }
+    const other = [...members.values()].find(({ member }) => member.spec.spec_id === dataset);
+    if (other !== undefined) {
+      throw new FormatError(
+        "repeated_spec_id",
+        `/members/${index}/dataset`,
+        `${requestText(requested)} was served as ${dataset} at ${version}, and ` +
+          `${requestText(other.requested)} as ${dataset} at ${other.member.contentVersion}; ` +
+          "a ref holds each dataset once, so fetch them in separate refs",
+      );
+    }
+    const member = await memberOf(transport, read.facts, read.sent, moves, { strict, call });
     fetchedAt ??= new Date();
-    const key = `${member.spec.spec_id} ${member.contentVersion}`;
-    const held = members.get(key);
-    members.set(key, held === undefined ? member : withMoves(held, member.movedFrom ?? []));
+    members.set(`${dataset} ${version}`, { member, requested });
   }
-  return Dataset.create([...members.values()], {
-    layout: LAYOUT,
-    ...(fetchedAt ? { fetchedAt } : {}),
-  });
+  return Dataset.create(
+    [...members.values()].map(({ member }) => member),
+    { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) },
+  );
+}
+
+/** One version a `/v2` fetch asks for: a dataset's exact version, or its latest. */
+type RequestedVersion = { dataset: string; version?: string | undefined };
+
+/** A requested version as an error names it: `spec_… at cv_…`, or `spec_… (latest)`. */
+const requestText = ({ dataset, version }: RequestedVersion): string =>
+  version === undefined ? `${dataset} (latest)` : `${dataset} at ${version}`;
+
+/** The requested exact version, when the server served another in its place. */
+function movesOf(requested: RequestedVersion, served: VersionRefMember): VersionRefMember[] {
+  const { dataset, version } = requested;
+  if (version === undefined) return [];
+  return dataset === served.dataset && version === served.version ? [] : [{ dataset, version }];
 }
 
 /** `member` with `moves` added to the requested ids it records, each pair once. */
@@ -580,45 +613,52 @@ function checkIds(datasetId: unknown, version: unknown): void {
   }
 }
 
-/** The member of one version: its facts, read at the exact version or through the version
- *  request, and its canonical Parquet. An exact version that answers `410 version_expired` is
- *  rebuilt once through the request its problem's `next` names, as `expiredRebuild` reads it. */
-async function versionMember(
+/** A version's facts, the response that carried them, and the version `servedIdentity` reads
+ *  from the URL it came from. */
+type ServedFacts = { facts: Record<string, unknown>; sent: Sent; served: VersionRefMember };
+
+/** The facts of one requested version, read at the exact version or through the version
+ *  request. An exact version that answers `410 version_expired` is rebuilt once through the
+ *  request its problem's `next` names, as `expiredRebuild` reads it. */
+async function versionFacts(
   transport: Transport,
   base: URL,
-  datasetId: string,
-  version: string | undefined,
-  options: { strict: boolean; call: V2Call },
-): Promise<FetchedMember> {
-  const { call } = options;
+  { dataset, version }: RequestedVersion,
+  call: V2Call,
+): Promise<ServedFacts> {
+  const read = (sent: Sent): ServedFacts => {
+    const facts = objectOf(sent);
+    return { facts, sent, served: servedIdentity(sent, facts) };
+  };
   if (version === undefined) {
-    const sent = await versionRequest(
-      transport,
-      new URL(`${base.href}/datasets/${datasetId}/versions`),
-      {},
-      call,
+    return read(
+      await versionRequest(
+        transport,
+        new URL(`${base.href}/datasets/${dataset}/versions`),
+        {},
+        call,
+      ),
     );
-    return memberOf(transport, objectOf(sent), sent, undefined, options);
   }
-  const requested = { dataset: datasetId, version };
   let sent: Sent;
   try {
     sent = await send(
       transport,
       "GET",
-      new URL(`${base.href}/datasets/${datasetId}/versions/${version}`),
+      new URL(`${base.href}/datasets/${dataset}/versions/${version}`),
       call,
     );
   } catch (failure) {
     const rebuild = expiredRebuild(transport, base, failure, version);
     if (rebuild === null) throw failure;
-    sent = await versionRequest(transport, rebuild.url, rebuild.body, call);
-    const facts = objectOf(sent);
-    if (facts["id"] !== version) throw rebuiltElsewhere(rebuild.expired, requested, facts["id"]);
-    return memberOf(transport, facts, sent, requested, options);
+    const rebuilt = read(await versionRequest(transport, rebuild.url, rebuild.body, call));
+    if (rebuilt.served.version !== version) {
+      throw rebuiltElsewhere(rebuild.expired, { dataset, version }, rebuilt.served.version);
+    }
+    return rebuilt;
   }
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
-  return memberOf(transport, objectOf(sent), sent, requested, options);
+  return read(sent);
 }
 
 /** Sends the version request at `url` with `body` and returns the response that holds the
@@ -661,10 +701,13 @@ function expiredRebuild(
     } catch {
       continue;
     }
+    // Exactly one rebuild= value, the version that expired.
+    const rebuilds = url.searchParams.getAll("rebuild");
     if (
       url.pathname.startsWith(`${base.pathname}/datasets/`) &&
       /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(base.pathname.length)) &&
-      url.searchParams.get("rebuild") === version
+      rebuilds.length === 1 &&
+      rebuilds[0] === version
     ) {
       return { url, body: isRecord(next["body"]) ? next["body"] : {}, expired: failure };
     }
@@ -692,25 +735,18 @@ function rebuiltElsewhere(
 }
 
 /**
- * The member of a version's facts and the canonical Parquet they name. The facts must be those of
- * the version `servedIdentity` reads from the URL the response came from. When the server moved
- * the `requested` exact version to another, the member records the requested ids as
- * `movedFrom`.
+ * The member of a version's facts and the canonical Parquet they name, recording `movedFrom`, the
+ * requested exact versions the server moved to this one, when there are any.
  *
- * @throws {ContractError} The facts name another version than the URL they came from, or no
- *   Parquet file (`contract_violation`).
+ * @throws {ContractError} The facts name no Parquet file (`contract_violation`).
  */
 async function memberOf(
   transport: Transport,
   facts: Record<string, unknown>,
   sent: Sent,
-  requested: VersionRefMember | undefined,
+  movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  const served = servedIdentity(sent, facts);
-  const moved =
-    requested !== undefined &&
-    (requested.dataset !== served.dataset || requested.version !== served.version);
   const { href, sha256 } = parquetOf(facts, sent);
   noteWarnings(
     transport,
@@ -727,5 +763,5 @@ async function memberOf(
     });
   }
   const member = memberFromFacts(facts, data, digest);
-  return moved ? { ...member, movedFrom: [requested] } : member;
+  return movedFrom.length === 0 ? member : { ...member, movedFrom };
 }
