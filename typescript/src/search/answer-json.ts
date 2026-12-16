@@ -28,7 +28,7 @@
  */
 import { InvalidRequestError } from "../core/errors.ts";
 import { FormatError } from "../core/ref.ts";
-import { isRecord, parseJson } from "../core/json.ts";
+import { frozenJson, isRecord, parseJson } from "../core/json.ts";
 import { traceIdFrom } from "../core/trace.ts";
 import { checkedCodes, shown } from "./structured.ts";
 
@@ -262,7 +262,8 @@ export function readAnswerJson(value: unknown): {
   if (hasRequest && given !== null && !isRecord(given)) {
     throw invalid(`/${V1_REQUEST}`, "not an object or null");
   }
-  const v1Request = given as Readonly<Record<string, unknown>> | null | undefined;
+  // A copy, so a later change to the value read leaves what `fetch` posts and `toJSON` writes.
+  const v1Request = isRecord(given) ? frozenJson(given) : (given as null | undefined);
   const { question, answer } = parsed;
   if (typeof question !== "string" && question !== null) {
     throw invalid("/question", "not a string or null");

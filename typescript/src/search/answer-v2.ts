@@ -48,15 +48,16 @@
  *   every other part as it was, its status the parts' shared status and its sentence the parts'
  *   sentences. An ask answered with another number of parts, or declined, and an alternative of
  *   a declined answer's refusal, are a new question, and the new answer is Search's answer to it
- *   whole;
+ *   whole. An ask with a coded part reads one part per part it asks, so a reply with another
+ *   number of parts is a contract violation (`contract_violation`);
  * - each reply is checked against the series codes of the request posted (`requestCodes`): a
  *   part an ask asks by a code is a gap unless its code names name that code alone, each with
  *   `exact` true, whatever the answer it came from carried, and a described dataset's part is
  *   checked against none;
  * - an `Alternative` binds to its own place in the answer, and `follow` posts the server object
  *   the answer holds;
- * - an answer a reply replaced a part of holds no `/api/v1` search, so a `fetch` that would
- *   read through `/api/v1` is refused;
+ * - an answer a choice or follow returns holds no `/api/v1` search, so a `fetch` that would
+ *   read through `/api/v1` is refused before any request;
  * - `fetch` fetches the latest version of the answer's one dataset, as `client.fetch` fetches a
  *   dataset id;
  * - `toJSON` writes format 4, the answer whole.
@@ -69,7 +70,7 @@ import type { SourceKey } from "./sources.ts";
 import { checkReply } from "./structured.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
-import { frozenJson, isRecord, list, objects, text } from "../core/json.ts";
+import { canonicalJson, frozenJson, isRecord, list, objects, text } from "../core/json.ts";
 import { alternativesOf, refusalOf, warningsOf } from "../core/parse.ts";
 import type { Alternative } from "../core/parse.ts";
 import type { Part } from "../core/parts.ts";
@@ -344,7 +345,8 @@ function joined(first: unknown, second: unknown): Record<string, unknown>[] {
 }
 
 /** Search's answer to an alternative's or option's ask, in place of part `index` when it answers
- *  with one part, else whole, as a new question. */
+ *  with one part to an ask of at most one coded part, else whole, as a new question. Either way
+ *  the answer holds no `/api/v1` search. */
 async function asked(
   answer: Answer,
   carried: V2Carried,
@@ -363,14 +365,15 @@ async function asked(
     reply.answer["status"] === "declined" ||
     !Array.isArray(parts) ||
     parts.length !== 1 ||
-    !isRecord(parts[0])
+    !isRecord(parts[0]) ||
+    (asks !== null && asks.length !== 1)
   ) {
     return describing(traceId, () =>
-      answerFromV2Body(reply.answer, context, question, traceId, asks ?? undefined),
+      answerFromV2Body(reply.answer, context, question, traceId, asks ?? undefined, null),
     );
   }
   const codes = carried.codes === null ? answer.parts.map(() => null) : [...carried.codes];
-  codes[index] = asks?.length === 1 ? asks[0]! : null;
+  codes[index] = asks === null ? null : asks[0]!;
   return describing(traceId, () =>
     answerFromV2Body(
       replacePart(answer.raw, index, reply.answer),
@@ -411,7 +414,9 @@ async function inPlace(
   const fresh = await described(context.transport, dataset, options);
   const { traceId } = fresh;
   if (index === null) {
-    return describing(traceId, () => answerFromV2Body(fresh.answer, context, null, traceId));
+    return describing(traceId, () =>
+      answerFromV2Body(fresh.answer, context, null, traceId, undefined, null),
+    );
   }
   return describing(traceId, () =>
     answerFromV2Body(
@@ -499,9 +504,9 @@ function followed(
   return { index, alternative };
 }
 
-/** Whether two alternatives were read from equal server objects. */
-const equal = (a: Alternative, b: Alternative): boolean =>
-  JSON.stringify(a.raw) === JSON.stringify(b.raw);
+/** Whether two alternatives are equal: every member, `raw` included, as canonical JSON, so the
+ *  order of an object's members does not count, as the Python client compares them. */
+const equal = (a: Alternative, b: Alternative): boolean => canonicalJson(a) === canonicalJson(b);
 
 /** The alternatives a part offers: its own and its refusal's. */
 function offered(answer: Answer, index: number): readonly Alternative[] {
@@ -653,6 +658,7 @@ export function answerFromV2Body(
       raw: body,
       context,
       v2: true,
+      ...(v1Request === undefined ? {} : { v1Request }),
     });
   }
   const parts = list(body["parts"]).map((part, index) => partOf(part, `/parts/${index}`));

@@ -363,6 +363,31 @@ async def test_an_option_ask_answered_with_several_parts_is_a_new_answer() -> No
 
     assert got.raw == reply
     assert got.question == "aid and debt"
+    # The new answer holds no /api/v1 search: its question is not asked there.
+    assert json.loads(got.to_json())["v1_request"] is None
+    with pytest.raises(InvalidRequestError) as caught:
+        await got.fetch(window="latest")
+    assert caught.value.code == "invalid_argument"
+    assert len(server.requests) == 1
+
+
+async def test_an_ask_of_two_coded_parts_answered_with_one_is_a_violation() -> None:
+    asked = with_part_option(fixture("search-4.json"), 1)
+    alternative = asked["parts"][1]["refusal"]["alternatives"][0]
+    alternative["ask"] = {
+        "parts": [
+            {"text": "population", "code": "SP.POP.TOTL"},
+            {"text": "debt", "code": "DT.TDS.DECT.CD"},
+        ]
+    }
+    reply = described(EDITED, fixture("search-1.json"), 0)
+    server = Server(served(reply))
+    answer = read(asked, server)
+
+    with pytest.raises(ContractError) as caught:
+        await answer.choose(0, part=1)
+
+    assert caught.value.code == "contract_violation"
 
 
 async def test_a_code_ask_answered_with_another_number_of_parts_is_a_violation() -> (
@@ -468,6 +493,50 @@ async def test_follow_posts_the_stored_action_over_an_equal_looking_copy() -> No
 
     assert caught.value.code == "choice_invalid"
     assert server.requests == []
+
+
+async def test_alternative_equality_reads_raw_as_canonical_json() -> None:
+    """A raw with its members in another order is the same alternative; one
+    whose member is `1` for `true` is another, as in TypeScript."""
+    asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
+    server = Server()
+    answer = read(asked, server)
+    stored = answer.parts[0].alternatives[0]
+    reordered = replace(stored, raw=dict(reversed(list(stored.raw.items()))))
+    assert reordered == stored
+    assert hash(reordered) == hash(stored)
+    assert stored.raw["available"] is True
+    other = replace(stored, raw={**stored.raw, "available": 1})
+    assert other != stored
+
+    with pytest.raises(InvalidRequestError) as caught:
+        await answer.follow(other)
+
+    assert caught.value.code == "choice_invalid"
+    assert server.requests == []
+
+
+def test_a_declined_answer_keeps_its_v1_input_in_format_4() -> None:
+    request = {"kind": "parsed", "parts": [{"variable_text": "x", "source_code": "X"}]}
+    answer = answer_from_v2_body(
+        fixture("search-declined.json"),
+        question=None,
+        source=client(Server())._current,
+        v1_request=request,
+    )
+    assert json.loads(answer.to_json())["v1_request"] == request
+
+
+async def test_a_search_by_codes_writes_its_v1_input_to_format_4() -> None:
+    codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
+    server = Server(served(fixture("search-codes.json")))
+
+    answer = await client(server).search(codes=codes)
+
+    saved = json.loads(answer.to_json())
+    assert saved["v1_request"]["kind"] == "parsed"
+    assert [part["source_code"] for part in saved["v1_request"]["parts"]] == codes
+    assert saved["v1_request"] == answer._v1_request
 
 
 async def test_an_answer_a_choice_settled_refuses_a_fetch_through_v1() -> None:

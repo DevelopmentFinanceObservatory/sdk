@@ -53,15 +53,18 @@ new answer keeps every other part as it was, and its status is the parts'
 shared status and its sentence the parts' sentences. An ask answered with
 another number of parts, or declined, and an alternative of a declined
 answer's refusal, are a new question, and the new answer is Search's answer
-to it whole.
+to it whole. An ask with a coded part reads one part per part it asks, so a
+reply with another number of parts is a contract violation
+(`contract_violation`).
 
 Each reply is checked against the series codes of the request posted
 (`request_codes`): a part an ask asks by a code is a gap unless its code names
 name that code alone, each with `exact` true, whatever the answer it came from
 carried, and a described dataset's part is checked against none. An
 `Alternative` binds to its own place in the answer, and `follow` posts the
-server object the answer holds. An answer a reply replaced a part of holds no
-`/api/v1` search, so a `fetch` that would read through `/api/v1` is refused.
+server object the answer holds. An answer a choice or follow returns holds no
+`/api/v1` search, so a `fetch` that would read through `/api/v1` is refused
+before any request.
 """
 
 import json
@@ -337,7 +340,9 @@ def follow_v2(
 
 def _asked(answer: Answer, index: int | None, ask: Mapping[str, Any]) -> Answer:
     """Search's answer to an alternative's or option's ask, in place of part
-    `index` when it answers with one part, else whole, as a new question."""
+    `index` when it answers with one part to an ask of at most one coded part,
+    else whole, as a new question. Either way the answer holds no `/api/v1`
+    search."""
     question = ask.get("question")
     question = question if isinstance(question, str) else None
     body, trace_id = _post_answer(answer._source, ask, timeout=CLIENT_TIMEOUT)
@@ -350,6 +355,7 @@ def _asked(answer: Answer, index: int | None, ask: Mapping[str, Any]) -> Answer:
         or not isinstance(parts, list)
         or len(parts) != 1
         or not isinstance(parts[0], Mapping)
+        or (asks is not None and len(asks) != 1)
     ):
         with describing(trace_id):
             return answer_from_v2_body(
@@ -358,11 +364,12 @@ def _asked(answer: Answer, index: int | None, ask: Mapping[str, Any]) -> Answer:
                 source=answer._source,
                 trace_id=trace_id,
                 codes=asks,
+                v1_request=None,
             )
     codes: list[str | None] = (
         [None] * len(answer.parts) if answer._codes is None else list(answer._codes)
     )
-    codes[index] = asks[0] if asks is not None and len(asks) == 1 else None
+    codes[index] = None if asks is None else asks[0]
     with describing(trace_id):
         return answer_from_v2_body(
             replace_part(answer.raw, index, body),
@@ -401,7 +408,11 @@ def _described_in_place(
     if index is None:
         with describing(trace_id):
             return answer_from_v2_body(
-                described, question=None, source=answer._source, trace_id=trace_id
+                described,
+                question=None,
+                source=answer._source,
+                trace_id=trace_id,
+                v1_request=None,
             )
     with describing(trace_id):
         return answer_from_v2_body(
