@@ -335,6 +335,17 @@ describe("a /v2 fetch", () => {
     assert.equal(data.members[0]!.spec.spec_id, DATASET);
   });
 
+  test("a rows 302 to another host is refused before any request", async () => {
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      moved("https://elsewhere.example/object", 302),
+      file(),
+    );
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+    assert.equal(error.code, "contract_violation");
+    assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
+  });
+
   test("refuses a file that misses its digest", async () => {
     const { fetch } = mockFetch(json(facts()), signedRedirect, file(new Uint8Array([1, 2, 3])));
     const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
@@ -730,6 +741,30 @@ describe("a /v2 fetch in a browser", () => {
     assert.deepEqual(modes, ["manual", "follow"]);
     assert.equal(seen[1]!.body, "{}");
     await assertVersion(data);
+  });
+
+  test("a followed request carries no caller header", async () => {
+    const { fetch, seen } = mockFetch(
+      opaqueRedirect,
+      () => endedAt(json(facts())(), VERSIONS),
+      signedRedirect,
+      file(),
+    );
+    const transport = transportOf(fetch, {
+      defaultHeaders: { "x-team": "research" },
+      headerProvider: () => ({ "x-session": "s1" }),
+    });
+    await fetchVersion(transport, OLD_ID);
+    const [first, followed] = seen;
+    assert.equal(first!.headers.get("x-team"), "research");
+    assert.equal(first!.headers.get("x-session"), "s1");
+    const allowed = new Set(["authorization", "accept", "content-type", "prefer"]);
+    const sent = [...followed!.headers.keys()];
+    assert.deepEqual(
+      sent.filter((name) => !allowed.has(name)),
+      [],
+    );
+    assert.equal(followed!.headers.get("prefer"), "wait=60");
   });
 
   test("refuses a followed 308 that ends off the API's origin", async () => {

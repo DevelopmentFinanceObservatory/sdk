@@ -376,6 +376,19 @@ def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
     assert got.members[0].spec.spec_id == DATASET
 
 
+def test_rows_redirect_to_another_host_requests_nothing() -> None:
+    server = Server(
+        json_response(200, facts()),
+        moved("https://elsewhere.example/object", 302),
+        parquet(FILE),
+    )
+    with make(server) as transport:
+        with pytest.raises(DfoError) as caught:
+            fetch_version(transport, DATASET)
+    assert caught.value.code == "contract_violation"
+    assert calls(server) == [f"POST {VERSIONS}", f"GET {ROWS}?format=parquet"]
+
+
 def test_a_file_that_misses_its_digest_raises() -> None:
     server = Server(json_response(200, facts()), redirect(), parquet(b"other"))
     with make(server) as transport:
