@@ -311,15 +311,10 @@ function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]
 
 type Param = NonNullable<Warning["params"]>[string];
 
-const isParam = (value: unknown): value is Param =>
-  typeof value === "number" ||
-  typeof value === "string" ||
-  (Array.isArray(value) && value.every((item) => typeof item === "string"));
-
+/** A warning's `params` with every JSON value kept, as the Python client keeps them. The
+ *  generated type lists only the shapes the API sends today; the wire holds any JSON. */
 function paramsOf(value: Record<string, unknown>): Record<string, Param> {
-  const params: Record<string, Param> = {};
-  for (const [name, param] of Object.entries(value)) if (isParam(param)) params[name] = param;
-  return params;
+  return { ...value } as Record<string, Param>;
 }
 
 /** Search's warnings in a JSON array: an answer's `diagnostics.warnings` or a part's. A warning

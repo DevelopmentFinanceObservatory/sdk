@@ -214,6 +214,21 @@ describe("the generated fixtures", () => {
     );
   });
 
+  test("a warning's params keep every JSON value", async () => {
+    const body = await v2Of("search-4.json");
+    const parts = body["parts"] as { warnings?: { params?: Record<string, unknown> }[] }[];
+    const params = {
+      members: [{ dcid: "country/KEN", share: 0.5 }, "plain"],
+      flag: true,
+      nested: { depth: { n: 1 } },
+      none: null,
+    };
+    parts.flatMap((part) => part.warnings ?? [])[0]!.params = params;
+    const answer = answerFromV2Body(body, offline(), String(body["question"]));
+    const kept = answer.facts.flatMap((fact) => fact.warnings.map((n) => n.params));
+    assert.deepEqual(kept[0], params);
+  });
+
   test("a code part whose code tokens name another code is a gap", async () => {
     const body = await v2Of("search-codes.json");
     const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
