@@ -120,7 +120,6 @@ def search(
                     question=None,
                     timeout=timeout,
                     codes=asked,
-                    v1_request=request,
                 )
             return resolve(
                 session_source, request, question=None, timeout=timeout, codes=asked

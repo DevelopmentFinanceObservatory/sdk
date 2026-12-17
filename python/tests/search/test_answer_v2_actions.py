@@ -22,7 +22,6 @@ import pytest
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
     ContractError,
-    DfoError,
     InvalidRequestError,
     SearchWarning,
 )
@@ -43,7 +42,6 @@ from tests._fetch_support import (
     Server,
     json_response,
     parquet,
-    problem,
     redirect,
 )
 
@@ -53,7 +51,6 @@ V2_DATA = DATA.parent / "data-v2"
 V2 = f"{ORIGIN}/v2"
 RESOLVE = f"{V2}/search/resolve"
 DATASETS = f"{V2}/datasets"
-RESOLVE_V1 = f"{BASE}/search/resolve"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 OPENAPI = os.environ.get("DFO_V2_OPENAPI")
 # The dataset an edit stores, as route 5 names it.
@@ -363,8 +360,6 @@ async def test_an_option_ask_answered_with_several_parts_is_a_new_answer() -> No
 
     assert got.raw == reply
     assert got.question == "aid and debt"
-    # The new answer holds no /api/v1 search: its question is not asked there.
-    assert json.loads(got.to_json())["v1_request"] is None
     with pytest.raises(InvalidRequestError) as caught:
         await got.fetch(window="latest")
     assert caught.value.code == "invalid_argument"
@@ -516,30 +511,7 @@ async def test_alternative_equality_reads_raw_as_canonical_json() -> None:
     assert server.requests == []
 
 
-def test_a_declined_answer_keeps_its_v1_input_in_format_4() -> None:
-    request = {"kind": "parsed", "parts": [{"variable_text": "x", "source_code": "X"}]}
-    answer = answer_from_v2_body(
-        fixture("search-declined.json"),
-        question=None,
-        source=client(Server())._current,
-        v1_request=request,
-    )
-    assert json.loads(answer.to_json())["v1_request"] == request
-
-
-async def test_a_search_by_codes_writes_its_v1_input_to_format_4() -> None:
-    codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
-    server = Server(served(fixture("search-codes.json")))
-
-    answer = await client(server).search(codes=codes)
-
-    saved = json.loads(answer.to_json())
-    assert saved["v1_request"]["kind"] == "parsed"
-    assert [part["source_code"] for part in saved["v1_request"]["parts"]] == codes
-    assert saved["v1_request"] == answer._v1_request
-
-
-async def test_an_answer_a_choice_settled_refuses_a_fetch_through_v1() -> None:
+async def test_an_answer_a_choice_settled_refuses_a_fetch_of_both_datasets() -> None:
     asked = fixture("search-two-parts-candidates.json")
     chosen = fixture("probe-resubmit-candidate-chosen.json")
     candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
@@ -549,8 +521,6 @@ async def test_an_answer_a_choice_settled_refuses_a_fetch_through_v1() -> None:
     got = await answer.choose(0)
 
     assert len(got.datasets) == 2
-    saved = json.loads(got.to_json())
-    assert saved["v1_request"] is None
     revived = AsyncAnswer.from_json(got.to_json(), client=client(server))
     for settled in (got, revived):
         with pytest.raises(
@@ -559,28 +529,6 @@ async def test_an_answer_a_choice_settled_refuses_a_fetch_through_v1() -> None:
             await settled.fetch()
         assert caught.value.code == "invalid_argument"
     assert len(server.requests) == 1
-
-
-async def test_a_search_by_codes_keeps_its_v1_input_through_format_4() -> None:
-    v1 = json.loads((DATA / "search-1.json").read_text())
-    request = {
-        "kind": "parsed",
-        "parts": [{"variable_text": "debt", "source_code": "DT.X"}],
-    }
-    server = Server(json_response(200, v1))
-    answer = answer_from_v2_body(
-        fixture("search-oda-deu-ken.json"),
-        question=None,
-        source=client(server)._current,
-        v1_request=request,
-    )
-    assert json.loads(answer.to_json())["v1_request"] == request
-    revived = AsyncAnswer.from_json(answer.to_json(), client=client(server))
-
-    with pytest.raises(InvalidRequestError):
-        await revived.fetch(window="latest")
-
-    assert server.body(0)["input"] == request
 
 
 def test_replace_part_keeps_every_other_part() -> None:
@@ -593,6 +541,39 @@ def test_replace_part_keeps_every_other_part() -> None:
     assert replaced["status"] == "definite"
     assert "sentence" not in replaced
     assert asked["parts"][1]["status"] == "candidates"
+
+
+@pytest.mark.parametrize(
+    ("kept", "reply_release", "release", "as_of"),
+    [
+        ([0, 1], "r" * 64, None, None),
+        ([0, 1], "same", "same", "2026-12-14"),
+        ([1], "r" * 64, "r" * 64, "2026-12-15"),
+    ],
+    ids=["kept parts read elsewhere", "same release", "only part replaced"],
+)
+def test_replace_part_reads_release_and_day_from_the_parts(
+    kept: list[int], reply_release: str, release: str | None, as_of: str | None
+) -> None:
+    """The top-level `release` and `as_of` hold only when every part was read
+    against them."""
+    whole = fixture("search-two-parts-candidates.json")
+    asked = {
+        **whole,
+        "release": "same",
+        "as_of": "2026-12-14",
+        "parts": [whole["parts"][index] for index in kept],
+    }
+    reply = {
+        **described("spec_" + "1" * 32, fixture("search-1.json"), 0),
+        "release": reply_release,
+        "as_of": "2026-12-14" if reply_release == "same" else "2026-12-15",
+    }
+
+    replaced = replace_part(asked, len(kept) - 1, reply)
+
+    assert replaced.get("release") == release
+    assert replaced.get("as_of") == as_of
 
 
 @pytest.mark.parametrize(
@@ -648,65 +629,49 @@ async def test_fetch_reads_the_one_dataset_through_the_v2_version_path() -> None
 
 
 @pytest.mark.parametrize(
-    "options",
+    ("options", "edit"),
     [
-        {"window": "latest"},
-        {"entities": {"destination": ["country/NGA"]}},
-        {"facets": {"unit": None}},
-        {"currency": "EUR"},
-        {"layout": "long"},
-        {"party_totals": True},
-        {"progress": False},
+        ({"window": "latest"}, True),
+        ({"entities": {"destination": ["country/NGA"]}}, True),
+        ({"facets": {"unit": None}}, True),
+        ({"currency": "EUR"}, True),
+        ({"layout": "long"}, False),
+        ({"party_totals": True}, False),
+        ({"progress": False}, False),
     ],
-    ids=lambda options: next(iter(options)),
+    ids=lambda value: next(iter(value)) if isinstance(value, dict) else None,
 )
-async def test_a_narrowed_fetch_reads_through_v1(options: dict[str, Any]) -> None:
-    """Narrowing, conversion and the long layout keep the `/api/v1` path: the
-    question is asked there, and that answer's fetch goes on through
-    `/api/v1`, here refused at its first request after Search."""
-    asked = fixture("search-oda-deu-ken.json")
-    v1 = json.loads((DATA / "search-oda-deu-ken.json").read_text())
-    server = Server(json_response(200, v1), problem(400, "invalid_argument"))
-    answer = read(asked, server)
+async def test_a_narrowed_fetch_is_refused_before_any_request(
+    options: dict[str, Any], edit: bool
+) -> None:
+    """The `/v2` data path reads a dataset whole, so a fetch that narrows,
+    converts or asks the long layout sends nothing, to `/api/v1` or `/v2`, and
+    a narrowing or conversion names the edit route."""
+    server = Server()
+    answer = read(fixture("search-oda-deu-ken.json"), server)
 
-    with pytest.raises(DfoError):
+    with pytest.raises(InvalidRequestError) as caught:
         await answer.fetch(**options)
 
-    assert server.calls()[0] == f"POST {RESOLVE_V1}"
-    assert server.body(0)["input"] == {"kind": "raw_text", "query": asked["question"]}
-    assert len(server.requests) == 2
-    assert not str(server.requests[1].url).startswith(V2)
+    assert caught.value.code == "invalid_argument"
+    assert ("POST /v2/datasets" in str(caught.value)) is edit
+    assert server.requests == []
 
 
-async def test_fetch_of_several_datasets_reads_through_v1() -> None:
-    asked = fixture("probe-resubmit-candidate-chosen.json")
-    v1 = json.loads((DATA / "probe-resubmit-candidate-chosen.json").read_text())
-    server = Server(json_response(200, v1), problem(400, "invalid_argument"))
-    answer = read(asked, server)
+async def test_fetch_of_several_datasets_is_refused_before_any_request() -> None:
+    server = Server()
+    answer = read(fixture("probe-resubmit-candidate-chosen.json"), server)
     assert len(answer.datasets) == 2
     assert repr(answer).splitlines()[-1] == (
         "  Fetch each dataset: client.fetch(answer.datasets[0]), "
         "client.fetch(answer.datasets[1])"
     )
 
-    with pytest.raises(DfoError):
-        await answer.fetch()
-
-    assert server.calls()[0] == f"POST {RESOLVE_V1}"
-    assert len(server.requests) == 2
-
-
-async def test_a_fetch_through_v1_refuses_another_reading() -> None:
-    asked = fixture("search-oda-deu-ken.json")
-    v1 = json.loads((DATA / "search-1.json").read_text())
-    server = Server(json_response(200, v1))
-    answer = read(asked, server)
-
-    with pytest.raises(InvalidRequestError, match=r"answer\.datasets\[0\]") as caught:
-        await answer.fetch(window="latest")
+    with pytest.raises(InvalidRequestError, match=r"answer\.datasets\[1\]") as caught:
+        await answer.fetch(partial=True)
 
     assert caught.value.code == "invalid_argument"
-    assert server.calls() == [f"POST {RESOLVE_V1}"]
+    assert server.requests == []
 
 
 async def test_a_partial_fetch_saves_gaps_that_load() -> None:

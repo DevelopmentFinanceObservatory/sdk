@@ -127,6 +127,11 @@ if TYPE_CHECKING:
     from dfo._sync._client.client import Client
 
 RESOLVE_PATH = "/search/resolve"
+# The `fetch` arguments that narrow or convert a reading, which on a `/v2`
+# answer an edit to `POST /v2/datasets` does instead.
+_V2_NARROWING = frozenset(
+    ("window", "entities", "facets", "currency", "price_basis", "base_year")
+)
 SCHEMA_VERSION = 1
 # The status of a source row that cannot answer the question.
 _GREYED = "greyed"
@@ -206,10 +211,6 @@ class Answer:
     # Whether the answer came from `/v2/search/resolve`, so its actions go
     # through `/v2`.
     _v2: bool = field(default=False, compare=False)
-    # The `/api/v1` Search input that asks what a `/v2` answer asked, which
-    # `fetch` posts to narrow, convert or stack its datasets; None when none
-    # does, as for an answer a choice or follow settled.
-    _v1_request: Mapping[str, Any] | None = field(default=None, compare=False)
     # The session `from_json` reads through when it names no client. It is the
     # default client's, which `dfo._client.default` sets, since this layer
     # cannot import the client layer.
@@ -257,8 +258,8 @@ class Answer:
         and holds no more than the JSON does: `choose` posts back each part's
         spec and identity and a place option's `data_query` as the JSON gives
         them, `follow` posts a source row's `request` exactly as the JSON gives
-        it, and a narrowing `fetch` posts format 4's `v1_request`. JSON from a web page can therefore send any spec, parsed input
-        or `dataset_resubmit` input to Search and the build route through the
+        it. JSON from a web page can therefore send any spec, parsed input or
+        `dataset_resubmit` input to Search and the build route through the
         client's key. With a public-tier
         key that costs quota, so rate-limit the routes per visitor; with a key
         beyond the public tier, keep the JSON on the server, under a random id
@@ -281,9 +282,7 @@ class Answer:
             InvalidRequestError: `client` is None and no default client is
                 set (`invalid_argument`).
         """
-        version, question, body, trace_id, codes, v1_request = (
-            read_versioned_answer_json(text)
-        )
+        version, question, body, trace_id, codes = read_versioned_answer_json(text)
         if client is not None:
             source = client._current
         elif cls._default_source is not None:
@@ -304,7 +303,6 @@ class Answer:
                     source=source,
                     trace_id=trace_id,
                     codes=codes,
-                    v1_request=v1_request,
                 )
         with describing(trace_id):
             return answer_from_body(
@@ -591,15 +589,12 @@ class Answer:
         one dataset through the `/v2` data path, as `client.fetch` fetches a
         dataset id, and returns it in the frame layout.
 
-        Deprecated: a fetch of a `/v2` answer that narrows (`window`,
-        `entities`, `facets`, `party_totals`), converts (`currency`,
-        `price_basis`, `base_year`), asks the `long` layout or progress, or
-        stacks several datasets, reads through `/api/v1`. It asks the same
-        search there and fetches that answer, and is refused when the
-        `/api/v1` answer names other datasets than this one. An answer a
-        choice or follow settled holds no search to ask again, so such a fetch
-        of it is refused before any request. This path closes with `/api/v1`;
-        fetch each dataset with `client.fetch(answer.datasets[i])` instead.
+        The `/v2` data path reads a dataset whole. A fetch of a `/v2` answer
+        that names several datasets, or that passes `window`, `entities`,
+        `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`,
+        `party_totals` or `progress`, is refused before any request: fetch
+        each dataset with `client.fetch(answer.datasets[i])`, and narrow or
+        convert one with an edit posted to `POST /v2/datasets`.
 
         Args:
             partial: Build the parts that have a reading when others do not. The
@@ -649,10 +644,9 @@ class Answer:
                 question.
             DataWarning: `strict` is True and a manifest carries a warning
                 above `info`.
-            InvalidRequestError: For an answer from `/v2/search/resolve` read
-                through `/api/v1`, the `/api/v1` answer names other datasets,
-                or the answer holds no search to ask there, as after a choice
-                or follow.
+            InvalidRequestError: An answer from `/v2/search/resolve` names
+                several datasets or is asked to narrow, convert, take the
+                `long` layout, party totals or progress;
                 `layout="frame"` with several readings;
                 `strict` is not a bool or `progress` neither a bool nor None;
                 `window`, `entities`, `facets` or the conversion is malformed;
@@ -688,35 +682,16 @@ class Answer:
         members = self._readings
         if self.gaps and (not partial or not (self.datasets if self._v2 else members)):
             raise self._incomplete_error()
-        if self._v2 and (
-            len(self.datasets) > 1
-            or any(
-                (
-                    window is not None,
-                    entities is not None,
-                    facets is not None,
-                    currency is not None,
-                    price_basis is not None,
-                    base_year is not None,
-                    layout not in (None, "frame"),
-                    party_totals,
-                    progress is not None,
-                )
-            )
-        ):
-            v1 = self._read_through_v1()
-            return v1.fetch(
-                partial=partial,
+        if self._v2:
+            self._check_v2_fetch(
                 window=window,
                 entities=entities,
                 facets=facets,
                 currency=currency,
                 price_basis=price_basis,
                 base_year=base_year,
-                strict=strict,
                 layout=layout,
                 party_totals=party_totals,
-                timeout=timeout,
                 progress=progress,
             )
         if (hint := _search_warning(self)) is not None:
@@ -755,45 +730,50 @@ class Answer:
             question=self.question,
         )
 
-    def _read_through_v1(self) -> Answer:
-        """This `/v2` answer's search asked again of `/api/v1`, for a fetch the
-        `/v2` data path does not serve.
+    def _check_v2_fetch(self, **arguments: object) -> None:
+        """Refuse a fetch of this `/v2` answer that the `/v2` data path does not
+        serve: several datasets, or an argument that narrows, converts or asks
+        for more than the latest version whole in the frame layout.
 
         Raises:
-            InvalidRequestError: The answer holds no search to ask, or the
-                `/api/v1` answer names other datasets or gaps
-                (`invalid_argument`).
+            InvalidRequestError: Either holds (`invalid_argument`).
         """
-        request = self._v1_request
+        passed = [
+            name
+            for name, value in arguments.items()
+            if not (
+                value is None
+                or (name == "layout" and value == "frame")
+                or (name == "party_totals" and value is False)
+            )
+        ]
+        if not passed and len(self.datasets) < 2:
+            return
         each = ", ".join(
             f"client.fetch(answer.datasets[{index}])"
             for index in range(len(self.datasets))
         )
-        if request is None:
-            raise client_error(
-                INVALID_ARGUMENT,
-                "This answer from /v2/search/resolve holds no search to ask "
-                "/api/v1 for the fetch, since a choice or follow settled it or "
-                f"it answers no question; fetch each dataset: {each}",
-                trace_id=self.trace_id,
+        reasons = []
+        if len(self.datasets) > 1:
+            reasons.append(
+                f"This answer from /v2/search/resolve names {len(self.datasets)} "
+                f"datasets, and fetch reads one; fetch each dataset: {each}."
             )
-        v1 = resolve(
-            self._source,
-            request,
-            question=self.question,
-            timeout=CLIENT_TIMEOUT,
-            codes=self._codes,
+        if passed:
+            reasons.append(
+                "The /v2 data path reads a dataset whole, so the fetch of an "
+                f"answer from /v2/search/resolve takes no {', '.join(passed)}."
+            )
+        if any(name in _V2_NARROWING for name in passed):
+            reasons.append(
+                "Narrow or convert a dataset with an edit posted to "
+                "POST /v2/datasets, then fetch the dataset id it returns."
+            )
+        raise client_error(
+            INVALID_ARGUMENT,
+            " ".join(reasons),
+            trace_id=self.trace_id,
         )
-        gaps = [gap.part_index for gap in self.gaps]
-        if v1.datasets != self.datasets or [g.part_index for g in v1.gaps] != gaps:
-            raise client_error(
-                INVALID_ARGUMENT,
-                f"Search at /api/v1 reads this question as {list(v1.datasets)}, "
-                f"not as this answer's {list(self.datasets)}, so the fetch cannot "
-                f"narrow, convert or stack them; fetch each dataset: {each}",
-                trace_id=v1.trace_id,
-            )
-        return v1
 
     def _incomplete_error(self) -> IncompleteAnswerError:
         error = client_error(

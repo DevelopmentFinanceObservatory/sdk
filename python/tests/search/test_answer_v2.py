@@ -409,11 +409,17 @@ async def _confirmations(answer: AsyncAnswer) -> list[set[str]]:
     keys: the gaps its `IncompleteAnswerError` carries, a definite part's as
     `code:<the series code it was asked by>`, a choice's as
     `candidate:<dataset id>` for each candidate, and a refusal's as
-    `refusal:<code>`. A fetch that reaches the session asks none."""
+    `refusal:<code>`. A fetch that reaches the session asks none, and neither
+    does the refusal of a `/v2` answer of several datasets, which follows the
+    confirmations."""
     keys: list[set[str]] = [set() for _ in answer.parts]
     try:
         await answer.fetch()
     except (_FetchedError, DeclinedError):
+        return keys
+    except InvalidRequestError as error:
+        assert error.code == "invalid_argument"
+        assert len(answer.datasets) > 1
         return keys
     except IncompleteAnswerError as error:
         checked = answer._codes or [asked_code(part) for part in answer.parts]

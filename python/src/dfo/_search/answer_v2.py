@@ -61,16 +61,15 @@ Each reply is checked against the series codes of the request posted
 name that code alone, each with `exact` true, whatever the answer it came from
 carried, and a described dataset's part is checked against none. An
 `Alternative` binds to its own place in the answer, and `follow` posts the
-server object the answer holds. An answer a choice or follow returns holds no
-`/api/v1` search, so a `fetch` that would read through `/api/v1` is refused
-before any request.
+server object the answer holds. `fetch` reads the latest version of one
+dataset whole, and refuses an answer of several datasets, or a narrowing or
+conversion, before any request.
 """
 
 import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
-from types import EllipsisType
 from typing import Any
 
 from dfo._core.codes import CHOICE_INVALID, CONTRACT_VIOLATION, UNEXPECTED_RESPONSE
@@ -104,7 +103,7 @@ from dfo._datasets.fetch import SessionSource
 from dfo._datasets.v2 import _object, _send, _unexpected
 from dfo._search import display as _display
 from dfo._search.answer import AsyncAnswer, _gap
-from dfo._search.answer_json import V2_FORMAT_VERSION, question_request
+from dfo._search.answer_json import V2_FORMAT_VERSION
 from dfo._search.structured import check_reply, held_code_gap
 
 RESOLVE_V2_PATH = "/search/resolve"
@@ -168,7 +167,6 @@ async def resolve_v2(
     question: str | None,
     timeout: CallTimeout,
     codes: Sequence[str | None] | None = None,
-    v1_request: Mapping[str, Any] | EllipsisType = ...,
 ) -> AsyncAnswer:
     """Post one body to `/v2/search/resolve` and read the answer.
 
@@ -180,8 +178,6 @@ async def resolve_v2(
         timeout: As `dfo._search.answer.resolve` takes it.
         codes: The series code each part is checked against, in part order,
             for a search by codes.
-        v1_request: The `/api/v1` input of a search by codes, which a
-            narrowing `fetch` asks; left out, the question stands for it.
 
     Raises:
         DfoError: The server answered a problem, mapped by its `action`.
@@ -196,7 +192,6 @@ async def resolve_v2(
             source=source,
             trace_id=trace_id,
             codes=codes,
-            v1_request=v1_request,
         )
 
 
@@ -367,7 +362,6 @@ async def _asked(
                 source=answer._source,
                 trace_id=trace_id,
                 codes=asks,
-                v1_request=None,
             )
     codes: list[str | None] = (
         [None] * len(answer.parts) if answer._codes is None else list(answer._codes)
@@ -380,7 +374,6 @@ async def _asked(
             source=answer._source,
             trace_id=trace_id,
             codes=None if answer._codes is None and not any(codes) else codes,
-            v1_request=None,
         )
 
 
@@ -417,7 +410,6 @@ async def _described_in_place(
                 question=None,
                 source=answer._source,
                 trace_id=trace_id,
-                v1_request=None,
             )
     with describing(trace_id):
         return answer_from_v2_body(
@@ -426,7 +418,6 @@ async def _described_in_place(
             source=answer._source,
             trace_id=trace_id,
             codes=codes,
-            v1_request=None,
         )
 
 
@@ -441,6 +432,11 @@ def replace_part(
     `answer`'s with `reply`'s added, each once, and its `next` requests
     `answer`'s and `reply`'s, less the `run_steps` request when no part still
     has steps and a dataset, the condition under which Search adds it.
+
+    `release` and `as_of` name the release and day every part was read
+    against. The new body takes `reply`'s when the replaced part is the only
+    one or both answers name the same, and drops them when the kept parts were
+    read against another.
     """
     parts = list(answer["parts"])
     part = dict(reply["parts"][0])
@@ -452,11 +448,14 @@ def replace_part(
         **{
             name: value
             for name, value in answer.items()
-            if name not in ("sentence", "warnings", "next")
+            if name not in ("sentence", "warnings", "next", *_READ_AGAINST)
         },
         "status": statuses.pop() if len(statuses) == 1 else "mixed",
         "parts": parts,
     }
+    for name in _READ_AGAINST:
+        if name in reply and (len(parts) == 1 or answer.get(name) == reply[name]):
+            body[name] = reply[name]
     if warnings := _joined(answer.get("warnings"), reply.get("warnings")):
         body["warnings"] = warnings
     stepped = any(
@@ -470,6 +469,11 @@ def replace_part(
     ]:
         body["next"] = requests
     return body
+
+
+# The top-level members of a `/v2` answer that name what all its parts were
+# read against.
+_READ_AGAINST = ("release", "as_of")
 
 
 def _joined(first: object, second: object) -> list[Mapping[str, Any]]:
@@ -636,14 +640,11 @@ def answer_from_v2_body(
     source: SessionSource,
     trace_id: str | None = None,
     codes: Sequence[str | None] | None = None,
-    v1_request: Mapping[str, Any] | EllipsisType | None = ...,
 ) -> AsyncAnswer:
     """Read a decoded `/v2` answer into an `AsyncAnswer`.
 
     `codes` are as `dfo._search.answer.answer_from_body` takes them. A question
-    in words is checked against no code. `v1_request` is the `/api/v1` input a
-    narrowing `fetch` asks, None for none; left out, the question in words, if
-    any, is that input.
+    in words is checked against no code.
 
     Raises:
         ContractError: The body is not an object, its status is not one the
@@ -654,7 +655,6 @@ def answer_from_v2_body(
     """
     if not isinstance(body, Mapping):
         raise client_error(CONTRACT_VIOLATION, "The Search answer is not an object")
-    fallback = question_request(question) if v1_request is ... else v1_request
     status = body.get("status")
     if not isinstance(status, str):
         raise client_error(CONTRACT_VIOLATION, "The Search answer names no status")
@@ -682,9 +682,8 @@ def answer_from_v2_body(
             trace_id=trace_id,
             raw=body,
             _source=source,
-            _json=_saved(question, body, None, trace_id, fallback),
+            _json=_saved(question, body, None, trace_id),
             _v2=True,
-            _v1_request=fallback,
         )
     listed = body.get("parts")
     if not isinstance(listed, list) or not listed:
@@ -733,9 +732,8 @@ def answer_from_v2_body(
         raw=body,
         _source=source,
         _codes=tuple(codes) if codes is not None else None,
-        _json=_saved(question, body, codes, trace_id, fallback),
+        _json=_saved(question, body, codes, trace_id),
         _v2=True,
-        _v1_request=fallback,
     )
 
 
@@ -744,11 +742,9 @@ def _saved(
     body: Mapping[str, Any],
     codes: Sequence[str | None] | None,
     trace_id: str | None,
-    v1_request: Mapping[str, Any] | None,
 ) -> str:
     """The answer as `to_json` writes it: format 4, holding the answer whole
-    with its trace id as `trace_id`, which `from_json` takes off again, and its
-    `/api/v1` input as `v1_request` when the question does not stand for it."""
+    with its trace id as `trace_id`, which `from_json` takes off again."""
     saved: dict[str, Any] = {
         "format_version": V2_FORMAT_VERSION,
         "question": question,
@@ -756,8 +752,6 @@ def _saved(
     }
     if codes is not None:
         saved["codes"] = list(codes)
-    if v1_request != question_request(question):
-        saved["v1_request"] = v1_request
     return json.dumps(saved, ensure_ascii=False)
 
 

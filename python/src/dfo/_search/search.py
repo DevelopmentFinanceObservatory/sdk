@@ -119,7 +119,6 @@ async def search(
                     question=None,
                     timeout=timeout,
                     codes=asked,
-                    v1_request=request,
                 )
             return await resolve(
                 session_source, request, question=None, timeout=timeout, codes=asked
