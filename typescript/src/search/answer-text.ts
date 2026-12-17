@@ -85,11 +85,14 @@ export function answerText(
   return gapText(answer, "Answered", codes, v2);
 }
 
-/** The `client.fetch` call of each dataset of a `/v2` answer that names several, which its
- *  `fetch` refuses; null for any other answer. */
+/** The code that fetches each dataset of an answer, one `client.fetch` per dataset id. */
+export const PER_DATASET_FETCH =
+  "await Promise.all(answer.datasets.map((dataset) => client.fetch(dataset)))";
+
+/** The code that fetches each dataset of a `/v2` answer that names several, which its `fetch`
+ *  refuses; null for any other answer. */
 function perDataset(answer: Answer, v2: boolean): string | null {
-  if (!v2 || answer.datasets.length < 2) return null;
-  return answer.datasets.map((_, index) => `client.fetch(answer.datasets[${index}])`).join(", ");
+  return v2 && answer.datasets.length > 1 ? PER_DATASET_FETCH : null;
 }
 
 /** The refusal code of a `/v2` answer to a question about the catalogue. */

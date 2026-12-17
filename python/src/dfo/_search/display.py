@@ -131,15 +131,17 @@ def answer_text(
     return _incomplete(answer, lead="Answered", codes=codes, v2=v2)
 
 
+# The code that fetches each dataset of an answer, one `client.fetch` per
+# dataset id.
+PER_DATASET_FETCH = "[client.fetch(dataset) for dataset in answer.datasets]"
+
+
 def _per_dataset(answer: AnswerView, /, *, v2: bool) -> str | None:
-    """The `client.fetch` call of each dataset of a `/v2` answer that names
-    several, which its `fetch` refuses; None for any other answer."""
+    """The code that fetches each dataset of a `/v2` answer that names several,
+    which its `fetch` refuses; None for any other answer."""
     if not v2 or len(answer.datasets) < 2:
         return None
-    return ", ".join(
-        f"client.fetch(answer.datasets[{index}])"
-        for index in range(len(answer.datasets))
-    )
+    return PER_DATASET_FETCH
 
 
 def answer_html(

@@ -524,7 +524,7 @@ async def test_an_answer_a_choice_settled_refuses_a_fetch_of_both_datasets() -> 
     revived = AsyncAnswer.from_json(got.to_json(), client=client(server))
     for settled in (got, revived):
         with pytest.raises(
-            InvalidRequestError, match=r"answer\.datasets\[1\]"
+            InvalidRequestError, match=r"for dataset in answer\.datasets"
         ) as caught:
             await settled.fetch()
         assert caught.value.code == "invalid_argument"
@@ -663,11 +663,12 @@ async def test_fetch_of_several_datasets_is_refused_before_any_request() -> None
     answer = read(fixture("probe-resubmit-candidate-chosen.json"), server)
     assert len(answer.datasets) == 2
     assert repr(answer).splitlines()[-1] == (
-        "  Fetch each dataset: client.fetch(answer.datasets[0]), "
-        "client.fetch(answer.datasets[1])"
+        "  Fetch each dataset: [client.fetch(dataset) for dataset in answer.datasets]"
     )
 
-    with pytest.raises(InvalidRequestError, match=r"answer\.datasets\[1\]") as caught:
+    with pytest.raises(
+        InvalidRequestError, match=r"for dataset in answer\.datasets"
+    ) as caught:
         await answer.fetch(partial=True)
 
     assert caught.value.code == "invalid_argument"

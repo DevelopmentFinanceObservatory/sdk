@@ -36,6 +36,7 @@ import { isKnownPart } from "../src/core/parts.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import { answerFromV2Body, replacePart } from "../src/search/answer-v2.ts";
+import { PER_DATASET_FETCH } from "../src/search/answer-text.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
@@ -119,9 +120,8 @@ async function answerOver(
 
 /**
  * The type errors of `code` as a caller writes it, beside `client` and `answer` declared with the
- * package's types. It typechecks the source tree, so it takes a few seconds. The repo's
- * `noUncheckedIndexedAccess` is off here, as under a caller's `strict`, since printed code that
- * indexes an array reads an element and not `undefined`.
+ * package's types, under the repo's own compiler options. It typechecks the source tree, so it
+ * takes about a second.
  */
 function compileErrors(code: string): string[] {
   const file = fileURLToPath(new URL("./printed.ts", import.meta.url));
@@ -137,7 +137,7 @@ function compileErrors(code: string): string[] {
     ts.sys,
     fileURLToPath(new URL("..", import.meta.url)),
   );
-  const compilerOptions = { ...options, noUncheckedIndexedAccess: false, noEmit: true };
+  const compilerOptions = { ...options, noEmit: true };
   const host = ts.createCompilerHost(compilerOptions);
   const readSource = host.getSourceFile.bind(host);
   host.getSourceFile = (name, language, ...rest) =>
@@ -798,15 +798,11 @@ describe("fetch", () => {
     ]);
     assert.equal(
       String(answer).split("\n").at(-1),
-      "  Or take each answered dataset: client.fetch(answer.datasets[0]), " +
-        "client.fetch(answer.datasets[1])",
+      `  Or take each answered dataset: ${PER_DATASET_FETCH}`,
     );
     await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
       assert.ok(error instanceof InvalidRequestError);
-      assert.match(
-        error.message,
-        /client\.fetch\(answer\.datasets\[0\]\), client\.fetch\(answer\.datasets\[1\]\)/,
-      );
+      assert.ok(error.message.includes(PER_DATASET_FETCH));
       return true;
     });
     assert.equal(seen.length, 0);
@@ -841,7 +837,7 @@ describe("fetch", () => {
     await assert.rejects(answer.fetch(), (error: unknown) => {
       assert.ok(error instanceof InvalidRequestError);
       assert.equal(error.code, "invalid_argument");
-      assert.match(error.message, /client\.fetch\(answer\.datasets\[1\]\)/);
+      assert.ok(error.message.includes(PER_DATASET_FETCH));
       return true;
     });
     assert.equal(seen.length, 0);
@@ -859,7 +855,7 @@ describe("fetch", () => {
       await assert.rejects(settled.fetch(), (error: unknown) => {
         assert.ok(error instanceof InvalidRequestError);
         assert.equal(error.code, "invalid_argument");
-        assert.match(error.message, /client\.fetch\(answer\.datasets\[1\]\)/);
+        assert.ok(error.message.includes(PER_DATASET_FETCH));
         return true;
       });
     }
@@ -869,9 +865,8 @@ describe("fetch", () => {
   test("the per-dataset fetch it prints compiles", async () => {
     const { answer } = await answerOver("probe-resubmit-candidate-chosen.json");
     const printed = String(answer).split("\n").at(-1)!;
-    const calls = printed.slice(printed.indexOf("client.fetch("));
-    assert.match(calls, /^client\.fetch\(answer\.datasets\[0\]\), client\.fetch/);
-    assert.deepEqual(compileErrors(`[${calls}];`), []);
+    assert.ok(printed.endsWith(`: ${PER_DATASET_FETCH}`));
+    assert.deepEqual(compileErrors(`${PER_DATASET_FETCH};`), []);
   });
 
   test("a declined answer raises DeclinedError", async () => {

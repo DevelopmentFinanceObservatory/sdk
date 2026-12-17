@@ -594,7 +594,7 @@ class AsyncAnswer:
         that names several datasets, or that passes `window`, `entities`,
         `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`,
         `party_totals` or `progress`, is refused before any request: fetch
-        each dataset with `client.fetch(answer.datasets[i])`, and narrow or
+        each dataset with `client.fetch(dataset)`, and narrow or
         convert one with an edit posted to `POST /v2/datasets`.
 
         Args:
@@ -750,15 +750,12 @@ class AsyncAnswer:
         ]
         if not passed and len(self.datasets) < 2:
             return
-        each = ", ".join(
-            f"client.fetch(answer.datasets[{index}])"
-            for index in range(len(self.datasets))
-        )
         reasons = []
         if len(self.datasets) > 1:
             reasons.append(
                 f"This answer from /v2/search/resolve names {len(self.datasets)} "
-                f"datasets, and fetch reads one; fetch each dataset: {each}."
+                f"datasets, and fetch reads one; fetch each dataset: "
+                f"{_display.PER_DATASET_FETCH}."
             )
         if passed:
             reasons.append(

@@ -12,7 +12,13 @@
 import { answerJson, readAnswerJson, V2_FORMAT_VERSION, v2AnswerJson } from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
 import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
-import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
+import {
+  answerText,
+  declinedText,
+  incompleteMessage,
+  PER_DATASET_FETCH,
+  readingHints,
+} from "./answer-text.ts";
 import { choiceInput, gapNamed, onlyChoice, pick } from "./choices.ts";
 import type { ChoiceKey } from "./choices.ts";
 import { sourceRequest } from "./sources.ts";
@@ -522,7 +528,7 @@ export class Answer {
    * The `/v2` data path reads a dataset whole. A fetch of a `/v2` answer that names several
    * datasets, or that passes `window`, `entities`, `facets`, `currency`, `priceBasis`,
    * `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, is refused before any request:
-   * fetch each dataset with `client.fetch(answer.datasets[i])`, and narrow or convert one with
+   * fetch each dataset with `client.fetch(dataset)`, and narrow or convert one with
    * an edit posted to `POST /v2/datasets`.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
@@ -637,12 +643,11 @@ export class Answer {
    *  options `passed`, which the `/v2` data path does not serve. */
   #v2FetchRefusal(passed: readonly string[]) {
     const { datasets } = this;
-    const each = datasets.map((_, index) => `client.fetch(answer.datasets[${index}])`).join(", ");
     const reasons: string[] = [];
     if (datasets.length > 1) {
       reasons.push(
         `This answer from /v2/search/resolve names ${datasets.length} datasets, and fetch ` +
-          `reads one; fetch each dataset: ${each}.`,
+          `reads one; fetch each dataset: ${PER_DATASET_FETCH}.`,
       );
     }
     if (passed.length > 0) {
