@@ -5603,9 +5603,7 @@ export interface components {
     };
     /**
      * Entry
-     * @description One explicit or carried scope entry: an option the user asked for on one axis. An
-     *     explicit entry states its origin. A carried entry may omit it, since compile weighs a
-     *     carried entry by its axis, option and concept alone.
+     * @description One explicit or carried scope entry: an option the user asked for on one axis.
      */
     Entry: {
       /**
@@ -5632,9 +5630,9 @@ export interface components {
       concept?: string | null;
       /**
        * Origin
-       * @description where the entry was read or switched; None only on a carried entry
+       * @description where the entry was read or switched
        */
-      origin?: (components["schemas"]["TextOrigin"] | components["schemas"]["ChoiceOrigin"]) | null;
+      origin: components["schemas"]["TextOrigin"] | components["schemas"]["ChoiceOrigin"];
     };
     /**
      * Exclusion

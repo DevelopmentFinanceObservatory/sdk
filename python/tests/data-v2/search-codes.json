@@ -438,7 +438,7 @@
    "names": [],
    "question": "XX.NOPE.CD",
    "refusal": {
-    "action": "stop",
+    "action": "fix",
     "code": "source_code_not_held",
     "detail": "No source this search reads holds the series code \"XX.NOPE.CD\". The search holds the series codes of \"World Bank International Debt Statistics (IDS)\". Ask for the indicator in words. No other dataset serves this."
    },

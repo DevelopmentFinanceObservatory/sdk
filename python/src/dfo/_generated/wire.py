@@ -2606,7 +2606,7 @@ class Entry(TypedDict):
     option_id: str
     provenance: Literal["explicit", "carried"]
     concept: NotRequired[str | None]
-    origin: NotRequired[TextOrigin | ChoiceOrigin | None]
+    origin: TextOrigin | ChoiceOrigin
 
 
 class Expansion(TypedDict):
