@@ -276,6 +276,20 @@ def test_a_job_is_followed_to_its_version_without_a_second_request() -> None:
     assert_version(got, pinned=None)
 
 
+def test_a_poll_delay_is_capped_at_the_time_the_call_has_left() -> None:
+    timeline = Timeline()
+    server = Server(
+        json_response(202, job("running")),
+        json_response(200, job("running")),
+        json_response(200, job("running")),
+    )
+    with make(server, timeline) as transport:
+        with pytest.raises(DfoError) as caught:
+            fetch_version(transport, DATASET, timeout=0.3)
+    assert caught.value.code == "deadline_exceeded"
+    assert timeline.sleeps == [pytest.approx(0.3)]
+
+
 def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
     failure = {"code": "population_empty", "action": "stop", "status": 422}
     server = Server(
@@ -447,6 +461,26 @@ def test_an_expired_exact_version_rebuilds_through_next() -> None:
     ]
     assert server.requests[1].content == b"{}"
     assert server.requests[1].headers["prefer"] == "wait=60"
+    assert_version(got)
+
+
+def test_an_expired_file_after_the_facts_rebuilds_and_reads_the_new_file() -> None:
+    server = Server(
+        json_response(200, facts()),
+        expired(),
+        json_response(201, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    with make(server) as transport:
+        got = fetch_version(transport, DATASET, version=VERSION)
+    assert calls(server) == [
+        f"GET {VERSION_URL}",
+        f"GET {ROWS}?format=parquet",
+        REBUILD,
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+    ]
     assert_version(got)
 
 

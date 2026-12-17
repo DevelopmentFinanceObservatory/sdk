@@ -354,7 +354,10 @@ async def _finished_job(
             )
         # A read the server did not hold returns at once, so the next waits.
         if reads and "preference-applied" not in response.headers:
-            await transport.sleep(transport.backoff(reads - 1))
+            wait = transport.backoff(reads - 1)
+            if deadline is not None:
+                wait = min(wait, max(deadline - transport.now(), 0.0))
+            await transport.sleep(wait)
         response = await _send(
             transport, "GET", f"{base}/jobs/{job_id}", deadline=deadline, wait=True
         )
@@ -672,14 +675,30 @@ async def _member(
 ) -> FetchedMember:
     """The member of a version's facts and the canonical Parquet they name,
     recording `moved_from`, the requested exact versions the server moved to
-    this one, when there are any.
+    this one, when there are any. A file read that answers `410 version_expired`
+    rebuilds the version once, as `_version_facts` does, and reads the rebuilt
+    file.
 
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
     href, sha256 = _parquet(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
-    data = await _rows(transport, transport.origin_url(href), deadline)
+    try:
+        data = await _rows(transport, transport.origin_url(href), deadline)
+    except DfoError as failure:
+        served = served_identity(response, facts)
+        rebuild = _expired_rebuild(transport, failure, served.version)
+        if rebuild is None:
+            raise
+        url, body = rebuild
+        response = await _version_request(transport, url, body, deadline)
+        facts = _object(response)
+        rebuilt = served_identity(response, facts)
+        if rebuilt.version != served.version:
+            raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
+        href, sha256 = _parquet(facts, response)
+        data = await _rows(transport, transport.origin_url(href), deadline)
     fetched_at = fetch_time()
     digest = await async_offload(sha256_digest, data)
     if digest != f"sha256:{sha256}":

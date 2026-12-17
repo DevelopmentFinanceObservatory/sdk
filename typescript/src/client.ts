@@ -443,7 +443,8 @@ export class Client {
    * Save `JSON.stringify(check)` with what you built. Later, check the same targets again and
    * read again only the specs `check.changedSince(StoredVersions.fromJSON(saved))` names. The
    * check is read-only, and DFO learns of newer source data from stored reads and imports, never
-   * from the check. Edge caches may answer a repeated check for up to five minutes.
+   * from the check. Edge caches may answer a repeated check for up to five minutes. The check
+   * reads the v1 heads route (`GET /datasets/heads`) whatever `dataApi` is set to.
    *
    * @throws {InvalidRequestError} `targets` is not an array of specs, DatasetRefs, Datasets and
    *   Recipes, names no spec or more than 64, or a recipe root reads a frame DFO computed, which
