@@ -75,7 +75,11 @@ In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alter
 
 `answer.datasets` is typed `readonly DatasetId[]`, where `DatasetId` is `` `spec_${string}` | `ops_${string}` ``, so `client.fetch(dataset)` of each compiles. `@developmentfinance/client/types` exports `DatasetId`.
 
-A `/v2` answer that `choose` or `follow` builds by replacing one part keeps the top-level `release` and `as_of` only when every part was read against them: Search's reply gives them when the replaced part is the only one or the old answer names the same, and they are dropped otherwise.
+A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
+
+### Fixed
+
+- An `answer.choose` or `answer.follow` of a part of a several-part answer raises `InvalidRequestError` (`choice_invalid`) when Search read the new part against another release than the other parts, since one answer holds one required `release`. Ask the question again to read every part against the same release. The answer's `release` and `as_of` were dropped before, which left a body the contract's `Answer` schema rejects.
 
 ## [0.10.0] - 2026-12-04
 

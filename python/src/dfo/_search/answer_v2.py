@@ -433,12 +433,20 @@ def replace_part(
     `answer`'s and `reply`'s, less the `run_steps` request when no part still
     has steps and a dataset, the condition under which Search adds it.
 
-    `release` and `as_of` name the release and day every part was read
-    against. The new body takes `reply`'s when the replaced part is the only
-    one or both answers name the same, and drops them when the kept parts were
-    read against another.
+    `release` names the release every part was read against and is required.
+    The new body takes `reply`'s when the replaced part is the only one, and
+    keeps the shared value when both answers name the same. When the kept parts
+    were read against another release, the body would belong to none, so the
+    call raises `choice_invalid` and the caller asks the question again.
+    `as_of` follows `release`, and is dropped when the days differ.
     """
     parts = list(answer["parts"])
+    if len(parts) > 1 and answer.get("release") != reply.get("release"):
+        raise client_error(
+            CHOICE_INVALID,
+            "Search read the new part against another release than the other "
+            "parts, so one answer cannot hold them; ask the question again.",
+        )
     part = dict(reply["parts"][0])
     if "index" in part:
         part["index"] = index

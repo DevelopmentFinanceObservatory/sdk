@@ -433,9 +433,11 @@ async function inPlace(
  * once, and its `next` requests `answer`'s and `reply`'s, less the `run_steps` request when no
  * part still has steps and a dataset, the condition under which Search adds it.
  *
- * `release` and `as_of` name the release and day every part was read against. The new body takes
- * `reply`'s when the replaced part is the only one or both answers name the same, and drops them
- * when the kept parts were read against another.
+ * `release` names the release every part was read against and is required. The new body takes
+ * `reply`'s when the replaced part is the only one, and keeps the shared value when both answers
+ * name the same. When the kept parts were read against another release, the body would belong to
+ * none, so the call throws `choice_invalid` and the caller asks the question again. `as_of`
+ * follows `release`, and is dropped when the days differ.
  */
 export function replacePart(
   answer: Readonly<Record<string, unknown>>,
@@ -444,6 +446,11 @@ export function replacePart(
 ): Record<string, unknown> {
   const part = list(reply["parts"])[0] as Readonly<Record<string, unknown>>;
   const parts = [...list(answer["parts"])];
+  if (parts.length > 1 && JSON.stringify(answer["release"]) !== JSON.stringify(reply["release"])) {
+    throw refuse(
+      "Search read the new part against another release than the other parts, so one answer cannot hold them; ask the question again.",
+    );
+  }
   parts[index] = Object.hasOwn(part, "index") ? { ...part, index } : part;
   const statuses = new Set(parts.map((each) => (isRecord(each) ? each["status"] : undefined)));
   const body: Record<string, unknown> = Object.fromEntries(

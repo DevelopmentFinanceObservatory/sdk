@@ -1015,9 +1015,8 @@ describe("format 4 and the reader", () => {
 });
 
 describe("replacePart", () => {
-  // The top-level `release` and `as_of` hold only when every part was read against them.
+  // The top-level `release` is the shared one, and `as_of` holds only when every part was read on that day.
   for (const [name, kept, replyRelease, release, asOf] of [
-    ["kept parts read elsewhere", [0, 1], "r".repeat(64), undefined, undefined],
     ["same release", [0, 1], "same", "same", "2026-12-14"],
     ["only part replaced", [1], "r".repeat(64), "r".repeat(64), "2026-12-15"],
   ] as const) {
@@ -1039,4 +1038,18 @@ describe("replacePart", () => {
       assert.equal(replaced["as_of"], asOf);
     });
   }
+
+  test("refuses a reply read against another release", async () => {
+    const whole = await v2Of("search-two-parts-candidates.json");
+    const asked = { ...whole, release: "same", as_of: "2026-12-14" };
+    const reply = {
+      ...(await describedAs(`spec_${"1".repeat(32)}`)),
+      release: "r".repeat(64),
+      as_of: "2026-12-15",
+    };
+    assert.throws(
+      () => replacePart(asked, 1, reply),
+      (error: unknown) => error instanceof InvalidRequestError && error.code === "choice_invalid",
+    );
+  });
 });

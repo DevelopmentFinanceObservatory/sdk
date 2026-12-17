@@ -546,17 +546,16 @@ def test_replace_part_keeps_every_other_part() -> None:
 @pytest.mark.parametrize(
     ("kept", "reply_release", "release", "as_of"),
     [
-        ([0, 1], "r" * 64, None, None),
         ([0, 1], "same", "same", "2026-12-14"),
         ([1], "r" * 64, "r" * 64, "2026-12-15"),
     ],
-    ids=["kept parts read elsewhere", "same release", "only part replaced"],
+    ids=["same release", "only part replaced"],
 )
 def test_replace_part_reads_release_and_day_from_the_parts(
     kept: list[int], reply_release: str, release: str | None, as_of: str | None
 ) -> None:
-    """The top-level `release` and `as_of` hold only when every part was read
-    against them."""
+    """The top-level `release` is the shared one, and `as_of` holds only when
+    every part was read on that day."""
     whole = fixture("search-two-parts-candidates.json")
     asked = {
         **whole,
@@ -574,6 +573,24 @@ def test_replace_part_reads_release_and_day_from_the_parts(
 
     assert replaced.get("release") == release
     assert replaced.get("as_of") == as_of
+    conforms(replaced, "Answer")
+
+
+def test_replace_part_refuses_a_reply_read_against_another_release() -> None:
+    """Parts of two releases cannot share one answer, whose `release` is
+    required."""
+    whole = fixture("search-two-parts-candidates.json")
+    asked = {**whole, "release": "same", "as_of": "2026-12-14"}
+    reply = {
+        **described("spec_" + "1" * 32, fixture("search-1.json"), 0),
+        "release": "r" * 64,
+        "as_of": "2026-12-15",
+    }
+
+    with pytest.raises(InvalidRequestError) as caught:
+        replace_part(asked, 1, reply)
+
+    assert caught.value.code == "choice_invalid"
 
 
 @pytest.mark.parametrize(

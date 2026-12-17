@@ -41,7 +41,7 @@ In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alter
 
 `fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress`, or of an answer whose parts name several datasets, raises `InvalidRequestError` (`invalid_argument`) before any request. The message names `[client.fetch(dataset) for dataset in answer.datasets]`, with `await` on `AsyncAnswer`, as `print(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.to_json()` writes no `v1_request`, and `Answer.from_json` refuses one with `FormatError` (`format_invalid`).
 
-A `/v2` answer that `choose` or `follow` builds by replacing one part keeps the top-level `release` and `as_of` only when every part was read against them: Search's reply gives them when the replaced part is the only one or the old answer names the same, and they are dropped otherwise.
+A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
 
 ## [0.10.0] - 2026-12-04
 
@@ -58,6 +58,7 @@ A `/v2` answer that `choose` or `follow` builds by replacing one part keeps the 
 
 ### Fixed
 
+- An `answer.choose` or `answer.follow` of a part of a several-part answer raises `InvalidRequestError` (`choice_invalid`) when Search read the new part against another release than the other parts, since one answer holds one required `release`. Ask the question again to read every part against the same release. The answer's `release` and `as_of` were dropped before, which left a body the contract's `Answer` schema rejects.
 - A fetch puts the artifacts the server lists for the file it read ahead of those the cache already held for the version. Offline reads take the first entry that matches, so `DFO_OFFLINE=1` reports `layout_version` and writes `dfo.dataset` with the layout the server last listed. Before, a cache filled before a layout change kept the file's old entry first, and an offline fetch reported layout `4` where the online fetch had reported `5`.
 
 ## [0.8.0] - 2026-11-23
