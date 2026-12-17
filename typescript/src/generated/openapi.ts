@@ -1356,7 +1356,7 @@ export interface paths {
     put?: never;
     /**
      * Post Share Snapshot
-     * @description Turn a live share into a snapshot under the same URLs. Each slot keeps the frame it serves now, pinned. Needs the share's write token in x-dfo-write-token. A snapshot answers as it is. No route turns a snapshot live. Each new pinned copy spends one unit of the caller's daily pin allowance and of the shared pin budgets.
+     * @description Turn a live share into a snapshot under the same URLs. Each slot keeps the frame it serves now, pinned. Needs the share's write token in x-dfo-write-token. A snapshot answers as it is. No route turns a snapshot live. A live share of a v2 answer refuses share_not_convertible. Each new pinned copy spends one unit of the caller's daily pin allowance and of the shared pin budgets.
      */
     post: operations["presentation_post_share_snapshot"];
     delete?: never;
@@ -4159,6 +4159,8 @@ export interface components {
       kind?: (("card" | "canvas" | "search" | "conversation") | (string & {})) | null;
       /** @description website-owned JSON stored with the share as given and read back on GET, at most 10485760 bytes as compact UTF-8 */
       payload?: components["schemas"]["JsonValue"];
+      /** @description a v2 answer to share, with kind search and no payload: the door reads each part's dataset definition, keeps the version each part names for a snapshot (latest=false), and writes the payload itself. A live share keeps nothing and opens each dataset at its latest version */
+      answer?: components["schemas"]["SearchAnswerBody"] | null;
       /**
        * Write Token
        * @description a shw_ token this client minted for the new share: "shw_" + secrets.token_urlsafe(16) or an equivalent CSPRNG, 22 url-safe base64 characters after the prefix. It becomes the share's write token and keys the create. A retry with the same write_token and body answers the first share, spending no allowance, and a different body with it is refused as request_invalid. Mint a new one for each create.
@@ -12094,6 +12096,49 @@ export interface components {
       kind: ("provenance" | "dataset" | "source") | (string & {});
     };
     /**
+     * SearchAnswerBody
+     * @description The v2 answer a search share stores: its query and its parts. The door reads each
+     *     dataset's definition and latest version and writes the share's payload from them.
+     */
+    SearchAnswerBody: {
+      /**
+       * Query
+       * @description the question asked
+       */
+      query: string;
+      /**
+       * Parts
+       * @description the answer's parts; two parts may name the same dataset
+       */
+      parts: components["schemas"]["SearchAnswerPart"][];
+    };
+    /**
+     * SearchAnswerPart
+     * @description One part of a v2 answer a search share stores.
+     */
+    SearchAnswerPart: {
+      /**
+       * Part Index
+       * @description the part's position in the answer
+       */
+      part_index: number;
+      /**
+       * Dataset
+       * @description the identity version 2 dataset id the part answers with
+       */
+      dataset: string;
+      /**
+       * Question
+       * @description the part's question, stored as its variable_text
+       */
+      question?: string | null;
+      /**
+       * Version
+       * @description the version of the dataset the part was drawn from. A snapshot keeps it and needs one per part; a live share opens each dataset at its latest version and reads none
+       */
+      version?: string | null;
+    };
+    /**
      * SearchCapabilities
      * @description The full GET /api/search/capabilities document.
      */
@@ -20015,6 +20060,8 @@ export type ScopeOutput = components["schemas"]["Scope-Output"];
 export type ScopeAndUnits = components["schemas"]["ScopeAndUnits"];
 export type ScopeChoice = components["schemas"]["ScopeChoice"];
 export type ScopeSource = components["schemas"]["ScopeSource"];
+export type SearchAnswerBody = components["schemas"]["SearchAnswerBody"];
+export type SearchAnswerPart = components["schemas"]["SearchAnswerPart"];
 export type SearchCapabilities = components["schemas"]["SearchCapabilities"];
 export type SearchCapabilityCaps = components["schemas"]["SearchCapabilityCaps"];
 export type SearchCapabilityDoor = components["schemas"]["SearchCapabilityDoor"];

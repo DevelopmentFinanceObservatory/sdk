@@ -1,8 +1,9 @@
 {
+ "apis_commit": "4b7646b356f1d403bf91f296ec8ab02577b687e5",
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "c7b033f83b5885f67019d1c7a499f0c2d00df2c44e49ebc0d1fd3f6c4f376667",
+ "contract_sha256": "d1d859b918fbe209f3b1b90a6e9131bae1f6ced11a6b33426237eb4f082ae8d5",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -1040,6 +1041,27 @@
   }
  },
  "format": 3,
+ "outputs": {
+  "equality.json": "831d204d5e0f78b88d3635fe5c2ebf90d198e13dccba08c8c37b160dcacef0fa",
+  "probe-option-posted.json": "7691eec1a6495122dc9bf7183fb568a719cfe9c87edb9e2cb32d50c0f55e76ac",
+  "probe-resubmit-candidate-chosen.json": "a323f776b8c55c2a660ae010d98a15de09db6f1cbe1012e15fd5c51a712a9000",
+  "probe-resubmit-code-part.json": "3029c1c7d4f01dbb8e0223abe572f357f80c96bcaebddde30858bed9fb6aa567",
+  "probe-resubmit-identity.json": "97653e3232bc79efed36e0d7142d2f829bd6c60761e29ddab870a71b5bd15fb4",
+  "probe-resubmit-option-chosen.json": "61b1e849de0fc230053072e9abcb295085ebb203fd953fdffce78dcc133a44bb",
+  "probe-resubmit-placeholders.json": "88d0458a4867f25cedfef4a5965ae6f5c3f2fd2c0719356e9840da59541906f5",
+  "probe-resubmit-unit-constant.json": "32afa378ab721983db736de0207bd50ff7b454815dfe2581680bb1aaee5eddc1",
+  "probe-resubmit-unit-rate-gap.json": "d41e19de7f31c99e8a9daa1a8b2afb617677991abe3d5724645d6e9146fda51c",
+  "search-1.json": "5ed16004311f49afec2d7911f247e2b953964520a1d6712edd1da535be3c8d3b",
+  "search-2.json": "c205aa59c7af2796dd37eaf69ae918a255ec5aad68d475116700b5f5a1b6e994",
+  "search-4.json": "8c2a82a16d2762d2dd6987cb1ed366c09515498a9967094f5becc3f83b9ac40b",
+  "search-catalogue.json": "54357d15627535d4b90310d05c11141c750bb310be280da64d60308015fe9ff3",
+  "search-codes.json": "36e1298430ccea4bfff9545a3334dd834e281da272f64059557e48f7d55203b2",
+  "search-debt-stock-ken.json": "dcf94ec770c517fabf33212d847c34523a7c4458a84929127af55a5bba7d7140",
+  "search-declined.json": "10bf4785ad72edb8cd70c605187f0b7b4b8ebf308c3819bf87b845fa23c83ce9",
+  "search-oda-deu-ken.json": "df697e45d6863d69dac538d0b6264d96577ba4a9524d6c3ee5b1c74fa6d6bcb1",
+  "search-top5.json": "eeb83d83605ae1409a10399b3f154f2f213e6598c206029d61d96e5177a61fea",
+  "search-two-parts-candidates.json": "bc94072b9b6de1b131e5c2e84f7a269d0c95aaa7ec0952bb8e9382ac97d69146"
+ },
  "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
  "route_auto": 0.6,
  "route_offer": 0.3,
