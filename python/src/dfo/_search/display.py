@@ -108,12 +108,17 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
 
 
 def answer_text(
-    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
+    answer: AnswerView,
+    /,
+    *,
+    codes: Sequence[str | None] | None,
+    fetch_each: str | None = None,
 ) -> str:
     """The answer as a reader sees it: the sentence, or what is missing. `codes`
     are the series codes its parts are checked against, None for a question in
-    words. `v2` marks an answer from `/v2/search/resolve`, whose fetch takes
-    one dataset, so one that names several shows a `client.fetch` per dataset."""
+    words. `fetch_each` is the code that fetches each dataset of an answer from
+    `/v2/search/resolve`, whose fetch takes one, shown when it names several;
+    None for a `/api/v1` answer."""
     if answer.kind != "resolution":
         return declined_text(answer.kind, answer.reason)
     if answer.complete:
@@ -124,31 +129,30 @@ def answer_text(
                 *(f"  {line}" for line in lines),
                 *_follow_lines(answer),
                 f"  Fetch each dataset: {calls}"
-                if (calls := _per_dataset(answer, v2=v2))
+                if (calls := _per_dataset(answer, fetch_each))
                 else _FETCH_LINE,
             ]
         )
-    return _incomplete(answer, lead="Answered", codes=codes, v2=v2)
+    return _incomplete(answer, lead="Answered", codes=codes, fetch_each=fetch_each)
 
 
-# The code that fetches each dataset of an answer, one `client.fetch` per
-# dataset id.
-PER_DATASET_FETCH = "[client.fetch(dataset) for dataset in answer.datasets]"
-
-
-def _per_dataset(answer: AnswerView, /, *, v2: bool) -> str | None:
-    """The code that fetches each dataset of a `/v2` answer that names several,
-    which its `fetch` refuses; None for any other answer."""
-    if not v2 or len(answer.datasets) < 2:
-        return None
-    return PER_DATASET_FETCH
+def _per_dataset(answer: AnswerView, fetch_each: str | None, /) -> str | None:
+    """`fetch_each` for an answer that names several datasets, which a `/v2`
+    answer's `fetch` refuses; None for any other answer."""
+    return fetch_each if len(answer.datasets) > 1 else None
 
 
 def answer_html(
-    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
+    answer: AnswerView,
+    /,
+    *,
+    codes: Sequence[str | None] | None,
+    fetch_each: str | None = None,
 ) -> str:
     """The answer for a notebook, with every server string escaped."""
-    head, _, rest = answer_text(answer, codes=codes, v2=v2).partition("\n")
+    head, _, rest = answer_text(answer, codes=codes, fetch_each=fetch_each).partition(
+        "\n"
+    )
     body = f"<pre>{html.escape(rest)}</pre>" if rest else ""
     return f'<div class="dfo-answer"><p>{html.escape(head)}</p>{body}</div>'
 
@@ -170,11 +174,17 @@ def declined_text(kind: str, reason: str | None, /) -> str:
 
 
 def incomplete_message(
-    answer: AnswerView, /, *, codes: Sequence[str | None] | None, v2: bool = False
+    answer: AnswerView,
+    /,
+    *,
+    codes: Sequence[str | None] | None,
+    fetch_each: str | None = None,
 ) -> str:
     """The `IncompleteAnswerError` message: every gap and the line that settles it.
-    `codes` and `v2` are as `answer_text` takes them."""
-    return _incomplete(answer, lead="Search answered", codes=codes, v2=v2)
+    `codes` and `fetch_each` are as `answer_text` takes them."""
+    return _incomplete(
+        answer, lead="Search answered", codes=codes, fetch_each=fetch_each
+    )
 
 
 @contextmanager
@@ -218,7 +228,11 @@ def _plural(count: int, noun: str) -> str:
 
 
 def _incomplete(
-    answer: AnswerView, *, lead: str, codes: Sequence[str | None] | None, v2: bool
+    answer: AnswerView,
+    *,
+    lead: str,
+    codes: Sequence[str | None] | None,
+    fetch_each: str | None,
 ) -> str:
     """What is answered and what is missing, with the calls that settle each gap."""
     gaps = {gap.part_index: gap for gap in answer.gaps}
@@ -242,7 +256,7 @@ def _incomplete(
         if (call := _choose_call(answer, gap, several=several)) is not None
     )
     lines.extend(_follow_lines(answer))
-    if calls := _per_dataset(answer, v2=v2):
+    if calls := _per_dataset(answer, fetch_each):
         lines.append(f"  Or take each answered dataset: {calls}")
     elif count:
         noun = "part" if count == 1 else "parts"

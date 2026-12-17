@@ -126,6 +126,10 @@ if TYPE_CHECKING:
     from dfo._client.client import AsyncClient
 
 RESOLVE_PATH = "/search/resolve"
+# The code that fetches each dataset of an answer from `/v2/search/resolve`,
+# one `client.fetch` per dataset id, which `print(answer)` and the refusal of a
+# fetch of several datasets show.
+_FETCH_EACH = "[await client.fetch(dataset) for dataset in answer.datasets]"
 # The `fetch` arguments that narrow or convert a reading, which on a `/v2`
 # answer an edit to `POST /v2/datasets` does instead.
 _V2_NARROWING = frozenset(
@@ -217,10 +221,14 @@ class AsyncAnswer:
 
     @override
     def __repr__(self) -> str:
-        return _display.answer_text(self, codes=self._codes, v2=self._v2)
+        return _display.answer_text(
+            self, codes=self._codes, fetch_each=self._fetch_each
+        )
 
     def _repr_html_(self) -> str:
-        return _display.answer_html(self, codes=self._codes, v2=self._v2)
+        return _display.answer_html(
+            self, codes=self._codes, fetch_each=self._fetch_each
+        )
 
     def __getattr__(self, name: str) -> NoReturn:
         if name in _DATA_METHODS:
@@ -755,7 +763,7 @@ class AsyncAnswer:
             reasons.append(
                 f"This answer from /v2/search/resolve names {len(self.datasets)} "
                 f"datasets, and fetch reads one; fetch each dataset: "
-                f"{_display.PER_DATASET_FETCH}."
+                f"{_FETCH_EACH}."
             )
         if passed:
             reasons.append(
@@ -773,10 +781,18 @@ class AsyncAnswer:
             trace_id=self.trace_id,
         )
 
+    @property
+    def _fetch_each(self) -> str | None:
+        """The code that fetches each dataset, for an answer from
+        `/v2/search/resolve`; None for a `/api/v1` answer."""
+        return _FETCH_EACH if self._v2 else None
+
     def _incomplete_error(self) -> IncompleteAnswerError:
         error = client_error(
             ANSWER_INCOMPLETE,
-            _display.incomplete_message(self, codes=self._codes, v2=self._v2),
+            _display.incomplete_message(
+                self, codes=self._codes, fetch_each=self._fetch_each
+            ),
             trace_id=self.trace_id,
         )
         error.answer = self

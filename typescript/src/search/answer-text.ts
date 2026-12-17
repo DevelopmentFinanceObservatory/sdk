@@ -85,9 +85,10 @@ export function answerText(
   return gapText(answer, "Answered", codes, v2);
 }
 
-/** The code that fetches each dataset of an answer, one `client.fetch` per dataset id. */
+/** The code that fetches each dataset of an answer, one `client.fetch` after another, since a
+ *  caller holds few waits open at once. */
 export const PER_DATASET_FETCH =
-  "await Promise.all(answer.datasets.map((dataset) => client.fetch(dataset)))";
+  "const frames = []; for (const dataset of answer.datasets) frames.push(await client.fetch(dataset))";
 
 /** The code that fetches each dataset of a `/v2` answer that names several, which its `fetch`
  *  refuses; null for any other answer. */

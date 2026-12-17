@@ -663,7 +663,8 @@ async def test_fetch_of_several_datasets_is_refused_before_any_request() -> None
     answer = read(fixture("probe-resubmit-candidate-chosen.json"), server)
     assert len(answer.datasets) == 2
     assert repr(answer).splitlines()[-1] == (
-        "  Fetch each dataset: [client.fetch(dataset) for dataset in answer.datasets]"
+        "  Fetch each dataset: "
+        "[await client.fetch(dataset) for dataset in answer.datasets]"
     )
 
     with pytest.raises(
