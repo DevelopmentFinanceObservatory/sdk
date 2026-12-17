@@ -18,6 +18,7 @@
  * create answer the first card instead of storing a second one.
  */
 
+import { warnV1 } from "../core/warnings.ts";
 import { Dataset, datasetTable } from "./dataset.ts";
 import { columnValues } from "./parquet.ts";
 import { CARD_TYPES, readCard } from "./publication.ts";
@@ -96,6 +97,7 @@ async function createCard(
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
   const ref = oneVersion(data);
+  warnV1(`cards.${kind}`, "component", (warning) => transport.warn(warning));
   const deadline = transport.callDeadline();
   const [member] = ref.members;
   const frame = { spec_id: member!.spec.spec_id, content_version: member!.contentVersion };

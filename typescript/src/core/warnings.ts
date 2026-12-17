@@ -95,6 +95,18 @@ export function warnOnce(key: string, warning: DfoWarning, handler: WarningHandl
   handler(warning);
 }
 
+/** Names the replacement option for a deprecated v1 method without assuming a date. */
+export function warnV1(method: string, api: "component" | "graph", handler: WarningHandler): void {
+  warnOnce(
+    `name_deprecated:v1:${method}`,
+    clientWarning(
+      "name_deprecated",
+      `${method} uses a deprecated v1 route. Use ${api}Api: "v2" when available.`,
+    ),
+    handler,
+  );
+}
+
 /** @internal Forgets every warning `warnOnce` has emitted, as a fresh process starts. The
  *  contract replay calls it before each scenario. */
 export function forgetEmittedWarnings(): void {
