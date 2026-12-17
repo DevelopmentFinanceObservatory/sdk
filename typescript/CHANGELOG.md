@@ -71,7 +71,11 @@ A `/v2` answer checks a part asked by a series code against the part's `names` o
 
 In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
 
-Deprecated: `fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, or of an answer whose parts name several datasets, asks the same search of `/api/v1` and fetches that answer, where it threw `InvalidRequestError` before. It throws `InvalidRequestError` (`invalid_argument`) when the `/api/v1` answer names other datasets. This path closes with `/api/v1`; fetch each dataset with `client.fetch(answer.datasets[i])`.
+`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, or of an answer whose parts name several datasets, throws `InvalidRequestError` (`invalid_argument`) before any request. The message names `client.fetch(answer.datasets[i])` for each dataset and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.toJSON()` writes no `v1_request`, and `Answer.fromJSON` refuses one with `FormatError` (`format_invalid`).
+
+`answer.datasets` is typed `readonly DatasetId[]`, where `DatasetId` is `` `spec_${string}` | `ops_${string}` ``, so `client.fetch(answer.datasets[i])` compiles. `@developmentfinance/client/types` exports `DatasetId`.
+
+A `/v2` answer that `choose` or `follow` builds by replacing one part keeps the top-level `release` and `as_of` only when every part was read against them: Search's reply gives them when the replaced part is the only one or the old answer names the same, and they are dropped otherwise.
 
 ## [0.10.0] - 2026-12-04
 

@@ -21,14 +21,11 @@
  * An answer from `/v2/search/resolve` is format 4: the same three members with the `/v2` answer
  * whole as `answer`, uncut, with the answer's trace id as its `trace_id` when it has one, which
  * a reader takes off again, and `codes` when the answer carries them, held as format 3 holds
- * them. `v1_request` is the `/api/v1` Search input a fetch that narrows, converts or stacks the
- * answer asks: an object for a search by codes, and null for an answer a choice or follow
- * settled, which no `/api/v1` search asks again. Without it, the question in words, if any, is
- * that input. A reader of formats 1 to 3 alone refuses format 4.
+ * them. A reader of formats 1 to 3 alone refuses format 4.
  */
 import { InvalidRequestError } from "../core/errors.ts";
 import { FormatError } from "../core/ref.ts";
-import { frozenJson, isRecord, parseJson } from "../core/json.ts";
+import { isRecord, parseJson } from "../core/json.ts";
 import { traceIdFrom } from "../core/trace.ts";
 import { checkedCodes, shown } from "./structured.ts";
 
@@ -119,7 +116,6 @@ export type AnswerJson =
       question: string | null;
       answer: Readonly<Record<string, unknown>>;
       codes?: (string | null)[];
-      v1_request?: Readonly<Record<string, unknown>> | null;
     };
 
 /** A copy of the value with only the members `kept` names: an object's, or each object item's of
@@ -154,30 +150,18 @@ export function answerJson(
 }
 
 /** An answer from `/v2/search/resolve` in format 4: its body whole, as a copy, its trace id as
- *  `trace_id` when it has one, its codes when it carries them, and its `/api/v1` input when the
- *  question does not stand for it. */
+ *  `trace_id` when it has one, and its codes when it carries them. */
 export function v2AnswerJson(
   question: string | null,
   body: Readonly<Record<string, unknown>>,
   traceId: string | null,
   codes: readonly (string | null)[] | null,
-  v1Request: Readonly<Record<string, unknown>> | null,
 ): AnswerJson {
   const answer = structuredClone(body) as Record<string, unknown>;
   if (traceId !== null) answer["trace_id"] = traceId;
   const written: AnswerJson = { format_version: V2_FORMAT_VERSION, question, answer };
   if (codes !== null) written.codes = [...codes];
-  if (JSON.stringify(v1Request) !== JSON.stringify(questionRequest(question))) {
-    written.v1_request = v1Request === null ? null : structuredClone(v1Request);
-  }
   return written;
-}
-
-/** The `/api/v1` Search input a question in words stands for; null without one. */
-export function questionRequest(
-  question: string | null,
-): { readonly kind: "raw_text"; readonly query: string } | null {
-  return question === null ? null : { kind: "raw_text", query: question };
 }
 
 /** The codes when `client.search({ codes })` takes them, as format 2 holds them, else null. */
@@ -194,10 +178,9 @@ const invalid = (pointer: string, detail: string): FormatError =>
   new FormatError("format_invalid", pointer, detail);
 
 /**
- * The format version, the question, the body, its trace id, the codes its parts were asked
- * by, and the `/api/v1` input, from JSON in the answer format, its text or the parsed value. The
- * codes are null when the JSON holds none, and the input undefined when it holds no
- * `v1_request`. The body is checked by the caller, as a Search response is, and as a `/v2`
+ * The format version, the question, the body, its trace id and the codes its parts were asked
+ * by, from JSON in the answer format, its text or the parsed value. The codes are null when the
+ * JSON holds none. The body is checked by the caller, as a Search response is, and as a `/v2`
  * answer at format 4.
  *
  * @throws {FormatError} The value is not JSON, not an object, has a member the format does not
@@ -205,8 +188,7 @@ const invalid = (pointer: string, detail: string): FormatError =>
  *   or lacks them at format 2 or 3, its `question` is not a string or null, its `answer` is not
  *   an object, or its `codes` do not hold one per part of the answer: at format 2 codes
  *   `client.search({ codes })` takes, distinct and none null, and at formats 3 and 4 non-blank
- *   strings or nulls, or it holds a `v1_request` outside format 4 or one that is not an object
- *   or null (`format_invalid`).
+ *   strings or nulls (`format_invalid`).
  */
 export function readAnswerJson(value: unknown): {
   version: 1 | 2 | 3 | 4;
@@ -214,7 +196,6 @@ export function readAnswerJson(value: unknown): {
   body: Record<string, unknown>;
   traceId: string | null;
   codes: readonly (string | null)[] | null;
-  v1Request: Readonly<Record<string, unknown>> | null | undefined;
 } {
   let parsed: unknown = value;
   if (typeof value === "string") {
@@ -230,7 +211,7 @@ export function readAnswerJson(value: unknown): {
     if (!Object.hasOwn(parsed, member)) throw invalid(`/${member}`, "missing");
   }
   for (const member of Object.keys(parsed)) {
-    if (!members.includes(member) && member !== CODES && member !== V1_REQUEST) {
+    if (!members.includes(member) && member !== CODES) {
       throw invalid(`/${member}`, "not a member of the format");
     }
   }
@@ -254,16 +235,6 @@ export function readAnswerJson(value: unknown): {
   if (version === ANSWER_FORMAT_VERSION && hasCodes) {
     throw invalid(`/${CODES}`, `not in format ${ANSWER_FORMAT_VERSION}`);
   }
-  const hasRequest = Object.hasOwn(parsed, V1_REQUEST);
-  if (hasRequest && version !== V2_FORMAT_VERSION) {
-    throw invalid(`/${V1_REQUEST}`, `not in format ${version}`);
-  }
-  const given = hasRequest ? parsed[V1_REQUEST] : undefined;
-  if (hasRequest && given !== null && !isRecord(given)) {
-    throw invalid(`/${V1_REQUEST}`, "not an object or null");
-  }
-  // A copy, so a later change to the value read leaves what `fetch` posts and `toJSON` writes.
-  const v1Request = isRecord(given) ? frozenJson(given) : (given as null | undefined);
   const { question, answer } = parsed;
   if (typeof question !== "string" && question !== null) {
     throw invalid("/question", "not a string or null");
@@ -280,12 +251,10 @@ export function readAnswerJson(value: unknown): {
     body: answer,
     traceId: traceIdFrom(answer["trace_id"]),
     codes,
-    v1Request,
   };
 }
 
 const CODES = "codes";
-const V1_REQUEST = "v1_request";
 
 /** Format 2's `codes` member, read as `client.search({ codes })` reads codes, one per part of
  *  `body`. */

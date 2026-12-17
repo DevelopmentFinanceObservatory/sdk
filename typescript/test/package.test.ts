@@ -162,6 +162,7 @@ test("each entry point exports these names and no others", async () => {
       "Columns",
       "Conversion",
       "ConversionCurrency",
+      "DatasetId",
       "DatasetRefJson",
       "DatasetResubmitInput",
       "DeclinedReason",

@@ -15,9 +15,11 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 import { parquetWriteBuffer } from "hyparquet-writer";
+import ts from "typescript";
 
 import { clientOver } from "../src/client.ts";
 import type { Client } from "../src/client.ts";
@@ -33,7 +35,7 @@ import { isRecord } from "../src/core/json.ts";
 import { isKnownPart } from "../src/core/parts.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
-import { answerFromV2Body } from "../src/search/answer-v2.ts";
+import { answerFromV2Body, replacePart } from "../src/search/answer-v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
@@ -113,6 +115,43 @@ async function answerOver(
     client,
   );
   return { answer, seen, body, client };
+}
+
+/**
+ * The type errors of `code` as a caller writes it, beside `client` and `answer` declared with the
+ * package's types. It typechecks the source tree, so it takes a few seconds. The repo's
+ * `noUncheckedIndexedAccess` is off here, as under a caller's `strict`, since printed code that
+ * indexes an array reads an element and not `undefined`.
+ */
+function compileErrors(code: string): string[] {
+  const file = fileURLToPath(new URL("./printed.ts", import.meta.url));
+  const source = [
+    'import type { Answer, Client } from "../src/index.ts";',
+    "declare const client: Client;",
+    "declare const answer: Answer;",
+    code,
+  ].join("\n");
+  const config = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
+  const { options } = ts.parseJsonConfigFileContent(
+    ts.readConfigFile(config, (path) => ts.sys.readFile(path)).config as object,
+    ts.sys,
+    fileURLToPath(new URL("..", import.meta.url)),
+  );
+  const compilerOptions = { ...options, noUncheckedIndexedAccess: false, noEmit: true };
+  const host = ts.createCompilerHost(compilerOptions);
+  const readSource = host.getSourceFile.bind(host);
+  host.getSourceFile = (name, language, ...rest) =>
+    name === file
+      ? ts.createSourceFile(name, source, language)
+      : readSource(name, language, ...rest);
+  host.fileExists = (
+    (exists) => (name: string) =>
+      name === file || exists(name)
+  )(host.fileExists.bind(host));
+  const program = ts.createProgram([file], compilerOptions, host);
+  return ts
+    .getPreEmitDiagnostics(program, program.getSourceFile(file))
+    .map((each) => ts.flattenDiagnosticMessageText(each.messageText, "\n"));
 }
 
 /** The one-part answer Search gives for `{"base": id}`: search-1.json's part, naming `id`. */
@@ -294,8 +333,6 @@ describe("choose", () => {
     const next = await answer.choose("Both");
     assert.deepEqual(next.raw, reply);
     assert.equal(next.question, ask.question);
-    // The new answer holds no /api/v1 search: its question is not asked there.
-    assert.equal((next.toJSON() as Body)["v1_request"], null);
     await assert.rejects(
       next.fetch({ window: "latest" }),
       (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
@@ -775,77 +812,49 @@ describe("fetch", () => {
     assert.equal(seen.length, 0);
   });
 
-  // Narrowing, conversion and the long layout keep the /api/v1 path: the question is asked
-  // there, and that answer's fetch goes on through /api/v1, here refused at its first request
-  // after Search.
-  for (const options of [
-    { window: [2015, 2020] as [number, number] },
-    { currency: "EUR" },
-    { layout: "long" as const },
-    { partyTotals: true },
-    { onProgress: () => undefined },
-  ]) {
-    test(`reads ${Object.keys(options)[0]!} through /api/v1`, async () => {
-      const v1 = JSON.parse(
-        await readFile(new URL("../data/search-oda-deu-ken.json", V2_DATA), "utf8"),
-      ) as Body;
-      const refused = json({ code: "invalid_argument", status: 400, detail: "refused" }, 400, {
-        "content-type": "application/problem+json",
+  // The /v2 data path reads a dataset whole, so a fetch that narrows, converts or asks the long
+  // layout sends nothing, to /api/v1 or /v2, and a narrowing or conversion names the edit route.
+  for (const [options, edit] of [
+    [{ window: [2015, 2020] as [number, number] }, true],
+    [{ entities: { destination: ["country/NGA"] } }, true],
+    [{ facets: { unit: null } }, true],
+    [{ currency: "EUR" }, true],
+    [{ layout: "long" as const }, false],
+    [{ partyTotals: true }, false],
+    [{ onProgress: () => undefined }, false],
+  ] as const) {
+    test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
+      const { answer, seen } = await answerOver("search-oda-deu-ken.json");
+      await assert.rejects(answer.fetch(options), (error: unknown) => {
+        assert.ok(error instanceof InvalidRequestError);
+        assert.equal(error.code, "invalid_argument");
+        assert.equal(error.message.includes("POST /v2/datasets"), edit);
+        return true;
       });
-      const { answer, seen, body } = await answerOver("search-oda-deu-ken.json", json(v1), refused);
-      await assert.rejects(answer.fetch(options));
-      assert.equal(seen[0]!.url, `${BASE}/search/resolve`);
-      assert.deepEqual((JSON.parse(seen[0]!.body!) as Body)["input"], {
-        kind: "raw_text",
-        query: body["question"],
-      });
-      assert.equal(seen.length, 2);
-      assert.ok(!seen[1]!.url.startsWith(V2));
+      assert.equal(seen.length, 0);
     });
   }
 
-  test("several datasets read through /api/v1", async () => {
-    const v1 = JSON.parse(
-      await readFile(new URL("../data/probe-resubmit-candidate-chosen.json", V2_DATA), "utf8"),
-    ) as Body;
-    const refused = json({ code: "invalid_argument", status: 400, detail: "refused" }, 400, {
-      "content-type": "application/problem+json",
-    });
-    const { answer, seen } = await answerOver(
-      "probe-resubmit-candidate-chosen.json",
-      json(v1),
-      refused,
-    );
+  test("several datasets are refused before any request", async () => {
+    const { answer, seen } = await answerOver("probe-resubmit-candidate-chosen.json");
     assert.equal(answer.datasets.length, 2);
-    await assert.rejects(answer.fetch());
-    assert.equal(seen[0]!.url, `${BASE}/search/resolve`);
-    assert.equal(seen.length, 2);
-  });
-
-  test("a fetch through /api/v1 refuses another reading", async () => {
-    const v1 = JSON.parse(
-      await readFile(new URL("../data/search-1.json", V2_DATA), "utf8"),
-    ) as Body;
-    const { answer, seen } = await answerOver("search-oda-deu-ken.json", json(v1));
-    await assert.rejects(answer.fetch({ window: "latest" }), (error: unknown) => {
+    await assert.rejects(answer.fetch(), (error: unknown) => {
       assert.ok(error instanceof InvalidRequestError);
       assert.equal(error.code, "invalid_argument");
-      assert.match(error.message, /client\.fetch\(answer\.datasets\[0\]\)/);
+      assert.match(error.message, /client\.fetch\(answer\.datasets\[1\]\)/);
       return true;
     });
-    assert.equal(seen.length, 1);
+    assert.equal(seen.length, 0);
   });
 
-  test("an answer a choice settled refuses a fetch through /api/v1 before any request", async () => {
+  test("an answer a choice settled refuses a fetch of both datasets", async () => {
     const fixture = await v2Of("search-two-parts-candidates.json");
     const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
     const { fetch, seen } = mockFetch(answering(await describedAs(chosen)));
     const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, "q");
     const next = await answer.choose(0);
     assert.equal(next.datasets.length, 2);
-    const written = next.toJSON() as Body;
-    assert.equal(written["v1_request"], null);
-    const read = Answer.fromJSON(JSON.stringify(written), clientOver(transportOf(fetch)));
+    const read = Answer.fromJSON(JSON.stringify(next), clientOver(transportOf(fetch)));
     for (const settled of [next, read]) {
       await assert.rejects(settled.fetch(), (error: unknown) => {
         assert.ok(error instanceof InvalidRequestError);
@@ -857,77 +866,12 @@ describe("fetch", () => {
     assert.equal(seen.length, 1);
   });
 
-  test("a search by codes keeps its /api/v1 input through format 4", async () => {
-    const v1 = JSON.parse(
-      await readFile(new URL("../data/search-1.json", V2_DATA), "utf8"),
-    ) as Body;
-    const input = { kind: "parsed", parts: [{ variable_text: "debt", source_code: "DT.X" }] };
-    const body = await v2Of("search-oda-deu-ken.json");
-    const { fetch, seen } = mockFetch(json(v1));
-    const answer = answerFromV2Body(
-      body,
-      { transport: transportOf(fetch) },
-      null,
-      null,
-      undefined,
-      input,
-    );
-    const written = answer.toJSON() as Body;
-    assert.deepEqual(written["v1_request"], input);
-    const read = Answer.fromJSON(JSON.stringify(written), clientOver(transportOf(fetch)));
-    await assert.rejects(read.fetch({ window: "latest" }), InvalidRequestError);
-    assert.deepEqual((JSON.parse(seen[0]!.body!) as Body)["input"], input);
-  });
-
-  test("a search by codes writes its /api/v1 input to format 4", async () => {
-    const codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"];
-    const { fetch } = mockFetch(answering(await v2Of("search-codes.json")));
-    const answer = await clientOver(transportOf(fetch)).search({ codes });
-    const written = answer.toJSON() as Body;
-    const request = written["v1_request"] as { kind: string; parts: Body[] };
-    assert.equal(request.kind, "parsed");
-    assert.deepEqual(
-      request.parts.map((part) => part["source_code"]),
-      codes,
-    );
-  });
-
-  test("a declined answer keeps its /api/v1 input in format 4", async () => {
-    const input = { kind: "parsed", parts: [{ variable_text: "x", source_code: "X" }] };
-    const answer = answerFromV2Body(
-      await v2Of("search-declined.json"),
-      { transport: transportOf(mockFetch().fetch) },
-      null,
-      null,
-      undefined,
-      input,
-    );
-    assert.deepEqual((answer.toJSON() as Body)["v1_request"], input);
-  });
-
-  test("fromJSON holds a copy of the v1_request it reads", async () => {
-    const v1 = JSON.parse(
-      await readFile(new URL("../data/search-1.json", V2_DATA), "utf8"),
-    ) as Body;
-    const input = { kind: "parsed", parts: [{ variable_text: "debt", source_code: "DT.X" }] };
-    const value = {
-      format_version: 4,
-      question: null,
-      answer: await v2Of("search-oda-deu-ken.json"),
-      v1_request: input,
-    };
-    const { fetch, seen } = mockFetch(json(v1));
-    const read = Answer.fromJSON(value, clientOver(transportOf(fetch)));
-    input.parts[0]!.source_code = "CHANGED";
-    assert.equal(
-      ((read.toJSON() as Body)["v1_request"] as typeof input).parts[0]!.source_code,
-      "DT.X",
-    );
-    await assert.rejects(read.fetch({ window: "latest" }), InvalidRequestError);
-    assert.deepEqual(
-      (JSON.parse(seen[0]!.body!) as { input: typeof input }).input.parts[0]!.source_code,
-      "DT.X",
-    );
+  test("the per-dataset fetch it prints compiles", async () => {
+    const { answer } = await answerOver("probe-resubmit-candidate-chosen.json");
+    const printed = String(answer).split("\n").at(-1)!;
+    const calls = printed.slice(printed.indexOf("client.fetch("));
+    assert.match(calls, /^client\.fetch\(answer\.datasets\[0\]\), client\.fetch/);
+    assert.deepEqual(compileErrors(`[${calls}];`), []);
   });
 
   test("a declined answer raises DeclinedError", async () => {
@@ -1073,4 +1017,31 @@ describe("format 4 and the reader", () => {
       (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
     );
   });
+});
+
+describe("replacePart", () => {
+  // The top-level `release` and `as_of` hold only when every part was read against them.
+  for (const [name, kept, replyRelease, release, asOf] of [
+    ["kept parts read elsewhere", [0, 1], "r".repeat(64), undefined, undefined],
+    ["same release", [0, 1], "same", "same", "2026-12-14"],
+    ["only part replaced", [1], "r".repeat(64), "r".repeat(64), "2026-12-15"],
+  ] as const) {
+    test(`reads release and day from the parts: ${name}`, async () => {
+      const whole = await v2Of("search-two-parts-candidates.json");
+      const asked = {
+        ...whole,
+        release: "same",
+        as_of: "2026-12-14",
+        parts: kept.map((index) => partsOf(whole)[index]),
+      };
+      const reply = {
+        ...(await describedAs(`spec_${"1".repeat(32)}`)),
+        release: replyRelease,
+        as_of: replyRelease === "same" ? "2026-12-14" : "2026-12-15",
+      };
+      const replaced = replacePart(asked, kept.length - 1, reply);
+      assert.equal(replaced["release"], release);
+      assert.equal(replaced["as_of"], asOf);
+    });
+  }
 });

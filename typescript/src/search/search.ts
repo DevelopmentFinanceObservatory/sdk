@@ -117,7 +117,7 @@ async function searchCodes(context: AnswerContext, search: CodeSearchOptions): P
   const codes = input.parts.map((part) => part.source_code ?? "");
   const call = { ...present({ signal, timeout }), question: null, codes };
   if (context.transport.searchV2) {
-    return resolveV2Answer(context, partsBody(input), { ...call, v1Request: input });
+    return resolveV2Answer(context, partsBody(input), call);
   }
   return resolveAnswer(context, input, call);
 }

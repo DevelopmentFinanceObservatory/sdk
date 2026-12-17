@@ -11,6 +11,7 @@ export type {
   AnswerStatus,
   Candidate,
   ChooseOptions,
+  DatasetId,
   FollowOptions,
   Gap,
   GapKind,

@@ -56,10 +56,9 @@
  *   checked against none;
  * - an `Alternative` binds to its own place in the answer, and `follow` posts the server object
  *   the answer holds;
- * - an answer a choice or follow returns holds no `/api/v1` search, so a `fetch` that would
- *   read through `/api/v1` is refused before any request;
- * - `fetch` fetches the latest version of the answer's one dataset, as `client.fetch` fetches a
- *   dataset id;
+ * - `fetch` fetches the latest version of the answer's one dataset whole, as `client.fetch`
+ *   fetches a dataset id, and refuses an answer of several datasets, or a narrowing or
+ *   conversion, before any request;
  * - `toJSON` writes format 4, the answer whole.
  */
 import { Answer } from "./answer.ts";
@@ -156,12 +155,11 @@ export async function resolveV2Answer(
   options: SearchOptions & {
     question: string | null;
     codes?: readonly (string | null)[];
-    v1Request?: ParsedInput;
   },
 ): Promise<Answer> {
   const { answer, traceId } = await postAnswer(context.transport, body, options);
   return describing(traceId, () =>
-    answerFromV2Body(answer, context, options.question, traceId, options.codes, options.v1Request),
+    answerFromV2Body(answer, context, options.question, traceId, options.codes),
   );
 }
 
@@ -369,7 +367,7 @@ async function asked(
     (asks !== null && asks.length !== 1)
   ) {
     return describing(traceId, () =>
-      answerFromV2Body(reply.answer, context, question, traceId, asks ?? undefined, null),
+      answerFromV2Body(reply.answer, context, question, traceId, asks ?? undefined),
     );
   }
   const codes = carried.codes === null ? answer.parts.map(() => null) : [...carried.codes];
@@ -381,7 +379,6 @@ async function asked(
       answer.question,
       traceId,
       carried.codes === null && codes.every((code) => code === null) ? undefined : codes,
-      null,
     ),
   );
 }
@@ -414,9 +411,7 @@ async function inPlace(
   const fresh = await described(context.transport, dataset, options);
   const { traceId } = fresh;
   if (index === null) {
-    return describing(traceId, () =>
-      answerFromV2Body(fresh.answer, context, null, traceId, undefined, null),
-    );
+    return describing(traceId, () => answerFromV2Body(fresh.answer, context, null, traceId));
   }
   return describing(traceId, () =>
     answerFromV2Body(
@@ -425,7 +420,6 @@ async function inPlace(
       answer.question,
       traceId,
       codes ?? undefined,
-      null,
     ),
   );
 }
@@ -438,6 +432,10 @@ async function inPlace(
  * the reader joins the parts' sentences. Its warnings are `answer`'s with `reply`'s added, each
  * once, and its `next` requests `answer`'s and `reply`'s, less the `run_steps` request when no
  * part still has steps and a dataset, the condition under which Search adds it.
+ *
+ * `release` and `as_of` name the release and day every part was read against. The new body takes
+ * `reply`'s when the replaced part is the only one or both answers name the same, and drops them
+ * when the kept parts were read against another.
  */
 export function replacePart(
   answer: Readonly<Record<string, unknown>>,
@@ -450,11 +448,23 @@ export function replacePart(
   const statuses = new Set(parts.map((each) => (isRecord(each) ? each["status"] : undefined)));
   const body: Record<string, unknown> = Object.fromEntries(
     Object.entries(answer).filter(
-      ([member]) => member !== "sentence" && member !== "warnings" && member !== "next",
+      ([member]) =>
+        member !== "sentence" &&
+        member !== "warnings" &&
+        member !== "next" &&
+        !READ_AGAINST.includes(member),
     ),
   );
   body["status"] = statuses.size === 1 ? [...statuses][0] : "mixed";
   body["parts"] = parts;
+  for (const member of READ_AGAINST) {
+    if (
+      Object.hasOwn(reply, member) &&
+      (parts.length === 1 || JSON.stringify(answer[member]) === JSON.stringify(reply[member]))
+    ) {
+      body[member] = reply[member];
+    }
+  }
   const warnings = joined(answer["warnings"], reply["warnings"]);
   if (warnings.length > 0) body["warnings"] = warnings;
   const stepped = parts.some(
@@ -466,6 +476,9 @@ export function replacePart(
   if (requests.length > 0) body["next"] = requests;
   return body;
 }
+
+/** The top-level members of a `/v2` answer that name what all its parts were read against. */
+const READ_AGAINST: readonly string[] = ["release", "as_of"];
 
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
 
@@ -611,8 +624,6 @@ function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alter
 /**
  * Reads a decoded `/v2` answer into an `Answer` that holds a frozen copy of it as `raw`.
  * `codes` are as `answerFromBody` takes them; a question in words is checked against none.
- * `v1Request` is the `/api/v1` input a narrowing `fetch` asks, null for none; left out, the
- * question in words, if any, is that input.
  *
  * @throws {ContractError} The body is not an object, names no status or one the contract does not
  *   give, a declined answer names no refusal, any other answer has no parts, a part is not an object or names no status, a definite part or a candidate names
@@ -625,7 +636,6 @@ export function answerFromV2Body(
   question: string | null,
   traceId: string | null = null,
   codes?: readonly (string | null)[],
-  v1Request?: Readonly<Record<string, unknown>> | null,
 ): Answer {
   if (!isRecord(value)) {
     throw clientError("contract_violation", { detail: "The Search answer is not an object." });
@@ -658,7 +668,6 @@ export function answerFromV2Body(
       raw: body,
       context,
       v2: true,
-      ...(v1Request === undefined ? {} : { v1Request }),
     });
   }
   const parts = list(body["parts"]).map((part, index) => partOf(part, `/parts/${index}`));
@@ -691,7 +700,6 @@ export function answerFromV2Body(
     context,
     codes,
     v2: true,
-    ...(v1Request === undefined ? {} : { v1Request }),
   });
 }
 
