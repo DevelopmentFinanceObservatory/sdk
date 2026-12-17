@@ -546,8 +546,8 @@ def test_replace_part_keeps_every_other_part() -> None:
 @pytest.mark.parametrize(
     ("kept", "reply_release", "release", "as_of"),
     [
-        ([0, 1], "same", "same", "2026-12-14"),
-        ([1], "r" * 64, "r" * 64, "2026-12-15"),
+        ([0, 1], "a" * 64, "a" * 64, "2026-12-14"),
+        ([1], "b" * 64, "b" * 64, "2026-12-15"),
     ],
     ids=["same release", "only part replaced"],
 )
@@ -559,14 +559,14 @@ def test_replace_part_reads_release_and_day_from_the_parts(
     whole = fixture("search-two-parts-candidates.json")
     asked = {
         **whole,
-        "release": "same",
+        "release": "a" * 64,
         "as_of": "2026-12-14",
         "parts": [whole["parts"][index] for index in kept],
     }
     reply = {
         **described("spec_" + "1" * 32, fixture("search-1.json"), 0),
         "release": reply_release,
-        "as_of": "2026-12-14" if reply_release == "same" else "2026-12-15",
+        "as_of": "2026-12-14" if reply_release == "a" * 64 else "2026-12-15",
     }
 
     replaced = replace_part(asked, len(kept) - 1, reply)
@@ -580,7 +580,7 @@ def test_replace_part_refuses_a_reply_read_against_another_release() -> None:
     """Parts of two releases cannot share one answer, whose `release` is
     required."""
     whole = fixture("search-two-parts-candidates.json")
-    asked = {**whole, "release": "same", "as_of": "2026-12-14"}
+    asked = {**whole, "release": "a" * 64, "as_of": "2026-12-14"}
     reply = {
         **described("spec_" + "1" * 32, fixture("search-1.json"), 0),
         "release": "r" * 64,
