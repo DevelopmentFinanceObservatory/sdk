@@ -751,7 +751,8 @@ class AsyncClient:
         `check.changed_since(StoredVersions.from_json(saved))` names. The
         check is read-only, and DFO learns of newer source data from stored
         reads and imports, never from the check. Edge caches may answer a
-        repeated check for up to five minutes.
+        repeated check for up to five minutes. The check reads the v1 heads
+        route (`GET /datasets/heads`) whatever `data_api` is set to.
 
         Args:
             targets: The Specs, DatasetRefs, Datasets and Recipes to check. A

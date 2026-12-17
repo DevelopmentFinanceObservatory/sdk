@@ -246,6 +246,20 @@ describe("a /v2 fetch", () => {
     await assertVersion(data, { pinned: null });
   });
 
+  test("caps a poll delay at the time the call has left", async () => {
+    const { sleep, waits } = recordingSleep();
+    const { fetch } = mockFetch(
+      json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
+      json(job("running"), 200),
+      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    await fetchVersion(transportOf(fetch, { sleep, now: () => 0 }), DATASET, { timeout: 200 });
+    assert.deepEqual(waits, [200]);
+  });
+
   test("raises a failed job's problem and asks nothing more", async () => {
     const failure = { code: "population_empty", action: "stop", status: 422 };
     const { fetch, seen } = mockFetch(
@@ -568,6 +582,25 @@ describe("an expired exact version", () => {
     assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild, `GET ${ROWS}`, `GET ${SIGNED}`]);
     assert.equal(seen[1]!.body, "{}");
     assert.equal(seen[1]!.headers.get("prefer"), "wait=60");
+    await assertVersion(data);
+  });
+
+  test("an expired file after the facts rebuilds through next and reads the rebuilt file", async () => {
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      expired,
+      json(facts(), 201),
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch), DATASET, { version: VERSION });
+    assert.deepEqual(calls(seen), [
+      `GET ${VERSION_URL}`,
+      `GET ${ROWS}`,
+      rebuild,
+      `GET ${ROWS}`,
+      `GET ${SIGNED}`,
+    ]);
     await assertVersion(data);
   });
 
