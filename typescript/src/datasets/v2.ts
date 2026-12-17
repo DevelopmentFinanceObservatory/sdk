@@ -348,7 +348,11 @@ async function finishedJob(
     }
     // A read the server did not hold returns at once, so the next waits.
     if (reads > 0 && !sent.response.headers.has("preference-applied")) {
-      await transport.sleep(Math.min(500 * 2 ** (reads - 1), 8_000), call.signal);
+      const wait = Math.min(500 * 2 ** (reads - 1), 8_000);
+      await transport.sleep(
+        Math.max(0, Math.min(wait, call.deadline - transport.now())),
+        call.signal,
+      );
     }
     sent = await send(transport, "GET", new URL(`${base.href}/jobs/${jobId}`), call, {
       wait: true,
@@ -740,7 +744,9 @@ function rebuiltElsewhere(
 
 /**
  * The member of a version's facts and the canonical Parquet they name, recording `movedFrom`, the
- * requested exact versions the server moved to this one, when there are any.
+ * requested exact versions the server moved to this one, when there are any. A file read that
+ * answers `410 version_expired` rebuilds the version once, as `versionFacts` does, and reads the
+ * rebuilt file.
  *
  * @throws {ContractError} The facts name no Parquet file (`contract_violation`).
  */
@@ -751,13 +757,28 @@ async function memberOf(
   movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  const { href, sha256 } = parquetOf(facts, sent);
+  let { href, sha256 } = parquetOf(facts, sent);
   noteWarnings(
     transport,
     { manifest: factsManifest(facts), traceId: traceIdOf(sent.response.headers) },
     strict,
   );
-  const data = await rows(transport, transport.originUrl(href), call);
+  let data: Uint8Array<ArrayBuffer>;
+  try {
+    data = await rows(transport, transport.originUrl(href), call);
+  } catch (failure) {
+    const served = servedIdentity(sent, facts);
+    const rebuild = expiredRebuild(transport, transport.v2BaseUrl!, failure, served.version);
+    if (rebuild === null) throw failure;
+    const rebuiltSent = await versionRequest(transport, rebuild.url, rebuild.body, call);
+    facts = objectOf(rebuiltSent);
+    const rebuilt = servedIdentity(rebuiltSent, facts);
+    if (rebuilt.version !== served.version) {
+      throw rebuiltElsewhere(rebuild.expired, served, rebuilt.version);
+    }
+    ({ href, sha256 } = parquetOf(facts, rebuiltSent));
+    data = await rows(transport, transport.originUrl(href), call);
+  }
   const digest = await digestOf(data);
   if (digest !== `sha256:${sha256}`) {
     throw clientError(DIGEST_MISMATCH, {
