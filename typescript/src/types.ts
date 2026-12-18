@@ -11,6 +11,7 @@ export type {
   AnswerStatus,
   Candidate,
   ChooseOptions,
+  DatasetId,
   FollowOptions,
   Gap,
   GapKind,
@@ -117,8 +118,12 @@ export type { Progress, ProgressEvent, ProgressHandler } from "./datasets/operat
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
 export type {
+  Alternative,
+  NextRequest,
   PartFacts,
   PartSource,
+  Refusal,
+  SettledBy,
   SourceKind,
   SourceReason,
   SourceStatus,
@@ -137,7 +142,7 @@ export type {
 export { specRoles } from "./core/roles.ts";
 export type { ConversionCurrency, UnitConversion } from "./core/conversion.ts";
 export type { Conversion } from "./datasets/convert.ts";
-export { isDatasetMember, isDerived } from "./core/ref.ts";
+export { isDatasetMember, isDerived, isVersionMember } from "./core/ref.ts";
 export type {
   DatasetRefJson,
   DerivedRefMember,
@@ -148,6 +153,7 @@ export type {
   Rendering,
   ResolvedPeriod,
   Root,
+  VersionRefMember,
 } from "./core/ref.ts";
 export { RawResponse } from "./http/transport.ts";
 export type { HeaderProvider } from "./http/transport.ts";

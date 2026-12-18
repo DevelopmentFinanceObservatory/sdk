@@ -25,8 +25,19 @@ import type { ClientErrorCode } from "../core/errors.ts";
 import { parseJson } from "../core/json.ts";
 import { parsedInputOf } from "../core/parse.ts";
 import type { CandidatesPart, NoDataPart, Part } from "../core/parts.ts";
-import { checkKeys, invalid, isDerived, layoutOf, loadRef, objectAt } from "../core/ref.ts";
-import type { DerivedRefMember, RefMember } from "../core/ref.ts";
+import {
+  checkKeys,
+  DIGEST,
+  invalid,
+  isDerived,
+  isVersionMember,
+  layoutOf,
+  loadRef,
+  memberVersion,
+  objectAt,
+  renderingFor,
+} from "../core/ref.ts";
+import type { AnyRefMember, VersionRefMember } from "../core/ref.ts";
 import { CLIENT_CODE_CLASSES } from "../generated/client-codes.ts";
 import { GAP_KINDS } from "../generated/actions.ts";
 import type { Gap, GapKind, Option } from "../search/answer.ts";
@@ -40,10 +51,16 @@ type Retention = Pick<Member, "pinned" | "heldUntil">;
  *  dataset, whose `dfo.ref` is a format 2 ref and which adds `dfo.left_out` and `dfo.steps`, so
  *  a client that reads format 1 alone refuses it as a later format. A derived dataset with a
  *  partitioned ranking saves 3, which lets a step carry `per`. Format 2 steps are the closed
- *  `{verb, by, limit}`. */
+ *  `{verb, by, limit}`. A dataset of versions fetched through `/v2` saves 4, whose `dfo.ref` is a
+ *  format 3 ref and which adds `dfo.version_files`, each member's digest and sentence, which the
+ *  ref does not name. */
 export const SAVED_FORMAT_VERSION = 1;
 export const SAVED_DERIVED_FORMAT_VERSION = 2;
 export const SAVED_PER_FORMAT_VERSION = 3;
+export const SAVED_VERSION_FORMAT_VERSION = 4;
+/** The rendering of a version fetched through `/v2`: the canonical Parquet frame, every party
+ *  total kept. */
+const V2_RENDERING = renderingFor("frame");
 
 /** The keys a saved file's `dfo.dataset` object holds, each required and no other allowed. */
 const SAVED_DATASET_KEYS = [
@@ -222,16 +239,17 @@ function damaged(error: unknown): unknown {
 function savedState(file: ParquetFile): Omit<SavedDataset, "table"> {
   const values = savedValues(file);
   const version = values.get("dfo.format_version");
-  if (
-    version !== String(SAVED_FORMAT_VERSION) &&
-    version !== String(SAVED_DERIVED_FORMAT_VERSION) &&
-    version !== String(SAVED_PER_FORMAT_VERSION)
-  ) {
+  const versions = [
+    SAVED_FORMAT_VERSION,
+    SAVED_DERIVED_FORMAT_VERSION,
+    SAVED_PER_FORMAT_VERSION,
+    SAVED_VERSION_FORMAT_VERSION,
+  ].map(String);
+  if (version === undefined || !versions.includes(version)) {
     throw invalid(
       "/dfo.format_version",
       "the file carries no dataset saved by this client's format versions " +
-        `${SAVED_FORMAT_VERSION}, ${SAVED_DERIVED_FORMAT_VERSION} and ${SAVED_PER_FORMAT_VERSION}; ` +
-        "a later client reads it",
+        `${versions.slice(0, -1).join(", ")} and ${versions.at(-1)}; a later client reads it`,
     );
   }
   const rest = decodeObject(required(values, "dfo.dataset"), "/dfo.dataset");
@@ -254,23 +272,26 @@ function savedState(file: ParquetFile): Omit<SavedDataset, "table"> {
     pinned,
     heldUntil,
   });
-  const members = stored.map((member, index): Member | DerivedMember => ({
-    ...member,
-    citation: loadCitation(citations[index], `/dfo.dataset/member_citations/${index}`),
-    ...retentions[index]!,
-  }));
+  const versionFiles = loadVersionFiles(values.get("dfo.version_files"), stored);
+  const members = stored.map((member, index): Member | DerivedMember => {
+    const citation = loadCitation(citations[index], `/dfo.dataset/member_citations/${index}`);
+    const retention = retentions[index]!;
+    if (!isVersionMember(member)) return { ...member, citation, ...retention };
+    return versionMember(member, versionFiles[index]!, citation, retention);
+  });
   checkRetention({ pinned, heldUntil }, members, "/dfo.dataset");
   const memberRows = loadMemberRows(rest["member_rows"], members.length, file.rows);
   // Only a derived dataset carries left-out series and steps.
   const derived = stored.some(isDerived);
-  const expected = derived
-    ? [SAVED_DERIVED_FORMAT_VERSION, SAVED_PER_FORMAT_VERSION]
-    : [SAVED_FORMAT_VERSION];
+  const [expected, holds] = stored.some(isVersionMember)
+    ? [[SAVED_VERSION_FORMAT_VERSION], "holds /v2 versions"]
+    : derived
+      ? [[SAVED_DERIVED_FORMAT_VERSION, SAVED_PER_FORMAT_VERSION], "holds a derived member"]
+      : [[SAVED_FORMAT_VERSION], "holds dataset members"];
   if (!expected.some((allowed) => version === String(allowed))) {
     throw invalid(
       "/dfo.format_version",
-      `is ${version} for a file whose dfo.ref ${derived ? "holds" : "holds no"} derived ` +
-        `member; it is ${expected.join(" or ")}`,
+      `is ${version} for a file whose dfo.ref ${holds}; it is ${expected.join(" or ")}`,
     );
   }
   const partyTotals = values.get("dfo.party_totals_left_out");
@@ -535,13 +556,10 @@ function loadOption(value: unknown, pointer: string, closed: boolean): Option {
  * the member's root order. A spec id can name several of these, so each entry takes the first
  * one at or after the one the entry before it took, which finds an order whenever one exists.
  */
-function loadPartyTotals(
-  text: string,
-  members: readonly (RefMember | DerivedRefMember)[],
-): PartyTotalsLeftOut[] {
+function loadPartyTotals(text: string, members: readonly AnyRefMember[]): PartyTotalsLeftOut[] {
   const pointer = "/dfo.party_totals_left_out";
   const named = members.flatMap((member) =>
-    isDerived(member) ? member.roots.map((root) => root.specId) : [member.spec.spec_id],
+    isDerived(member) ? member.roots.map((root) => root.specId) : [memberVersion(member)[0]],
   );
   let position = 0;
   return arrayAt(decodeValue(text, pointer), pointer).map((item, index) => {
@@ -777,6 +795,69 @@ export function loadWarning(
   };
   if (!Object.hasOwn(warning, "spec_id")) return notice;
   return { ...notice, spec_id: nullableStringAt(warning["spec_id"], `${pointer}/spec_id`) };
+}
+
+/** The digest and sentence of a version member, which its ref member does not name. */
+export type VersionFile = { readonly digest: string; readonly sentence: string };
+
+/** A version member's stored `digest` and `sentence`. */
+export function loadVersionFile(entry: Record<string, unknown>, pointer: string): VersionFile {
+  requireKeys(entry, pointer, ["digest", "sentence"]);
+  const digest = entry["digest"];
+  if (typeof digest !== "string" || !DIGEST.test(digest)) {
+    throw invalid(`${pointer}/digest`, "not a digest");
+  }
+  return { digest, sentence: stringAt(entry["sentence"], `${pointer}/sentence`) };
+}
+
+/**
+ * A saved file's `dfo.version_files`, the digest and sentence of each version member, null for
+ * every other member. A file whose ref holds no version member carries none.
+ */
+function loadVersionFiles(
+  text: string | undefined,
+  members: readonly AnyRefMember[],
+): (VersionFile | null)[] {
+  const pointer = "/dfo.version_files";
+  const count = members.filter(isVersionMember).length;
+  if (text === undefined) {
+    if (count > 0) throw invalid(pointer, "missing");
+    return members.map(() => null);
+  }
+  const entries = arrayAt(decodeValue(text, pointer), pointer);
+  if (entries.length !== count) {
+    throw invalid(
+      pointer,
+      `holds ${entries.length} entries for the ${count} /v2 versions dfo.ref names`,
+    );
+  }
+  const files = entries.map((entry, index) =>
+    loadVersionFile(objectAt(entry, `${pointer}/${index}`), `${pointer}/${index}`),
+  );
+  let next = 0;
+  return members.map((member) => (isVersionMember(member) ? files[next++]! : null));
+}
+
+/** A version member as a dataset holds it: its ids, with the digest and sentence `file` gives,
+ *  its citation and retention. */
+export function versionMember(
+  stored: VersionRefMember,
+  file: VersionFile | null,
+  citation: Citation,
+  retention: Retention,
+): Member {
+  if (file === null) throw invalid("/dfo.version_files", "missing for a /v2 version");
+  return {
+    parts: [],
+    spec: { spec_id: stored.dataset, definition: {} },
+    contentVersion: stored.version,
+    sentence: file.sentence,
+    citation,
+    digest: file.digest,
+    rendering: V2_RENDERING,
+    ...retention,
+    v2: true,
+  };
 }
 
 /** A member's stored `pinned`, a boolean or null, and `held_until`, an ISO day or null. */

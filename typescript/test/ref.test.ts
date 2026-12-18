@@ -5,11 +5,12 @@ import { describe, test } from "node:test";
 import {
   DatasetRef,
   FormatError,
+  isDatasetMember,
   isDerived,
   renderingFor,
   renderingMatches,
 } from "../src/core/ref.ts";
-import { contractJson } from "./support.ts";
+import { contractJson, specMember } from "./support.ts";
 
 type RefRecord = {
   name: string;
@@ -102,7 +103,7 @@ describe("DatasetRef.fromJSON", () => {
     spec.definition.identity["entities"] = { origin: ["country/XXX"] };
     assert.equal(JSON.stringify(loaded), written);
     const [member] = loaded.members;
-    assert.ok(member && !isDerived(member));
+    assert.ok(member && isDatasetMember(member));
     const definition = member.spec.definition as { identity: Record<string, unknown> };
     assert.throws(() => {
       definition.identity["entities"] = {};
@@ -292,14 +293,14 @@ describe("a party-totals cut in a ref", () => {
     const ref = await oneMember();
     const plain = DatasetRef.fromJSON(JSON.stringify(ref));
     assert.equal(JSON.stringify(plain), JSON.stringify(ref));
-    assert.ok(!("without_party_totals" in plain.members[0]!.rendering));
+    assert.ok(!("without_party_totals" in specMember(plain.members[0]).rendering));
     assert.ok(!("without_party_totals" in renderingFor("long")));
 
     const cut = structuredClone(ref);
     const artifact = cut.members[0]!["artifact"] as { rendering: Record<string, unknown> };
     artifact.rendering["without_party_totals"] = true;
     const loaded = DatasetRef.fromJSON(JSON.stringify(cut));
-    assert.equal(loaded.members[0]!.rendering.without_party_totals, true);
+    assert.equal(specMember(loaded.members[0]).rendering.without_party_totals, true);
     assert.equal(JSON.stringify(loaded), JSON.stringify(cut));
   });
 
@@ -373,11 +374,62 @@ describe("DatasetRef.equals", () => {
 describe("String(ref)", () => {
   test("names each spec at its exact version", async () => {
     const ref = DatasetRef.fromJSON(await oneMember());
-    const [member] = ref.members;
+    const member = specMember(ref.members[0]);
     assert.equal(
       String(ref),
-      `DatasetRef(1 member: ${member!.spec.spec_id} at ${member!.contentVersion}, exact)`,
+      `DatasetRef(1 member: ${member.spec.spec_id} at ${member.contentVersion}, exact)`,
     );
-    assert.match(String(new DatasetRef([member!, member!])), /^DatasetRef\(2 members: /);
+    assert.match(String(new DatasetRef([member, member])), /^DatasetRef\(2 members: /);
+  });
+});
+
+describe("a ref of /v2 version members", () => {
+  const DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa";
+  const VERSION = "cv_e41f0eed4c2657bedc73118f49f188cd";
+  const stored = () => ({
+    format_version: 3,
+    members: [{ dataset: DATASET, version: VERSION }] as Record<string, unknown>[],
+  });
+
+  test("round-trips in format 3", () => {
+    const ref = DatasetRef.fromJSON(JSON.stringify(stored()));
+    assert.deepEqual(ref.members, [{ dataset: DATASET, version: VERSION }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(ref)), stored());
+    const again = DatasetRef.fromJSON(JSON.stringify(ref));
+    assert.ok(ref.equals(again));
+    assert.ok(ref.sameData(again));
+    assert.equal(String(ref), `DatasetRef(1 member: ${DATASET} at ${VERSION}, exact)`);
+  });
+
+  for (const [key, value] of [
+    ["dataset", `ops_${"0".repeat(32)}`],
+    ["version", `ocv_${"0".repeat(32)}`],
+    ["digest", `sha256:${"0".repeat(64)}`],
+  ] as const) {
+    test(`names the pointer of a member whose ${key} breaks the format`, () => {
+      const broken = stored();
+      broken.members[0]![key] = value;
+      assert.throws(() => DatasetRef.fromJSON(broken), {
+        reason: "format_invalid",
+        pointer: `/members/0/${key}`,
+      });
+    });
+  }
+
+  test("refuses a dataset member in format 3", async () => {
+    const ref = { ...(await oneMember()), format_version: 3 };
+    assert.throws(() => DatasetRef.fromJSON(ref), {
+      name: "FormatError",
+      pointer: "/members/0/dataset",
+    });
+  });
+
+  test("refuses a repeated version member", () => {
+    const ref = stored();
+    ref.members.push(ref.members[0]!);
+    assert.throws(() => DatasetRef.fromJSON(ref), {
+      reason: "repeated_spec_id",
+      pointer: "/members/1/dataset",
+    });
   });
 });

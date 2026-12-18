@@ -46,7 +46,14 @@ from dfo._core.timeouts import (
     ClientTimeoutArgument,
     MaxRetriesArgument,
 )
-from dfo._core.types import Layout, PriceBasis, Spec, Window
+from dfo._core.types import (
+    DataApi,
+    Layout,
+    PriceBasis,
+    SearchApi,
+    Spec,
+    Window,
+)
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
@@ -113,6 +120,9 @@ def configure(
     cache: bool = True,
     headers: Mapping[str, str] | None = None,
     header_provider: HeaderProvider | None = None,
+    data_api: DataApi | None = None,
+    v2_base_url: str | None = None,
+    search_api: SearchApi | None = None,
 ) -> None:
     """Replace the client `dfo.search` and `dfo.fetch` use.
 
@@ -135,7 +145,8 @@ def configure(
             out, not seconds above 0 such as `300` or `2.5` or a count from 0 to
             10 in digits, or, with `cache` on, `cache_dir` an empty path, one
             holding a NUL character, or one starting `~name` for a user with no
-            home directory (`invalid_argument`).
+            home directory, or `search_api` is `"v2"` without `data_api`
+            `"v2"` (`invalid_argument`).
         AuthenticationError: The key lookup failed.
     """
     client = _DefaultClient(
@@ -148,6 +159,9 @@ def configure(
         cache=cache,
         headers=headers,
         header_provider=header_provider,
+        data_api=data_api,
+        v2_base_url=v2_base_url,
+        search_api=search_api,
     )
     with _lock:
         _install(client)

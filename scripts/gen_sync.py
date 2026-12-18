@@ -46,6 +46,7 @@ SYNC_TESTS = ROOT / "python" / "tests" / "_sync"
 ASYNC_MODULES = (
     "_http.transport",
     "_search.answer",
+    "_search.answer_v2",
     "_search.search",
     "_datasets.operation",
     "_datasets.fetch",
@@ -54,6 +55,7 @@ ASYNC_MODULES = (
     "_datasets.cards",
     "_datasets.shares",
     "_datasets.resolve",
+    "_datasets.v2",
     "_search.lookups",
     "_client.client",
 )

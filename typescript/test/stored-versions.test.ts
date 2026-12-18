@@ -13,7 +13,7 @@ import type { Spec } from "../src/core/ref.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
 import { recipe, recipeOverTree } from "../src/datasets/recipe.ts";
 import { readHeads, specIds, StoredVersions } from "../src/datasets/stored-versions.ts";
-import { contractJson } from "./support.ts";
+import { contractJson, specMember } from "./support.ts";
 
 const A = `spec_${"a".repeat(32)}`;
 const B = `spec_${"b".repeat(32)}`;
@@ -152,7 +152,7 @@ test("a recipe of several readings reads each member", async () => {
   ];
   const ref = new DatasetRef(members);
   const asked = specIds([recipe(ref).rank({ by: "origin", limit: 5 })]);
-  assert.deepEqual(asked, members.map((member) => member.spec.spec_id).sort());
+  assert.deepEqual(asked, members.map((member) => specMember(member).spec.spec_id).sort());
   assert.equal(asked.length, 2);
 });
 

@@ -1,0 +1,705 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "alternatives": [
+    {
+     "about": "financial flow, amount, nominal, disbursement, net",
+     "axis": "what",
+     "dataset": {
+      "href": "/v2/datasets/spec_80b92ca1ba1114b426eb5e79b84361d4",
+      "id": "spec_80b92ca1ba1114b426eb5e79b84361d4"
+     },
+     "label": "net disbursements",
+     "relation": "measure",
+     "rows": 30,
+     "rows_exact": true
+    },
+    {
+     "about": "financial obligation, amount, nominal, commitment",
+     "axis": "what",
+     "dataset": {
+      "href": "/v2/datasets/spec_c394f9108db2100f1c8e4532d8d1c804",
+      "id": "spec_c394f9108db2100f1c8e4532d8d1c804"
+     },
+     "label": "commitments",
+     "relation": "measure",
+     "rows": 24,
+     "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "currency": "NGN",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Nigerian naira",
+     "params": {
+      "unit": {
+       "currency": "NGN",
+       "noun": "Nigerian naira",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "NGN",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Nigerian naira",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "NGN",
+       "noun": "Nigerian naira",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_774d6c001a6250aa67ca676ab067895e",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    }
+   ],
+   "alternatives_truncated": false,
+   "coverage": {
+    "from": 1995,
+    "kind": "exact",
+    "places": 1,
+    "rows": 30,
+    "rows_exact": true,
+    "series": 5,
+    "to": 2024
+   },
+   "dataset": {
+    "href": "/v2/datasets/spec_774d6c001a6250aa67ca676ab067895e",
+    "id": "spec_774d6c001a6250aa67ca676ab067895e"
+   },
+   "index": 0,
+   "licence": {
+    "label": "OECD Terms and Conditions",
+    "url": "https://www.oecd.org/en/about/terms-conditions.html"
+   },
+   "members": {
+    "count": 5,
+    "digest": "9fd3643bbde505d9542fd3d090ddd549349765d12b6bad95b17271cbf297ea8c",
+    "exact": true,
+    "served": 21
+   },
+   "names": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "gross ODA disbursements",
+     "node": "amount",
+     "role": "assumed"
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Nigeria",
+     "node": "country/NGA",
+     "role": "asked"
+    },
+    {
+     "about": "how:crsPurpose",
+     "kind": "slot",
+     "label": "basic health care",
+     "node": "CRSPurposeCode12220",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "1995 to 2024",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD Creditor Reporting System (CRS)",
+     "node": "provenance/OECDCreditorReportingSystem",
+     "role": "provider_reported"
+    }
+   ],
+   "open_axes": [
+    {
+     "axis": "crsCooperationModality",
+     "distinct": 14,
+     "summable": true,
+     "unstated": 2,
+     "values": [
+      {
+       "count": 5,
+       "value": "CRSCooperationModalityC01"
+      },
+      {
+       "count": 2,
+       "value": "CRSCooperationModalityA02"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB04"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB031"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB032"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB033"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB03"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityB01"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityD01"
+      },
+      {
+       "count": 1,
+       "value": "CRSCooperationModalityA01"
+      }
+     ]
+    },
+    {
+     "axis": "crsTypeOfFinance",
+     "distinct": 5,
+     "summable": true,
+     "unstated": 0,
+     "values": [
+      {
+       "count": 14,
+       "value": "CRSTypeOfFinance110"
+      },
+      {
+       "count": 4,
+       "value": "CRSTypeOfFinance421"
+      },
+      {
+       "count": 1,
+       "value": "CRSTypeOfFinance510"
+      },
+      {
+       "count": 1,
+       "value": "CRSTypeOfFinance210"
+      },
+      {
+       "count": 1,
+       "value": "CRSTypeOfFinance520"
+      }
+     ]
+    }
+   ],
+   "question": "ODA disbursements for basic health care",
+   "sentence": "Germany's gross ODA disbursements to Nigeria for basic health care, 1995 to 2024. Current US dollars · OECD Creditor Reporting System (CRS).",
+   "status": "definite",
+   "tokens": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "'s "
+    },
+    {
+     "kind": "measure",
+     "node": "amount",
+     "origin": "assumed",
+     "segment": "heading",
+     "text": "gross ODA disbursements"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " to "
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "node": "country/NGA",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Nigeria"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " for "
+    },
+    {
+     "about": "how:crsPurpose",
+     "kind": "slot",
+     "node": "CRSPurposeCode12220",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "basic health care"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "1995 to 2024"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " "
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "node": "CurrencyUSD",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "Current US dollars"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " · "
+    },
+    {
+     "kind": "source",
+     "node": "provenance/OECDCreditorReportingSystem",
+     "origin": "provider_reported",
+     "segment": "byline",
+     "text": "OECD Creditor Reporting System (CRS)"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": "."
+    }
+   ]
+  },
+  {
+   "alternatives": [
+    {
+     "about": "financial flow, amount, nominal, disbursement, net",
+     "axis": "what",
+     "dataset": {
+      "href": "/v2/datasets/spec_2e1f188265cd4f5123438ee26a59cc9e",
+      "id": "spec_2e1f188265cd4f5123438ee26a59cc9e"
+     },
+     "label": "net disbursements",
+     "relation": "measure",
+     "rows": 65,
+     "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "CDF",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Congolese francs",
+     "params": {
+      "unit": {
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1991,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "CDF",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Congolese francs",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1973,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    }
+   ],
+   "alternatives_truncated": false,
+   "coverage": {
+    "from": 1960,
+    "kind": "exact",
+    "places": 1,
+    "rows": 65,
+    "rows_exact": true,
+    "series": 1,
+    "to": 2024
+   },
+   "dataset": {
+    "href": "/v2/datasets/spec_53b1ed52ebddd28ce274d419b53037c3",
+    "id": "spec_53b1ed52ebddd28ce274d419b53037c3"
+   },
+   "index": 1,
+   "licence": {
+    "label": "OECD Terms and Conditions",
+    "url": "https://www.oecd.org/en/about/terms-conditions.html"
+   },
+   "members": {
+    "count": 1,
+    "digest": "1a36e1a7292b1bfff95a5415de0be74cac7bb033217ed50e79faa8ce51a224c0",
+    "exact": true,
+    "served": 1
+   },
+   "names": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "gross disbursements",
+     "node": "amount",
+     "role": "assumed"
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Democratic Republic of the Congo",
+     "node": "country/COD",
+     "role": "asked"
+    },
+    {
+     "about": "how:dac2aAidType",
+     "kind": "slot",
+     "label": "official development assistance",
+     "node": "DAC2aAidType206",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "1960 to 2024",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC2a",
+     "node": "provenance/OECDDAC2A",
+     "role": "provider_reported"
+    }
+   ],
+   "question": "ODA disbursements",
+   "sentence": "Germany's gross disbursements to Democratic Republic of the Congo for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.",
+   "status": "definite",
+   "tokens": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "'s "
+    },
+    {
+     "kind": "measure",
+     "node": "amount",
+     "origin": "assumed",
+     "segment": "heading",
+     "text": "gross disbursements"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " to "
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "node": "country/COD",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Democratic Republic of the Congo"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " for "
+    },
+    {
+     "about": "how:dac2aAidType",
+     "kind": "slot",
+     "node": "DAC2aAidType206",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "official development assistance"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "1960 to 2024"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " "
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "node": "CurrencyUSD",
+     "origin": "asked",
+     "segment": "byline",
+     "text": "Current US dollars"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": " · "
+    },
+    {
+     "kind": "source",
+     "node": "provenance/OECDDAC2A",
+     "origin": "provider_reported",
+     "segment": "byline",
+     "text": "OECD DAC2a"
+    },
+    {
+     "kind": "text",
+     "segment": "byline",
+     "text": "."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "retrieval_score_weak",
+     "detail": "the chosen reading's match to the query is weak; treat it with less confidence than a strong match.",
+     "severity": "info"
+    },
+    {
+     "code": "time_window_defaulted",
+     "detail": "no time_text was given; the answer was resolved across every period with data.",
+     "severity": "warn"
+    }
+   ]
+  }
+ ],
+ "question": "ODA disbursements for basic health care ODA disbursements",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "Germany's gross ODA disbursements to Nigeria for basic health care, 1995 to 2024. Current US dollars · OECD Creditor Reporting System (CRS). Germany's gross disbursements to Democratic Republic of the Congo for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.",
+ "status": "definite"
+}

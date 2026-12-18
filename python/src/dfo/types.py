@@ -25,7 +25,7 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 origin groups its `origin` takes.
 
 `Severity`, `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason`,
-`ResolveKind`, `SourceKind`, `SourceStatus` and `SourceReason` are the values the served contract lists for each field. A
+`ResolveKind`, `SettledBy`, `SourceKind`, `SourceStatus` and `SourceReason` are the values the served contract lists for each field. A
 field the client reads takes `Name | str`, since a newer server can send a value
 the contract does not list yet; an option the client takes, such as `kinds`,
 takes `Name`.
@@ -43,6 +43,7 @@ from dfo._core.refs import (
     RefMember,
     ResolvedPeriod,
     Root,
+    VersionRefMember,
 )
 from dfo._core.timeouts import (
     CLIENT_TIMEOUT,
@@ -52,6 +53,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import (
+    Alternative,
     Assumption,
     Candidate,
     CandidatesPart,
@@ -63,14 +65,17 @@ from dfo._core.types import (
     Gap,
     GapKind,
     Layout,
+    NextRequest,
     NoDataPart,
     Notice,
     Option,
     Part,
     PartSource,
     PriceBasis,
+    Refusal,
     Rendering,
     RequestedOperation,
+    SettledBy,
     SourceKind,
     SourceReason,
     SourceStatus,
@@ -123,6 +128,7 @@ __all__ = [
     "CLIENT_TIMEOUT",
     "FROM_ENVIRONMENT",
     "Aggregation",
+    "Alternative",
     "Assumption",
     "AssumptionKind",
     "AsyncAnswer",
@@ -161,6 +167,7 @@ __all__ = [
     "MaxRetriesArgument",
     "Member",
     "Moment",
+    "NextRequest",
     "NoDataPart",
     "NoDataReason",
     "Node",
@@ -175,12 +182,14 @@ __all__ = [
     "RawResponse",
     "Recipe",
     "RefMember",
+    "Refusal",
     "Rendering",
     "RequestedOperation",
     "ResolveKind",
     "ResolvedPeriod",
     "Root",
     "Served",
+    "SettledBy",
     "Severity",
     "Share",
     "ShareTarget",
@@ -196,6 +205,7 @@ __all__ = [
     "UnitConversion",
     "UnknownPart",
     "UnsupportedPart",
+    "VersionRefMember",
     "Window",
     "Year",
 ]
