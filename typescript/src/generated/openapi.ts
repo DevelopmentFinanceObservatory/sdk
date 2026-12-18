@@ -12097,7 +12097,7 @@ export interface components {
     };
     /**
      * SearchAnswerBody
-     * @description The v2 answer a search share stores: its query and its parts. The door reads each
+     * @description The v2 answer a search share stores, with its query and its parts. The door reads every
      *     dataset's definition and latest version and writes the share's payload from them.
      */
     SearchAnswerBody: {
