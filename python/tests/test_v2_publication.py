@@ -2,6 +2,7 @@
 
 import json
 from datetime import date
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
@@ -64,14 +65,36 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             assert request.read() == b'{"fix":true}'
             return httpx2.Response(200, json=page(2))
         assert request.headers["accept-encoding"] == "identity"
+        expanded = [
+            card(
+                1,
+                source={"dataset": DATASET, "version": EARLIER},
+                drawn_on={"version": LATEST},
+            )
+        ]
         return httpx2.Response(
-            200, json=page(2 if request.url.params else 1), headers={"ETag": tag}
+            200,
+            json=page(2, expanded) if request.url.params else page(1),
+            headers={"ETag": tag},
         )
 
     async with client(reply, component_api="v2") as api:
         if tag == TAG:
             saved = await api.snapshot(OLD)
             assert saved.id == PAGE and saved.revision == 2 and not saved.latest
+            (csv,) = saved.data_urls
+            link = urlsplit(csv)
+            assert (
+                link.netloc == "developmentfinance.org"
+                and link.path == f"/s/{PAGE}/data.csv"
+            )
+            assert parse_qs(link.query) == {
+                "page_revision": ["2"],
+                "component_id": [CARD],
+                "revision": ["1"],
+                "content_version": [LATEST],
+                "slot": ["1"],
+            }
             assert methods == ["GET", "GET", "PATCH", "GET"]
         else:
             with pytest.raises(ContractError, match="strong ETag"):

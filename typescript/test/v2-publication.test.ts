@@ -52,7 +52,17 @@ for (const validator of [tag, "", 'W/"weak"']) {
             id: page,
             kind: "page",
             revision: url.searchParams.has("expand") ? 2 : 1,
-            items: [],
+            items: url.searchParams.has("expand")
+              ? [
+                  {
+                    id: card,
+                    kind: "line",
+                    revision: 1,
+                    source: { dataset, version: earlier },
+                    drawn_on: { version: latest },
+                  },
+                ]
+              : [],
           },
           { headers: { etag: validator } },
         );
@@ -63,6 +73,9 @@ for (const validator of [tag, "", 'W/"weak"']) {
       const share = await sdk.snapshot(old);
       assert.equal(share.url, `${base}/s/${page}`);
       assert.equal(share.latest, false);
+      assert.deepEqual(share.dataUrls, [
+        `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=1`,
+      ]);
       assert.deepEqual(methods, ["GET", "GET", "PATCH", "GET"]);
     } else {
       await assert.rejects(() => sdk.snapshot(old), ContractError);

@@ -153,15 +153,27 @@ function items(page: Component): unknown[] {
 
 function shareValue(transport: Transport, page: Component, latest: boolean): Share {
   const site = transport.baseUrl.origin;
-  const dataUrls = items(page).flatMap((one) => {
-    if (typeof one === "string" && ID.test(one))
-      return [`${base(transport)}/components/${one}?format=csv`];
-    if (isRecord(one) && typeof one.id === "string" && ID.test(one.id)) {
-      const revision =
-        !latest && typeof one.revision === "number" ? `&revision=${one.revision}` : "";
-      return [`${base(transport)}/components/${one.id}?format=csv${revision}`];
+  const dataUrls = items(page).flatMap((one, index) => {
+    if (latest) {
+      const id = isRecord(one) ? one.id : one;
+      return typeof id === "string" && ID.test(id)
+        ? [`${base(transport)}/components/${id}?format=csv`]
+        : [];
     }
-    return [];
+    const saved = component(one);
+    const drawn = isRecord(saved.drawn_on) ? saved.drawn_on.version : undefined;
+    const source = isRecord(saved.source) ? saved.source.version : undefined;
+    const version = drawn ?? source;
+    if (typeof version !== "string" || !/^(?:cv|ocv)_[a-z0-9]{1,128}$/.test(version))
+      return invalid("The snapshot slot names no saved drawing.");
+    const query = new URLSearchParams({
+      page_revision: String(page.revision),
+      component_id: saved.id,
+      revision: String(saved.revision),
+      content_version: version,
+      slot: String(index + 1),
+    });
+    return [`${site}/s/${page.id}/data.csv?${query}`];
   });
   return new Share({
     id: page.id,
@@ -258,6 +270,8 @@ export async function shareV2(
 export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
   const page = await change(transport, target, { fix: true });
   const { body } = await get(transport, page.id, { expand: true, revision: page.revision });
+  if (body.id !== page.id || body.revision !== page.revision)
+    return invalid("The snapshot read named another page revision.");
   return shareValue(transport, body, false);
 }
 

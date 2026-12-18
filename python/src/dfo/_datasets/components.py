@@ -5,7 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 import httpx2
 
@@ -168,16 +168,39 @@ def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> 
     component_id = body["id"]
     site = _site(transport)
     data_urls = []
-    for item in _page(body):
-        if isinstance(item, Mapping):
-            suffix = (
-                f"?format=csv&revision={item['revision']}"
-                if not latest
-                else "?format=csv"
+    for slot, item in enumerate(_page(body), 1):
+        if latest:
+            item_id = item.get("id") if isinstance(item, Mapping) else item
+            if isinstance(item_id, str) and _ID.fullmatch(item_id):
+                data_urls.append(f"{_base(transport)}/components/{item_id}?format=csv")
+            continue
+        saved = require_members(
+            item, "SavedComponent", (("id", "string"), ("revision", "integer"))
+        )
+        drawn = saved.get("drawn_on")
+        source = saved.get("source")
+        version = drawn.get("version") if isinstance(drawn, Mapping) else None
+        if version is None and isinstance(source, Mapping):
+            version = source.get("version")
+        if (
+            not _ID.fullmatch(saved["id"])
+            or saved["revision"] < 1
+            or not isinstance(version, str)
+            or not re.fullmatch(r"(?:cv|ocv)_[a-z0-9]{1,128}", version)
+        ):
+            raise client_error(
+                CONTRACT_VIOLATION, "The snapshot slot names no saved drawing"
             )
-            data_urls.append(f"{_base(transport)}/components/{item['id']}{suffix}")
-        elif isinstance(item, str) and _ID.fullmatch(item):
-            data_urls.append(f"{_base(transport)}/components/{item}?format=csv")
+        query = urlencode(
+            {
+                "page_revision": body["revision"],
+                "component_id": saved["id"],
+                "revision": saved["revision"],
+                "content_version": version,
+                "slot": slot,
+            }
+        )
+        data_urls.append(f"{site}/s/{component_id}/data.csv?{query}")
     return Share(
         component_id,
         f"{site}/s/{component_id}",
@@ -287,6 +310,10 @@ async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
     expanded, _ = await _get(
         transport, body["id"], expand=True, revision=body["revision"]
     )
+    if expanded["id"] != body["id"] or expanded["revision"] != body["revision"]:
+        raise client_error(
+            CONTRACT_VIOLATION, "The snapshot read named another page revision"
+        )
     return _share(transport, expanded, False)
 
 
