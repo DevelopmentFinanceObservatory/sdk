@@ -18,6 +18,8 @@ import {
 import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
+const VERSION = /^cv_[0-9a-f]{32}$/;
+const SAVED_VERSION = /^(?:cv|ocv)_[a-z0-9]{1,128}$/;
 const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
@@ -166,22 +168,31 @@ function items(page: Component): unknown[] {
   return page.items;
 }
 
-type ExpectedPage = { revision: number; items: readonly string[] };
+type SnapshotDrawing = { revision: number; version: string };
 
-function checkPage(page: Component, expected: readonly string[], revision?: number): void {
+function checkPage(page: Component, expected: readonly string[]): void {
   const actual = items(page);
   if (
-    (revision !== undefined && page.revision !== revision) ||
     actual.length !== expected.length ||
     actual.some((item, index) => (isRecord(item) ? item.id : item) !== expected[index])
   )
     invalid("The page no longer matches the requested share.");
 }
 
+function drawnVersion(item: Component): unknown {
+  const drawn = isRecord(item.drawn_on) ? item.drawn_on.version : undefined;
+  const source = isRecord(item.source) ? item.source.version : undefined;
+  return drawn ?? source;
+}
+
 function shareValue(transport: Transport, page: Component, latest: boolean): Share {
   const site = transport.baseUrl.origin;
   const dataUrls = items(page).flatMap((one, index) => {
-    if (isRecord(one) && one.kind === "note") return [];
+    if (isRecord(one)) {
+      if (!latest && isRecord(one.drawn_on) && "since" in one.drawn_on)
+        return invalid("The snapshot contains an unfrozen slot.");
+      if (one.kind === "note") return [];
+    }
     if (latest) {
       const id = isRecord(one) ? one.id : one;
       return typeof id === "string" && ID.test(id)
@@ -189,10 +200,8 @@ function shareValue(transport: Transport, page: Component, latest: boolean): Sha
         : [];
     }
     const saved = component(one);
-    const drawn = isRecord(saved.drawn_on) ? saved.drawn_on.version : undefined;
-    const source = isRecord(saved.source) ? saved.source.version : undefined;
-    const version = drawn ?? source;
-    if (typeof version !== "string" || !/^(?:cv|ocv)_[a-z0-9]{1,128}$/.test(version))
+    const version = drawnVersion(saved);
+    if (typeof version !== "string" || !SAVED_VERSION.test(version))
       return invalid("The snapshot slot names no saved drawing.");
     const query = new URLSearchParams({
       page_revision: String(page.revision),
@@ -219,17 +228,14 @@ async function change(
   transport: Transport,
   target: unknown,
   patch: Record<string, unknown>,
-  expected?: ExpectedPage,
 ): Promise<Component>;
 async function change(
   transport: Transport,
   target: unknown,
   patch?: Record<string, unknown>,
-  expected?: ExpectedPage,
 ): Promise<Component | undefined> {
   const current = await get(transport, targetId(target));
-  if (expected) checkPage(current.body, expected.items, expected.revision);
-  else items(current.body);
+  items(current.body);
   const tag = current.response.headers.get("etag");
   if (tag === null || !/^"[^"\r\n]+"$/.test(tag))
     return invalid("The editable component read has no strong ETag.");
@@ -264,6 +270,7 @@ export async function shareV2(
       detail: "Replace a page with latest: true, or create a snapshot with latest: false.",
     });
   const selected: string[] = [];
+  const drawings: SnapshotDrawing[] = [];
   for (const card of shown) {
     if (!(card instanceof Card))
       throw clientError("invalid_argument", { detail: "A page item must be a Card." });
@@ -289,29 +296,45 @@ export async function shareV2(
           select: body.select,
         });
       }
+    } else {
+      const version = drawnVersion(head);
+      if (typeof version !== "string" || !VERSION.test(version))
+        return invalid("The card names no exact v2 version to freeze.");
+      drawings.push({ revision: head.revision, version });
     }
     selected.push(body.id);
   }
   if (replace !== undefined)
     return shareValue(transport, await change(transport, replace, { items: selected }), true);
-  const page = await makeComponent(transport, { kind: "page", items: selected });
+  const page = await makeComponent(transport, {
+    kind: "page",
+    items: selected,
+    ...(latest ? {} : { snapshot: drawings }),
+  });
   checkPage(page, selected);
-  return latest
-    ? shareValue(transport, page, true)
-    : await snapshotV2(transport, page.id, { revision: page.revision, items: selected });
+  if (latest) return shareValue(transport, page, true);
+
+  const expanded = await readSnapshot(transport, page);
+  checkPage(expanded, selected);
+  for (const [index, item] of items(expanded).entries()) {
+    const saved = component(item);
+    const expected = drawings[index];
+    if (saved.revision !== expected?.revision || drawnVersion(saved) !== expected.version)
+      return invalid("The snapshot drew another card revision or version.");
+  }
+  return shareValue(transport, expanded, false);
 }
 
-export async function snapshotV2(
-  transport: Transport,
-  target: unknown,
-  expected?: ExpectedPage,
-): Promise<Share> {
-  const page = await change(transport, target, { fix: true }, expected);
+async function readSnapshot(transport: Transport, page: Component): Promise<Component> {
   const { body } = await get(transport, page.id, { expand: true, revision: page.revision });
   if (body.id !== page.id || body.revision !== page.revision)
     return invalid("The snapshot read named another page revision.");
-  if (expected) checkPage(body, expected.items);
-  return shareValue(transport, body, false);
+  return body;
+}
+
+export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
+  const page = await change(transport, target, { fix: true });
+  return shareValue(transport, await readSnapshot(transport, page), false);
 }
 
 export async function withdrawV2(transport: Transport, target: unknown): Promise<void> {

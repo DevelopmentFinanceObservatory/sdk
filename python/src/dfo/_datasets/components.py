@@ -30,6 +30,8 @@ from dfo._datasets.publication import (
 from dfo._http.transport import AsyncTransport
 
 _ID = re.compile(r"comp_[0-9A-HJKMNP-TV-Z]{26}")
+_VERSION = re.compile(r"cv_[0-9a-f]{32}")
+_SAVED_VERSION = re.compile(r"(?:cv|ocv)_[a-z0-9]{1,128}")
 _ETAG = re.compile(r'"[^"\r\n]+"')
 _DRAW_KIND = {"stat": "key_number"}
 _PRECISE = {"Accept-Encoding": "identity"}
@@ -183,16 +185,22 @@ def _page(body: Mapping[str, Any]) -> list[Any]:
     return items
 
 
-def _check_page(
-    body: Mapping[str, Any], items: Sequence[str], *, revision: int | None = None
-) -> None:
+def _check_page(body: Mapping[str, Any], items: Sequence[str]) -> None:
     found = [
         item.get("id") if isinstance(item, Mapping) else item for item in _page(body)
     ]
-    if found != list(items) or (revision is not None and body["revision"] != revision):
+    if found != list(items):
         raise client_error(
             CONTRACT_VIOLATION, "The page no longer matches the requested share"
         )
+
+
+def _drawn_version(item: Mapping[str, Any]) -> object:
+    drawn = item.get("drawn_on")
+    if isinstance(drawn, Mapping) and drawn.get("version") is not None:
+        return drawn["version"]
+    source = item.get("source")
+    return source.get("version") if isinstance(source, Mapping) else None
 
 
 def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> Share:
@@ -200,6 +208,12 @@ def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> 
     site = _site(transport)
     data_urls = []
     for slot, item in enumerate(_page(body), 1):
+        if not latest and isinstance(item, Mapping):
+            drawn = item.get("drawn_on")
+            if isinstance(drawn, Mapping) and "since" in drawn:
+                raise client_error(
+                    CONTRACT_VIOLATION, "The snapshot contains an unfrozen slot"
+                )
         if isinstance(item, Mapping) and item.get("kind") == "note":
             continue
         if latest:
@@ -210,16 +224,12 @@ def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> 
         saved = require_members(
             item, "SavedComponent", (("id", "string"), ("revision", "integer"))
         )
-        drawn = saved.get("drawn_on")
-        source = saved.get("source")
-        version = drawn.get("version") if isinstance(drawn, Mapping) else None
-        if version is None and isinstance(source, Mapping):
-            version = source.get("version")
+        version = _drawn_version(saved)
         if (
             not _ID.fullmatch(saved["id"])
             or saved["revision"] < 1
             or not isinstance(version, str)
-            or not re.fullmatch(r"(?:cv|ocv)_[a-z0-9]{1,128}", version)
+            or not _SAVED_VERSION.fullmatch(version)
         ):
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot slot names no saved drawing"
@@ -249,14 +259,9 @@ async def _change(
     target: object,
     *,
     patch: Mapping[str, Any] | None = None,
-    expected: tuple[int, Sequence[str]] | None = None,
 ) -> Mapping[str, Any] | None:
     body, result = await _get(transport, _target_id(transport, target))
-    if expected is None:
-        _page(body)
-    else:
-        revision, items = expected
-        _check_page(body, items, revision=revision)
+    _page(body)
     tag = result.headers.get("etag", "")
     if not _ETAG.fullmatch(tag):
         raise client_error(
@@ -300,6 +305,7 @@ async def share_v2(
             "Replace a page with latest=True, or create a snapshot with latest=False",
         )
     items: list[str] = []
+    drawings: list[dict[str, int | str]] = []
     for card in cards:
         assert isinstance(card, Card)
         item, _ = await _get(
@@ -329,30 +335,42 @@ async def share_v2(
                         },
                     },
                 )
+        else:
+            version = _drawn_version(head)
+            if not isinstance(version, str) or not _VERSION.fullmatch(version):
+                raise client_error(
+                    CONTRACT_VIOLATION, "The card names no exact v2 version to freeze"
+                )
+            drawings.append({"revision": head["revision"], "version": version})
         items.append(item["id"])
-    if replace is None:
-        body = await create_component(transport, {"kind": "page", "items": items})
-        _check_page(body, items)
-        return (
-            _share(transport, body, True)
-            if latest
-            else await snapshot_v2(
-                transport, body["id"], expected=(body["revision"], items)
+    if replace is not None:
+        body = await _change(transport, replace, patch={"items": items})
+        assert body is not None
+        return _share(transport, body, latest)
+    state: dict[str, Any] = {"kind": "page", "items": items}
+    if not latest:
+        state["snapshot"] = drawings
+    body = await create_component(transport, state)
+    _check_page(body, items)
+    if latest:
+        return _share(transport, body, True)
+    expanded = await _read_snapshot(transport, body)
+    _check_page(expanded, items)
+    for item, expected in zip(_page(expanded), drawings, strict=True):
+        saved = require_members(item, "SavedComponent", (("revision", "integer"),))
+        if (
+            saved["revision"] != expected["revision"]
+            or _drawn_version(saved) != expected["version"]
+        ):
+            raise client_error(
+                CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
             )
-        )
-    body = await _change(transport, replace, patch={"items": items})
-    assert body is not None
-    return _share(transport, body, latest)
+    return _share(transport, expanded, False)
 
 
-async def snapshot_v2(
-    transport: AsyncTransport,
-    target: object,
-    *,
-    expected: tuple[int, Sequence[str]] | None = None,
-) -> Share:
-    body = await _change(transport, target, patch={"fix": True}, expected=expected)
-    assert body is not None
+async def _read_snapshot(
+    transport: AsyncTransport, body: Mapping[str, Any]
+) -> Mapping[str, Any]:
     expanded, _ = await _get(
         transport, body["id"], expand=True, revision=body["revision"]
     )
@@ -360,9 +378,13 @@ async def snapshot_v2(
         raise client_error(
             CONTRACT_VIOLATION, "The snapshot read named another page revision"
         )
-    if expected is not None:
-        _check_page(expanded, expected[1])
-    return _share(transport, expanded, False)
+    return expanded
+
+
+async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
+    body = await _change(transport, target, patch={"fix": True})
+    assert body is not None
+    return _share(transport, await _read_snapshot(transport, body), False)
 
 
 async def withdraw_v2(transport: AsyncTransport, target: object) -> None:

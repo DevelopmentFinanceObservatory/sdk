@@ -133,58 +133,130 @@ test("a live CSV link stays with the page slot when the card changes", async () 
   assert.equal(changed.revision, 2);
 });
 
-for (const phase of ["replay", "replace", "same_items", "unchanged"] as const) {
-  test(`a snapshot create verifies the page before fix (${phase})`, async () => {
-    const replacement = `comp_${"0".repeat(25)}3`;
-    const patches: unknown[] = [];
+for (const phase of [
+  "missing_version",
+  "replay",
+  "page_revision",
+  "item_revision",
+  "version",
+  "unfrozen",
+  "unchanged",
+] as const) {
+  test(`atomic snapshot submits exact drawings and checks the readback (${phase})`, async () => {
+    const second = `comp_${"0".repeat(25)}3`;
+    const drafted = [card, second].values();
+    const calls: string[] = [];
     const pageBody = (revision: number, items: unknown[]) => ({
       id: page,
       kind: "page",
       revision,
       items,
     });
-    const cardBody = { id: card, kind: "line", revision: 1, source: { dataset, version: earlier } };
+    const firstItem = { id: card, kind: "line", revision: 1 };
+    const secondItem = {
+      id: second,
+      kind: "line",
+      revision: 1,
+      source: { dataset, version: earlier },
+    };
     const sdk = gateway(
       async (request) => {
         const url = new URL(request.url);
         if (request.method === "POST") {
-          const body = (await request.json()) as { kind: string; items?: string[] };
-          if (body.kind === "page") {
-            assert.deepEqual(body.items, [card]);
-            return Response.json(pageBody(1, [phase === "replay" ? replacement : card]), {
-              status: 201,
-            });
-          }
-          return Response.json(cardBody, { status: 201 });
+          const body = (await request.json()) as { kind: string };
+          if (body.kind !== "page")
+            return Response.json({ ...firstItem, id: drafted.next().value }, { status: 201 });
+          calls.push("POST");
+          assert.deepEqual(body, {
+            kind: "page",
+            items: [card, second],
+            snapshot: [
+              { revision: 1, version: latest },
+              { revision: 1, version: earlier },
+            ],
+          });
+          return Response.json(pageBody(1, phase === "replay" ? [second, card] : [card, second]), {
+            status: 201,
+          });
         }
-        if (request.method === "PATCH") {
-          patches.push(await request.json());
-          assert.equal(request.headers.get("if-match"), tag);
-          return Response.json(pageBody(2, [card]));
+        assert.equal(request.method, "GET");
+        if (!url.pathname.endsWith(page)) {
+          if (url.pathname.endsWith(second)) return Response.json(secondItem);
+          if (phase === "missing_version")
+            return Response.json({ ...firstItem, source: { dataset } });
+          return Response.json({
+            ...firstItem,
+            source: { dataset, version: earlier },
+            drawn_on: { version: latest },
+          });
         }
-        if (!url.pathname.endsWith(page)) return Response.json(cardBody);
-        if (url.searchParams.get("expand") === "items")
-          return Response.json(pageBody(2, [cardBody]));
-        const revision = phase === "replace" || phase === "same_items" ? 2 : 1;
-        return Response.json(pageBody(revision, [phase === "replace" ? replacement : card]), {
-          headers: { etag: tag },
-        });
+        calls.push("GET");
+        assert.equal(url.searchParams.get("expand"), "items");
+        assert.equal(url.searchParams.get("revision"), "1");
+        return Response.json(
+          pageBody(phase === "page_revision" ? 2 : 1, [
+            {
+              ...firstItem,
+              revision: phase === "item_revision" ? 2 : 1,
+              drawn_on: {
+                version: phase === "version" ? earlier : latest,
+                ...(phase === "unfrozen" ? { since: "2026-01-03T00:00:00Z" } : {}),
+              },
+            },
+            secondItem,
+          ]),
+        );
       },
       { componentApi: "v2" },
     );
     const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
-    const chart = await sdk.cards.line(DatasetRef.fromJSON(reading.ref));
+    const ref = DatasetRef.fromJSON(reading.ref);
+    const first = await sdk.cards.line(ref);
+    const latter = await sdk.cards.line(ref);
     if (phase === "unchanged") {
-      const saved = await sdk.share(chart, { latest: false });
-      assert.equal(saved.revision, 2);
+      const saved = await sdk.share([first, latter], { latest: false });
+      assert.equal(saved.revision, 1);
       assert.equal(saved.latest, false);
-      assert.deepEqual(patches, [{ fix: true }]);
-    } else {
-      await assert.rejects(() => sdk.share(chart, { latest: false }), ContractError);
-      assert.deepEqual(patches, []);
-    }
+      assert.equal(new URL(saved.dataUrls[0]!).searchParams.get("content_version"), latest);
+    } else await assert.rejects(() => sdk.share([first, latter], { latest: false }), ContractError);
+    assert.deepEqual(
+      calls,
+      phase === "missing_version" ? [] : phase === "replay" ? ["POST"] : ["POST", "GET"],
+    );
   });
 }
+
+test("explicit snapshot refuses a slot left live by fix", async () => {
+  const methods: string[] = [];
+  const sdk = gateway(
+    async (request) => {
+      methods.push(request.method);
+      const url = new URL(request.url);
+      const saved = { id: page, kind: "page", revision: 2 };
+      if (request.method === "PATCH") {
+        assert.equal(request.headers.get("if-match"), tag);
+        assert.deepEqual(await request.json(), { fix: true });
+        return Response.json({ ...saved, items: [card] });
+      }
+      if (url.searchParams.get("expand") === "items")
+        return Response.json({
+          ...saved,
+          items: [
+            {
+              id: card,
+              kind: "line",
+              revision: 1,
+              drawn_on: { since: "2026-01-03T00:00:00Z", version: latest },
+            },
+          ],
+        });
+      return Response.json({ ...saved, revision: 1, items: [card] }, { headers: { etag: tag } });
+    },
+    { componentApi: "v2" },
+  );
+  await assert.rejects(() => sdk.snapshot(`${base}/s/${page}`), ContractError);
+  assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
+});
 
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];
