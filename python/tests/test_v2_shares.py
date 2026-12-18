@@ -32,8 +32,8 @@ class PageServer:
 
     `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
     `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`) to what
-    happens to the next ones: `lost` does the work and drops the reply, and
-    `busy` answers 503 and does no work. Each request takes `delay` seconds.
+    happens to the next ones: `lost` does the work and drops the reply, `busy`
+    answers 503 and `inactive` 410, and both do no work. Each request takes `delay` seconds.
     """
 
     def __init__(self) -> None:
@@ -93,6 +93,10 @@ class PageServer:
         if fault == "busy":
             return httpx2.Response(
                 503, json={"status": 503, "code": "service_unavailable"}
+            )
+        if fault == "inactive":
+            return httpx2.Response(
+                410, json={"status": 410, "code": "subject_inactive"}
             )
         answer = self._answer(request, name, sent)
         if fault == "lost":
@@ -349,6 +353,24 @@ async def test_a_create_whose_replies_are_all_lost_says_a_page_may_exist() -> No
         (lost,) = server.pages
         again = await api.share(card, latest=True)
     assert server.pages == [lost, again.id]
+
+
+@pytest.mark.parametrize("kind", ["card", "page"])
+async def test_a_create_by_a_moved_guest_says_where_to_look(kind: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        card = await api.cards.line(dataset())
+        server.calls.clear()
+        server.faults[f"POST {kind}"] = ["lost", "inactive"]
+        with pytest.raises(DfoError) as refused:
+            await (
+                api.cards.line(dataset())
+                if kind == "card"
+                else api.share(card, latest=True)
+            )
+    assert refused.value.code == "subject_inactive"
+    assert f"{SITE}/v2/components?owner=me" in str(refused.value)
+    assert server.writes.count(f"POST {kind}") == 2
 
 
 @pytest.mark.parametrize("lost", [False, True])

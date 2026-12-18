@@ -310,7 +310,7 @@ uv run ty check
 
 Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `file_url` also create a citation. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
-`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any slot would remain live, the server returns `request_invalid` before saving a page revision.
+`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
 V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
 
@@ -318,7 +318,9 @@ Each call works within one `timeout`, which covers all its requests and the wait
 
 `share(cards, latest=True, replace=page)` reads the page first and raises `share_not_replaceable` when it is not live, as a snapshot or an empty page is, before it writes anything. The page itself says whether it is live, so its `Share`, URL and id all work. A snapshot of an unpublished card, such as one `keep` made, raises `invalid_argument` before the page is made. An error after the page is made names the page's id and URL.
 
-Each `share` call without `replace` makes a new page, even for cards shared before. The client sends one random `Idempotency-Key` with each component it creates and repeats it on every retry of that create, so a reply lost in transit still leaves one page. When every retry fails, the error says that a page may exist, and another `share` call makes a second one.
+Each `share` call without `replace` makes a new page, even for cards shared before. The client sends one random `Idempotency-Key` with each component it creates and repeats it on every retry of that create, so a reply lost in transit still leaves one page. When every retry fails, the error says that a page may exist, and another `share` call sends a new key and makes a second one. `GET /v2/components?owner=me` lists the components the caller owns, the pages among them.
+
+A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
 
 `data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
 

@@ -964,17 +964,20 @@ describe("an answer whose part is described in place", () => {
     assert.deepEqual((next.toJSON() as { codes?: unknown }).codes, [null, null]);
   });
 
-  test("keeps both answers' warnings and drops a run_steps request no part needs", async () => {
+  test("keeps both answers' warnings and drops a derive request no part needs", async () => {
     const fixture = await v2Of("search-two-parts-candidates.json");
     const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
     const kept = { code: "kept", severity: "warn", detail: "Of the question." };
     const added = { code: "added", severity: "warn", detail: "Of the dataset." };
-    const runSteps = { tool: "run_steps", method: "POST", href: "/v2/datasets" };
-    const other = { method: "GET", href: "/v2/datasets" };
+    const derive = { method: "POST", href: "/v2/datasets" };
+    const others = [
+      { method: "GET", href: "/v2/datasets" },
+      { ...derive, body: { spec_id: chosen } },
+    ];
     const stepped = structuredClone(fixture);
     partsOf(stepped)[1]!["steps"] = [{ verb: "rank", phrase: "top 5" }];
     stepped["warnings"] = [kept];
-    stepped["next"] = [runSteps, other];
+    stepped["next"] = [derive, ...others];
     const described = { ...(await describedAs(chosen)), warnings: [kept, added] };
     const { fetch } = mockFetch(answering(described));
     const answer = answerFromV2Body(stepped, { transport: transportOf(fetch) }, "q");
@@ -984,7 +987,7 @@ describe("an answer whose part is described in place", () => {
       next.warnings.map((each) => each.code),
       ["kept", "added"],
     );
-    assert.deepEqual(next.raw["next"], [other]);
+    assert.deepEqual(next.raw["next"], others);
     conforms("Answer", next.raw);
   });
 });

@@ -607,7 +607,6 @@ describe("an expired exact version", () => {
         {
           method: "POST",
           href: `/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
-          tool: "get_data",
         },
       ],
     },

@@ -154,8 +154,6 @@ export type NextRequest = {
   readonly href: string;
   /** The JSON body to send, when it takes one. */
   readonly body: Readonly<Record<string, unknown>> | null;
-  /** The MCP tool that makes the same request, when one does. */
-  readonly tool: string | null;
 };
 
 /** Why an answer from `/v2/search/resolve`, or one of its parts, holds no reading. */
@@ -426,7 +424,6 @@ export function refusalOf(value: unknown): Refusal | null {
             method,
             href,
             body: isRecord(body) ? frozenJson(body) : null,
-            tool: text(item["tool"]),
           }),
         ];
       }),

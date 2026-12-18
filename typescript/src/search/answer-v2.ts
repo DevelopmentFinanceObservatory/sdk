@@ -93,8 +93,6 @@ const STATUSES: ReadonlySet<string> = new Set([
   "mixed",
   "declined",
 ]);
-/** The tool of the `next` request a part with steps and a dataset adds. */
-const RUN_STEPS = "run_steps";
 /** The v2 role each `role_text` a parsed entity posts reads as. */
 const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
 
@@ -430,7 +428,7 @@ async function inPlace(
  *
  * The new body's status is the parts' shared status, else `mixed`, and it has no `sentence`, so
  * the reader joins the parts' sentences. Its warnings are `answer`'s with `reply`'s added, each
- * once, and its `next` requests `answer`'s and `reply`'s, less the `run_steps` request when no
+ * once, and its `next` requests `answer`'s and `reply`'s, less the derive request when no
  * part still has steps and a dataset, the condition under which Search adds it.
  *
  * `release` names the release every part was read against and is required. The new body takes
@@ -478,11 +476,18 @@ export function replacePart(
     (each) => isRecord(each) && list(each["steps"]).length > 0 && isRecord(each["dataset"]),
   );
   const requests = joined(answer["next"], reply["next"]).filter(
-    (each) => stepped || each["tool"] !== RUN_STEPS,
+    (each) => stepped || !derives(each),
   );
   if (requests.length > 0) body["next"] = requests;
   return body;
 }
+
+/** Whether a `next` request of an answer is a derive, whose body the caller writes: a POST to
+ *  the datasets route without a body. */
+const derives = (request: Readonly<Record<string, unknown>>): boolean =>
+  request["method"] === "POST" &&
+  request["href"] === "/v2/datasets" &&
+  (request["body"] ?? null) === null;
 
 /** The top-level members of a `/v2` answer that name what all its parts were read against. */
 const READ_AGAINST: readonly string[] = ["release", "as_of"];

@@ -5,9 +5,9 @@
  * call, and passes it to every request, whose retry waits it bounds.
  *
  * Each create sends its own random `Idempotency-Key`, which every retry of that create repeats.
- * The server keeps a key for 24 hours and answers a repeat with the component the first request
- * made, so a reply lost in transit leaves one component. A later call sends new keys and makes new
- * components.
+ * The server keeps a key for 24 hours, or until its create settles when that is later, and answers
+ * the same caller's repeat with the component the first request made, so a reply lost in transit
+ * leaves one component. A later call sends new keys and makes new components.
  */
 
 import {
@@ -138,13 +138,24 @@ export async function makeComponent(
   state: Record<string, unknown>,
   deadline: number,
 ): Promise<Component> {
-  const { body } = await transport.request({
-    url: `${base(transport)}/components`,
-    headers: { "idempotency-key": mintToken("") },
-    json: state,
-    deadline,
-  });
-  return component(body);
+  const url = `${base(transport)}/components`;
+  try {
+    const { body } = await transport.request({
+      url,
+      headers: { "idempotency-key": mintToken("") },
+      json: state,
+      deadline,
+    });
+    return component(body);
+  } catch (error) {
+    if (!(error instanceof DfoError) || error.code !== "subject_inactive") throw error;
+    throw withHint(
+      error,
+      "This guest's components are moving to an account, or the account was deleted. With the " +
+        `account's token, read ${url}?owner=me, and create the component again only once the move ` +
+        "has finished and the component is not there.",
+    );
+  }
 }
 
 /**
@@ -238,7 +249,9 @@ function checkPage(page: Component, expected: readonly unknown[]): void {
 const pageUrl = (transport: Transport, id: string): ShareUrl =>
   `${transport.baseUrl.origin}/s/${id}` as ShareUrl;
 
-/** Whether the page follows new data. False for a snapshot and an empty page. */
+/** Whether an item recorded in this page revision has no fixed revision. Notes, withdrawn and
+ *  unpublished items, and the items of an inner page at a fixed revision all count. False for a
+ *  snapshot and an empty page. */
 function isLive(page: Component): boolean {
   return typeof page.live === "boolean"
     ? page.live
@@ -454,7 +467,8 @@ async function createPage(
     if (!unsettled || error.code === "offline") throw error;
     throw withHint(
       error,
-      "DFO may have published the page before this error. Another share call makes a new page.",
+      "DFO may have published the page before this error. Another share call makes a new page, so " +
+        `look for this one in ${base(transport)}/components?owner=me first.`,
     );
   }
 }

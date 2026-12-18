@@ -655,17 +655,15 @@ class NextRequest:
         method: The HTTP method, such as `GET`.
         href: The path or URL to send it to, such as `/v2`.
         body: The JSON body to send, when it takes one.
-        tool: The MCP tool that makes the same request, when one does.
     """
 
     method: str
     href: str
     body: Mapping[str, Any] | None = field(default=None, compare=False)
-    tool: str | None = None
 
     @override
     def __repr__(self) -> str:
-        return _joined("NextRequest", f"{self.method} {self.href}", self.tool)
+        return _joined("NextRequest", f"{self.method} {self.href}")
 
 
 @dataclass(frozen=True, slots=True)

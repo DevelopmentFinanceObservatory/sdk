@@ -44,7 +44,7 @@ type Body = {
   fix?: boolean;
   revisions?: unknown[];
 };
-type Fault = "lost" | "busy";
+type Fault = "lost" | "busy" | "inactive";
 
 const problem = (status: number, code: string): Response =>
   Response.json({ status, code }, { status });
@@ -54,7 +54,8 @@ const problem = (status: number, code: string): Response =>
  *
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
  * `PATCH page`, `DELETE page`) to what happens to the next ones: `lost` does the work and drops
- * the reply, and `busy` answers 503 and does no work. Each request takes `delay` milliseconds.
+ * the reply, `busy` answers 503 and `inactive` 410, and both do no work. Each request takes `delay`
+ * milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
@@ -111,6 +112,7 @@ class PageServer {
     if (request.method === "POST") this.keys.push([call, key]);
     const fault = this.faults[call]?.shift();
     if (fault === "busy") return problem(503, "service_unavailable");
+    if (fault === "inactive") return problem(410, "subject_inactive");
     const answer =
       request.method === "POST" ? this.#create(key, sent) : this.#answer(request, id, sent, expand);
     if (fault === "lost") throw new TypeError("the connection closed");
@@ -359,6 +361,25 @@ test("a create whose replies are all lost says a page may exist", async () => {
   const again = await client.share(card, { latest: true });
   assert.deepEqual(server.pages, [lost, again.id]);
 });
+
+for (const kind of ["card", "page"]) {
+  test(`a ${kind} create by a moved guest says where to look`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const card = await client.cards.line(stored);
+    server.calls = [];
+    server.faults[`POST ${kind}`] = ["lost", "inactive"];
+    const create =
+      kind === "card" ? client.cards.line(stored) : client.share(card, { latest: true });
+    await assert.rejects(create, (error) => {
+      assert(error instanceof DfoError);
+      assert.equal(error.code, "subject_inactive");
+      assert(error.message.includes(`${site}/v2/components?owner=me`), error.message);
+      return true;
+    });
+    assert.equal(server.writes.filter((call) => call === `POST ${kind}`).length, 2);
+  });
+}
 
 for (const lost of [false, true]) {
   test(`a repeated unshare succeeds (${lost ? "lost reply" : "second call"})`, async () => {
