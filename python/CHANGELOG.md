@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Alternative.settled_by` (`settledBy` in TypeScript) says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); None or null where the server leaves it out. `dfo.types` exports `SettledBy`.
 - The generated Python wire module adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
 - The public `dfo.types.DepartureCode` includes `official_donors_read`.
+- `data_api="v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. The default stays on `/api/v1`.
+- `DatasetRef` writes format 3, and the saved file writes format 4. A ref member can name a dataset and a content version without an artifact. The contract follows apis `e85654c18`.
+- `dfo.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `data.save` and `dfo.load` keep every member. A ref of one version returns the same Dataset as before.
+- A `/v2` fetch of an exact version that the server moves with a 308 to its kept version returns the kept version. The Dataset's ref names the served ids, and each moved `VersionRefMember` lists the requested ids in `moved_from`, so `ref.same_data(old)` is true; the stored format writes the served ids alone. Requests that the server moves to one version make one member and download its file once. Requests that it moves to one dataset at two versions raise `FormatError` (`repeated_spec_id`), naming both requests and the served versions, since a ref holds each dataset once.
+- A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
 
 ### Changed
 
@@ -20,6 +25,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 The generated wire module removes `DatasetOption` and the `dataset_options` field on `DefinitePart` and `NoDataPart`. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
 
+#### Changes for users of the unreleased `v2` branch
+
+A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
+
+In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
+
+`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress`, or of an answer whose parts name several datasets, raises `InvalidRequestError` (`invalid_argument`) before any request. The message names `[client.fetch(dataset) for dataset in answer.datasets]`, with `await` on `AsyncAnswer`, as `print(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.to_json()` writes no `v1_request`, and `Answer.from_json` refuses one with `FormatError` (`format_invalid`).
+
+A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added
@@ -27,11 +42,6 @@ The generated wire module removes `DatasetOption` and the `dataset_options` fiel
 - `answer.follow(source, part=None)`, on `Answer` and `AsyncAnswer`, reads a part from another of the sources Search lists for it and returns Search's new answer. `source` is a row's `key`, such as `"provenance/OECDDAC2A"`, its exact `label`, or its index in `part.sources`, which holds only within that answer, and `part` names the part by its index or its variable text, needed only when several parts have a row to follow (offered, not current and carrying a request). The call posts the row's `request` to Search unchanged, in one request with no model call. The new answer checks every other part against the series code it was checked against before, and the followed part against none, since the followed source can publish the quantity under another code. A row that is the part's current source, is greyed, has any other status than `offered` or carries no request, a key that is not an index or a string or names no part or row or several rows, and a part that lists no sources raise `InvalidRequestError` (`choice_invalid`) before any request; a key that names no row gets the nearest key or label and the part's rows, each by key and label, and a label two rows share lists those rows. `print(answer)` and the `IncompleteAnswerError` message name the other sources each such part offers and the `answer.follow` call that reads the first.
 - `Part.sources` holds the part's `PartSource`s, one per item of the part's `sources` in Search's order. A `PartSource` has `key`, `label`, `kind` (`SourceKind`: `default`, `equivalent` or `same_series`), `status` (`SourceStatus`: `offered` or `greyed`), `current`, `reason` (`SourceReason`), `measure_label`, `measure_differs`, `caveats`, `request`, a read-only copy of the Search input `follow` posts, and `raw`. Its repr shows the key, a measure that differs and the number of caveats. `dfo.types` exports `PartSource`, `SourceKind`, `SourceStatus` and `SourceReason`.
 - `answer.to_json()` keeps each part's `sources`, so an answer read back with `Answer.from_json` follows a row as the live answer does.
-- `data_api="v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. The default stays on `/api/v1`.
-- `DatasetRef` writes format 3, and the saved file writes format 4. A ref member can name a dataset and a content version without an artifact. The contract follows apis `e85654c18`.
-- `dfo.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `data.save` and `dfo.load` keep every member. A ref of one version returns the same Dataset as before.
-- A `/v2` fetch of an exact version that the server moves with a 308 to its kept version returns the kept version. The Dataset's ref names the served ids, and each moved `VersionRefMember` lists the requested ids in `moved_from`, so `ref.same_data(old)` is true; the stored format writes the served ids alone. Requests that the server moves to one version make one member and download its file once. Requests that it moves to one dataset at two versions raise `FormatError` (`repeated_spec_id`), naming both requests and the served versions, since a ref holds each dataset once.
-- A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
 
 ### Changed
 
@@ -43,18 +53,6 @@ The generated wire module removes `DatasetOption` and the `dataset_options` fiel
 - The website proxy's `invalid_api_key` refusal, a 401 for a key the proxy does not know or one disabled, expired or malformed, raises `AuthenticationError` and is not retried.
 - The refusal codes `frame_expired` (`VersionUnavailableError`), `frame_not_served` (`NotFoundError`), `recipe_frozen` (`InvalidRequestError`) and `recipe_not_migrated` (`ServerError`) raise the class their action maps to.
 - The frame role column `financingExtender` belongs to the `entities` key `origin`, and a table orders `financingExtender_label` and `financingExtender` after `financingProvider`, as the contract's reading order gives.
-
-#### Changes for users of the unreleased `v2` branch
-
-The generated wire module removes `DatasetOption` and the `dataset_options` field on `DefinitePart` and `NoDataPart`. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
-
-A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
-
-In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
-
-`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress`, or of an answer whose parts name several datasets, raises `InvalidRequestError` (`invalid_argument`) before any request. The message names `[client.fetch(dataset) for dataset in answer.datasets]`, with `await` on `AsyncAnswer`, as `print(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.to_json()` writes no `v1_request`, and `Answer.from_json` refuses one with `FormatError` (`format_invalid`).
-
-A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
 
 ## [0.10.0] - 2026-12-04
 
