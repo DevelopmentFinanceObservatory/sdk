@@ -14,15 +14,25 @@ const NO_ASSUMPTIONS: readonly Assumption[] = Object.freeze([]);
 /** Each reading of a candidates part, with what Search assumed for it. */
 export function candidatesOf(part: CandidatesPart): Candidate[] {
   const { readingAssumptions } = partFacts(part);
+  // Only a part read from a `/v2` answer holds `reasons`, by `spec_id`.
+  const reasons = part.candidates["reasons"];
   return part.candidates.specs.map((spec) =>
-    candidateFrom(spec, readingAssumptions.get(spec.spec_id) ?? NO_ASSUMPTIONS),
+    candidateFrom(
+      spec,
+      readingAssumptions.get(spec.spec_id) ?? NO_ASSUMPTIONS,
+      isRecord(reasons) ? text(reasons[spec.spec_id]) : null,
+    ),
   );
 }
 
 /** A candidate from its full spec and what Search assumed for it. The label is the sentence's
  *  heading and the unit the byline's unit slot, so label, unit and source together say what the
  *  sentence says. */
-function candidateFrom(spec: DefinitePart["spec"], assumptions: readonly Assumption[]): Candidate {
+function candidateFrom(
+  spec: DefinitePart["spec"],
+  assumptions: readonly Assumption[],
+  reason: string | null,
+): Candidate {
   const { resolved } = spec;
   const tokens = objects(resolved.sentence_plan);
   const heading = tokens
@@ -48,6 +58,7 @@ function candidateFrom(spec: DefinitePart["spec"], assumptions: readonly Assumpt
     source: isRecord(provenance) ? text(provenance["label"]) : null,
     unit: unit ?? null,
     assumptions,
+    reason,
   });
 }
 

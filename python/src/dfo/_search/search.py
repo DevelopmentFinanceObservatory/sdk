@@ -10,6 +10,7 @@ from dfo._core.types import Window
 from dfo._datasets.build import Entities
 from dfo._datasets.fetch import SessionSource
 from dfo._search.answer import AsyncAnswer, resolve
+from dfo._search.answer_v2 import parts_body, resolve_v2
 from dfo._search.display import search_status
 from dfo._search.structured import parsed_input
 
@@ -34,6 +35,10 @@ async def search(
     from the code's series. `variable`, `entities`, `window`, `open_roles` and
     `source` apply to every code. A definite part whose reading is not its
     code's series alone is a gap.
+
+    On a client built with `search_api="v2"`, a question posts
+    `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
+    `parts` body stating the same parts (`dfo._search.answer_v2.parts_body`).
 
     Args:
         session_source: Returns the session to post through, read when each
@@ -105,6 +110,14 @@ async def search(
         )
         asked = [part["source_code"] for part in request["parts"]]
         with search_status(", ".join(asked)):
+            if _searches_v2(session_source):
+                return await resolve_v2(
+                    session_source,
+                    parts_body(request),
+                    question=None,
+                    timeout=timeout,
+                    codes=asked,
+                )
             return await resolve(
                 session_source, request, question=None, timeout=timeout, codes=asked
             )
@@ -126,12 +139,24 @@ async def search(
             f"position {error.start}, which UTF-8 cannot encode",
         ) from error
     with search_status(question):
+        if _searches_v2(session_source):
+            return await resolve_v2(
+                session_source,
+                {"question": question},
+                question=question,
+                timeout=timeout,
+            )
         return await resolve(
             session_source,
             {"kind": "raw_text", "query": question},
             question=question,
             timeout=timeout,
         )
+
+
+def _searches_v2(session_source: SessionSource) -> bool:
+    """Whether the session's client posts searches to `/v2/search/resolve`."""
+    return session_source().transport.search_v2
 
 
 def _listed(names: Sequence[str]) -> str:

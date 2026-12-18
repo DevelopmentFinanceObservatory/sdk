@@ -80,10 +80,13 @@ export function answerText(answer: Answer, codes: readonly (string | null)[] | n
   return gapText(answer, "Answered", codes);
 }
 
+/** The refusal code of a `/v2` answer to a question about the catalogue. */
+const CATALOGUE_QUESTION = "catalogue_question";
+
 /** Why Search gave a declined or catalogue answer, which holds no readings, and the call that
  *  lists what DFO holds, each on a line of its own. */
 export function declinedText(kind: string, reason: string | null): string {
-  if (kind === "catalogue") return CATALOGUE;
+  if (kind === "catalogue" || reason === CATALOGUE_QUESTION) return CATALOGUE;
   if (kind === "declined") {
     const why =
       DECLINED_REASONS[reason ?? ""] ??

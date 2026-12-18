@@ -39,6 +39,7 @@ from dfo._core.types import (
     DataApi,
     Layout,
     PriceBasis,
+    SearchApi,
     Spec,
     Window,
 )
@@ -103,6 +104,7 @@ class Client:
         header_provider: HeaderProvider | None = None,
         data_api: DataApi | None = None,
         v2_base_url: str | None = None,
+        search_api: SearchApi | None = None,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -144,6 +146,10 @@ class Client:
                 `https://developmentfinance.org/v2`. None reads a non-empty
                 `DFO_V2_BASE_URL`, else takes the base URL's origin followed
                 by `/v2`.
+            search_api: `"v2"` makes `search` post to `/v2/search/resolve`
+                and read the `/v2` answer into the same `Answer`, whose
+                definite parts name dataset ids. It needs `data_api="v2"`.
+                None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -158,7 +164,8 @@ class Client:
                 left out, not seconds above 0 such as `300` or `2.5` or a count
                 from 0 to 10 in digits, or, with `cache` on, `cache_dir` an
                 empty path, one holding a NUL character, or one starting
-                `~name` for a user with no home directory (`invalid_argument`).
+                `~name` for a user with no home directory, or `search_api` is
+                `"v2"` without `data_api` `"v2"` (`invalid_argument`).
             AuthenticationError: The key lookup failed.
         """
         local = Cache(cache_dir, enabled=cache)
@@ -173,6 +180,7 @@ class Client:
             caller=self._caller,
             data_api=data_api,
             v2_base_url=v2_base_url,
+            search_api=search_api,
         )
         self._attach(Session(transport, local))
 

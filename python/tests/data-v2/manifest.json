@@ -1,0 +1,186 @@
+{
+ "as_of": "2026-12-14",
+ "catalogue_build": "20261012T084113Z-21663d22",
+ "consumer": "sdk",
+ "counts": {
+  "not_projected": 3,
+  "valid": 18
+ },
+ "format": 1,
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "route_auto": 0.6,
+ "route_offer": 0.3,
+ "rows": [
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-option-posted.json",
+   "source_sha256": "d90c22fcf2aaeb19dad2b639fc01527257aa32f7b5ab252a093c4283ae2d23f1",
+   "status": "valid",
+   "v1_sha256": "3a56cbb703c7bf7409e62ac27339d2a36f52b9f0c44c723616a6f28142ab9e62",
+   "v2": "probe-option-posted.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-candidate-chosen.json",
+   "source_sha256": "b222c979ab864387231bdfea81c3da06b566d6504e3cf89f984d348b5369b7c7",
+   "status": "valid",
+   "v1_sha256": "5eff7550f26e8c3f4cd42d5402e3c3c25f1754b343cc32048402301568668f3a",
+   "v2": "probe-resubmit-candidate-chosen.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-code-part.json",
+   "source_sha256": "45a4a45bab58c710e0f1bce56600deed5e1c619a15665512b7230d9e27d86cc2",
+   "status": "valid",
+   "v1_sha256": "556f32cc15ffc601b4e35aa8cb714445329d7d02014493d4c0f9f8602de8e021",
+   "v2": "probe-resubmit-code-part.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-identity.json",
+   "source_sha256": "3c2afb0238ea12653812c4ee1fada2474a5597601210e080c9f4d6f502ebf789",
+   "status": "valid",
+   "v1_sha256": "e2dc93236024ac5d0591e5ddba5e42d71b0f2fa3725b9f6509408158ce94e074",
+   "v2": "probe-resubmit-identity.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-option-chosen.json",
+   "source_sha256": "56d17e6447d10bcbc1554fdd5ae476f392ff39b77e0e7d715b7270c4f38750ab",
+   "status": "valid",
+   "v1_sha256": "7bb53b92376f6c5ca769b1b567ae2cf39fdd728cfd6509f09d5e835c60c16711",
+   "v2": "probe-resubmit-option-chosen.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-placeholders.json",
+   "source_sha256": "97a143e1a1e58363be4f9943d4fde7e020f650373c90e19bb541817a0d0839f4",
+   "status": "valid",
+   "v1_sha256": "205364c2f66ed0a12283800be5d3a16111f7fc040c293fcb3f37c59745c02f39",
+   "v2": "probe-resubmit-placeholders.json"
+  },
+  {
+   "detail": "1 errors; resolution/parts/1/no_data/no_data/data_query: Extra inputs are not permitted",
+   "pointer": "",
+   "reason": "v1_invalid",
+   "source": "python/tests/data/probe-resubmit-restatement.json",
+   "source_sha256": "25bf9848b1e76e248e7b1173d6f11356a3b60ed776918aa260654b8832abc1b6",
+   "status": "not_projected",
+   "v1_sha256": "f73e804d5492eba1001b8f295ae4b2ab861c322ec0872f0feae66179d72c8132"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-unit-constant.json",
+   "source_sha256": "3d74f174c36f693c2b27f9a7c78961b71f26f75904075a776301c1c6eca06b6d",
+   "status": "valid",
+   "v1_sha256": "6c5a516ca3f0a5be1c596a9bde6036572513f87433a98d847083247cbb0cfd5b",
+   "v2": "probe-resubmit-unit-constant.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/probe-resubmit-unit-rate-gap.json",
+   "source_sha256": "1d1c7b0771e10c957237e916e35a098dedfda083ddaca27987df5d4976ffbd0e",
+   "status": "valid",
+   "v1_sha256": "e23a4c73060323376d12e8ee2d819141009422fe464cff6e275002a19c459295",
+   "v2": "probe-resubmit-unit-rate-gap.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-1.json",
+   "source_sha256": "9f5f6f060eda2020e267391c0847baed6971912907d62a829652121a242ee9ee",
+   "status": "valid",
+   "v1_sha256": "9c654d09bd4b4c1c2620ffe8d5ca387ed969b916659614ba6b9879e015606436",
+   "v2": "search-1.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-2.json",
+   "source_sha256": "226ba3f04535dedcead1e37cc68313304a573d856d438f3cd4ec4394bba0c9bb",
+   "status": "valid",
+   "v1_sha256": "75e88bcb89199366d7257ce81ff1ac82ea682807b9db8cc935709f2bb1056069",
+   "v2": "search-2.json"
+  },
+  {
+   "detail": "1 errors; resolution/parts/0/no_data/no_data/data_query: Extra inputs are not permitted",
+   "pointer": "",
+   "reason": "v1_invalid",
+   "source": "python/tests/data/search-3.json",
+   "source_sha256": "4ed3a7291925293a215d2949430035d91acd1beae0b7a4c2476f09b589381f01",
+   "status": "not_projected",
+   "v1_sha256": "bbdab5e915bedecd3685b0c22621e82cb93bae2495c7dd4054a71ee50058af05"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-4.json",
+   "source_sha256": "ccf50f232715b8a29e6660758639f21071fd2f487350aea275dba8bff10d0ad6",
+   "status": "valid",
+   "v1_sha256": "6b55845e71e186b49578a21d14195820ba277c4b57b25e6f3482f07804c0d1ac",
+   "v2": "search-4.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-catalogue.json",
+   "source_sha256": "9215b72d155a3c5c43ddef0f46155fe833cef1eb731d8a2ba2033e2d92ec5d11",
+   "status": "valid",
+   "v1_sha256": "c9b0c35ce0cde37e9934c76e6a2a091d3aeb696173b9f89991a45e8a04f166de",
+   "v2": "search-catalogue.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-codes.json",
+   "source_sha256": "9558882d1ccd0ecbe20a35eae9b863458040798bb4868889c4f7dda9b1777c9b",
+   "status": "valid",
+   "v1_sha256": "e80dc44e68a803a1cf6e6f39e8baf39f50936c3531e26829243f5d81bff3e9e4",
+   "v2": "search-codes.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-debt-stock-ken.json",
+   "source_sha256": "07496f11ce296abc83ac37bd051a76ac5762d9c5ddd4c2b8f8ba38d94852343a",
+   "status": "valid",
+   "v1_sha256": "b393b0c8f96fbc32aa4bce0a9df72d7e629205db862d198da69c4e0fd909aca4",
+   "v2": "search-debt-stock-ken.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-declined.json",
+   "source_sha256": "2d242f7349f53b7329d98f1644d0f3b7fd39d98aeca43a4ade527c5ae26ed923",
+   "status": "valid",
+   "v1_sha256": "c4417b72c378d07160b46c1565837641a552b76765b3ef63016c74a8c7df0b29",
+   "v2": "search-declined.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-oda-deu-ken.json",
+   "source_sha256": "13170be2724b8f40e60a4cec7e68eca7c5393031d7703b8b4fa3a9582737f65d",
+   "status": "valid",
+   "v1_sha256": "92fcc71536b51d9c395150b9b9c6ed05ff2900ef8548192bcb697fa5c967ba3e",
+   "v2": "search-oda-deu-ken.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-top5.json",
+   "source_sha256": "99abd17afb947526b3ec2d8e312719912dbe4522dd29586639c308e1732a0ff7",
+   "status": "valid",
+   "v1_sha256": "867c89c3624a0a96d18a9f84525603f0de1cbe9d35de73c404245c1173e86ce8",
+   "v2": "search-top5.json"
+  },
+  {
+   "pointer": "",
+   "source": "python/tests/data/search-two-parts-candidates.json",
+   "source_sha256": "895ed691b5a89010fd1c114d03973851be95311f85ab6a16527577e6bf429c5e",
+   "status": "valid",
+   "v1_sha256": "dc076e1114ec6e902c459cd9a4668a1bb1f97717c85cc8d3f9077ffd65aa35d8",
+   "v2": "search-two-parts-candidates.json"
+  },
+  {
+   "detail": "2 errors; resolution/parts/0/no_data/no_data/data_query: Extra inputs are not permitted",
+   "pointer": "",
+   "reason": "v1_invalid",
+   "source": "python/tests/data/search-two-places.json",
+   "source_sha256": "28201fd3a9e645cc3ebac03ae490378c7b7ac850f422d92a06abb9767b75d9fa",
+   "status": "not_projected",
+   "v1_sha256": "6da264642ce9b46ab0c7eaf55933a03bf1b9ee2fe9e326710c6a42830acd67f8"
+  }
+ ]
+}

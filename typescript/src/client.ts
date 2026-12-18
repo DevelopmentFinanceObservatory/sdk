@@ -92,6 +92,10 @@ export type ClientOptions = {
    *  as `https://developmentfinance.org/v2`. Unset, the client reads `DFO_V2_BASE_URL`, else
    *  takes the base URL's origin followed by `/v2`. */
   v2BaseUrl?: string;
+  /** `"v2"` makes `search` post to `/v2/search/resolve` and read the `/v2` answer into the same
+   *  `Answer`, whose definite parts name dataset ids in `answer.datasets`. It needs `dataApi:
+   *  "v2"`. Unset, the client reads `DFO_SEARCH_API`, else takes `"v1"`. */
+  searchApi?: "v1" | "v2";
 };
 
 export type RawRequestOptions = LookupOptions & {
@@ -114,6 +118,7 @@ const CLIENT_OPTIONS = declareOptions<ClientOptions>("new Client", {
   dangerouslyAllowBrowser: true,
   dataApi: true,
   v2BaseUrl: true,
+  searchApi: true,
 });
 
 const LIMITS = declareOptions<Parameters<Client["withOptions"]>[0]>("client.withOptions", {
@@ -167,8 +172,9 @@ export class Client {
    *   character, or a header is named `X-DFO-Client` (`header_invalid`); `timeout` is not null
    *   or a number above 0, `attemptTimeout` not a finite number above 0, `maxRetries` not an
    *   integer from 0 to 10, `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an option left out, not
-   *   seconds above 0 such as `300` or `2.5` or a count from 0 to 10 in digits, or `options`
-   *   holds a key outside `ClientOptions` (`invalid_argument`).
+   *   seconds above 0 such as `300` or `2.5` or a count from 0 to 10 in digits, `searchApi`, or
+   *   `DFO_SEARCH_API` read in its place, is not `"v1"` or `"v2"`, or is `"v2"` without
+   *   `dataApi` `"v2"`, or `options` holds a key outside `ClientOptions` (`invalid_argument`).
    * @throws {InvalidRequestError} A secret key is given in a browser page or worker without
    *   `dangerouslyAllowBrowser` (`invalid_argument`).
    */

@@ -34,7 +34,7 @@ import { CODE_GAP_KINDS } from "../generated/actions.ts";
 import type { GAP_KINDS } from "../generated/actions.ts";
 import { candidatesOf, queryOptions } from "../core/candidates.ts";
 import { partFacts, warningsOf } from "../core/parse.ts";
-import type { PartFacts } from "../core/parse.ts";
+import type { PartFacts, Refusal } from "../core/parse.ts";
 import { definiteParts, isKnownPart, partSentence, partText } from "../core/parts.ts";
 import type { DefinitePart, KnownPart, Part } from "../core/parts.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
@@ -99,6 +99,9 @@ export type Candidate = {
   /** What Search assumed for this reading, from its part's `reading_assumptions`; empty when
    *  the part lists none. */
   readonly assumptions: readonly Assumption[];
+  /** Why an answer from `/v2/search/resolve` offers the reading, such as `nominated`; null when
+   *  it gives no reason, and for a `/api/v1` answer. */
+  readonly reason: string | null;
 };
 
 /** One way to settle a part that awaits a choice of place or source. */
@@ -229,6 +232,11 @@ type AnswerInit = {
   /** The series code each part's reading is checked against, null for a part checked against
    *  none, for a search by codes or an answer a choice or follow carried codes into. */
   codes?: readonly (string | null)[] | undefined;
+  /** The refusal of a declined answer from `/v2/search/resolve`. */
+  refusal?: Refusal | null;
+  /** Whether the answer came from `/v2/search/resolve`, whose parts name datasets and hold no
+   *  spec to build from. */
+  v2?: boolean;
 };
 
 /** The context each client's answers use, for `Answer.fromJSON`. */
@@ -252,8 +260,12 @@ export class Answer {
    *  its `status` and the reading or refusal it names, and every other member as `unknown`; read
    *  its assumptions, departures, operations and warnings from `facts`. */
   readonly parts: readonly Part[];
-  /** The readings, one per distinct `spec_id`, in query order. */
+  /** The readings, one per distinct `spec_id`, in query order. Empty for an answer from
+   *  `/v2/search/resolve`, whose parts name datasets and hold no definition to build from. */
   readonly specs: readonly Spec[];
+  /** The dataset ids of the parts with a reading, one per distinct dataset, in query order; for
+   *  a `/api/v1` answer, the `spec_id`s of `specs`. */
+  readonly datasets: readonly string[];
   /** Whether every part has a reading `fetch` builds: each part is definite, and a part asked by
    *  a series code reads that code's series alone. */
   readonly complete: boolean;
@@ -265,6 +277,9 @@ export class Answer {
   /** Why Search declined, for a declined answer. A reason a newer server sends still
    *  typechecks. */
   readonly reason: DeclinedReason | (string & {}) | null;
+  /** The refusal of a declined answer from `/v2/search/resolve`, with the requests to make next;
+   *  null otherwise. */
+  readonly refusal: Refusal | null;
   /** Search's warnings for the whole answer. */
   readonly warnings: readonly Notice[];
   /** Whether Search stopped at its time limit: its diagnostics say so, or a part's own no-data
@@ -289,6 +304,8 @@ export class Answer {
   #facts: readonly PartFacts[] | undefined;
   /** The members `fetch` builds, one per distinct spec. */
   readonly #members: readonly MemberRequest[];
+  /** Whether the answer came from `/v2/search/resolve`. */
+  readonly #v2: boolean;
 
   /** @internal Answers come from `client.search`. This constructor is the client's. */
   constructor(init: AnswerInit) {
@@ -298,6 +315,8 @@ export class Answer {
     this.parts = init.parts ?? [];
     this.question = init.question;
     this.reason = init.reason ?? null;
+    this.refusal = init.refusal ?? null;
+    this.#v2 = init.v2 === true;
     this.warnings = init.warnings ?? [];
     this.timedOut = init.timedOut ?? false;
     this.diagnostics = init.diagnostics ?? {};
@@ -316,8 +335,20 @@ export class Answer {
     const gapped = new Set(this.gaps.map((gap) => gap.partIndex));
     const answered = new Set(this.parts.flatMap((_, index) => (gapped.has(index) ? [] : [index])));
     const members = membersOf(this.parts, answered);
-    this.#members = members;
-    this.specs = members.map((member) => member.spec);
+    this.#members = this.#v2 ? [] : members;
+    this.specs = this.#members.map((member) => member.spec);
+    this.datasets = members.map((member) => member.spec.spec_id);
+  }
+
+  /** Refuses an action this client takes on `/api/v1` answers alone. */
+  #v1Only(action: string, instead: string): void {
+    if (!this.#v2) return;
+    throw clientError("invalid_argument", {
+      detail:
+        `answer.${action} reads a /api/v1 answer, and this one came from /v2/search/resolve; ` +
+        instead,
+      traceId: this.traceId,
+    });
   }
 
   /**
@@ -354,6 +385,11 @@ export class Answer {
    */
   async choose(option: ChoiceKey, options: ChooseOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(CHOOSE_OPTIONS, options);
+    this.#v1Only(
+      "choose",
+      "fetch a candidate's dataset with client.fetch(candidate.spec.spec_id), or ask again with " +
+        'a client built without searchApi: "v2".',
+    );
     const input = describing(this.traceId, () => {
       const gap = part === undefined ? onlyChoice(this) : gapNamed(this, part);
       return choiceInput(this, gap, pick(gap, option, part));
@@ -399,6 +435,10 @@ export class Answer {
    */
   async follow(source: SourceKey, options: FollowOptions = {}): Promise<Answer> {
     const { part, ...request } = checkOptions(FOLLOW_OPTIONS, options);
+    this.#v1Only(
+      "follow",
+      'ask again with a client built without searchApi: "v2" to follow a source.',
+    );
     const { index, input } = describing(this.traceId, () => sourceRequest(this, source, part));
     const checks = this.#checks();
     checks[index] = null;
@@ -442,6 +482,10 @@ export class Answer {
     const { partial, window, entities, facets, currency, priceBasis, baseYear, ...fetchOptions } =
       withEntityDcids(checkOptions(ANSWER_FETCH_OPTIONS, options));
     const request = checkedConversion({ currency, priceBasis, baseYear }, facets);
+    this.#v1Only(
+      "fetch",
+      "fetch each reading by its dataset id: client.fetch(answer.datasets[0]).",
+    );
     if (this.kind !== "resolution") {
       throw clientError("answer_declined", {
         detail: declinedText(this.kind, this.reason),
@@ -500,6 +544,10 @@ export class Answer {
    * it.
    */
   toJSON(): AnswerJson {
+    this.#v1Only(
+      "toJSON",
+      'keep the answer\'s raw body, or ask with a client built without searchApi: "v2".',
+    );
     return answerJson(this.question, this.raw, this.traceId, this.#codes);
   }
 

@@ -39,6 +39,8 @@ _DECLINED_REASONS = {
         "to show."
     ),
 }
+# The refusal code of a `/v2` answer to a question about the catalogue.
+_CATALOGUE_QUESTION = "catalogue_question"
 _FETCH_LINE = "  Fetch: answer.fetch()"
 _CATALOGUE = (
     "Search answered with the catalogue: the question asks what DFO holds and names "
@@ -132,7 +134,7 @@ def answer_html(answer: AnswerView, /, *, codes: Sequence[str | None] | None) ->
 def declined_text(kind: str, reason: str | None, /) -> str:
     """Why Search gave a declined or catalogue answer instead of readings, and
     the call to make next."""
-    if kind == "catalogue":
+    if kind == "catalogue" or reason == _CATALOGUE_QUESTION:
         return _CATALOGUE
     if kind == "declined":
         why = _DECLINED_REASONS.get(
