@@ -5,7 +5,7 @@ import { DatasetRef } from "../src/core/ref.ts";
 import { latestYear } from "../src/core/periods.ts";
 import { recordedJson } from "./support.ts";
 import { Client } from "../src/client.ts";
-import { ContractError } from "../src/errors.ts";
+import { ContractError, DfoError } from "../src/errors.ts";
 
 const base = "https://developmentfinance.org";
 const page = `comp_${"0".repeat(25)}1`;
@@ -71,6 +71,37 @@ for (const validator of [tag, "", 'W/"weak"']) {
   });
 }
 
+test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
+  const methods: string[] = [];
+  const sdk = gateway(
+    (request) => {
+      methods.push(request.method);
+      if (request.method === "GET") {
+        assert.equal(request.headers.get("accept-encoding"), "identity");
+        return Response.json(
+          { id: page, kind: "page", revision: 1, items: [] },
+          { headers: { etag: tag } },
+        );
+      }
+      assert.equal(request.headers.get("if-match"), tag);
+      return Response.json(
+        { status: 412, code: "edit_conflict", action: "fix_request" },
+        { status: 412 },
+      );
+    },
+    { componentApi: "v2" },
+  );
+  await assert.rejects(
+    () => sdk.unshare(`${base}/s/${page}`),
+    (error) => {
+      assert(error instanceof DfoError);
+      assert.equal(error.code, "edit_conflict");
+      return true;
+    },
+  );
+  assert.deepEqual(methods, ["GET", "DELETE"]);
+});
+
 test("shownFrame uses the draw history as of the selected date", async () => {
   const sdk = gateway(
     (request) => {
@@ -101,6 +132,56 @@ test("shownFrame uses the draw history as of the selected date", async () => {
   assert.equal(saved.contentVersion, earlier);
   assert.equal(saved.title, "A drawing");
   assert.equal(saved.newerNow, true);
+});
+
+test("history uses the source of each saved card revision and reads it only once", async () => {
+  const oldDataset = `spec_${"7".repeat(32)}`;
+  const oldest = `cv_${"8".repeat(32)}`;
+  const archivedReads: (string | null)[] = [];
+  const sdk = gateway(
+    (request) => {
+      const url = new URL(request.url);
+      if (url.pathname.endsWith(card)) {
+        archivedReads.push(url.searchParams.get("revision"));
+        return Response.json({
+          id: card,
+          kind: "line",
+          revision: 1,
+          source: { dataset: oldDataset },
+        });
+      }
+      assert.equal(url.searchParams.get("expand"), "items");
+      return Response.json({
+        id: page,
+        kind: "page",
+        revision: 1,
+        items: [
+          {
+            id: card,
+            kind: "line",
+            revision: 2,
+            source: { dataset },
+            history: [
+              { version: latest, since: "2026-03-01T00:00:00Z", revision: 2 },
+              { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },
+              { version: oldest, since: "2026-01-01T00:00:00Z", revision: 1 },
+            ],
+          },
+        ],
+      });
+    },
+    { componentApi: "v2" },
+  );
+  const draws = await sdk.history(`${base}/s/${page}`);
+  assert.deepEqual(
+    draws.map(({ specId, contentVersion }) => [specId, contentVersion]),
+    [
+      [dataset, latest],
+      [oldDataset, earlier],
+      [oldDataset, oldest],
+    ],
+  );
+  assert.deepEqual(archivedReads, ["1"]);
 });
 
 test("card windows, filters and comparisons use the baked intent", async () => {

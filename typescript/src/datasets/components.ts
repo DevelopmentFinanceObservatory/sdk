@@ -15,7 +15,7 @@ import {
   shareIdOf,
   today,
 } from "./publication.ts";
-import type { CardKind, ShareUrl, ShownFrame } from "./publication.ts";
+import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const EDITABLE = { "accept-encoding": "identity" };
@@ -273,7 +273,7 @@ function timestamp(value: unknown): Date {
   return date;
 }
 
-function itemFrames(page: Component): Served[] {
+function itemFrames(page: Component): ServedFields[] {
   return items(page)
     .flatMap((item, index) => {
       if (!isRecord(item) || !isRecord(item.source) || typeof item.source.dataset !== "string")
@@ -300,7 +300,7 @@ function itemFrames(page: Component): Served[] {
       return history.map((row) => {
         if (!isRecord(row) || typeof row.version !== "string" || typeof row.revision !== "number")
           return invalid("The component history contains an invalid draw.");
-        return new Served({
+        return {
           slot: index + 1,
           cardId: card.id,
           cardRevision: row.revision,
@@ -310,10 +310,41 @@ function itemFrames(page: Component): Served[] {
           pinned: false,
           heldUntil: null,
           fetchable: true,
-        });
+        };
       });
     })
     .sort((a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot);
+}
+
+async function historyFrames(
+  transport: Transport,
+  page: Component,
+  datasets: Map<string, string>,
+  deadline: number | undefined,
+): Promise<Served[]> {
+  const frames: Served[] = [];
+  const expanded = items(page);
+  for (const row of itemFrames(page)) {
+    const item = component(expanded[row.slot - 1]);
+    if (row.cardId === null || row.cardRevision === null || row.cardRevision === item.revision) {
+      frames.push(new Served(row));
+      continue;
+    }
+    const key = `${row.cardId}/${row.cardRevision}`;
+    let dataset = datasets.get(key);
+    if (dataset === undefined) {
+      const { body } = await get(transport, row.cardId, {
+        revision: row.cardRevision,
+        ...(deadline === undefined ? {} : { deadline }),
+      });
+      if (!isRecord(body.source) || typeof body.source.dataset !== "string")
+        return invalid("The saved component revision has no source dataset.");
+      dataset = body.source.dataset;
+      datasets.set(key, dataset);
+    }
+    frames.push(new Served({ ...row, specId: dataset }));
+  }
+  return frames;
 }
 
 export async function historyV2(
@@ -323,7 +354,8 @@ export async function historyV2(
 ): Promise<readonly Served[]> {
   const wait = deadline === undefined ? {} : { deadline };
   const { body } = await get(transport, targetId(target), { expand: true, ...wait });
-  const frames = itemFrames(body);
+  const datasets = new Map<string, string>();
+  const frames = await historyFrames(transport, body, datasets, deadline);
   for (const revision of Array.isArray(body.revisions) ? body.revisions : []) {
     if (
       !isRecord(revision) ||
@@ -336,7 +368,7 @@ export async function historyV2(
       revision: revision.revision,
       ...wait,
     });
-    frames.push(...itemFrames(saved.body));
+    frames.push(...(await historyFrames(transport, saved.body, datasets, deadline)));
   }
   const keyed = new Map(frames.map((row) => [JSON.stringify(row), row]));
   return Object.freeze(

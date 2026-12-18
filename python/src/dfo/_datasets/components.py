@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
@@ -358,13 +359,47 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
     return tuple(sorted(drawn, key=lambda row: row.first_served, reverse=True))
 
 
+async def _history_frames(
+    transport: AsyncTransport,
+    page: Mapping[str, Any],
+    datasets: dict[tuple[str, int], str],
+    *,
+    deadline: float | None,
+) -> list[Served]:
+    frames: list[Served] = []
+    items = _page(page)
+    for row in _item_frames(page):
+        item = items[row.slot - 1]
+        if (
+            row.card_id is None
+            or row.card_revision is None
+            or row.card_revision == item["revision"]
+        ):
+            frames.append(row)
+            continue
+        key = (row.card_id, row.card_revision)
+        if key not in datasets:
+            revision, _ = await _get(
+                transport, row.card_id, revision=row.card_revision, deadline=deadline
+            )
+            source = require_members(
+                revision.get("source"), "ComponentSource", (("dataset", "string"),)
+            )
+            datasets[key] = source["dataset"]
+        frames.append(replace(row, spec_id=datasets[key]))
+    return frames
+
+
 async def history_v2(
     transport: AsyncTransport, target: object, *, deadline: float | None = None
 ) -> tuple[Served, ...]:
     page, _ = await _get(
         transport, _target_id(transport, target), expand=True, deadline=deadline
     )
-    all_drawn = dict.fromkeys(_item_frames(page))
+    datasets: dict[tuple[str, int], str] = {}
+    all_drawn = dict.fromkeys(
+        await _history_frames(transport, page, datasets, deadline=deadline)
+    )
     for revision in page.get("revisions", []):
         if revision["revision"] == page["revision"]:
             continue
@@ -375,7 +410,11 @@ async def history_v2(
             revision=revision["revision"],
             deadline=deadline,
         )
-        all_drawn.update(dict.fromkeys(_item_frames(saved)))
+        all_drawn.update(
+            dict.fromkeys(
+                await _history_frames(transport, saved, datasets, deadline=deadline)
+            )
+        )
     return tuple(
         sorted(all_drawn, key=lambda row: (row.first_served, -row.slot), reverse=True)
     )

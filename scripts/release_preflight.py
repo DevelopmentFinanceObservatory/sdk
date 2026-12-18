@@ -33,7 +33,7 @@ with no key:
    per partition.
 6. The StatVar list. `lookup.stat_vars()` must return a complete list with rows,
    and a filter on a source its first row names must return rows. A failure
-   means production does not serve `GET /graph/variables/table` anonymously.
+   means production does not serve `GET /v2/graph/node?kind=indicator&format=parquet` anonymously.
 
     cd python && uv run python ../scripts/release_preflight.py [--base-url URL] [--apis PATH]
 

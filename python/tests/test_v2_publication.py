@@ -123,6 +123,37 @@ async def test_shown_frame_as_of_uses_the_draw_history():
         )
 
 
+async def test_history_resolves_the_source_of_an_edited_card_once_per_revision():
+    old_dataset = "spec_" + "7" * 32
+    oldest = "cv_" + "8" * 32
+    archived_reads = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith(CARD):
+            archived_reads.append(request.url.params.get("revision"))
+            return httpx2.Response(200, json=card(1, source={"dataset": old_dataset}))
+        assert request.url.params.get("expand") == "items"
+        item = card(
+            2,
+            source={"dataset": DATASET},
+            history=[
+                {"version": LATEST, "since": "2026-03-01T00:00:00Z", "revision": 2},
+                {"version": EARLIER, "since": "2026-02-01T00:00:00Z", "revision": 1},
+                {"version": oldest, "since": "2026-01-01T00:00:00Z", "revision": 1},
+            ],
+        )
+        return httpx2.Response(200, json=page(items=[item]))
+
+    async with client(reply, component_api="v2") as api:
+        history = await api.history(f"https://developmentfinance.org/s/{PAGE}")
+    assert [(draw.spec_id, draw.content_version) for draw in history] == [
+        (DATASET, LATEST),
+        (old_dataset, EARLIER),
+        (old_dataset, oldest),
+    ]
+    assert archived_reads == ["1"]
+
+
 async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
     bodies = []
     data = dataset()

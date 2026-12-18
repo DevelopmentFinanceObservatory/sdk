@@ -194,7 +194,7 @@ export class Share {
 }
 
 /** A served frame's fields, as the client reads them from a history reply. */
-type ServedFields = {
+export type ServedFields = {
   readonly slot: number;
   readonly cardId: string | null;
   readonly cardRevision: number | null;
