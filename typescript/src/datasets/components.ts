@@ -316,15 +316,32 @@ function itemFrames(page: Component): ServedFields[] {
     .sort((a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot);
 }
 
+function intervalFrames(page: Component, start: Date, end: Date | undefined): ServedFields[] {
+  const frames: ServedFields[] = [];
+  const initialSlots = new Set<number>();
+  for (const row of itemFrames(page)) {
+    if (end !== undefined && row.firstServed >= end) continue;
+    if (row.firstServed <= start) {
+      if (initialSlots.has(row.slot)) continue;
+      initialSlots.add(row.slot);
+      frames.push({ ...row, firstServed: start });
+    } else {
+      frames.push(row);
+    }
+  }
+  return frames.reverse();
+}
+
 async function historyFrames(
   transport: Transport,
   page: Component,
   datasets: Map<string, string>,
+  rows: ServedFields[],
   deadline: number | undefined,
 ): Promise<Served[]> {
   const frames: Served[] = [];
   const expanded = items(page);
-  for (const row of itemFrames(page)) {
+  for (const row of rows) {
     const item = component(expanded[row.slot - 1]);
     if (row.cardId === null || row.cardRevision === null || row.cardRevision === item.revision) {
       frames.push(new Served(row));
@@ -354,27 +371,67 @@ export async function historyV2(
 ): Promise<readonly Served[]> {
   const wait = deadline === undefined ? {} : { deadline };
   const { body } = await get(transport, targetId(target), { expand: true, ...wait });
-  const datasets = new Map<string, string>();
-  const frames = await historyFrames(transport, body, datasets, deadline);
-  for (const revision of Array.isArray(body.revisions) ? body.revisions : []) {
-    if (
-      !isRecord(revision) ||
-      typeof revision.revision !== "number" ||
-      revision.revision === body.revision
-    )
-      continue;
-    const saved = await get(transport, body.id, {
-      expand: true,
-      revision: revision.revision,
-      ...wait,
-    });
-    frames.push(...(await historyFrames(transport, saved.body, datasets, deadline)));
+  const revisions = new Map<number, Date>();
+  for (const entry of Array.isArray(body.revisions) ? body.revisions : []) {
+    if (isRecord(entry) && typeof entry.revision === "number")
+      revisions.set(entry.revision, timestamp(entry.created_at));
   }
-  const keyed = new Map(frames.map((row) => [JSON.stringify(row), row]));
+  if (!revisions.has(body.revision)) revisions.set(body.revision, timestamp(body.created_at));
+  const timeline = [...revisions].sort(([first], [second]) => first - second);
+  const datasets = new Map<string, string>();
+  const active = new Map<number, Served>();
+  const frames: Served[] = [];
+  for (const [index, [revision, start]] of timeline.entries()) {
+    const end = timeline[index + 1]?.[1];
+    if (end !== undefined && start >= end) continue;
+    const page =
+      revision === body.revision
+        ? body
+        : (await get(transport, body.id, { expand: true, revision, ...wait })).body;
+    const rows = await historyFrames(
+      transport,
+      page,
+      datasets,
+      intervalFrames(page, start, end),
+      deadline,
+    );
+    const slotItems = items(page);
+    for (const [slot, previous] of active) {
+      const item = slotItems[slot - 1];
+      if (slot > slotItems.length) {
+        frames.push(
+          new Served({
+            slot,
+            cardId: null,
+            cardRevision: null,
+            specId: null,
+            contentVersion: null,
+            firstServed: start,
+            pinned: false,
+            heldUntil: null,
+            fetchable: false,
+          }),
+        );
+        active.delete(slot);
+      } else if (!isRecord(item) || item.id !== previous.cardId) {
+        active.delete(slot);
+      }
+    }
+    for (const row of rows) {
+      const previous = active.get(row.slot);
+      if (
+        previous === undefined ||
+        previous.cardId !== row.cardId ||
+        previous.cardRevision !== row.cardRevision ||
+        previous.specId !== row.specId ||
+        previous.contentVersion !== row.contentVersion
+      )
+        frames.push(row);
+      active.set(row.slot, row);
+    }
+  }
   return Object.freeze(
-    [...keyed.values()].sort(
-      (a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot,
-    ),
+    frames.sort((a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot),
   );
 }
 

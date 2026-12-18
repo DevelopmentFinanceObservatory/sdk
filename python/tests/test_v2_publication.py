@@ -36,7 +36,13 @@ def client(handler, **options) -> AsyncClient:
 
 
 def page(revision: int = 1, items=()) -> dict:
-    return {"id": PAGE, "kind": "page", "revision": revision, "items": list(items)}
+    return {
+        "id": PAGE,
+        "kind": "page",
+        "revision": revision,
+        "created_at": "2026-01-01T00:00:00Z",
+        "items": list(items),
+    }
 
 
 def card(revision: int = 1, **fields) -> dict:
@@ -152,6 +158,43 @@ async def test_history_resolves_the_source_of_an_edited_card_once_per_revision()
         (old_dataset, oldest),
     ]
     assert archived_reads == ["1"]
+
+
+async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
+    switches = [
+        {"version": LATEST, "since": "2026-05-01T00:00:00Z", "revision": 1},
+        {"version": EARLIER, "since": "2026-02-01T00:00:00Z", "revision": 1},
+        {"version": "cv_" + "8" * 32, "since": "2026-01-01T00:00:00Z", "revision": 1},
+    ]
+    revisions = [
+        {"revision": 1, "created_at": "2026-01-10T00:00:00Z"},
+        {"revision": 2, "created_at": "2026-01-15T00:00:00Z"},
+        {"revision": 3, "created_at": "2026-03-01T00:00:00Z"},
+        {"revision": 4, "created_at": "2026-04-01T00:00:00Z"},
+    ]
+    live = card(source={"dataset": DATASET}, history=switches)
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        revision = int(request.url.params.get("revision", "4"))
+        return httpx2.Response(
+            200,
+            json={
+                **page(revision, [live] if revision in {2, 3} else []),
+                "revisions": revisions,
+            },
+        )
+
+    async with client(reply, component_api="v2") as api:
+        history = await api.history(f"https://developmentfinance.org/s/{PAGE}")
+
+    assert [
+        (draw.content_version, draw.first_served.date().isoformat()) for draw in history
+    ] == [
+        (None, "2026-04-01"),
+        (EARLIER, "2026-02-01"),
+        (switches[2]["version"], "2026-01-15"),
+    ]
+    assert history[0].card_id is None and not history[0].fetchable
 
 
 async def test_keep_and_cite_use_distinct_publication_and_retention_intents():

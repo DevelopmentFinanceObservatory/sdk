@@ -155,6 +155,7 @@ test("history uses the source of each saved card revision and reads it only once
         id: page,
         kind: "page",
         revision: 1,
+        created_at: "2026-01-01T00:00:00Z",
         items: [
           {
             id: card,
@@ -182,6 +183,54 @@ test("history uses the source of each saved card revision and reads it only once
     ],
   );
   assert.deepEqual(archivedReads, ["1"]);
+});
+
+test("history lists only draws active while the page slot held the card", async () => {
+  const oldest = `cv_${"8".repeat(32)}`;
+  const live = {
+    id: card,
+    kind: "line",
+    revision: 1,
+    source: { dataset },
+    history: [
+      { version: latest, since: "2026-05-01T00:00:00Z", revision: 1 },
+      { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },
+      { version: oldest, since: "2026-01-01T00:00:00Z", revision: 1 },
+    ],
+  };
+  const revisions = [
+    { revision: 1, created_at: "2026-01-10T00:00:00Z" },
+    { revision: 2, created_at: "2026-01-15T00:00:00Z" },
+    { revision: 3, created_at: "2026-03-01T00:00:00Z" },
+    { revision: 4, created_at: "2026-04-01T00:00:00Z" },
+  ];
+  const sdk = gateway(
+    (request) => {
+      const revision = Number(new URL(request.url).searchParams.get("revision") ?? 4);
+      return Response.json({
+        id: page,
+        kind: "page",
+        revision,
+        revisions,
+        items: revision === 2 || revision === 3 ? [live] : [],
+      });
+    },
+    { componentApi: "v2" },
+  );
+  const draws = await sdk.history(`${base}/s/${page}`);
+  assert.deepEqual(
+    draws.map(({ contentVersion, firstServed }) => [
+      contentVersion,
+      firstServed.toISOString().slice(0, 10),
+    ]),
+    [
+      [null, "2026-04-01"],
+      [earlier, "2026-02-01"],
+      [oldest, "2026-01-15"],
+    ],
+  );
+  assert.equal(draws[0]?.cardId, null);
+  assert.equal(draws[0].fetchable, false);
 });
 
 test("card windows, filters and comparisons use the baked intent", async () => {

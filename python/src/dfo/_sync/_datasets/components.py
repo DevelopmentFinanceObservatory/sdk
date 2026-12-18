@@ -354,16 +354,36 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
     return tuple(sorted(drawn, key=lambda row: row.first_served, reverse=True))
 
 
+def _interval_frames(
+    page: Mapping[str, Any], start: datetime, end: datetime | None
+) -> list[Served]:
+    """Keep draws in this page revision and the frame active at its start."""
+    frames: list[Served] = []
+    initial_slots: set[int] = set()
+    for row in _item_frames(page):
+        if end is not None and row.first_served >= end:
+            continue
+        if row.first_served <= start:
+            if row.slot in initial_slots:
+                continue
+            initial_slots.add(row.slot)
+            row = replace(row, first_served=start)
+        frames.append(row)
+    frames.reverse()
+    return frames
+
+
 def _history_frames(
     transport: Transport,
     page: Mapping[str, Any],
     datasets: dict[tuple[str, int], str],
+    rows: list[Served],
     *,
     deadline: float | None,
 ) -> list[Served]:
     frames: list[Served] = []
     items = _page(page)
-    for row in _item_frames(page):
+    for row in rows:
         item = items[row.slot - 1]
         if (
             row.card_id is None
@@ -391,27 +411,53 @@ def history_v2(
     page, _ = _get(
         transport, _target_id(transport, target), expand=True, deadline=deadline
     )
+    revisions = {
+        entry["revision"]: _stamp(entry["created_at"])
+        for entry in page.get("revisions", [])
+    }
+    if page["revision"] not in revisions:
+        revisions[page["revision"]] = _stamp(page["created_at"])
+    timeline = sorted(revisions.items())
     datasets: dict[tuple[str, int], str] = {}
-    all_drawn = dict.fromkeys(
-        _history_frames(transport, page, datasets, deadline=deadline)
-    )
-    for revision in page.get("revisions", []):
-        if revision["revision"] == page["revision"]:
+    active: dict[int, Served] = {}
+    draws: list[Served] = []
+    for index, (revision, start) in enumerate(timeline):
+        end = timeline[index + 1][1] if index + 1 < len(timeline) else None
+        if end is not None and start >= end:
             continue
-        saved, _ = _get(
+        saved = page
+        if revision != page["revision"]:
+            saved, _ = _get(
+                transport, page["id"], expand=True, revision=revision, deadline=deadline
+            )
+        rows = _history_frames(
             transport,
-            page["id"],
-            expand=True,
-            revision=revision["revision"],
+            saved,
+            datasets,
+            _interval_frames(saved, start, end),
             deadline=deadline,
         )
-        all_drawn.update(
-            dict.fromkeys(
-                _history_frames(transport, saved, datasets, deadline=deadline)
-            )
-        )
+        items = _page(saved)
+        for slot, previous in list(active.items()):
+            if slot > len(items):
+                draws.append(
+                    Served(slot, None, None, None, None, start, False, None, False)
+                )
+                del active[slot]
+            else:
+                item = items[slot - 1]
+                if not isinstance(item, Mapping) or item.get("id") != previous.card_id:
+                    del active[slot]
+        for row in rows:
+            previous = active.get(row.slot)
+            if (
+                previous is None
+                or replace(previous, first_served=row.first_served) != row
+            ):
+                draws.append(row)
+            active[row.slot] = row
     return tuple(
-        sorted(all_drawn, key=lambda row: (row.first_served, -row.slot), reverse=True)
+        sorted(draws, key=lambda row: (row.first_served, -row.slot), reverse=True)
     )
 
 
