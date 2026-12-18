@@ -183,6 +183,18 @@ def _page(body: Mapping[str, Any]) -> list[Any]:
     return items
 
 
+def _check_page(
+    body: Mapping[str, Any], items: Sequence[str], *, revision: int | None = None
+) -> None:
+    found = [
+        item.get("id") if isinstance(item, Mapping) else item for item in _page(body)
+    ]
+    if found != list(items) or (revision is not None and body["revision"] != revision):
+        raise client_error(
+            CONTRACT_VIOLATION, "The page no longer matches the requested share"
+        )
+
+
 def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> Share:
     component_id = body["id"]
     site = _site(transport)
@@ -237,9 +249,14 @@ async def _change(
     target: object,
     *,
     patch: Mapping[str, Any] | None = None,
+    expected: tuple[int, Sequence[str]] | None = None,
 ) -> Mapping[str, Any] | None:
     body, result = await _get(transport, _target_id(transport, target))
-    _page(body)
+    if expected is None:
+        _page(body)
+    else:
+        revision, items = expected
+        _check_page(body, items, revision=revision)
     tag = result.headers.get("etag", "")
     if not _ETAG.fullmatch(tag):
         raise client_error(
@@ -315,18 +332,26 @@ async def share_v2(
         items.append(item["id"])
     if replace is None:
         body = await create_component(transport, {"kind": "page", "items": items})
+        _check_page(body, items)
         return (
             _share(transport, body, True)
             if latest
-            else await snapshot_v2(transport, body["id"])
+            else await snapshot_v2(
+                transport, body["id"], expected=(body["revision"], items)
+            )
         )
     body = await _change(transport, replace, patch={"items": items})
     assert body is not None
     return _share(transport, body, latest)
 
 
-async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
-    body = await _change(transport, target, patch={"fix": True})
+async def snapshot_v2(
+    transport: AsyncTransport,
+    target: object,
+    *,
+    expected: tuple[int, Sequence[str]] | None = None,
+) -> Share:
+    body = await _change(transport, target, patch={"fix": True}, expected=expected)
     assert body is not None
     expanded, _ = await _get(
         transport, body["id"], expand=True, revision=body["revision"]
@@ -335,6 +360,8 @@ async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
         raise client_error(
             CONTRACT_VIOLATION, "The snapshot read named another page revision"
         )
+    if expected is not None:
+        _check_page(expanded, expected[1])
     return _share(transport, expanded, False)
 
 

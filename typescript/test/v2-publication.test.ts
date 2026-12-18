@@ -133,6 +133,59 @@ test("a live CSV link stays with the page slot when the card changes", async () 
   assert.equal(changed.revision, 2);
 });
 
+for (const phase of ["replay", "replace", "same_items", "unchanged"] as const) {
+  test(`a snapshot create verifies the page before fix (${phase})`, async () => {
+    const replacement = `comp_${"0".repeat(25)}3`;
+    const patches: unknown[] = [];
+    const pageBody = (revision: number, items: unknown[]) => ({
+      id: page,
+      kind: "page",
+      revision,
+      items,
+    });
+    const cardBody = { id: card, kind: "line", revision: 1, source: { dataset, version: earlier } };
+    const sdk = gateway(
+      async (request) => {
+        const url = new URL(request.url);
+        if (request.method === "POST") {
+          const body = (await request.json()) as { kind: string; items?: string[] };
+          if (body.kind === "page") {
+            assert.deepEqual(body.items, [card]);
+            return Response.json(pageBody(1, [phase === "replay" ? replacement : card]), {
+              status: 201,
+            });
+          }
+          return Response.json(cardBody, { status: 201 });
+        }
+        if (request.method === "PATCH") {
+          patches.push(await request.json());
+          assert.equal(request.headers.get("if-match"), tag);
+          return Response.json(pageBody(2, [card]));
+        }
+        if (!url.pathname.endsWith(page)) return Response.json(cardBody);
+        if (url.searchParams.get("expand") === "items")
+          return Response.json(pageBody(2, [cardBody]));
+        const revision = phase === "replace" || phase === "same_items" ? 2 : 1;
+        return Response.json(pageBody(revision, [phase === "replace" ? replacement : card]), {
+          headers: { etag: tag },
+        });
+      },
+      { componentApi: "v2" },
+    );
+    const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+    const chart = await sdk.cards.line(DatasetRef.fromJSON(reading.ref));
+    if (phase === "unchanged") {
+      const saved = await sdk.share(chart, { latest: false });
+      assert.equal(saved.revision, 2);
+      assert.equal(saved.latest, false);
+      assert.deepEqual(patches, [{ fix: true }]);
+    } else {
+      await assert.rejects(() => sdk.share(chart, { latest: false }), ContractError);
+      assert.deepEqual(patches, []);
+    }
+  });
+}
+
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];
   const sdk = gateway(

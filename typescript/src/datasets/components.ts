@@ -166,6 +166,18 @@ function items(page: Component): unknown[] {
   return page.items;
 }
 
+type ExpectedPage = { revision: number; items: readonly string[] };
+
+function checkPage(page: Component, expected: readonly string[], revision?: number): void {
+  const actual = items(page);
+  if (
+    (revision !== undefined && page.revision !== revision) ||
+    actual.length !== expected.length ||
+    actual.some((item, index) => (isRecord(item) ? item.id : item) !== expected[index])
+  )
+    invalid("The page no longer matches the requested share.");
+}
+
 function shareValue(transport: Transport, page: Component, latest: boolean): Share {
   const site = transport.baseUrl.origin;
   const dataUrls = items(page).flatMap((one, index) => {
@@ -207,14 +219,17 @@ async function change(
   transport: Transport,
   target: unknown,
   patch: Record<string, unknown>,
+  expected?: ExpectedPage,
 ): Promise<Component>;
 async function change(
   transport: Transport,
   target: unknown,
   patch?: Record<string, unknown>,
+  expected?: ExpectedPage,
 ): Promise<Component | undefined> {
   const current = await get(transport, targetId(target));
-  items(current.body);
+  if (expected) checkPage(current.body, expected.items, expected.revision);
+  else items(current.body);
   const tag = current.response.headers.get("etag");
   if (tag === null || !/^"[^"\r\n]+"$/.test(tag))
     return invalid("The editable component read has no strong ETag.");
@@ -280,14 +295,22 @@ export async function shareV2(
   if (replace !== undefined)
     return shareValue(transport, await change(transport, replace, { items: selected }), true);
   const page = await makeComponent(transport, { kind: "page", items: selected });
-  return latest ? shareValue(transport, page, true) : await snapshotV2(transport, page.id);
+  checkPage(page, selected);
+  return latest
+    ? shareValue(transport, page, true)
+    : await snapshotV2(transport, page.id, { revision: page.revision, items: selected });
 }
 
-export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
-  const page = await change(transport, target, { fix: true });
+export async function snapshotV2(
+  transport: Transport,
+  target: unknown,
+  expected?: ExpectedPage,
+): Promise<Share> {
+  const page = await change(transport, target, { fix: true }, expected);
   const { body } = await get(transport, page.id, { expand: true, revision: page.revision });
   if (body.id !== page.id || body.revision !== page.revision)
     return invalid("The snapshot read named another page revision.");
+  if (expected) checkPage(body, expected.items);
   return shareValue(transport, body, false);
 }
 

@@ -144,6 +144,48 @@ async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
     assert changed.revision == 2
 
 
+@pytest.mark.parametrize("phase", ["replay", "replace", "same_items", "unchanged"])
+async def test_snapshot_create_checks_the_returned_page_and_its_edit_revision(phase):
+    replacement = "comp_" + "0" * 25 + "3"
+    patches = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if request.method == "POST":
+            body = json.loads(request.read())
+            if body["kind"] == "page":
+                assert body["items"] == [CARD]
+                return httpx2.Response(
+                    201, json=page(items=[replacement if phase == "replay" else CARD])
+                )
+            return httpx2.Response(201, json=card())
+        if request.method == "PATCH":
+            patches.append(json.loads(request.read()))
+            assert request.headers["if-match"] == TAG
+            return httpx2.Response(200, json=page(2, [CARD]))
+        if not path.endswith(PAGE):
+            return httpx2.Response(200, json=card())
+        if request.url.params.get("expand") == "items":
+            return httpx2.Response(
+                200,
+                json=page(2, [card(source={"dataset": DATASET, "version": EARLIER})]),
+            )
+        revision = 2 if phase in {"replace", "same_items"} else 1
+        current = [replacement if phase == "replace" else CARD]
+        return httpx2.Response(200, json=page(revision, current), headers={"ETag": TAG})
+
+    async with client(reply, component_api="v2") as api:
+        chart = await api.cards.line(dataset())
+        if phase == "unchanged":
+            saved = await api.share(chart, latest=False)
+            assert saved.revision == 2 and not saved.latest
+            assert patches == [{"fix": True}]
+        else:
+            with pytest.raises(ContractError):
+                await api.share(chart, latest=False)
+            assert patches == []
+
+
 async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
     calls = []
 
