@@ -5,7 +5,7 @@ import { CLIENT_CODE_CLASSES, CLIENT_CODE_RETRYABLE } from "../generated/client-
 import { PROXY_CODE_STATUSES } from "../generated/proxy-codes.ts";
 import type { Alternative, ProblemIssue } from "../wire.ts";
 import { isRecord, objects } from "./json.ts";
-import { bracketed, printable } from "./text.ts";
+import { bracketed, printable, trimEnd, WHITESPACE } from "./text.ts";
 
 /** What the caller does next about a refusal, as `contract/actions.json` assigns it. */
 export type Action = (typeof ACTIONS)[number];
@@ -436,4 +436,21 @@ export function clientError<C extends RaisedClientCode>(
   const ErrorClass = name === "by_status" ? classForStatus(status) : CLIENT_CLASSES[name];
   const retryable = flag === "by_status" ? (built.retryable ?? isRetryableStatus(status)) : flag;
   return new ErrorClass({ ...built, retryable }) as ClientError<C>;
+}
+
+/** A copy of `error`, of its own class, whose detail and message end with the sentence `hint`,
+ *  with the fields `more` sets. */
+export function withHint(
+  error: DfoError,
+  hint: string,
+  more: Partial<DfoErrorOptions> = {},
+): DfoError {
+  const ErrorClass = error.constructor as new (options: DfoErrorOptions) => DfoError;
+  const hinted = (text: string): string => `${trimEnd(text, `.${WHITESPACE}`)}. ${hint}`;
+  return new ErrorClass({
+    ...optionsOf(error),
+    detail: hinted(error.detail),
+    message: hinted(messageOf(error)),
+    ...more,
+  });
 }

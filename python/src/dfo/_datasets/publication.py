@@ -150,8 +150,11 @@ class Share:
         data_urls: Public JSON URLs in v1 and CSV URLs in v2, in slot order.
             A live URL follows its slot through replacement. It answers not
             found when the slot is empty and stops serving when the page is
-            withdrawn. A v2 snapshot URL names the saved drawing and omits
-            note-only slots.
+            withdrawn. A v2 snapshot URL names the saved drawing. In v2 a slot
+            that shows a note has no URL here, nor has a snapshot's slot whose
+            card is unavailable, so an index in this tuple can differ from the
+            slot's number. The `slot` value in each URL is the slot's number,
+            and `dfo.fetch(share, slot=n)` reads slot n.
         revision: The share revision this value names, 1 for a new share.
         latest: True for a live share, which follows new data and takes new
             cards; False for a snapshot, which keeps the versions its cards
@@ -454,13 +457,23 @@ def share_id_in(target: object) -> str | None:
     return None
 
 
-def share_id_of(target: object, caller: str) -> str:
-    """The id of the share `target` names, as `share_id_in` reads it.
+def share_id_of(target: object, caller: str, *, components: bool = False) -> str:
+    """The id of the share `target` names, as `share_id_in` reads it. A `comp_`
+    id names a `/v2` page, which only a caller that sets `components` reads.
 
     Raises:
-        InvalidRequestError: `target` names no share (`invalid_argument`).
+        InvalidRequestError: `target` names no share, or names a `/v2` page
+            without `components` (`invalid_argument`).
     """
-    if (share_id := share_id_in(target)) is not None:
+    share_id = share_id_in(target)
+    if share_id is not None and share_id.startswith("comp_") and not components:
+        raise client_error(
+            INVALID_ARGUMENT,
+            f'Share {share_id} is a v2 page, which a client with component_api="v2" '
+            "reads. Pass that option to the client or to dfo.configure, or set "
+            "DFO_COMPONENT_API=v2",
+        )
+    if share_id is not None:
         return share_id
     raise client_error(
         INVALID_ARGUMENT,
@@ -479,18 +492,26 @@ _AS_OF_MOMENT = re.compile(
     r"(?:([Zz])|([+-])(\d{2}):(\d{2}))",
     re.ASCII,
 )
-# The last millisecond of a day, where a day read as a moment ends.
-_DAY_END = time(23, 59, 59, 999_000)
 
 
 def as_of_moment(as_of: object) -> tuple[datetime, date]:
-    """The moment `as_of` names, to the millisecond, and its day.
+    """`as_of_instant`, with the moment cut to the millisecond, as the
+    TypeScript client's is.
 
-    A date reads as the last millisecond of that day in UTC, so it names what
+    Raises:
+        InvalidRequestError: `as_of` names no moment (`invalid_argument`).
+    """
+    moment, day = as_of_instant(as_of)
+    return to_millisecond(moment), day
+
+
+def as_of_instant(as_of: object) -> tuple[datetime, date]:
+    """The moment `as_of` names, to the microsecond, and its day.
+
+    A date reads as the last microsecond of that day in UTC, so it names what
     the share showed on that day; a datetime must carry its time zone. Text is
     a day, `YYYY-MM-DD`, read as a date, or an RFC 3339 date-time with its
     offset, such as `2026-10-28T10:00:00Z`, whose day is the date it writes.
-    The moment keeps milliseconds, as the TypeScript client's does.
 
     Raises:
         InvalidRequestError: `as_of` is none of those (`invalid_argument`).
@@ -498,9 +519,9 @@ def as_of_moment(as_of: object) -> tuple[datetime, date]:
     if isinstance(as_of, str):
         as_of = _written_moment(as_of) or as_of
     if isinstance(as_of, datetime) and as_of.tzinfo is not None:
-        return to_millisecond(as_of), as_of.date()
+        return as_of, as_of.date()
     if isinstance(as_of, date) and not isinstance(as_of, datetime):
-        return datetime.combine(as_of, _DAY_END, tzinfo=UTC), as_of
+        return datetime.combine(as_of, time.max, tzinfo=UTC), as_of
     raise client_error(
         INVALID_ARGUMENT,
         "as_of is a date, a datetime with a time zone, a date such as "
@@ -532,7 +553,7 @@ def _written_moment(text: str) -> date | datetime | None:
     if minutes > 59:
         return None
     shift = timedelta(hours=hours, minutes=minutes) * (-1 if sign == "-" else 1)
-    milliseconds = int((fraction or "").ljust(3, "0")[:3])
+    microseconds = int((fraction or "").ljust(6, "0")[:6])
     with suppress(ValueError):
         return datetime(
             int(year),
@@ -541,7 +562,7 @@ def _written_moment(text: str) -> date | datetime | None:
             int(hour),
             int(minute),
             int(second),
-            milliseconds * 1000,
+            microseconds,
             tzinfo=timezone(shift),
         )
     return None

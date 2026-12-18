@@ -16,9 +16,12 @@
  *
  * The create carries a `cmw_` write token the client mints, which makes a retry of the same
  * create answer the first card instead of storing a second one.
+ *
+ * With `componentApi: "v2"`, `components.ts` stores the card, which draws a dataset version. A
+ * computed frame is refused before any request.
  */
 
-import { citeVersion, createCardV2 } from "./components.ts";
+import { citeVersion, createCardV2, storedVersion } from "./components.ts";
 import type { ComponentCitation } from "./components.ts";
 import { Dataset, datasetTable } from "./dataset.ts";
 import { columnValues } from "./parquet.ts";
@@ -111,7 +114,9 @@ async function createCard(
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
   const ref = oneVersion(data);
-  if (transport.componentBaseUrl !== null) return createCardV2(transport, kind, ref, intent);
+  if (transport.componentBaseUrl !== null) {
+    return createCardV2(transport, kind, ref, intent, transport.callDeadline());
+  }
   warnV1(`cards.${kind}`, "component", (warning) => {
     transport.warn(warning);
   });
@@ -359,15 +364,15 @@ export class Cards {
   }
 
   /** Keeps one exact version with an unpublished source. */
-  keep(data: Dataset | DatasetRef): Promise<Card> {
-    return createCardV2(this.#transport, "source", oneVersion(data), {}, false);
+  async keep(data: Dataset | DatasetRef): Promise<Card> {
+    const deadline = this.#transport.callDeadline();
+    return createCardV2(this.#transport, "source", oneVersion(data), {}, deadline, false);
   }
 
   /** Cites one exact version permanently and returns its citation and URL. */
-  cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
-    const [member] = oneVersion(data).members;
-    const [dataset, version] = memberVersion(member!);
-    return citeVersion(this.#transport, dataset, version);
+  async cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
+    const [dataset, version] = storedVersion(oneVersion(data));
+    return citeVersion(this.#transport, dataset, version, this.#transport.callDeadline());
   }
 
   /**

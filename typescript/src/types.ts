@@ -71,7 +71,7 @@ export type { ComponentCitation } from "./datasets/components.ts";
 export type { CardOptions, CardSelection, StatChange, StatOptions } from "./datasets/cards.ts";
 export { Card, Served, Share } from "./datasets/publication.ts";
 export type { CardKind, ShareUrl, ShownFrame } from "./datasets/publication.ts";
-export type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";
+export type { ShareOptions, ShownFrameOptions, WriteTokenOptions } from "./datasets/shares.ts";
 export { Recipe } from "./datasets/recipe.ts";
 export type {
   AggregateOptions,

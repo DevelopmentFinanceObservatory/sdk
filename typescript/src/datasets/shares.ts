@@ -38,6 +38,10 @@
  * `not_found` without requesting a frame.
  *
  * A share id that names no share, or one taken down, refuses 404 `not_found`.
+ *
+ * With `componentApi: "v2"` each call goes to `components.ts`, which the account key authorises,
+ * so a `writeToken` option is refused and the token a `Share` carries is left unsent. One
+ * deadline, the client's `timeout`, bounds the whole call.
  */
 
 import {
@@ -100,6 +104,14 @@ export type WriteTokenOptions = {
   writeToken?: string;
 };
 
+/** The options of `client.shownFrame`. */
+export type ShownFrameOptions = {
+  /** The slot, numbered from 1. A share of one slot needs none. */
+  slot?: number;
+  /** A `Date`, a day such as `"2026-10-28"`, or an RFC 3339 date-time. */
+  asOf?: string | Date;
+};
+
 const SHARE = declareOptions<ShareOptions>("client.share", {
   latest: true,
   replace: true,
@@ -107,6 +119,24 @@ const SHARE = declareOptions<ShareOptions>("client.share", {
 });
 const SNAPSHOT = declareOptions<WriteTokenOptions>("client.snapshot", { writeToken: true });
 const UNSHARE = declareOptions<WriteTokenOptions>("client.unshare", { writeToken: true });
+export const SHOWN_FRAME = declareOptions<ShownFrameOptions>("client.shownFrame", {
+  slot: true,
+  asOf: true,
+});
+
+/**
+ * Refuses a token passed to a `/v2` call, which the account key authorises.
+ *
+ * @throws {InvalidRequestError} A token was passed (`invalid_argument`).
+ */
+function refuseWriteToken(writeToken: unknown): void {
+  if (writeToken === undefined) return;
+  throw clientError("invalid_argument", {
+    detail:
+      'With componentApi: "v2" the account key authorises a change to a share, so leave ' +
+      "writeToken out.",
+  });
+}
 
 /**
  * Publishes `cards` as a new share, or gives the live share `replace` names these cards under
@@ -125,7 +155,10 @@ export async function share(
   options: ShareOptions,
 ): Promise<Share> {
   const { latest, replace, writeToken } = checkOptions(SHARE, options);
-  if (transport.componentBaseUrl !== null) return shareV2(transport, cards, latest, replace);
+  if (transport.componentBaseUrl !== null) {
+    refuseWriteToken(writeToken);
+    return shareV2(transport, cards, latest, replace, transport.callDeadline());
+  }
   const shown = shownCards(cards);
   if (typeof latest !== "boolean") {
     throw clientError("invalid_argument", {
@@ -182,7 +215,10 @@ export async function snapshot(
   options?: WriteTokenOptions,
 ): Promise<Share> {
   const { writeToken } = checkOptions(SNAPSHOT, options);
-  if (transport.componentBaseUrl !== null) return snapshotV2(transport, target);
+  if (transport.componentBaseUrl !== null) {
+    refuseWriteToken(writeToken);
+    return snapshotV2(transport, target, transport.callDeadline());
+  }
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   const path = `${SHARES_PATH}/${id}/snapshot`;
@@ -210,7 +246,10 @@ export async function unshare(
   options?: WriteTokenOptions,
 ): Promise<void> {
   const { writeToken } = checkOptions(UNSHARE, options);
-  if (transport.componentBaseUrl !== null) return withdrawV2(transport, target);
+  if (transport.componentBaseUrl !== null) {
+    refuseWriteToken(writeToken);
+    return withdrawV2(transport, target, transport.callDeadline());
+  }
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   warnV1("unshare", "component", (warning) => {
@@ -238,15 +277,17 @@ export async function history(
 ): Promise<readonly Served[]> {
   if (transport.componentBaseUrl !== null) {
     try {
-      return await historyV2(transport, target, wait?.deadline);
+      return await historyV2(transport, target, wait?.deadline ?? transport.callDeadline());
     } catch (error) {
       if (!(error instanceof LegacyShareNotMappedError)) throw error;
     }
   }
   shareIdOf(target);
-  warnV1("history", "component", (warning) => {
-    transport.warn(warning);
-  });
+  if (transport.componentBaseUrl === null) {
+    warnV1("history", "component", (warning) => {
+      transport.warn(warning);
+    });
+  }
   const served: Served[] = [];
   for await (const page of historyPages(transport, target, wait)) served.push(...page);
   return Object.freeze(served);
@@ -301,9 +342,11 @@ export async function shownFrame(
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);
   const read = `${SHARES_PATH}/${shareId}`;
-  warnV1("shownFrame", "component", (warning) => {
-    transport.warn(warning);
-  });
+  if (transport.componentBaseUrl === null) {
+    warnV1("shownFrame", "component", (warning) => {
+      transport.warn(warning);
+    });
+  }
   const shared = await transport.request({ path: read, ...within(wait) });
   const { count, live } = describing(shared.traceId, () =>
     readSlotCount(shared.body, `GET ${read}`),

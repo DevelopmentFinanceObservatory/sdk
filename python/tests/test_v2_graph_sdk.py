@@ -2,9 +2,11 @@
 
 from datetime import date
 
+import anyio
 import httpx2
 import pytest
 
+from dfo._search import lookups
 from dfo.errors import ContractError
 from tests._stat_vars import table_bytes
 from tests.test_v2_publication import client
@@ -110,3 +112,39 @@ async def test_typed_graph_validates_both_the_original_and_trimmed_names(origina
         with pytest.raises(ContractError) as error:
             await api.lookup.resolve(original)
         assert error.value.code == "contract_violation"
+
+
+async def test_the_statvar_table_survives_a_dropped_download_and_is_decoded_once(
+    monkeypatch,
+):
+    """Two calls at once share a download whose first try drops, and a later
+    download of the same bytes takes the table already decoded."""
+    asked, downloads, decoded = [], [], []
+    read = lookups.read_stat_var_table
+    monkeypatch.setattr(
+        lookups, "read_stat_var_table", lambda data: decoded.append(1) or read(data)
+    )
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.url.host != "storage.googleapis.com":
+            asked.append(1)
+            target = f"https://storage.googleapis.com/fixture/{len(asked)}"
+            return httpx2.Response(302, headers={"Location": target})
+        downloads.append(request.url.path)
+        if len(downloads) == 1:
+            raise httpx2.ReadError("the connection closed", request=request)
+        return httpx2.Response(200, content=table_bytes())
+
+    async with client(reply, graph_api="v2") as api:
+        found = []
+
+        async def look() -> None:
+            found.append(await api.lookup.stat_vars())
+
+        async with anyio.create_task_group() as calls:
+            calls.start_soon(look)
+            calls.start_soon(look)
+        assert downloads == ["/fixture/1", "/fixture/2"]
+        found.append(await api.lookup.stat_vars())
+    assert len({len(page) for page in found}) == 1 and len(found[0]) > 0
+    assert len(downloads) == 3 and decoded == [1]

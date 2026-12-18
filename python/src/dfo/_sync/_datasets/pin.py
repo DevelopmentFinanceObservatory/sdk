@@ -117,7 +117,9 @@ def _pin_member(
             (`contract_violation`).
     """
     if transport.component_base_url is not None:
-        cite_version(transport, member.spec.spec_id, member.content_version)
+        cite_version(
+            transport, member.spec.spec_id, member.content_version, deadline=deadline
+        )
         return
     path = f"/datasets/{member.spec.spec_id}/{member.content_version}/pin"
     response = transport.request(
@@ -156,7 +158,12 @@ def file_url(transport: Transport, member: object) -> str:
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version
     if transport.component_base_url is not None:
-        citation = cite_version(transport, spec_id, content_version)
+        citation = cite_version(
+            transport,
+            spec_id,
+            content_version,
+            deadline=transport.deadline(transport.timeout),
+        )
         return f"{citation.url}/data?format=parquet"
     manifest, trace_id = stored_manifest(
         transport,

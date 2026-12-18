@@ -103,6 +103,7 @@ from dfo._datasets.publication import (
     Served,
     Share,
     ShareTarget,
+    ShownFrame,
     Source,
     StatChange,
 )
@@ -197,6 +198,7 @@ __all__ = [
     "Severity",
     "Share",
     "ShareTarget",
+    "ShownFrame",
     "Source",
     "SourceKind",
     "SourceReason",

@@ -199,6 +199,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "Severity",
                 "Share",
                 "ShareTarget",
+                "ShownFrame",
                 "Source",
                 "SourceKind",
                 "SourceReason",

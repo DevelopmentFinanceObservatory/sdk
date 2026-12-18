@@ -42,6 +42,11 @@ until one holds that entry. When that entry is an empty
 slot it raises `not_found` without requesting a frame.
 
 A share id that names no share, or one taken down, refuses 404 `not_found`.
+
+With `component_api="v2"` each call goes to `dfo._datasets.components`, which the
+account key authorises, so a `write_token` argument is refused and the token a
+`Share` carries is left unsent. One deadline, the client's `timeout`, bounds the
+whole call.
 """
 
 import secrets
@@ -87,6 +92,20 @@ SHARES_PATH = "/presentation/shares"
 WRITE_TOKEN_HEADER = "x-dfo-write-token"
 
 
+def _refuse_write_token(write_token: object) -> None:
+    """Refuse a token passed to a `/v2` call, which the account key authorises.
+
+    Raises:
+        InvalidRequestError: A token was passed (`invalid_argument`).
+    """
+    if write_token is not None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            'With component_api="v2" the account key authorises a change to a '
+            "share, so leave write_token out",
+        )
+
+
 async def share(
     transport: AsyncTransport,
     cards: object,
@@ -110,7 +129,14 @@ async def share(
             (`allowance_exhausted`).
     """
     if transport.component_base_url is not None:
-        return await share_v2(transport, cards, latest=latest, replace=replace)
+        _refuse_write_token(write_token)
+        return await share_v2(
+            transport,
+            cards,
+            latest=latest,
+            replace=replace,
+            deadline=transport.deadline(transport.timeout),
+        )
     shown = _shown_cards(cards, transport.caller)
     if not isinstance(latest, bool):
         raise client_error(
@@ -161,7 +187,10 @@ async def snapshot(
             (`write_token_invalid`).
     """
     if transport.component_base_url is not None:
-        return await snapshot_v2(transport, target)
+        _refuse_write_token(write_token)
+        return await snapshot_v2(
+            transport, target, deadline=transport.deadline(transport.timeout)
+        )
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     path = f"{SHARES_PATH}/{share_id}/snapshot"
@@ -185,7 +214,10 @@ async def unshare(
         NotFoundError: No share has that id (`not_found`).
     """
     if transport.component_base_url is not None:
-        return await withdraw_v2(transport, target)
+        _refuse_write_token(write_token)
+        return await withdraw_v2(
+            transport, target, deadline=transport.deadline(transport.timeout)
+        )
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     warn_v1("unshare", "component")
@@ -212,7 +244,8 @@ async def history(
         except LegacyShareNotMappedError:
             pass
     share_id_of(target, transport.caller)
-    warn_v1("history", "component")
+    if transport.component_base_url is None:
+        warn_v1("history", "component")
     return tuple(
         [
             served
@@ -276,7 +309,8 @@ async def shown_frame(
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)
     path = f"{SHARES_PATH}/{share_id}"
-    warn_v1("shown_frame", "component")
+    if transport.component_base_url is None:
+        warn_v1("shown_frame", "component")
     response = await transport.request("GET", path, deadline=deadline)
     reply = response_json(response)
     with describing(trace_id_of(response, reply)):

@@ -12,8 +12,8 @@ import { checkOptions, declareOptions } from "./core/options.ts";
 import { Analysis } from "./datasets/analysis.ts";
 import { Cards } from "./datasets/cards.ts";
 import type { Card, Served, Share, ShareUrl } from "./datasets/publication.ts";
-import { history, share, shownFrame, snapshot, unshare } from "./datasets/shares.ts";
-import type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";
+import { history, share, SHOWN_FRAME, shownFrame, snapshot, unshare } from "./datasets/shares.ts";
+import type { ShareOptions, ShownFrameOptions, WriteTokenOptions } from "./datasets/shares.ts";
 import { fileUrl, pin } from "./datasets/pin.ts";
 import type { Recipe } from "./datasets/recipe.ts";
 import { fetchDataset } from "./datasets/resolve.ts";
@@ -355,12 +355,22 @@ export class Client {
     return fetchDataset(this.#transport, target, options, withEntityDcids);
   }
 
-  /** Keeps one exact version with an unpublished source. */
+  /**
+   * Keeps one exact version with an unpublished source.
+   *
+   * @throws {InvalidRequestError} The client has no `componentApi: "v2"`, or `data` is data DFO
+   *   computed (`invalid_argument`), and no request is sent.
+   */
   keep(data: Dataset | DatasetRef): Promise<Card> {
     return this.cards.keep(data);
   }
 
-  /** Cites one exact version permanently and returns its citation and URL. */
+  /**
+   * Cites one exact version permanently and returns its citation and URL.
+   *
+   * @throws {InvalidRequestError} The client has no `componentApi: "v2"`, or `data` is data DFO
+   *   computed (`invalid_argument`), and no request is sent.
+   */
   cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
     return this.cards.cite(data);
   }
@@ -409,7 +419,9 @@ export class Client {
    *   is not a boolean, `replace` goes with `latest: false`, `writeToken` goes without
    *   `replace`, or `replace` is neither a Share nor a share's URL (`invalid_argument`), and no
    *   request is sent; or the change carried no token (`write_token_required`) or `replace`
-   *   names a snapshot (`share_not_replaceable`).
+   *   names a snapshot (`share_not_replaceable`). With `componentApi: "v2"`, a `writeToken` is
+   *   given or a card is unpublished (`invalid_argument`), or the page an identical create made
+   *   within 24 hours has changed since (`edit_conflict`).
    * @throws {PermissionDeniedError} The token is not the share's (`write_token_invalid`).
    * @throws {QuotaExceededError} The daily share allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
@@ -487,11 +499,8 @@ export class Client {
   }
 
   /** The exact version a page slot draws now or drew at the given date. */
-  shownFrame(
-    target: Share | ShareUrl,
-    options: { slot?: number; asOf?: string | Date } = {},
-  ): Promise<ShownFrame> {
-    return shownFrame(this.#transport, target, options, {
+  async shownFrame(target: Share | ShareUrl, options: ShownFrameOptions = {}): Promise<ShownFrame> {
+    return shownFrame(this.#transport, target, checkOptions(SHOWN_FRAME, options), {
       deadline: this.#transport.callDeadline(),
     });
   }

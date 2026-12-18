@@ -6,7 +6,7 @@ import { DatasetRef } from "../src/core/ref.ts";
 import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import { DfoDeprecationWarning } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
-import { recordedJson } from "./support.ts";
+import { contractJson } from "./support.ts";
 
 const share = "https://developmentfinance.org/s/lBm1RKBw";
 const writeToken = "shw_iGYq8-qYahz4BaNQ1NC1Dg";
@@ -19,12 +19,12 @@ const methods = [
     "cards.source",
     "componentApi",
     async (client: Client) => {
-      const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
-      return client.cards.source(DatasetRef.fromJSON(reading.ref));
+      const stored = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
+      return client.cards.source(DatasetRef.fromJSON(stored.ref));
     },
   ],
-  ["snapshot", "componentApi", (client: Client) => client.snapshot(share, { writeToken })],
-  ["unshare", "componentApi", (client: Client) => client.unshare(share, { writeToken })],
+  ["snapshot", "componentApi", (client: Client, token = {}) => client.snapshot(share, token)],
+  ["unshare", "componentApi", (client: Client, token = {}) => client.unshare(share, token)],
   ["history", "componentApi", (client: Client) => client.history(share)],
   ["shownFrame", "componentApi", (client: Client) => client.fetch(share)],
 ] as const;
@@ -44,14 +44,14 @@ for (const [method, option, invoke] of methods) {
         paths.push(path);
         if (path.startsWith("/v2/components/"))
           return Promise.resolve(
-            Response.json({ status: 410, code: "component_withdrawn" }, { status: 410 }),
+            Response.json({ status: 403, code: "forbidden" }, { status: 403 }),
           );
         return Promise.resolve(Response.json({ status: 404, code: "not_found" }, { status: 404 }));
       },
     } as const;
     const client = new Client(common);
-    await assert.rejects(invoke(client));
-    await assert.rejects(invoke(client));
+    await assert.rejects(invoke(client, { writeToken }));
+    await assert.rejects(invoke(client, { writeToken }));
     assert.equal(warnings.length, 1);
     assert(warnings[0] instanceof DfoDeprecationWarning);
     assert.equal(warnings[0].code, "name_deprecated");

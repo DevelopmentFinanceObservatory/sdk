@@ -11,17 +11,39 @@
  * struct group as objects keyed by its fields.
  */
 
-import { decompress } from "fzstd";
+import { Decompress } from "fzstd";
 import { parquetMetadata, parquetRead } from "hyparquet";
-import type { FileMetaData, KeyValue, ParquetParsers, SchemaElement } from "hyparquet";
+import type { Compressors, FileMetaData, KeyValue, ParquetParsers, SchemaElement } from "hyparquet";
 
 import { readingOrder } from "./reading-order.ts";
 import type { ReadingOrder } from "./reading-order.ts";
 import { capped, clientError } from "../core/errors.ts";
 import type { ContractError } from "../core/errors.ts";
 
-// The API writes Zstandard pages. Hyparquet checks the decoded length against each page header.
-export const PARQUET_COMPRESSORS = { ZSTD: (bytes: Uint8Array) => decompress(bytes) };
+/** The most bytes one Zstandard page may hold, 256 MiB. Parquet writers cut pages near 1 MiB. */
+export const ZSTD_PAGE_MAX_BYTES = 256 * 2 ** 20;
+
+/** One Zstandard page of `length` bytes, as its page header declares. Decoding stops at the first
+ *  block past that length, so a page expands no further. A shorter page returns short, which
+ *  hyparquet refuses. */
+function zstandardPage(bytes: Uint8Array, length: number): Uint8Array {
+  if (length > ZSTD_PAGE_MAX_BYTES) {
+    throw new Error(`a Zstandard page declares ${length} bytes, past ${ZSTD_PAGE_MAX_BYTES}`);
+  }
+  const page = new Uint8Array(length);
+  let filled = 0;
+  new Decompress((block) => {
+    if (filled + block.length > length) {
+      throw new Error(`a Zstandard page holds more than the ${length} bytes it declares`);
+    }
+    page.set(block, filled);
+    filled += block.length;
+  }).push(bytes, true);
+  return page.subarray(0, filled);
+}
+
+/** The decompressors beyond hyparquet's own Snappy, for the Zstandard pages the API writes. */
+export const PARQUET_COMPRESSORS: Compressors = { ZSTD: zstandardPage };
 
 /**
  * One cell of `toRows()`. INT64 columns arrive as numbers, so `JSON.stringify` works on the

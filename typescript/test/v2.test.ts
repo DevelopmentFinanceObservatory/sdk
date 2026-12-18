@@ -10,6 +10,7 @@ import { describe, test } from "node:test";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { clientOver } from "../src/client.ts";
+import { PARQUET_COMPRESSORS, ZSTD_PAGE_MAX_BYTES } from "../src/datasets/parquet.ts";
 import { envFrom } from "../src/config/env.ts";
 import {
   DfoError,
@@ -430,6 +431,22 @@ describe("the data path option", () => {
       );
     });
   }
+});
+
+test("a Zstandard page expands no further than the length it declares", () => {
+  // 64 run-length blocks of 128 KiB: 8 MiB from 262 bytes.
+  const block = 128 * 1024;
+  const blocks = Array.from({ length: 64 }, (_, index) => {
+    const header = (block << 3) | (1 << 1) | (index === 63 ? 1 : 0);
+    return [header & 255, (header >> 8) & 255, header >> 16, 7];
+  });
+  const bytes = Uint8Array.from([0x28, 0xb5, 0x2f, 0xfd, 0, 0x38, ...blocks.flat()]);
+  const decode = PARQUET_COMPRESSORS.ZSTD!;
+  const page = decode(bytes, 64 * block);
+  assert.equal(page.length, 64 * block);
+  assert.ok(page.every((byte) => byte === 7));
+  assert.throws(() => decode(bytes, 2 * block), /more than the 262144 bytes/);
+  assert.throws(() => decode(bytes, ZSTD_PAGE_MAX_BYTES + 1), /past 268435456/);
 });
 
 describe("client.fetch of a dataset id", () => {

@@ -22,6 +22,7 @@ the server answers 304 with no body when the cache holds the current table.
 
 import re
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import date
 from typing import Any, cast
 from urllib.parse import quote, urljoin
@@ -38,7 +39,13 @@ from dfo._core.codes import (
     UNEXPECTED_RESPONSE,
 )
 from dfo._core.deprecations import warn_v1
-from dfo._core.errors import ContractError, client_error, client_warning, warn
+from dfo._core.errors import (
+    ContractError,
+    DfoError,
+    client_error,
+    client_warning,
+    warn,
+)
 from dfo._core.lookup_results import (
     Catalogue,
     Code,
@@ -60,11 +67,12 @@ from dfo._datasets.dataset import fetch_time
 from dfo._datasets.fetch import holding
 from dfo._generated.strict import JsonType
 from dfo._generated.wire import ResolveKind
-from dfo._http.hooks import OverranError, async_offload, async_within
+from dfo._http.hooks import KeyedLock, OverranError, async_offload, async_within
 from dfo._http.transport import AsyncTransport
 from dfo._search.stat_vars import (
     StatVarOrigin,
     StatVars,
+    StatVarTable,
     check_filters,
     read_stat_var_table,
 )
@@ -162,22 +170,82 @@ def _graph_matches(values: list[object], texts: Sequence[str]) -> list[Match]:
 async def _v2_stat_var_bytes(
     transport: AsyncTransport, *, deadline: float | None
 ) -> bytes:
-    response = await transport.request(
-        "GET",
-        f"{transport.graph_base_url}/graph/node",
-        params={"kind": "indicator", "format": "parquet"},
-        deadline=deadline,
-    )
-    location = response.headers.get("location")
-    if response.status_code != 302 or not location:
-        raise client_error(
-            UNEXPECTED_RESPONSE, "The indicator table did not return a signed download"
+    """The indicator table's bytes. A download that fails retryably asks the route
+    for a fresh signed URL, once, within `deadline`."""
+    failure: DfoError | None = None
+    for _ in range(2):
+        response = await transport.request(
+            "GET",
+            f"{transport.graph_base_url}/graph/node",
+            params={"kind": "indicator", "format": "parquet"},
+            deadline=deadline,
         )
-    return await transport.download(
-        urljoin(str(response.request.url), location),
-        deadline=deadline,
-        max_bytes=STAT_VAR_TABLE_MAX_BYTES,
-    )
+        location = response.headers.get("location")
+        if response.status_code != 302 or not location:
+            raise client_error(
+                UNEXPECTED_RESPONSE,
+                "The indicator table did not return a signed download",
+            )
+        try:
+            return await transport.download(
+                urljoin(str(response.request.url), location),
+                deadline=deadline,
+                max_bytes=STAT_VAR_TABLE_MAX_BYTES,
+            )
+        except DfoError as error:
+            if not error.retryable:
+                raise
+            failure = error
+    assert failure is not None
+    raise failure
+
+
+@dataclass(slots=True, eq=False)
+class _HeldTable:
+    """The newest indicator table a lookup decoded, the digest of its bytes and
+    the number of loads that have finished."""
+
+    digest: str = ""
+    table: StatVarTable | None = None
+    loads: int = 0
+
+
+# One load of the indicator table at a time for each lookup's held table.
+_TABLE_LOADS = KeyedLock()
+
+
+async def _v2_stat_var_table(
+    transport: AsyncTransport, held: _HeldTable, *, deadline: float | None
+) -> StatVarTable:
+    """The current indicator table. A call that waited while another loaded it
+    takes that table, and a download with the held table's digest is not decoded
+    again. Each event loop waits apart from the others and from the threads.
+
+    Raises:
+        DfoTimeoutError: The wait or the load passed `deadline`
+            (`deadline_exceeded`).
+    """
+    loads = held.loads
+    wait = None if deadline is None else deadline - transport.now()
+    async with _TABLE_LOADS.hold(held, timeout=wait):
+        if held.table is not None and held.loads != loads:
+            return held.table
+        data = await _v2_stat_var_bytes(transport, deadline=deadline)
+        digest = await _offload_within(
+            transport, deadline, "the StatVar table was hashed", sha256_digest, data
+        )
+        table = held.table
+        if table is None or digest != held.digest:
+            table = await _offload_within(
+                transport,
+                deadline,
+                "the StatVar table was decoded",
+                read_stat_var_table,
+                data,
+            )
+        held.digest, held.table = digest, table
+        held.loads += 1
+        return table
 
 
 async def _stat_var_table(
@@ -375,6 +443,7 @@ class AsyncLookup:
         """Look up through `transport`, keeping the StatVar table in `cache`."""
         self._transport = transport
         self._cache = cache
+        self._indicators = _HeldTable()
 
     def __repr__(self) -> str:
         return (
@@ -569,7 +638,9 @@ class AsyncLookup:
         filters itself, which combine. A call sends one request, which names
         the tables the cache holds, and the server answers 304 with no body
         when one is current, so only a new build downloads the file. With the
-        cache off every call downloads it.
+        cache off every call downloads it. With `graph_api="v2"` each call
+        downloads the file, concurrent calls share one download, and the client
+        keeps the decoded table in memory while the file is unchanged.
 
         Args:
             origin: Keep the StatVars served under one origin group: `dfo`,
@@ -616,17 +687,19 @@ class AsyncLookup:
         transport = self._transport
         deadline = transport.deadline(transport.call_timeout(timeout))
         if transport.graph_base_url is not None:
-            data = await _v2_stat_var_bytes(transport, deadline=deadline)
+            table = await _v2_stat_var_table(
+                transport, self._indicators, deadline=deadline
+            )
         else:
             warn_v1("lookup.stat_vars", "graph")
             data = await _stat_var_table(transport, self._cache, deadline=deadline)
-        table = await _offload_within(
-            transport,
-            deadline,
-            "the StatVar table was decoded",
-            read_stat_var_table,
-            data,
-        )
+            table = await _offload_within(
+                transport,
+                deadline,
+                "the StatVar table was decoded",
+                read_stat_var_table,
+                data,
+            )
         return await _offload_within(
             transport,
             deadline,

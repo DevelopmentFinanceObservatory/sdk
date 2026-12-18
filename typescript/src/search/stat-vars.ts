@@ -23,6 +23,7 @@ import { DIGEST_MISMATCH, DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
 import type { Wait } from "../datasets/operation.ts";
 import { PARQUET_COMPRESSORS, readParquet } from "../datasets/parquet.ts";
 import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
+import { passedDeadline } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
 import type { StatVarsOptions } from "./lookups.ts";
 
@@ -329,17 +330,7 @@ export class StatVarTableReader {
   async #load(transport: Transport, wait: Wait): Promise<StatVarTable> {
     const graph = transport.graphBaseUrl;
     if (graph !== null) {
-      const url = `${graph.href.replace(/\/$/, "")}/graph/node?kind=indicator&format=parquet`;
-      const file = await transport.locate({ url, ...wait, maxBytes: TABLE_MAX_BYTES });
-      if (!("signed" in file))
-        throw clientError("unexpected_response", {
-          detail: "The indicator table did not return a signed download.",
-        });
-      const data = await transport.fetchSigned(file.signed, {
-        ...wait,
-        follow: file.follow ?? false,
-        maxBytes: TABLE_MAX_BYTES,
-      });
+      const data = await indicatorBytes(transport, graph, wait);
       const digest = await sha256Hex(data);
       return this.#held?.digest === digest ? this.#held : decodeStatVarTable(data, digest);
     }
@@ -396,6 +387,37 @@ export class StatVarTableReader {
       }
     }
   }
+}
+
+/** The indicator table's bytes. A download that fails retryably asks the route for a fresh signed
+ *  URL, once, within the wait's deadline. */
+async function indicatorBytes(
+  transport: Transport,
+  graph: URL,
+  wait: Wait,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const url = `${graph.href.replace(/\/$/, "")}/graph/node?kind=indicator&format=parquet`;
+  let failure: DfoError | undefined;
+  for (let round = 0; round < 2; round += 1) {
+    const file = await transport.locate({ url, ...wait, maxBytes: TABLE_MAX_BYTES });
+    if (file.data !== undefined)
+      throw clientError("unexpected_response", {
+        detail: "The indicator table did not return a signed download.",
+      });
+    try {
+      return await transport.fetchSigned(file.signed, {
+        ...wait,
+        attemptTimeout: wait.attemptTimeout ?? Infinity,
+        stall: DOWNLOAD_STALL_MS,
+        follow: file.follow,
+        maxBytes: TABLE_MAX_BYTES,
+      });
+    } catch (error) {
+      if (!(error instanceof DfoError) || !error.retryable || passedDeadline(error)) throw error;
+      failure = error;
+    }
+  }
+  throw failure!;
 }
 
 /**

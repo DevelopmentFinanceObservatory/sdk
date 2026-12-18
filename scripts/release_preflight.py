@@ -33,14 +33,17 @@ with no key:
    per partition.
 6. The StatVar list. `lookup.stat_vars()` must return a complete list with rows,
    and a filter on a source its first row names must return rows. A failure
-   means production does not serve `GET /v2/graph/node?kind=indicator&format=parquet` anonymously.
+   means production does not serve `GET /graph/variables/table` anonymously. With
+   `--graph-v2` the same check runs again with `graph_api="v2"`, and a failure
+   means production does not serve
+   `GET /v2/graph/node?kind=indicator&format=parquet` anonymously.
 7. Following a source. A search for German ODA to Kenya must answer with a part
    that offers another source row, and `answer.follow` with that row's key must
    return a new answer whose part reads from the followed source. A failure means
    production does not list a part's `sources` or does not answer the request a
    row carries.
 
-    cd python && uv run python ../scripts/release_preflight.py [--base-url URL] [--apis PATH]
+    cd python && uv run python ../scripts/release_preflight.py [--base-url URL] [--apis PATH] [--graph-v2]
 
 Release CI passes --apis with full history to verify the deployed revision.
 
@@ -280,26 +283,25 @@ def check_rank_per(client: Client) -> None:
     )
 
 
-def check_stat_vars(client: Client) -> None:
-    """List every StatVar, then the StatVars of one source the list names."""
+def check_stat_vars(client: Client, route: str = "v1") -> None:
+    """List every StatVar, then the StatVars of one source the list names.
+    `route` names the Graph route `client` reads, for the messages."""
+    refused = f"{STAT_VARS_REFUSED} on its {route} route"
     try:
         listed = client.lookup.stat_vars()
         table = listed.to_arrow()
         if not listed.complete or table.num_rows == 0:
             raise PreflightError(
-                f"{STAT_VARS_REFUSED}: {table.num_rows} rows,"
-                f" complete {listed.complete}"
+                f"{refused}: {table.num_rows} rows, complete {listed.complete}"
             )
         source = table.column("sources")[0].as_py()[0]
         rows = client.lookup.stat_vars(source=source).to_arrow().num_rows
     except DfoError as error:
-        raise PreflightError(
-            f"{STAT_VARS_REFUSED}: {type(error).__name__}: {error}"
-        ) from error
+        raise PreflightError(f"{refused}: {type(error).__name__}: {error}") from error
     if rows == 0:
-        raise PreflightError(f"{STAT_VARS_REFUSED}: {source} lists no StatVars")
+        raise PreflightError(f"{refused}: {source} lists no StatVars")
     print(
-        f"production serves the StatVar table: {table.num_rows} StatVars,"
+        f"production serves the {route} StatVar table: {table.num_rows} StatVars,"
         f" {rows} under {source}"
     )
 
@@ -423,17 +425,23 @@ def main() -> int:
     parser.add_argument(
         "--apis", type=Path, help="check the deployed commit against this API checkout"
     )
+    parser.add_argument(
+        "--graph-v2",
+        action="store_true",
+        help="also check the StatVar list on the v2 Graph route",
+    )
     arguments = parser.parse_args()
     token = os.environ.get("DFO_E2E_ID_TOKEN")
     headers = request_headers(token)
     # api_key=False skips DFO_API_KEY and the credentials file, so the run is
     # anonymous on every machine.
+    # The default routes are named, so DFO_GRAPH_API cannot move them.
     with Client(
         api_key=False,
         cache=False,
         base_url=arguments.base_url,
         headers=headers,
-        graph_api="v2",
+        graph_api="v1",
     ) as client:
         try:
             if arguments.apis:
@@ -446,6 +454,15 @@ def main() -> int:
             check_file_route(client, member, rows, headers)
             check_rank_per(client)
             check_stat_vars(client)
+            if arguments.graph_v2:
+                with Client(
+                    api_key=False,
+                    cache=False,
+                    base_url=arguments.base_url,
+                    headers=headers,
+                    graph_api="v2",
+                ) as v2_client:
+                    check_stat_vars(v2_client, "v2")
             check_follow(client)
         except PreflightError as error:
             print(error, file=sys.stderr)

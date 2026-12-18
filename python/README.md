@@ -238,7 +238,7 @@ print(len(debt))
 179
 ```
 
-The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table.
+The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table. With `graph_api="v2"` each call downloads the file, calls made at once share one download, and the client keeps the decoded table in memory while the file is unchanged.
 
 ## Settings, keys, and errors
 
@@ -313,3 +313,13 @@ Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_A
 `snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any slot would remain live, the server returns `request_invalid` before saving a page revision.
 
 V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
+
+Each call works within one `timeout`, which covers all its requests and the waits between retries. A `write_token` argument raises `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, raises `invalid_argument` before any request.
+
+`share(cards, latest=True, replace=page)` reads the page first and raises `share_not_replaceable` when it is a snapshot, before it writes anything. A live page whose slots all show notes or unavailable cards is replaced by the live `Share` alone, since its URL does not say whether it is live. A snapshot of an unpublished card, such as one `keep` made, raises `invalid_argument` before the page is made. An error after the page is made names the page's id and URL.
+
+DFO answers the same `share` call within 24 hours with the page the first one made, so a repeat makes no second page. When that page has changed since, because its cards were replaced or it was fixed as a snapshot, the call raises `InvalidRequestError` (`edit_conflict`) naming the page's id and URL. `unshare` that page and share again for a new one.
+
+`data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
+
+A client without this option raises `invalid_argument` for a `comp_` page before any request, and the message names `component_api="v2"`.

@@ -92,3 +92,25 @@ for (const [original, normal] of [
     await assert.rejects(sdk.lookup.resolve(original), ContractError);
   });
 }
+
+test("a dropped indicator download is asked for again at a fresh signed URL", async () => {
+  const bytes = await readFile(new URL("./data/stat-var-table.parquet", import.meta.url));
+  let asked = 0;
+  const downloads: string[] = [];
+  const sdk = gateway(
+    (request) => {
+      const url = new URL(request.url);
+      if (url.hostname !== "storage.googleapis.com") {
+        asked += 1;
+        const location = `https://storage.googleapis.com/fixture/${asked}`;
+        return new Response(null, { status: 302, headers: { location } });
+      }
+      downloads.push(url.pathname);
+      if (downloads.length === 1) throw new TypeError("the connection closed");
+      return new Response(bytes);
+    },
+    { graphApi: "v2" },
+  );
+  assert((await sdk.lookup.statVars()).items.length > 0);
+  assert.deepEqual(downloads, ["/fixture/1", "/fixture/2"]);
+});

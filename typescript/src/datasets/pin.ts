@@ -24,10 +24,8 @@ import { Dataset, dayText, heldUntilOf, pinnedDataset } from "./dataset.ts";
 import type { DerivedMember, Member } from "./dataset.ts";
 import { invalid } from "./fetch.ts";
 import { storedManifest } from "./resolve.ts";
-import { clientError, DfoError, messageOf, optionsOf } from "../core/errors.ts";
-import type { DfoErrorOptions } from "../core/errors.ts";
+import { clientError, DfoError, withHint } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
-import { trimEnd, WHITESPACE } from "../core/text.ts";
 import { CONTENT_VERSION, isDerived, isRendering, selectorPath, SPEC_ID } from "../core/ref.ts";
 import type { DerivedRefMember, RefMember } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
@@ -59,14 +57,8 @@ export async function pin(transport: Transport, data: Dataset): Promise<Dataset>
 
 /** `error`, of its own class, naming the members a pin pinned before it failed. */
 function partWay(error: DfoError, pinned: readonly Member[]): DfoError {
-  const ErrorClass = error.constructor as new (options: DfoErrorOptions) => DfoError;
   const named = pinned.map((member) => `${member.spec.spec_id} at ${member.contentVersion}`);
-  const hint = `Pinned before it failed, and still pinned: ${named.join(", ")}.`;
-  const hinted = (text: string) => `${trimEnd(text, `.${WHITESPACE}`)}. ${hint}`;
-  return new ErrorClass({
-    ...optionsOf(error),
-    detail: hinted(error.detail),
-    message: hinted(messageOf(error)),
+  return withHint(error, `Pinned before it failed, and still pinned: ${named.join(", ")}.`, {
     pinned: pinned.map((member) => member.contentVersion),
   });
 }
@@ -98,7 +90,7 @@ const typeName = (value: unknown): string =>
 /** Pins one member's artifact, once DFO's answer names its version and digest. */
 async function pinMember(transport: Transport, member: Member, deadline: number): Promise<void> {
   if (transport.componentBaseUrl !== null) {
-    await citeVersion(transport, member.spec.spec_id, member.contentVersion);
+    await citeVersion(transport, member.spec.spec_id, member.contentVersion, deadline);
     return;
   }
   const path = `/datasets/${member.spec.spec_id}/${member.contentVersion}/pin`;
@@ -137,7 +129,12 @@ export async function fileUrl(
   const reading = readingOf(member);
   const { spec_id: specId } = reading.spec;
   if (transport.componentBaseUrl !== null) {
-    const citation = await citeVersion(transport, specId, reading.contentVersion);
+    const citation = await citeVersion(
+      transport,
+      specId,
+      reading.contentVersion,
+      transport.callDeadline(),
+    );
     return `${citation.url}/data?format=parquet`;
   }
   const { manifest, traceId } = await storedManifest(transport, specId, reading.contentVersion, {

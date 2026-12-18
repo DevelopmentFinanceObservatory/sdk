@@ -1,0 +1,423 @@
+/**
+ * What a share leaves behind on a server that keeps its pages, answers an identical create with
+ * the page it made, and drops or refuses a request on cue.
+ */
+
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+
+import { Client, clientOver } from "../src/client.ts";
+import { envFrom } from "../src/config/env.ts";
+import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
+import { forgetEmittedWarnings } from "../src/core/warnings.ts";
+import {
+  DfoDeprecationWarning,
+  DfoError,
+  DfoTimeoutError,
+  InvalidRequestError,
+} from "../src/errors.ts";
+import type { DfoWarning } from "../src/errors.ts";
+import { Transport } from "../src/http/transport.ts";
+import type { TransportOptions } from "../src/http/transport.ts";
+import type { Card, Share } from "../src/types.ts";
+import { contractJson, recordedJson } from "./support.ts";
+
+const site = "https://developmentfinance.org";
+const latest = `cv_${"3".repeat(32)}`;
+const since = "2026-03-01T00:00:00Z";
+const old = `${site}/s/lBm1RKBw` as const;
+
+const stored = DatasetRef.fromJSON(
+  (await contractJson<{ ref: unknown }>("refs/ref-one-member.json")).ref,
+);
+const computed = DatasetRef.fromJSON(
+  (await recordedJson<{ ref: unknown }>("analysis-rank-ready.json")).ref,
+);
+
+type Body = {
+  id: string;
+  kind: string;
+  revision: number;
+  items?: string[];
+  published?: boolean;
+  snapshot?: unknown;
+  fix?: boolean;
+  revisions?: unknown[];
+};
+type Fault = "lost" | "busy";
+
+const problem = (status: number, code: string): Response =>
+  Response.json({ status, code }, { status });
+
+/**
+ * The `/v2` component routes over components held in memory.
+ *
+ * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
+ * `PATCH page`, `DELETE page`) to what happens to the next ones: `lost` does the work and drops
+ * the reply, and `busy` answers 503 and does no work. Each request takes `delay` milliseconds.
+ */
+class PageServer {
+  readonly bodies = new Map<string, Body>();
+  readonly fixed = new Set<string>();
+  readonly withdrawn = new Set<string>();
+  readonly created = new Map<string, string>();
+  readonly faults: Record<string, Fault[]> = {};
+  calls: string[] = [];
+  now = 0;
+  delay = 0;
+  beforePatch: ((id: string) => void) | undefined;
+
+  client(options: Partial<TransportOptions> = {}): Client {
+    return clientOver(
+      new Transport({
+        baseUrl: `${site}/api/v1`,
+        apiKey: "fixture-key",
+        env: envFrom({}),
+        componentApi: "v2",
+        maxRetries: 2,
+        now: () => this.now,
+        sleep: (ms) => {
+          this.now += ms;
+          return Promise.resolve();
+        },
+        fetch: async (target, init) => this.#reply(new Request(target, init)),
+        ...options,
+      }),
+    );
+  }
+
+  get pages(): string[] {
+    return [...this.bodies.values()]
+      .filter(({ id, kind }) => kind === "page" && !this.withdrawn.has(id))
+      .map(({ id }) => id);
+  }
+
+  get writes(): string[] {
+    return this.calls.filter((call) => !call.startsWith("GET"));
+  }
+
+  async #reply(request: Request): Promise<Response> {
+    this.now += this.delay;
+    const url = new URL(request.url);
+    const id = url.pathname.split("/").at(-1)!;
+    const text = await request.text();
+    const sent = (text === "" ? {} : JSON.parse(text)) as Body;
+    const kind = request.method === "POST" ? sent.kind : this.bodies.get(id)?.kind;
+    const expand = url.searchParams.has("expand");
+    const call = `${request.method} ${expand ? "expand" : kind === "page" ? "page" : "card"}`;
+    this.calls.push(call);
+    const fault = this.faults[call]?.shift();
+    if (fault === "busy") return problem(503, "service_unavailable");
+    const answer =
+      request.method === "POST" ? this.#create(sent) : this.#answer(request, id, sent, expand);
+    if (fault === "lost") throw new TypeError("the connection closed");
+    return answer;
+  }
+
+  #create(sent: Body): Response {
+    const key = JSON.stringify(sent);
+    const held = this.created.get(key);
+    if (held !== undefined && !this.withdrawn.has(held)) return Response.json(this.#plain(held));
+    const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
+    this.created.set(key, id);
+    this.bodies.set(id, { ...sent, id, revision: 1 });
+    if (sent.snapshot !== undefined) this.fixed.add(id);
+    return Response.json(this.#plain(id), { status: 201 });
+  }
+
+  #answer(request: Request, id: string, sent: Body, expand: boolean): Response {
+    if (this.withdrawn.has(id)) return problem(410, "component_withdrawn");
+    if (request.method === "PATCH") this.beforePatch?.(id);
+    const body = this.bodies.get(id)!;
+    const etag = `"${id}-${body.revision}"`;
+    if (request.method === "GET") {
+      const items = expand ? { items: body.items!.map((item) => this.#drawn(item, id)) } : {};
+      return Response.json({ ...this.#plain(id), ...items }, { headers: { etag } });
+    }
+    if (request.headers.get("if-match") !== etag) return problem(412, "edit_conflict");
+    if (request.method === "DELETE") {
+      this.withdrawn.add(id);
+      return new Response(null, { status: 204 });
+    }
+    body.revision += 1;
+    if (sent.fix) this.fixed.add(id);
+    if (sent.items) body.items = sent.items;
+    return Response.json(this.#plain(id));
+  }
+
+  #plain(id: string): Record<string, unknown> {
+    const body = this.bodies.get(id)!;
+    const shown = { created_at: since, ...body };
+    if (body.kind === "page") return shown;
+    return { ...shown, drawn_on: { version: latest }, links: { version: `/v/${latest}` } };
+  }
+
+  /** A card as an expanded page shows it: an unpublished one is its id alone. */
+  #drawn(id: string, page: string): unknown {
+    if (this.bodies.get(id)!.published === false) return id;
+    const drawn = this.fixed.has(page) ? {} : { since };
+    return { ...this.#plain(id), drawn_on: { version: latest, ...drawn } };
+  }
+}
+
+const refused =
+  (code: string, ...named: string[]) =>
+  (error: unknown): boolean => {
+    assert(error instanceof InvalidRequestError);
+    assert.equal(error.code, code);
+    for (const text of named) assert(error.message.includes(text), error.message);
+    return true;
+  };
+
+test("a lost reply and an identical share leave one page", async () => {
+  const server = new PageServer();
+  server.faults["POST page"] = ["lost", "busy"];
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  const first = await client.share(card, { latest: true });
+  const second = await client.share(card, { latest: true });
+  assert.equal(second.id, first.id);
+  assert.deepEqual(server.pages, [first.id]);
+});
+
+test("a share after unshare makes a new page", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  const first = await client.share(card, { latest: true });
+  await client.unshare(first);
+  const second = await client.share(card, { latest: true });
+  assert.notEqual(second.id, first.id);
+  assert.deepEqual(server.pages, [second.id]);
+});
+
+for (const change of ["replaced", "fixed"] as const) {
+  test(`a share answered with a page since ${change} names that page`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const card = await client.cards.line(stored);
+    const other = await client.cards.bar(stored);
+    const first = await client.share(card, { latest: true });
+    if (change === "replaced") await client.share(other, { latest: true, replace: first });
+    else await client.snapshot(first);
+    await assert.rejects(
+      client.share(card, { latest: true }),
+      refused("edit_conflict", first.id, first.url),
+    );
+  });
+}
+
+for (const made of ["share", "snapshot"] as const) {
+  for (const given of ["value", "url"] as const) {
+    test(`replacing a page ${made} froze, by its ${given}, is refused before any write`, async () => {
+      const server = new PageServer();
+      const client = server.client();
+      const card = await client.cards.line(stored);
+      let saved = await client.share(card, { latest: made === "snapshot" });
+      if (made === "snapshot") saved = await client.snapshot(saved);
+      server.calls = [];
+      await assert.rejects(
+        client.share(card, { latest: true, replace: given === "value" ? saved : saved.url }),
+        refused("share_not_replaceable", saved.id),
+      );
+      assert.deepEqual(server.writes, []);
+    });
+  }
+}
+
+test("a page that draws nothing is replaced only by its Share", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  const live = await client.share(card, { latest: true });
+  server.bodies.get(server.bodies.get(live.id)!.items![0]!)!.published = false;
+  await assert.rejects(
+    client.share(card, { latest: true, replace: live.url }),
+    refused("share_not_replaceable"),
+  );
+  const changed = await client.share(card, { latest: true, replace: live });
+  assert.deepEqual([changed.id, changed.revision], [live.id, 2]);
+});
+
+test("a live page is replaced by its URL", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const live = await client.share(await client.cards.line(stored), { latest: true });
+  const other = await client.cards.bar(stored);
+  const changed = await client.share(other, { latest: true, replace: live.url });
+  assert.deepEqual([changed.id, changed.revision], [live.id, 2]);
+  assert.deepEqual(changed.dataUrls, live.dataUrls);
+});
+
+test("a page fixed after the check keeps its cards", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  const live = await client.share(card, { latest: true });
+  server.beforePatch = (id) => {
+    server.bodies.get(id)!.revision = 2;
+  };
+  await assert.rejects(
+    client.share(card, { latest: true, replace: live.url }),
+    refused("edit_conflict"),
+  );
+});
+
+test("an unpublished card is refused before the page is made", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const open = await client.cards.line(stored);
+  const kept = await client.keep(stored);
+  server.calls = [];
+  await assert.rejects(
+    client.share([open, kept], { latest: false }),
+    refused("invalid_argument", kept.id),
+  );
+  assert.deepEqual(server.writes, []);
+  const live = await client.share(kept, { latest: true });
+  assert.deepEqual(server.pages, [live.id]);
+});
+
+test("an error after the page is made names the page", async () => {
+  const server = new PageServer();
+  server.faults["GET expand"] = ["busy", "busy", "busy"];
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  await assert.rejects(client.share(card, { latest: false }), (error) => {
+    assert(error instanceof DfoError);
+    assert.equal(error.code, "service_unavailable");
+    assert.equal(server.pages.length, 1);
+    assert(error.message.includes(`${site}/s/${server.pages[0]}`), error.message);
+    return true;
+  });
+});
+
+test("a create whose replies are all lost says a page may exist", async () => {
+  const server = new PageServer();
+  server.faults["POST page"] = ["lost", "lost", "lost"];
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  await assert.rejects(client.share(card, { latest: true }), /may have published the page/);
+  const again = await client.share(card, { latest: true });
+  assert.deepEqual(server.pages, [again.id]);
+});
+
+for (const lost of [false, true]) {
+  test(`a repeated unshare succeeds (${lost ? "lost reply" : "second call"})`, async () => {
+    const server = new PageServer();
+    if (lost) server.faults["DELETE page"] = ["lost"];
+    const client = server.client();
+    const live = await client.share(await client.cards.line(stored), { latest: true });
+    await client.unshare(live);
+    await client.unshare(live.url);
+    assert.deepEqual(server.pages, []);
+  });
+}
+
+const calls: [
+  string,
+  number,
+  number,
+  (client: Client, card: Card, live: Share) => Promise<unknown>,
+][] = [
+  ["share", 6, 2, (client, card) => client.share(card, { latest: false })],
+  ["replace", 6, 2, (client, card, live) => client.share(card, { latest: true, replace: live })],
+  ["snapshot", 6, 2, (client, _card, live) => client.snapshot(live)],
+  ["unshare", 11, 1, (client, _card, live) => client.unshare(live)],
+  ["cite", 11, 1, (client) => client.cite(stored)],
+  [
+    "fileUrl",
+    11,
+    1,
+    (client) => {
+      const member = stored.members[0]!;
+      assert(isDatasetMember(member));
+      return client.fileUrl(member);
+    },
+  ],
+];
+for (const [name, seconds, sent, call] of calls) {
+  test(`one timeout bounds every request of ${name}`, async () => {
+    const server = new PageServer();
+    const client = server.client({ timeout: 10_000 });
+    const card = await client.cards.line(stored);
+    const live = await client.share(card, { latest: true });
+    server.calls = [];
+    server.delay = seconds * 1000;
+    await assert.rejects(call(client, card, live), (error) => {
+      assert(error instanceof DfoTimeoutError);
+      assert.equal(error.code, "deadline_exceeded");
+      return true;
+    });
+    assert.equal(server.calls.length, sent);
+  });
+}
+
+test("computed data is refused before any request", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  for (const call of [
+    () => client.cards.line(computed),
+    () => client.keep(computed),
+    () => client.cite(computed),
+  ])
+    await assert.rejects(call, refused("invalid_argument"));
+  assert.deepEqual(server.calls, []);
+});
+
+test("a write token is refused before any request", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  server.calls = [];
+  const writeToken = "shw_iGYq8-qYahz4BaNQ1NC1Dg";
+  for (const call of [
+    () => client.share(card, { latest: true, writeToken }),
+    () => client.snapshot(old, { writeToken }),
+    () => client.unshare(old, { writeToken }),
+  ])
+    await assert.rejects(call, refused("invalid_argument"));
+  assert.deepEqual(server.calls, []);
+});
+
+test("a default client refuses a v2 page before any request", async () => {
+  forgetEmittedWarnings();
+  const server = new PageServer();
+  const warned: DfoWarning[] = [];
+  const client = server.client({
+    componentApi: "v1",
+    onWarning: (warning) => {
+      if (warning instanceof DfoDeprecationWarning) warned.push(warning);
+    },
+  });
+  const url = `${site}/s/comp_${"1".padStart(26, "0")}` as const;
+  for (const call of [
+    () => client.history(url),
+    () => client.shownFrame(url),
+    () => client.fetch(url),
+    () => client.unshare(url),
+  ])
+    await assert.rejects(call, refused("invalid_argument", "componentApi"));
+  assert.deepEqual([server.calls, warned], [[], []]);
+});
+
+for (const fixed of [false, true]) {
+  test(`a dated read of a ${fixed ? "snapshot" : "live page"} says whether it can change`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const page = await client.share(await client.cards.line(stored), { latest: !fixed });
+    server.bodies.get(page.id)!.revisions = [{ revision: 1, created_at: since }];
+    assert.equal((await client.shownFrame(page, { asOf: "2026-04-01" })).newerNow, !fixed);
+    assert.equal((await client.shownFrame(page)).newerNow, false);
+  });
+}
+
+test("shownFrame refuses an unknown option", async () => {
+  const server = new PageServer();
+  const options = { as_of: "2026-04-01" } as object;
+  await assert.rejects(
+    server.client().shownFrame(old, options),
+    refused("invalid_argument", "as_of"),
+  );
+  assert.deepEqual(server.calls, []);
+});

@@ -147,7 +147,10 @@ export class Share {
   readonly embedUrl: ShareUrl;
   /** Public JSON URLs in v1 and CSV URLs in v2, in slot order. A live URL follows its slot
    *  through replacement. It answers not found when the slot is empty and stops serving when
-   *  the page is withdrawn. A v2 snapshot URL names the saved drawing and omits note-only slots. */
+   *  the page is withdrawn. A v2 snapshot URL names the saved drawing. In v2 a slot that shows a
+   *  note has no URL here, nor has a snapshot's slot whose card is unavailable, so an index in
+   *  this list can differ from the slot's number. The `slot` value in each URL is the slot's
+   *  number, and `client.fetch(share, { slot: n })` reads slot n. */
   readonly dataUrls: readonly string[];
   /** The share revision this value names, 1 for a new share. */
   readonly revision: number;
@@ -477,12 +480,21 @@ function pathOf(url: string): string {
 }
 
 /**
- * The id of the share `target` names, as `shareIdIn` reads it.
+ * The id of the share `target` names, as `shareIdIn` reads it. A `comp_` id names a `/v2` page,
+ * which only a caller that sets `components` reads.
  *
- * @throws {InvalidRequestError} `target` names no share (`invalid_argument`).
+ * @throws {InvalidRequestError} `target` names no share, or names a `/v2` page without
+ *   `components` (`invalid_argument`).
  */
-export function shareIdOf(target: unknown): string {
+export function shareIdOf(target: unknown, { components = false } = {}): string {
   const id = shareIdIn(target);
+  if (id?.startsWith("comp_") && !components) {
+    throw clientError("invalid_argument", {
+      detail:
+        `Share ${id} is a v2 page, which a client with componentApi: "v2" reads. Pass that ` +
+        "option to new Client, or set DFO_COMPONENT_API=v2.",
+    });
+  }
   if (id !== null) return id;
   throw clientError("invalid_argument", {
     detail:

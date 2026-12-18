@@ -600,11 +600,23 @@ class Client:
         )
 
     def keep(self, data: Dataset | DatasetRef, /) -> Card:
-        """Keep the exact version in an unpublished source component."""
+        """Keep the exact version in an unpublished source component.
+
+        Raises:
+            InvalidRequestError: The client has no `component_api="v2"`, or
+                `data` is data DFO computed (`invalid_argument`), and no request
+                is sent.
+        """
         return self.cards.keep(data)
 
     def cite(self, data: Dataset | DatasetRef, /) -> ComponentCitation:
-        """Cite the exact version and return its permanent link and citation."""
+        """Cite the exact version and return its permanent link and citation.
+
+        Raises:
+            InvalidRequestError: The client has no `component_api="v2"`, or
+                `data` is data DFO computed (`invalid_argument`), and no request
+                is sent.
+        """
         return self.cards.cite(data)
 
     def pin(self, data: Dataset, /) -> Dataset:
@@ -668,7 +680,9 @@ class Client:
         saves it nowhere else, so keep `share.write_token` with the share's URL
         and pass both to `unshare` or `snapshot` later. The client mints that
         token, so a create retried after a lost reply answers the first share
-        and spends no allowance.
+        and spends no allowance. With `component_api="v2"` the account key
+        authorises a change, no token is made or taken, and DFO answers an
+        identical create within 24 hours with the first page.
 
         Args:
             cards: A card from `cards`, or a list of them in slot order.
@@ -688,7 +702,10 @@ class Client:
                 `latest=False`, or `replace` is not a Share or a share URL
                 (`invalid_argument`), and no request is sent; DFO refused a
                 replace without a token (`write_token_required`) or of a
-                snapshot (`share_not_replaceable`).
+                snapshot (`share_not_replaceable`). With `component_api="v2"`,
+                a `write_token` is given or a card is unpublished
+                (`invalid_argument`), or the page an identical create made has
+                changed since (`edit_conflict`).
             PermissionDeniedError: The token is not the share's
                 (`write_token_invalid`).
             QuotaExceededError: The daily share allowance is spent

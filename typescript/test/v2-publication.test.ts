@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import { DatasetRef } from "../src/core/ref.ts";
 import { latestYear } from "../src/core/periods.ts";
-import { recordedJson } from "./support.ts";
+import { contractJson } from "./support.ts";
 import { Client } from "../src/client.ts";
-import { ContractError, DfoError } from "../src/errors.ts";
+import { forgetEmittedWarnings } from "../src/core/warnings.ts";
+import { ContractError, DfoDeprecationWarning, DfoError } from "../src/errors.ts";
+import type { DfoWarning } from "../src/errors.ts";
 
 const base = "https://developmentfinance.org";
 const page = `comp_${"0".repeat(25)}1`;
@@ -125,7 +127,7 @@ test("a live CSV link stays with the page slot when the card changes", async () 
     },
     { componentApi: "v2" },
   );
-  const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+  const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
   const live = await sdk.share(await sdk.cards.line(ref), { latest: true });
   const changed = await sdk.share(await sdk.cards.line(ref), { latest: true, replace: live });
@@ -210,7 +212,7 @@ for (const phase of [
       },
       { componentApi: "v2" },
     );
-    const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+    const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
     const ref = DatasetRef.fromJSON(reading.ref);
     const first = await sdk.cards.line(ref);
     const latter = await sdk.cards.line(ref);
@@ -219,7 +221,16 @@ for (const phase of [
       assert.equal(saved.revision, 1);
       assert.equal(saved.latest, false);
       assert.equal(new URL(saved.dataUrls[0]!).searchParams.get("content_version"), latest);
-    } else await assert.rejects(() => sdk.share([first, latter], { latest: false }), ContractError);
+    } else
+      await assert.rejects(
+        () => sdk.share([first, latter], { latest: false }),
+        (error) => {
+          assert(error instanceof DfoError);
+          assert.equal(error.code, phase === "replay" ? "edit_conflict" : "contract_violation");
+          if (calls.length > 0) assert(error.message.includes(`${base}/s/${page}`));
+          return true;
+        },
+      );
     assert.deepEqual(
       calls,
       phase === "missing_version" ? [] : phase === "replay" ? ["POST"] : ["POST", "GET"],
@@ -346,6 +357,8 @@ test("a stale v2 delete supplies the strong validator and surfaces the conflict"
 
 test("an unmapped legacy share falls back only for reads", async () => {
   const paths: string[] = [];
+  const warned: string[] = [];
+  forgetEmittedWarnings();
   const sdk = gateway(
     (request) => {
       const path = new URL(request.url).pathname;
@@ -361,11 +374,17 @@ test("an unmapped legacy share falls back only for reads", async () => {
         });
       return Response.json({ mode: "snapshot", slots: [{}] });
     },
-    { componentApi: "v2" },
+    {
+      componentApi: "v2",
+      onWarning: (warning: DfoWarning) => {
+        if (warning instanceof DfoDeprecationWarning) warned.push(warning.message);
+      },
+    },
   );
 
   assert.deepEqual(await sdk.history(old), []);
   assert.equal((await sdk.shownFrame(old)).contentVersion, earlier);
+  assert.deepEqual(warned, []);
   await assert.rejects(
     () => sdk.unshare(old),
     (error) => error instanceof DfoError && error.code === "not_found",
@@ -420,6 +439,7 @@ test("shownFrame uses the draw history as of the selected date", async () => {
             revision: 1,
             source: { dataset },
             title: "A drawing",
+            drawn_on: { version: latest, since: "2026-03-01T00:00:00Z" },
             history: [
               { version: latest, since: "2026-03-01T00:00:00Z", revision: 1 },
               { version: earlier, since: "2026-01-01T00:00:00Z", revision: 1 },
@@ -536,7 +556,7 @@ test("history lists only draws active while the page slot held the card", async 
 });
 
 test("card windows, filters and comparisons use the baked intent", async () => {
-  const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+  const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
   const sent: Record<string, unknown>[] = [];
   const sdk = gateway(

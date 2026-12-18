@@ -20,6 +20,9 @@ window; with `compare_to` its window runs from `compare_to` to `year`, and its
 The create carries a `cmw_` write token the client mints, which makes a retry
 of the same create answer the first card instead of storing a second one.
 
+With `component_api="v2"`, `dfo._sync._datasets.components` stores the card, which draws
+a dataset version. A computed frame is refused before any request.
+
 `Cards` holds the `client.cards` calls.
 """
 
@@ -46,7 +49,7 @@ from dfo._datasets.publication import (
     read_card,
 )
 from dfo._datasets.recipe import Year
-from dfo._sync._datasets.components import cite_version, create_card_v2
+from dfo._sync._datasets.components import cite_version, create_card_v2, stored_version
 from dfo._sync._http.transport import Transport
 
 CARDS_PATH = "/presentation/components"
@@ -73,7 +76,13 @@ def create_card(
     """
     ref = _one_version(data, transport.caller)
     if transport.component_base_url is not None:
-        return create_card_v2(transport, kind, ref, intent)
+        return create_card_v2(
+            transport,
+            kind,
+            ref,
+            intent,
+            deadline=transport.deadline(transport.timeout),
+        )
     warn_v1(f"cards.{kind}", "component")
     deadline = transport.deadline(transport.timeout)
     (member,) = ref.members
@@ -383,14 +392,26 @@ class Cards:
 
     def keep(self, data: Source, /) -> Card:
         """Create an unpublished source component for the dataset's exact version."""
-        ref = _one_version(data, self._transport.caller)
-        return create_card_v2(self._transport, "source", ref, {}, published=False)
+        transport = self._transport
+        return create_card_v2(
+            transport,
+            "source",
+            _one_version(data, transport.caller),
+            {},
+            published=False,
+            deadline=transport.deadline(transport.timeout),
+        )
 
     def cite(self, data: Source, /) -> ComponentCitation:
         """Cite the exact version and return its citation and permanent link."""
-        (member,) = _one_version(data, self._transport.caller).members
-        dataset, version = member_version(member)
-        return cite_version(self._transport, dataset, version)
+        transport = self._transport
+        dataset, version = stored_version(_one_version(data, transport.caller))
+        return cite_version(
+            transport,
+            dataset,
+            version,
+            deadline=transport.deadline(transport.timeout),
+        )
 
     def source(self, data: Source, /) -> Card:
         """The source, licence, dates and citation of a version's data.

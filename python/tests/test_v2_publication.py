@@ -1,6 +1,7 @@
 """The opt-in SDK uses v2 graph and exact component routes through a gateway."""
 
 import json
+import warnings
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
@@ -8,7 +9,7 @@ import httpx2
 import pytest
 
 from dfo._client.client import AsyncClient, Session
-from dfo._core.errors import ContractError, DfoError
+from dfo._core.errors import ContractError, DfoDeprecationWarning, DfoError
 from dfo._core.periods import latest_year
 from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import dataset
@@ -29,9 +30,8 @@ def client(handler, **options) -> AsyncClient:
     transport = AsyncTransport(
         base_url=BASE,
         api_key="fixture-key",
-        max_retries=0,
         http_transport=httpx2.MockTransport(handler),
-        **options,
+        **{"max_retries": 0, **options},
     )
     return AsyncClient._over(Session(transport, None))
 
@@ -239,8 +239,13 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                 LATEST
             ]
         else:
-            with pytest.raises(ContractError):
+            with pytest.raises(DfoError) as error:
                 await api.share([first, second], latest=False)
+            assert error.value.code == (
+                "edit_conflict" if phase == "replay" else "contract_violation"
+            )
+            if page_calls:
+                assert f"/s/{PAGE}" in str(error.value)
     assert page_calls == (
         []
         if phase == "missing_version"
@@ -364,8 +369,10 @@ async def test_unmapped_old_share_reads_fall_back_without_retrying_mutations():
         return httpx2.Response(200, json={"mode": "snapshot", "slots": [{}]})
 
     async with client(reply, component_api="v2") as api:
-        assert await api.history(OLD) == ()
-        assert (await api.shown_frame(OLD)).content_version == EARLIER
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DfoDeprecationWarning)
+            assert await api.history(OLD) == ()
+            assert (await api.shown_frame(OLD)).content_version == EARLIER
         with pytest.raises(DfoError) as error:
             await api.unshare(OLD)
         assert error.value.code == "not_found"
@@ -405,6 +412,28 @@ async def test_share_reads_preserve_withdrawal_and_missing_canonical_targets(
     ]
 
 
+@pytest.mark.parametrize(
+    ("asked", "version"),
+    [("2026-03-01T10:00:00.123400Z", EARLIER), ("2026-03-01T10:00:00.123500Z", LATEST)],
+)
+async def test_as_of_compares_microseconds(asked, version):
+    history = [
+        {"version": LATEST, "since": "2026-03-01T10:00:00.123456Z", "revision": 1},
+        {"version": EARLIER, "since": "2026-01-01T00:00:00Z", "revision": 1},
+    ]
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        item = card(source={"dataset": DATASET}, history=history)
+        revisions = [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}]
+        return httpx2.Response(200, json={**page(items=[item]), "revisions": revisions})
+
+    async with client(reply, component_api="v2") as api:
+        shown = await api.shown_frame(
+            f"https://developmentfinance.org/s/{PAGE}", as_of=asked
+        )
+    assert shown.content_version == version
+
+
 async def test_shown_frame_as_of_uses_the_draw_history():
     def reply(request: httpx2.Request) -> httpx2.Response:
         assert request.url.params.get("expand") == "items"
@@ -412,6 +441,7 @@ async def test_shown_frame_as_of_uses_the_draw_history():
             1,
             source={"dataset": DATASET},
             title="A drawing",
+            drawn_on={"version": LATEST, "since": "2026-03-01T00:00:00Z"},
             history=[
                 {"version": LATEST, "since": "2026-03-01T00:00:00Z", "revision": 1},
                 {"version": EARLIER, "since": "2026-01-01T00:00:00Z", "revision": 1},

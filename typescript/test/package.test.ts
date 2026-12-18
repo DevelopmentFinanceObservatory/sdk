@@ -241,6 +241,7 @@ test("each entry point exports these names and no others", async () => {
       "ShareOptions",
       "ShareUrl",
       "ShownFrame",
+      "ShownFrameOptions",
       "SourceKey",
       "SourceKind",
       "SourceReason",
