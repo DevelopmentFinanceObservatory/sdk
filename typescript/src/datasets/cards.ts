@@ -18,7 +18,8 @@
  * create answer the first card instead of storing a second one.
  */
 
-import { warnV1 } from "../core/warnings.ts";
+import { citeVersion, createCardV2 } from "./components.ts";
+import type { ComponentCitation } from "./components.ts";
 import { Dataset, datasetTable } from "./dataset.ts";
 import { columnValues } from "./parquet.ts";
 import { CARD_TYPES, readCard } from "./publication.ts";
@@ -33,11 +34,15 @@ import { periodObject } from "../core/periods.ts";
 import { quoted, trimEnd } from "../core/text.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
 import { describing } from "../core/trace.ts";
+import { warnV1 } from "../core/warnings.ts";
 import type { Transport } from "../http/transport.ts";
 
 const CARDS_PATH = "/presentation/components";
 /** The column every frame names its variable in. */
 const STAT_VAR = "stat_var";
+
+/** Frame columns and values a component draws. */
+export type CardSelection = Readonly<Record<string, string | readonly string[]>>;
 
 /** A line, bar or table card's options. */
 export type CardOptions = {
@@ -46,6 +51,8 @@ export type CardOptions = {
   window?: readonly [start: Year, end: Year];
   /** The card's title; none lets DFO title it. */
   title?: string;
+  /** Restricts the drawing to named frame coordinates. */
+  select?: CardSelection;
 };
 
 /** How a stat card works out its change since `compareTo`: `percent`, the difference as a
@@ -64,14 +71,21 @@ export type StatOptions = {
   change?: StatChange;
   /** The card's title; none lets DFO title it. */
   title?: string;
+  /** Restricts the drawing to named frame coordinates. */
+  select?: CardSelection;
 };
 
-const CARD_OPTIONS = declareOptions<CardOptions>("cards", { window: true, title: true });
+const CARD_OPTIONS = declareOptions<CardOptions>("cards", {
+  window: true,
+  title: true,
+  select: true,
+});
 const STAT_OPTIONS = declareOptions<StatOptions>("cards.stat", {
   year: true,
   compareTo: true,
   change: true,
   title: true,
+  select: true,
 });
 
 /** A stat card's `change` words, in the card schema's derivations: `difference` is its
@@ -97,6 +111,7 @@ async function createCard(
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
   const ref = oneVersion(data);
+  if (transport.componentBaseUrl !== null) return createCardV2(transport, kind, ref, intent);
   warnV1(`cards.${kind}`, "component", (warning) => {
     transport.warn(warning);
   });
@@ -105,7 +120,9 @@ async function createCard(
   const frame = { spec_id: specId, content_version: contentVersion };
   const body: Record<string, unknown> = { type: CARD_TYPES[kind], frame_ref: frame, ...intent };
   if (kind !== "source") {
-    body["select"] = { [STAT_VAR]: await variables(transport, data, frame, deadline) };
+    const select = isRecord(intent.select) ? { ...intent.select } : {};
+    if (!(STAT_VAR in select)) select[STAT_VAR] = await variables(transport, data, frame, deadline);
+    body["select"] = select;
   }
   const response = await transport.request({
     path: CARDS_PATH,
@@ -115,6 +132,25 @@ async function createCard(
   return describing(response.traceId, () =>
     readCard(response.body, `POST ${CARDS_PATH}`, kind, ref),
   );
+}
+
+function selected(select: CardSelection | undefined): Record<string, unknown> {
+  if (select === undefined) return {};
+  if (
+    !isRecord(select) ||
+    Object.entries(select).some(
+      ([column, values]) =>
+        !column ||
+        (Array.isArray(values)
+          ? values.length === 0 ||
+            values.some((value: unknown) => typeof value !== "string" || !value)
+          : typeof values !== "string" || !values),
+    )
+  )
+    throw clientError("invalid_argument", {
+      detail: "select maps frame columns to non-empty values.",
+    });
+  return Object.keys(select).length > 0 ? { select } : {};
 }
 
 /** A write token as DFO mints one: `prefix` and 16 random bytes in unpadded URL-safe base64,
@@ -274,8 +310,12 @@ export class Cards {
   }
 
   #windowed(kind: CardKind, data: Dataset | DatasetRef, options?: CardOptions): Promise<Card> {
-    const { window, title } = checkOptions(CARD_OPTIONS, options);
-    return createCard(this.#transport, kind, data, { ...windowed(window), ...titled(title) });
+    const { window, title, select } = checkOptions(CARD_OPTIONS, options);
+    return createCard(this.#transport, kind, data, {
+      ...windowed(window),
+      ...titled(title),
+      ...selected(select),
+    });
   }
 
   /**
@@ -313,8 +353,21 @@ export class Cards {
    *   `retryAfterMs` says when it resets.
    */
   async stat(data: Dataset | DatasetRef, options: StatOptions = {}): Promise<Card> {
-    const intent = statIntent(checkOptions(STAT_OPTIONS, options));
+    const call = checkOptions(STAT_OPTIONS, options);
+    const intent = { ...statIntent(call), ...selected(call.select) };
     return createCard(this.#transport, "stat", data, intent);
+  }
+
+  /** Keeps one exact version with an unpublished source. */
+  keep(data: Dataset | DatasetRef): Promise<Card> {
+    return createCardV2(this.#transport, "source", oneVersion(data), {}, false);
+  }
+
+  /** Cites one exact version permanently and returns its citation and URL. */
+  cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
+    const [member] = oneVersion(data).members;
+    const [dataset, version] = memberVersion(member!);
+    return citeVersion(this.#transport, dataset, version);
   }
 
   /**

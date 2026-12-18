@@ -16,7 +16,7 @@ This module is sync and shared by both clients.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -73,6 +73,18 @@ _MONTHS = (
 )
 
 
+type CardSelection = Mapping[str, str | Sequence[str]]
+"""The frame coordinates a card binds, by column name."""
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentCitation:
+    """The citation text and the permanent URL of the cited version."""
+
+    text: str
+    url: str
+
+
 @dataclass(frozen=True, slots=True)
 class Card:
     """A card DFO stores and draws from one frame.
@@ -82,15 +94,16 @@ class Card:
     retention when the card was made.
 
     Attributes:
-        id: The card's id, `cmp_<...>`.
+        id: The card's id, `cmp_<...>` in v1 and `comp_<...>` in v2.
         revision: The card revision this value names, 1 for a new card.
         kind: What the card draws.
         ref: The exact version the card draws, which `dfo.fetch(card.ref)`
             reads back.
         title: The title the card shows, DFO's own when none was given. None
             for a source card, which shows no title.
-        write_token: The `cmw_` token that grants revising the card. Keep it
-            as a secret; the repr leaves it out.
+        write_token: The v1 `cmw_` token for revising the card. Keep it as a
+            secret. The repr leaves it out. Empty for v2 cards, which use
+            account credentials.
         held_until: The date the version the card draws stops being
             guaranteed, 30 days after DFO stored it, when the card was made.
             None when pinned or when DFO holds no record of the version.
@@ -131,14 +144,14 @@ class Share:
     """Cards published under one link, each in a numbered slot.
 
     Attributes:
-        id: The share's id, 8 letters and digits.
+        id: An eight-character v1 share id or a v2 `comp_<...>` page id.
         url: The share's page, `/s/<id>`.
         embed_url: The share's embeddable page, `/embed/<id>`.
-        data_urls: One JSON data URL per slot, in slot order. A slot keeps its
-            URL when the share's cards are replaced, so `data_urls[0]` always
-            reads the first slot. A slot a replacement left without a card
-            keeps its URL, which answers not found. Any page may read them,
-            with no key.
+        data_urls: Public JSON URLs in v1 and CSV URLs in v2, in slot order.
+            A live URL follows its slot through replacement. It answers not
+            found when the slot is empty and stops serving when the page is
+            withdrawn. A v2 snapshot URL names the saved drawing and omits
+            note-only slots.
         revision: The share revision this value names, 1 for a new share.
         latest: True for a live share, which follows new data and takes new
             cards; False for a snapshot, which keeps the versions its cards
@@ -432,7 +445,10 @@ def share_id_in(target: object) -> str | None:
         if (
             len(segments) >= 2
             and segments[-2] in _SHARE_PAGES
-            and SHARE_ID.fullmatch(segments[-1])
+            and (
+                SHARE_ID.fullmatch(segments[-1])
+                or re.fullmatch(r"comp_[0-9A-HJKMNP-TV-Z]{26}", segments[-1])
+            )
         ):
             return segments[-1]
     return None

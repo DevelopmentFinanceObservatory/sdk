@@ -47,7 +47,9 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import (
+    ComponentApi,
     DataApi,
+    GraphApi,
     Layout,
     PriceBasis,
     SearchApi,
@@ -56,7 +58,15 @@ from dfo._core.types import (
 )
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
-from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
+from dfo._datasets.publication import (
+    Card,
+    ComponentCitation,
+    Moment,
+    Served,
+    Share,
+    ShareTarget,
+    ShownFrame,
+)
 from dfo._datasets.recipe import Recipe
 from dfo._datasets.stored_versions import StoredTarget, StoredVersions
 from dfo._generated.wire import ResolveKind
@@ -123,6 +133,8 @@ def configure(
     data_api: DataApi | None = None,
     v2_base_url: str | None = None,
     search_api: SearchApi | None = None,
+    component_api: ComponentApi | None = None,
+    graph_api: GraphApi | None = None,
 ) -> None:
     """Replace the client `dfo.search` and `dfo.fetch` use.
 
@@ -162,6 +174,8 @@ def configure(
         data_api=data_api,
         v2_base_url=v2_base_url,
         search_api=search_api,
+        component_api=component_api,
+        graph_api=graph_api,
     )
     with _lock:
         _install(client)
@@ -397,6 +411,23 @@ def fetch(
         progress=progress,
         cache=session.cache,
     )
+
+
+def keep(data: Dataset | DatasetRef, /) -> Card:
+    """Keep the exact version in an unpublished source component."""
+    return default_client().keep(data)
+
+
+def cite(data: Dataset | DatasetRef, /) -> ComponentCitation:
+    """Cite the exact version and return its citation and permanent link."""
+    return default_client().cite(data)
+
+
+def shown_frame(
+    share: ShareTarget, /, *, slot: int | None = None, as_of: Moment | None = None
+) -> ShownFrame:
+    """The exact version a share draws or drew at the specified time."""
+    return default_client().shown_frame(share, slot=slot, as_of=as_of)
 
 
 def pin(data: Dataset, /) -> Dataset:

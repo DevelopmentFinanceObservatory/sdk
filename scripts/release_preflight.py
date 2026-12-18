@@ -33,7 +33,7 @@ with no key:
    per partition.
 6. The StatVar list. `lookup.stat_vars()` must return a complete list with rows,
    and a filter on a source its first row names must return rows. A failure
-   means production does not serve `GET /graph/variables/table` anonymously.
+   means production does not serve `GET /v2/graph/node?kind=indicator&format=parquet` anonymously.
 7. Following a source. A search for German ODA to Kenya must answer with a part
    that offers another source row, and `answer.follow` with that row's key must
    return a new answer whose part reads from the followed source. A failure means
@@ -429,7 +429,11 @@ def main() -> int:
     # api_key=False skips DFO_API_KEY and the credentials file, so the run is
     # anonymous on every machine.
     with Client(
-        api_key=False, cache=False, base_url=arguments.base_url, headers=headers
+        api_key=False,
+        cache=False,
+        base_url=arguments.base_url,
+        headers=headers,
+        graph_api="v2",
     ) as client:
         try:
             if arguments.apis:

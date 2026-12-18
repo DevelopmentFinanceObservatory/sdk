@@ -5,7 +5,7 @@ client the caller builds. `dfo.configure` sets the client they use.
 """
 
 from dfo._client.default import default_client
-from dfo._datasets.publication import Card, Source, StatChange
+from dfo._datasets.publication import Card, CardSelection, Source, StatChange
 from dfo._datasets.recipe import Year
 
 
@@ -15,6 +15,7 @@ def line(
     *,
     window: tuple[Year, Year] | None = None,
     title: str | None = None,
+    select: CardSelection | None = None,
 ) -> Card:
     """A line chart with one line per series, over time.
 
@@ -25,13 +26,14 @@ def line(
             `(latest_year(-9), latest_year())`, which DFO settles each time the
             card is drawn; None draws every year.
         title: The chart's title; None lets DFO title it.
+        select: Frame columns and values that restrict the card's drawing.
 
     Raises:
         InvalidRequestError: `data` holds no version, several, or no rows, or an
             argument is malformed (`invalid_argument`), and no request is sent;
             or DFO refused the card.
     """
-    return default_client().cards.line(data, window=window, title=title)
+    return default_client().cards.line(data, window=window, title=title, select=select)
 
 
 def bar(
@@ -40,10 +42,11 @@ def bar(
     *,
     window: tuple[Year, Year] | None = None,
     title: str | None = None,
+    select: CardSelection | None = None,
 ) -> Card:
     """A bar chart that compares the series' members or the years. Takes
     `line`'s arguments."""
-    return default_client().cards.bar(data, window=window, title=title)
+    return default_client().cards.bar(data, window=window, title=title, select=select)
 
 
 def table(
@@ -52,9 +55,10 @@ def table(
     *,
     window: tuple[Year, Year] | None = None,
     title: str | None = None,
+    select: CardSelection | None = None,
 ) -> Card:
     """A table of every series over the years. Takes `line`'s arguments."""
-    return default_client().cards.table(data, window=window, title=title)
+    return default_client().cards.table(data, window=window, title=title, select=select)
 
 
 def stat(
@@ -65,6 +69,7 @@ def stat(
     compare_to: Year | None = None,
     change: StatChange = "difference",
     title: str | None = None,
+    select: CardSelection | None = None,
 ) -> Card:
     """One headline value of a single series, with its change since another year.
 
@@ -78,6 +83,7 @@ def stat(
             in the data's unit; or `percent`, that difference as a percentage of
             the earlier value, where 25.0 is a 25% rise.
         title: The card's title; None lets DFO title it.
+        select: Frame columns and values that identify the single series.
 
     Raises:
         InvalidRequestError: `compare_to` is given without `year`, or `change`
@@ -85,7 +91,12 @@ def stat(
             or DFO refused the card.
     """
     return default_client().cards.stat(
-        data, year=year, compare_to=compare_to, change=change, title=title
+        data,
+        year=year,
+        compare_to=compare_to,
+        change=change,
+        title=title,
+        select=select,
     )
 
 

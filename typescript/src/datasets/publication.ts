@@ -64,7 +64,7 @@ type CardFields = {
  *  the first share that includes it pins the version it draws, which `heldUntil` and `pinned`
  *  do not follow. */
 export class Card {
-  /** The card's id, `cmp_<...>`. */
+  /** The card's id, `cmp_<...>` in v1 and `comp_<...>` in v2. */
   readonly id: string;
   /** The card revision this value names, 1 for a new card. */
   readonly revision: number;
@@ -139,15 +139,15 @@ type ShareFields = {
 
 /** Cards published under one link, each in a numbered slot. */
 export class Share {
-  /** The share's id, 8 letters and digits. */
+  /** An eight-character v1 share id or a v2 `comp_<...>` page id. */
   readonly id: string;
   /** The share's page, `/s/<id>`. */
   readonly url: ShareUrl;
   /** The share's embeddable page, `/embed/<id>`. */
   readonly embedUrl: ShareUrl;
-  /** One JSON data URL per slot, in slot order. A slot keeps its URL when the share's cards are
-   *  replaced, so `dataUrls[0]` always reads the first slot. A slot a replacement left without
-   *  a card keeps its URL, which answers not found. Any page may read them, with no key. */
+  /** Public JSON URLs in v1 and CSV URLs in v2, in slot order. A live URL follows its slot
+   *  through replacement. It answers not found when the slot is empty and stops serving when
+   *  the page is withdrawn. A v2 snapshot URL names the saved drawing and omits note-only slots. */
   readonly dataUrls: readonly string[];
   /** The share revision this value names, 1 for a new share. */
   readonly revision: number;
@@ -194,7 +194,7 @@ export class Share {
 }
 
 /** A served frame's fields, as the client reads them from a history reply. */
-type ServedFields = {
+export type ServedFields = {
   readonly slot: number;
   readonly cardId: string | null;
   readonly cardRevision: number | null;
@@ -452,15 +452,17 @@ function retentionOf(
  * `https://developmentfinance.org/s/k3Qx8vTa`, on any host, with a trailing slash or a query
  * allowed; null when it is neither.
  */
+function isShareId(value: string): boolean {
+  return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
+}
+
 export function shareIdIn(target: unknown): string | null {
   if (target instanceof Share) return target.id;
   if (typeof target !== "string") return null;
   const path = pathOf(target);
   const segments = trimTrailingSlashes(path).split("/");
   const [page, id] = segments.slice(-2);
-  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && SHARE_ID.test(id ?? "")
-    ? id!
-    : null;
+  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && isShareId(id ?? "") ? id! : null;
 }
 
 /** The path of `url`, read against a placeholder base so a bare path reads too, or "" when it

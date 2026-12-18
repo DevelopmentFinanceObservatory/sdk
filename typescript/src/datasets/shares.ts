@@ -40,7 +40,14 @@
  * A share id that names no share, or one taken down, refuses 404 `not_found`.
  */
 
-import { warnV1 } from "../core/warnings.ts";
+import {
+  LegacyShareNotMappedError,
+  historyV2,
+  shareV2,
+  shownFrameV2,
+  snapshotV2,
+  withdrawV2,
+} from "./components.ts";
 import { mintToken } from "./cards.ts";
 import {
   asOfMoment,
@@ -70,6 +77,7 @@ import {
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { quoted } from "../core/text.ts";
 import { describing } from "../core/trace.ts";
+import { warnV1 } from "../core/warnings.ts";
 import type { JsonResponse, Transport } from "../http/transport.ts";
 
 const SHARES_PATH = "/presentation/shares";
@@ -116,8 +124,9 @@ export async function share(
   cards: unknown,
   options: ShareOptions,
 ): Promise<Share> {
-  const shown = shownCards(cards);
   const { latest, replace, writeToken } = checkOptions(SHARE, options);
+  if (transport.componentBaseUrl !== null) return shareV2(transport, cards, latest, replace);
+  const shown = shownCards(cards);
   if (typeof latest !== "boolean") {
     throw clientError("invalid_argument", {
       detail:
@@ -173,6 +182,7 @@ export async function snapshot(
   options?: WriteTokenOptions,
 ): Promise<Share> {
   const { writeToken } = checkOptions(SNAPSHOT, options);
+  if (transport.componentBaseUrl !== null) return snapshotV2(transport, target);
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   const path = `${SHARES_PATH}/${id}/snapshot`;
@@ -200,6 +210,7 @@ export async function unshare(
   options?: WriteTokenOptions,
 ): Promise<void> {
   const { writeToken } = checkOptions(UNSHARE, options);
+  if (transport.componentBaseUrl !== null) return withdrawV2(transport, target);
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   warnV1("unshare", "component", (warning) => {
@@ -225,6 +236,14 @@ export async function history(
   target: unknown,
   wait?: Wait,
 ): Promise<readonly Served[]> {
+  if (transport.componentBaseUrl !== null) {
+    try {
+      return await historyV2(transport, target, wait?.deadline);
+    } catch (error) {
+      if (!(error instanceof LegacyShareNotMappedError)) throw error;
+    }
+  }
+  shareIdOf(target);
   warnV1("history", "component", (warning) => {
     transport.warn(warning);
   });
@@ -271,6 +290,13 @@ export async function shownFrame(
   { slot, asOf }: { slot?: unknown; asOf?: unknown },
   wait: Wait,
 ): Promise<ShownFrame> {
+  if (transport.componentBaseUrl !== null) {
+    try {
+      return await shownFrameV2(transport, target, slot, asOf, wait.deadline);
+    } catch (error) {
+      if (!(error instanceof LegacyShareNotMappedError)) throw error;
+    }
+  }
   const shareId = shareIdOf(target);
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);

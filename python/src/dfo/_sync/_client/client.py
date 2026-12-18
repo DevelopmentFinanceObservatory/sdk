@@ -36,7 +36,9 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import (
+    ComponentApi,
     DataApi,
+    GraphApi,
     Layout,
     PriceBasis,
     SearchApi,
@@ -46,7 +48,15 @@ from dfo._core.types import (
 from dfo._datasets.build import Entities, response_json
 from dfo._datasets.cache import Cache
 from dfo._datasets.dataset import Dataset
-from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
+from dfo._datasets.publication import (
+    Card,
+    ComponentCitation,
+    Moment,
+    Served,
+    Share,
+    ShareTarget,
+    ShownFrame,
+)
 from dfo._datasets.recipe import Recipe
 from dfo._datasets.stored_versions import (
     HEADS_PATH,
@@ -64,6 +74,7 @@ from dfo._sync._datasets.pin import pin as pin_versions
 from dfo._sync._datasets.resolve import fetch
 from dfo._sync._datasets.shares import history as share_history
 from dfo._sync._datasets.shares import share as publish
+from dfo._sync._datasets.shares import shown_frame as read_shown_frame
 from dfo._sync._datasets.shares import snapshot as fix_share
 from dfo._sync._datasets.shares import unshare as take_down
 from dfo._sync._http.transport import Transport
@@ -105,6 +116,8 @@ class Client:
         data_api: DataApi | None = None,
         v2_base_url: str | None = None,
         search_api: SearchApi | None = None,
+        component_api: ComponentApi | None = None,
+        graph_api: GraphApi | None = None,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -150,6 +163,10 @@ class Client:
                 and read the `/v2` answer into the same `Answer`, whose
                 definite parts name dataset ids. It needs `data_api="v2"`.
                 None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
+            component_api: `"v2"` uses the component routes for cards and shares.
+                None uses `DFO_COMPONENT_API`, defaulting to `"v1"`.
+            graph_api: `"v2"` uses the node routes for graph lookups.
+                None uses `DFO_GRAPH_API`, defaulting to `"v1"`.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -181,6 +198,8 @@ class Client:
             data_api=data_api,
             v2_base_url=v2_base_url,
             search_api=search_api,
+            component_api=component_api,
+            graph_api=graph_api,
         )
         self._attach(Session(transport, local))
 
@@ -580,6 +599,14 @@ class Client:
             cache=self._session.cache,
         )
 
+    def keep(self, data: Dataset | DatasetRef, /) -> Card:
+        """Keep the exact version in an unpublished source component."""
+        return self.cards.keep(data)
+
+    def cite(self, data: Dataset | DatasetRef, /) -> ComponentCitation:
+        """Cite the exact version and return its permanent link and citation."""
+        return self.cards.cite(data)
+
     def pin(self, data: Dataset, /) -> Dataset:
         """Keep `data`'s exact versions fetchable by its ref with no time limit,
         and return the same Dataset, now pinned.
@@ -732,6 +759,24 @@ class Client:
         transport = self._session.transport
         return share_history(
             transport, share, deadline=transport.deadline(transport.timeout)
+        )
+
+    def shown_frame(
+        self,
+        share: ShareTarget,
+        /,
+        *,
+        slot: int | None = None,
+        as_of: Moment | None = None,
+    ) -> ShownFrame:
+        """The exact version a page slot draws now or drew at the specified time."""
+        transport = self._session.transport
+        return read_shown_frame(
+            transport,
+            share,
+            slot=slot,
+            as_of=as_of,
+            deadline=transport.deadline(transport.timeout),
         )
 
     def stored_versions(

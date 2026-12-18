@@ -12,10 +12,9 @@
  * `statVars` reads a Parquet table through `stat-vars.ts`.
  */
 
-import { warnV1 } from "../core/warnings.ts";
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
-import { clientWarning, warnOnce } from "../core/warnings.ts";
+import { clientWarning, warnOnce, warnV1 } from "../core/warnings.ts";
 import { isRecord } from "../core/json.ts";
 import { checkRequired } from "../core/strict.ts";
 import type { JsonType } from "../core/strict.ts";
@@ -208,6 +207,42 @@ export class Lookup {
       ...(codeSystem === undefined ? {} : { code_system: codeSystem }),
       ...(expandMembers ? { expand: ["members"] } : {}),
     };
+    const graph = this.#transport.graphBaseUrl;
+    if (graph !== null) {
+      const url = new URL(`${graph.href.replace(/\/$/, "")}/graph/node`);
+      url.searchParams.set("view", "typed");
+      for (const name of body.texts) url.searchParams.append("name", name);
+      for (const kind of kinds ?? []) url.searchParams.append("kinds", kind);
+      if (codeSystem !== undefined) url.searchParams.set("code_system", codeSystem);
+      if (expandMembers) url.searchParams.set("expand_members", "true");
+      const response = await this.#transport.request({
+        url: url.href,
+        ...callOptions(this.#transport, call),
+      });
+      const reply = lookupBody(response, "NameLookup", { items: "array" });
+      if (!Array.isArray(reply.items) || reply.items.length !== body.texts.length)
+        throw clientError("contract_violation", {
+          detail: "The node lookup did not answer every name.",
+        });
+      const results: unknown[] = reply.items.map((row: unknown, index: number) => {
+        if (!isRecord(row) || row.name !== body.texts[index])
+          throw clientError("contract_violation", {
+            detail: "The node lookup echoed another name.",
+          });
+        return row.resolution;
+      });
+      checkResults({ results });
+      return Object.freeze(
+        (results as ResolveResponse["results"]).map((result, index) => {
+          const trimmed = body.texts[index]?.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+          if (result.input !== trimmed)
+            throw clientError("contract_violation", {
+              detail: "The node lookup resolved another name.",
+            });
+          return new Match(result);
+        }),
+      );
+    }
     warnV1("lookup.resolve", "graph", (warning) => {
       this.#transport.warn(warning);
     });
@@ -235,6 +270,25 @@ export class Lookup {
   async node(dcid: string, options: NodeOptions = {}): Promise<Node> {
     const call = checkOptions(NODE_OPTIONS, options);
     checkDcid(dcid);
+    const graph = this.#transport.graphBaseUrl;
+    if (graph !== null) {
+      const response = await this.#transport.request({
+        url: `${graph.href.replace(/\/$/, "")}/graph/node/detail`,
+        query: { id: dcid, view: "typed", as_of: call.asOf },
+        ...callOptions(this.#transport, call),
+      });
+      const { detail } = lookupBody(response, "NodeDetail", { detail: "object" });
+      if (
+        !isRecord(detail) ||
+        detail.ref !== dcid ||
+        typeof detail.kind !== "string" ||
+        !Array.isArray(detail.types)
+      )
+        throw clientError("contract_violation", {
+          detail: "Node detail returned an invalid node.",
+        });
+      return new Node(detail as GraphNode);
+    }
     const path = `/graph/node/${dcid.split("/").map(encodeURIComponent).join("/")}`;
     warnV1("lookup.node", "graph", (warning) => {
       this.#transport.warn(warning);
@@ -367,9 +421,10 @@ export class Lookup {
     const call = checkOptions(STAT_VARS_OPTIONS, options);
     const filters = checkStatVarFilters(call);
     const wait = callOptions(this.#transport, call);
-    warnV1("lookup.statVars", "graph", (warning) => {
-      this.#transport.warn(warning);
-    });
+    if (this.#transport.graphBaseUrl === null)
+      warnV1("lookup.statVars", "graph", (warning) => {
+        this.#transport.warn(warning);
+      });
     const table = await this.#statVarTables.read(this.#transport, wait);
     const listed = selectStatVars(table, filters);
     checkStatVarDeadline(this.#transport, wait.deadline);

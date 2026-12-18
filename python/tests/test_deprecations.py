@@ -1,4 +1,4 @@
-"""The SDK warns at callers of deprecated v1 component and Graph methods."""
+"""The SDK warns only when a call uses a deprecated component or Graph route."""
 
 import warnings
 from collections.abc import Callable, Coroutine
@@ -8,7 +8,7 @@ import httpx2
 import pytest
 
 from dfo._client.client import AsyncClient, Session
-from dfo._core.errors import DfoDeprecationWarning, NotFoundError
+from dfo._core.errors import DfoDeprecationWarning, DfoError, NotFoundError
 from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import SHARE_URL, TOKEN, card, dataset
 from tests._fetch_support import BASE
@@ -64,6 +64,10 @@ async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
+        if request.url.path.startswith("/v2/components/"):
+            return httpx2.Response(
+                410, json={"status": 410, "code": "component_withdrawn"}
+            )
         return httpx2.Response(404, json={"status": 404, "code": "not_found"})
 
     transport = AsyncTransport(
@@ -86,3 +90,19 @@ async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
     assert len(seen) == 2 and all(
         request.url.path.startswith("/api/v1/") for request in seen
     )
+
+    seen.clear()
+    v2 = AsyncTransport(
+        base_url=BASE,
+        api_key=False,
+        http_transport=httpx2.MockTransport(reply),
+        component_api="v2" if option == "component_api" else "v1",
+        graph_api="v2" if option == "graph_api" else "v1",
+    )
+    async with AsyncClient._over(Session(v2, None)) as client:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DfoDeprecationWarning)
+            with pytest.raises(DfoError):
+                await invoke(client)
+    family = "components" if option == "component_api" else "graph"
+    assert len(seen) == 1 and seen[0].url.path.startswith(f"/v2/{family}")

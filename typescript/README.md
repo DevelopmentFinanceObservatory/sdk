@@ -348,6 +348,8 @@ An answer that carries series codes holds them, one per part. An answer to a sea
 
 ## Look up names and codes
 
+Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. Name filters, expanded members and dated node reads use those routes. Indicator tables download from a signed location, using the SDK key only on the gateway.
+
 `client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
 ```text
@@ -401,6 +403,14 @@ console.log(ours.total, ours.builtFrom);
 ```
 
 The client reads the whole list as one Parquet file of about 5 MB in one request, and keeps the newest one it read, keyed by the sha256 the response's `ETag` names. In Node a later call sends that digest in `If-None-Match`, and the server answers 304 with no body until the list changes. In a browser the browser's HTTP cache revalidates the file, and the client skips decoding a table whose `ETag` names the one it holds. Concurrent calls share one request, which an aborted or timed-out call leaves running for the others. The filters run on that list, so a filtered list never disagrees with the whole one. `complete` says whether `items` holds every StatVar the filters keep, and `total` counts them, or is null when the list is not complete. `complete` is false when the server marks the list incomplete. An `origin` the deployment does not serve gives no items, `complete` false and the gap `origin_not_served` in `gaps`. A filtered list carries the whole list's gaps, such as `labels_not_held`, which says some StatVar has no name. A `source` or `dataset` DFO does not hold throws `NotFoundError` with the code `node_not_held` and the nearest one it holds. One it holds with no StatVars gives an empty, complete list. `builtFrom` names the builds the list was read from.
+
+## Publish components through v2
+
+Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `fileUrl` also create a citation. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+
+`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any slot would remain live, the server returns `request_invalid` before saving a page revision.
+
+V1 cards have `cmp_` IDs, and a share's `dataUrls` point to JSON. V2 cards and pages have `comp_` IDs, and `dataUrls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
 
 ## Errors
 

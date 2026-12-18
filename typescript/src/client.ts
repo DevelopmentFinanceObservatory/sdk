@@ -1,5 +1,7 @@
 /** The client: one connection to the DFO API, with its key, and every call made through it. */
 
+import type { ShownFrame } from "./datasets/publication.ts";
+import type { ComponentCitation } from "./datasets/components.ts";
 import { registerClient } from "./search/answer.ts";
 import type { Answer, AnswerContext, SearchOptions } from "./search/answer.ts";
 import type { Dataset, DerivedMember, Member } from "./datasets/dataset.ts";
@@ -10,7 +12,7 @@ import { checkOptions, declareOptions } from "./core/options.ts";
 import { Analysis } from "./datasets/analysis.ts";
 import { Cards } from "./datasets/cards.ts";
 import type { Card, Served, Share, ShareUrl } from "./datasets/publication.ts";
-import { history, share, snapshot, unshare } from "./datasets/shares.ts";
+import { history, share, shownFrame, snapshot, unshare } from "./datasets/shares.ts";
 import type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";
 import { fileUrl, pin } from "./datasets/pin.ts";
 import type { Recipe } from "./datasets/recipe.ts";
@@ -96,6 +98,10 @@ export type ClientOptions = {
    *  `Answer`, whose definite parts name dataset ids in `answer.datasets`. It needs `dataApi:
    *  "v2"`. Unset, the client reads `DFO_SEARCH_API`, else takes `"v1"`. */
   searchApi?: "v1" | "v2";
+  /** Use the v2 component routes for cards and shares. Defaults to DFO_COMPONENT_API or v1. */
+  componentApi?: "v1" | "v2";
+  /** Use the v2 node routes for graph lookups. Defaults to DFO_GRAPH_API or v1. */
+  graphApi?: "v1" | "v2";
 };
 
 export type RawRequestOptions = LookupOptions & {
@@ -119,6 +125,8 @@ const CLIENT_OPTIONS = declareOptions<ClientOptions>("new Client", {
   dataApi: true,
   v2BaseUrl: true,
   searchApi: true,
+  componentApi: true,
+  graphApi: true,
 });
 
 const LIMITS = declareOptions<Parameters<Client["withOptions"]>[0]>("client.withOptions", {
@@ -357,6 +365,16 @@ export class Client {
    * @throws {QuotaExceededError} The daily pin allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
    */
+  /** Keeps one exact version with an unpublished source. */
+  keep(data: Dataset | DatasetRef): Promise<Card> {
+    return this.cards.keep(data);
+  }
+
+  /** Cites one exact version permanently and returns its citation and URL. */
+  cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
+    return this.cards.cite(data);
+  }
+
   pin(data: Dataset): Promise<Dataset> {
     return pin(this.#transport, data);
   }
@@ -466,6 +484,16 @@ export class Client {
   ): Promise<StoredVersions> {
     const call = checkOptions(STORED_VERSIONS_OPTIONS, options);
     return storedVersions(this.#transport, targets, waitFor(this.#transport, call));
+  }
+
+  /** The exact version a page slot draws now or drew at the given date. */
+  shownFrame(
+    target: Share | ShareUrl,
+    options: { slot?: number; asOf?: string | Date } = {},
+  ): Promise<ShownFrame> {
+    return shownFrame(this.#transport, target, options, {
+      deadline: this.#transport.callDeadline(),
+    });
   }
 
   /**

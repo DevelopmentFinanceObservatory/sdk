@@ -36,6 +36,7 @@ from dfo._core.refs import (
 )
 from dfo._core.refusals import trace_id_of
 from dfo._datasets.build import file_params, read_held_until, response_json
+from dfo._datasets.components import cite_version
 from dfo._datasets.dataset import Dataset, day_text
 from dfo._datasets.resolve import selector_path, stored_manifest
 from dfo._http.transport import AsyncTransport
@@ -114,6 +115,9 @@ async def _pin_member(
         ContractError: The answer names another version or artifact
             (`contract_violation`).
     """
+    if transport.component_base_url is not None:
+        await cite_version(transport, member.spec.spec_id, member.content_version)
+        return
     path = f"/datasets/{member.spec.spec_id}/{member.content_version}/pin"
     response = await transport.request(
         "POST",
@@ -150,6 +154,9 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
     """
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version
+    if transport.component_base_url is not None:
+        citation = await cite_version(transport, spec_id, content_version)
+        return f"{citation.url}/data?format=parquet"
     manifest, trace_id = await stored_manifest(
         transport,
         spec_id,

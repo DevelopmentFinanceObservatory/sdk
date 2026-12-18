@@ -321,5 +321,6 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
 PROXY_STATUSES: Final[dict[str, int]] = {
     "invalid_api_key": 401,
     "rate_limited": 429,
+    "route_removed": 410,
     "transient_unavailable": 502,
 }
