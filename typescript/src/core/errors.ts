@@ -121,6 +121,19 @@ export class DfoError extends Error {
 
 Object.defineProperty(DfoError.prototype, BRAND, { value: true });
 
+/** The errors raised for a request whose work DFO may have done. */
+const LANDED = new WeakSet<object>();
+
+/** Records that DFO may have done the work of the request that raised `error`, and returns it. */
+export function markLanded<E>(error: E): E {
+  if (error instanceof DfoError) LANDED.add(error);
+  return error;
+}
+
+/** Whether `markLanded` recorded `error`, or the error `withHint` copied it from. */
+export const mayHaveLanded = (error: unknown): boolean =>
+  error instanceof DfoError && LANDED.has(error);
+
 /** An error's message without the bracket that names its code and trace id. */
 export const messageOf = (error: DfoError): string => TEXTS.get(error) ?? error.message;
 
@@ -447,10 +460,11 @@ export function withHint(
 ): DfoError {
   const ErrorClass = error.constructor as new (options: DfoErrorOptions) => DfoError;
   const hinted = (text: string): string => `${trimEnd(text, `.${WHITESPACE}`)}. ${hint}`;
-  return new ErrorClass({
+  const copy = new ErrorClass({
     ...optionsOf(error),
     detail: hinted(error.detail),
     message: hinted(messageOf(error)),
     ...more,
   });
+  return mayHaveLanded(error) ? markLanded(copy) : copy;
 }

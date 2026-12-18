@@ -12,13 +12,11 @@
 
 import {
   clientError,
-  ContractError,
   DfoError,
-  DfoTimeoutError,
   InvalidRequestError,
-  NetworkError,
+  markLanded,
+  mayHaveLanded,
   serverCode,
-  ServerError,
   withHint,
 } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
@@ -64,8 +62,9 @@ function targetId(target: unknown): string {
     : shareIdOf(target, { components: true });
 }
 
+/** Throws for a reply the client cannot read, which DFO sent once it had done the work. */
 function invalid(detail: string): never {
-  throw clientError("contract_violation", { detail });
+  throw markLanded(clientError("contract_violation", { detail }));
 }
 
 function component(value: unknown): Component {
@@ -391,7 +390,8 @@ const notReplaceable = (id: string): InvalidRequestError =>
  *   revision (`invalid_argument`); or `replace` names a page that is not live
  *   (`share_not_replaceable`).
  * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
- *   published before it, and says when DFO may hold one more whose id the client never saw.
+ *   published before it, and says when DFO may hold a component whose id the client
+ *   never saw.
  */
 export async function shareV2(
   transport: Transport,
@@ -435,30 +435,29 @@ export async function shareV2(
   }
   const copies = copiesOf(replace);
   const made: string[] = [];
-  try {
-    return await publish(
+  const left: string[] = [];
+  return await telling(transport, made, left, () =>
+    publish(
       transport,
       chosen,
       latest ? undefined : drawings,
-      { copies, made },
+      { copies, made, left },
       edit,
       deadline,
-    );
-  } catch (error) {
-    if (!(error instanceof DfoError) || made.length === 0) throw error;
-    throw withHint(error, copiesLeft(transport, made));
-  }
+    ),
+  );
 }
 
 type Chosen = { item: Component; copied: boolean; dataset: string };
 
 /** Puts `chosen` on the page `edit` names, or on a new page. The id of each live copy made for it
- *  goes into `copies` and `made` at once. */
+ *  goes into `copies` and `made` at once, and what else an error would leave behind into
+ *  `left`. */
 async function publish(
   transport: Transport,
   chosen: readonly Chosen[],
   drawings: readonly SnapshotDrawing[] | undefined,
-  { copies, made }: { copies: string[]; made: string[] },
+  { copies, made, left }: { copies: string[]; made: string[]; left: string[] },
   edit: { page: Component; tag: string } | undefined,
   deadline: number,
 ): Promise<Share> {
@@ -469,6 +468,7 @@ async function publish(
           transport,
           { kind: item.kind, source: { dataset }, title: item.title, select: item.select },
           "a live copy of a card",
+          left,
           deadline,
         )
       : item;
@@ -485,20 +485,14 @@ async function publish(
       true,
       copies,
     );
-  const page = await createPage(transport, selected, drawings, deadline);
-  try {
-    return await createdShare(transport, page, selected, drawings, copies, deadline);
-  } catch (error) {
-    if (!(error instanceof DfoError)) throw error;
-    const url = pageUrl(transport, page.id);
-    throw withHint(
-      error,
-      `DFO published the page ${page.id} at ${url} before this error, and ` +
-        (transport.identified
-          ? `client.unshare("${url}") takes it down.`
-          : "cannot withdraw it for a caller with no account or guest token."),
-    );
-  }
+  const state = { kind: "page", items: selected, ...(drawings ? { snapshot: drawings } : {}) };
+  const page = await makeSeen(transport, state, "the page", left, deadline);
+  const url = pageUrl(transport, page.id);
+  left.push(
+    `DFO published the page ${page.id} at ${url} before this error. With the credential that made ` +
+      `it, client.unshare("${url}") takes it down.`,
+  );
+  return await createdShare(transport, page, selected, drawings, copies, deadline);
 }
 
 /** The current revision of `card`, which must be the one the caller holds. */
@@ -516,41 +510,39 @@ async function currentCard(transport: Transport, card: Card, deadline: number): 
   return head;
 }
 
-async function createPage(
-  transport: Transport,
-  selected: readonly string[],
-  snapshot: readonly SnapshotDrawing[] | undefined,
-  deadline: number,
-): Promise<Component> {
-  const state = { kind: "page", items: selected, ...(snapshot ? { snapshot } : {}) };
-  return await makeSeen(transport, state, "the page", deadline);
-}
-
-/** Creates one component. An error after which DFO may have stored it says so of `what`, and where
- *  to look. The transport's retries have repeated the create with its one key by then. */
+/** Creates one component, and adds to `left` that DFO may hold `what` when the create throws and may
+ *  have landed. */
 async function makeSeen(
   transport: Transport,
   state: Record<string, unknown>,
   what: string,
+  left: string[],
   deadline: number,
 ): Promise<Component> {
   try {
     return await makeComponent(transport, state, deadline);
   } catch (error) {
-    const unsettled =
-      error instanceof NetworkError ||
-      error instanceof DfoTimeoutError ||
-      error instanceof ServerError ||
-      error instanceof ContractError;
-    if (!unsettled || error.code === "offline") throw error;
-    throw withHint(
-      error,
-      `DFO may have published ${what} before this error, under an id the client does not know. ` +
-        "Another share call makes a new one. " +
-        (transport.identified
-          ? `${base(transport)}/components?owner=me lists the components you own, so look for it there.`
-          : "The client sent no key or token, so nobody owns it and it cannot be listed."),
-    );
+    if (mayHaveLanded(error))
+      left.push(
+        `DFO may have published ${what} under an id the client does not know. Another share call ` +
+          "makes a new one.",
+      );
+    throw error;
+  }
+}
+
+/** Runs `call`, and says in the message of an error it throws what the error leaves behind. */
+async function telling<T>(
+  transport: Transport,
+  copies: readonly string[],
+  left: readonly string[],
+  call: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    const hint = leftBehind(transport, copies, left);
+    throw error instanceof DfoError && hint !== "" ? withHint(error, hint) : error;
   }
 }
 
@@ -599,15 +591,12 @@ export async function snapshotV2(
 ): Promise<Share> {
   const edit = await editable(transport, target, deadline);
   const copies = copiesOf(target);
-  try {
+  return await telling(transport, copies, [], async () => {
     const page = await change(transport, edit, { fix: true, require_snapshot: true }, deadline);
     const expanded = await readRevision(transport, page, deadline);
     checkPage(expanded, items(page));
     return shareValue(transport, expanded, false, copies);
-  } catch (error) {
-    if (!(error instanceof DfoError) || copies.length === 0) throw error;
-    throw withHint(error, copiesLeft(transport, copies));
-  }
+  });
 }
 
 /** Withdraws the page, then the live copies `target` says were made for it. A component already
@@ -662,9 +651,7 @@ async function withdrawCopies(
   const ids = left.map(({ id }) => id);
   throw withHint(
     failed,
-    ["The page is withdrawn.", copiesLeft(transport, ids), ...nextUnshare(transport, failed)].join(
-      " ",
-    ),
+    ["The page is withdrawn.", leftBehind(transport, ids, []), ...nextUnshare(failed)].join(" "),
   );
 }
 
@@ -680,42 +667,40 @@ async function withdrawalTag(transport: Transport, id: string, deadline: number)
   }
 }
 
-/** The sentences that name live copies a failed call left, and how to withdraw them, which DFO
- *  lets their owner alone do. */
-const copiesLeft = (transport: Transport, copies: readonly string[]): string =>
-  `Live copies of the page's cards may still be published: ${copies.join(", ")}. ` +
-  (transport.identified
-    ? `To withdraw one that no page shows, read ${base(transport)}/components/<id> for its ETag ` +
-      "and send DELETE to the same URL with that ETag in If-Match."
-    : "The client sent no key or token, and DFO cannot withdraw them for a caller with no account " +
-      "or guest token.");
+/** The sentences of `left`, the ids of `copies`, and who can withdraw what they name. Empty when a
+ *  failed call left nothing. */
+function leftBehind(
+  transport: Transport,
+  copies: readonly string[],
+  left: readonly string[],
+): string {
+  const told = [...left];
+  if (copies.length > 0)
+    told.push(`Live copies of the page's cards may still be published: ${copies.join(", ")}.`);
+  if (told.length === 0) return "";
+  const route = `${base(transport)}/components`;
+  return (
+    `${told.join(" ")} GET ${route}?owner=me lists a component made with a key or guest token, and ` +
+    `the same credential withdraws it, once no page shows it, with DELETE ${route}/<id> and its ` +
+    "ETag in If-Match. One made without either has no owner and cannot be withdrawn."
+  );
+}
 
 /** Whether the same withdrawal can succeed when sent again. */
 const repeatable = (error: DfoError): boolean => error.retryable || error.code === "edit_conflict";
 
 /** What the caller does before `unshare` can withdraw the rest, if anything. */
-function nextUnshare(transport: Transport, error: DfoError): string[] {
-  if (!transport.identified)
-    return [
-      "If an account or a guest owns them, pass the same Share to unshare on a client with that " +
-        "owner's key or token.",
-    ];
+function nextUnshare(error: DfoError): string[] {
   if (repeatable(error)) return ["Call unshare again with the same Share to withdraw the rest."];
   if (error.code === "subject_inactive")
     return [
       "This guest's components are moving to an account, or the account was deleted. Once the move " +
         "has finished, pass the same Share to unshare on a client that holds the account's key.",
     ];
-  if (error.status === 401 || error.status === 403)
+  if (error.status === 401 || error.status === 403 || error.status === 404)
     return [
-      "Pass the same Share to unshare on a client with a valid key that may change this account's " +
-        "components.",
-    ];
-  if (error.status === 404)
-    return [
-      "DFO finds no such copy under this client's key, so the copy is already gone or another " +
-        "account owns it. If another account does, pass the same Share to unshare on a client " +
-        "with that account's key.",
+      "Pass the same Share to unshare on a client with a valid key or guest token of their owner. " +
+        "A copy DFO does not find may be gone already.",
     ];
   return [];
 }

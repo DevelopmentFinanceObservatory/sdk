@@ -67,6 +67,7 @@ import httpcore2
 import httpx2
 
 from dfo._config.keys import ApiKeyArgument, KeyState, ResolvedKey
+from dfo._core.base_error import mark_landed
 from dfo._core.codes import (
     BASE_URL_INVALID,
     CONTRACT_VIOLATION,
@@ -679,6 +680,9 @@ def retry_after(response: httpx2.Response) -> float | None:
     return max(0.0, (moment - datetime.now(UTC)).total_seconds())
 
 
+# The failures of an attempt that never had a connection to send on.
+_UNSENT = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+
 # The clock and the reading the attempt in flight must end by, or None when it
 # has no deadline. `_DeadlineBackend` reads it at each network operation.
 _ATTEMPT: ContextVar[tuple[Clock, float] | None] = ContextVar(
@@ -1157,7 +1161,6 @@ class AsyncTransport:
         self._pool = _Pool(http_transport)
         self._owner = True
         self._caller = caller
-        self._identified = False
 
     @property
     def base_url(self) -> str:
@@ -1185,12 +1188,6 @@ class AsyncTransport:
     def caller(self) -> str:
         """What a hint names the owner of a call it suggests, `client` or `dfo`."""
         return self._caller
-
-    @property
-    def identified(self) -> bool:
-        """Whether the latest API request carried a key or a token, the client's own
-        or one from a header of the caller's."""
-        return self._identified
 
     @property
     def origin(self) -> str:
@@ -1602,7 +1599,6 @@ class AsyncTransport:
             headers.update(_checked_headers(extra, "the request"))
         if (authorization := self._authorization()) is not None:
             headers["Authorization"] = authorization
-        self._identified = "Authorization" in headers or "X-API-Key" in headers
         return headers
 
     def _secret(self) -> str | None:
@@ -1682,6 +1678,12 @@ class AsyncTransport:
         status, retryable by its status, with no code of its own
         (`refusal_without_code`).
 
+        `may_have_landed` says of the error raised, a cancellation included,
+        whether DFO may have done the request's work: whether any attempt was
+        sent and then got no reply, a reply that could not be read, or a 5xx
+        other than `capacity_exhausted`, whatever the last attempt answered. An
+        attempt that never connected did not.
+
         Args:
             method: The HTTP method, in any case.
             target: A path under the base URL, or an absolute URL on its origin.
@@ -1746,72 +1748,84 @@ class AsyncTransport:
         retries = self._max_retries if max_retries is None else max_retries
         attempt = 0
         rekeyed = False
-        while True:
-            limit, attempt_end, bound = self._attempt_bounds(timeout, deadline)
-            # A files route's 200 body reads by the download's bound, as the
-            # signed download does.
-            _, body_end, body_bound = (
-                self._attempt_bounds(self._download_timeout, deadline)
-                if file
-                else (None, None, "")
-            )
-            request_headers = await self._headers(headers, limit)
-            if content is not None:
-                request_headers["Content-Type"] = next(
-                    (
-                        value
-                        for name, value in (headers or {}).items()
-                        if name.lower() == "content-type"
-                    ),
-                    "application/json",
+        landed = False
+        try:
+            while True:
+                limit, attempt_end, bound = self._attempt_bounds(timeout, deadline)
+                # A files route's 200 body reads by the download's bound, as the
+                # signed download does.
+                _, body_end, body_bound = (
+                    self._attempt_bounds(self._download_timeout, deadline)
+                    if file
+                    else (None, None, "")
                 )
-            request = self._pool.client.build_request(
-                method,
-                url,
-                params=params,
-                content=content,
-                headers=request_headers,
-                timeout=limit,
-            )
-            try:
-                response = await self._send(
-                    request,
-                    attempt_end,
-                    f"{method} {url}",
-                    max_bytes,
-                    bound=bound,
-                    body_stall=DOWNLOAD_STALL_S if file else None,
-                    body_deadline=body_end,
-                    body_bound=body_bound,
+                request_headers = await self._headers(headers, limit)
+                if content is not None:
+                    request_headers["Content-Type"] = next(
+                        (
+                            value
+                            for name, value in (headers or {}).items()
+                            if name.lower() == "content-type"
+                        ),
+                        "application/json",
+                    )
+                request = self._pool.client.build_request(
+                    method,
+                    url,
+                    params=params,
+                    content=content,
+                    headers=request_headers,
+                    timeout=limit,
                 )
-            except DfoError as failure:
-                error = failure
-            else:
-                self._note_headers(response)
-                if response.status_code < 400:
-                    return response
-                error = problem_error(
-                    response.status_code,
-                    json_body(response),
-                    reason=response.reason_phrase,
-                    origin=self._origin,
-                    retry_after=retry_after(response),
-                    trace_id=trace_header(response),
-                    route=f"{method} {url}",
-                    key=self._secret(),
-                )
-                if response.status_code == 401 and not rekeyed:
-                    rekeyed = True
-                    if self._rekeyed(error):
-                        continue
-            wait = None
-            # A closed client sends nothing more, so its failure is the last.
-            if error.retryable and attempt < retries and not self._pool.closed:
-                wait = self.refusal_wait(error, attempt, deadline)
-            if wait is None:
-                raise error
-            await self._sleep(wait)
-            attempt += 1
+                earlier, landed = landed, True
+                try:
+                    response = await self._send(
+                        request,
+                        attempt_end,
+                        f"{method} {url}",
+                        max_bytes,
+                        bound=bound,
+                        body_stall=DOWNLOAD_STALL_S if file else None,
+                        body_deadline=body_end,
+                        body_bound=body_bound,
+                    )
+                except DfoError as failure:
+                    error = failure
+                    landed = earlier or not isinstance(failure.__cause__, _UNSENT)
+                else:
+                    self._note_headers(response)
+                    if response.status_code < 400:
+                        return response
+                    error = problem_error(
+                        response.status_code,
+                        json_body(response),
+                        reason=response.reason_phrase,
+                        origin=self._origin,
+                        retry_after=retry_after(response),
+                        trace_id=trace_header(response),
+                        route=f"{method} {url}",
+                        key=self._secret(),
+                    )
+                    landed = earlier or (
+                        response.status_code >= 500
+                        and error.code != "capacity_exhausted"
+                    )
+                    if response.status_code == 401 and not rekeyed:
+                        rekeyed = True
+                        if self._rekeyed(error):
+                            continue
+                wait = None
+                # A closed client sends nothing more, so its failure is the last.
+                if error.retryable and attempt < retries and not self._pool.closed:
+                    wait = self.refusal_wait(error, attempt, deadline)
+                if wait is None:
+                    raise error
+                await self._sleep(wait)
+                attempt += 1
+        except BaseException as raised:
+            if landed:
+                mark_landed(raised)
+            raise
 
     async def download(
         self,
