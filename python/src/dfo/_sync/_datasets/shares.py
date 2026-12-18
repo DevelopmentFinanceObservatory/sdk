@@ -52,6 +52,7 @@ from datetime import UTC, datetime
 import httpx2
 
 from dfo._core.codes import INVALID_ARGUMENT
+from dfo._core.deprecations import warn_v1
 from dfo._core.errors import DfoError, NotFoundError, client_error, recast
 from dfo._core.refusals import describing, trace_id_of
 from dfo._datasets.build import response_json
@@ -123,6 +124,7 @@ def share(
                 INVALID_ARGUMENT,
                 "write_token goes with replace=, the share whose cards it replaces",
             )
+        warn_v1("share", "component")
         token = "shw_" + secrets.token_urlsafe(16)
         response = transport.request(
             "POST",
@@ -139,6 +141,7 @@ def share(
         )
     token = write_token_of(replace, write_token)
     path = f"{SHARES_PATH}/{share_id}"
+    warn_v1("share(replace=)", "component")
     response = _change(transport, "PUT", path, share_id, token, json={"cards": shown})
     return _share(response, f"PUT {path}", token)
 
@@ -160,6 +163,7 @@ def snapshot(
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     path = f"{SHARES_PATH}/{share_id}/snapshot"
+    warn_v1("snapshot", "component")
     response = _change(transport, "POST", path, share_id, token)
     return _share(response, f"POST {path}", token)
 
@@ -182,6 +186,7 @@ def unshare(
         return withdraw_v2(transport, target)
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
+    warn_v1("unshare", "component")
     _change(transport, "DELETE", f"{SHARES_PATH}/{share_id}", share_id, token)
 
 
@@ -201,6 +206,8 @@ def history(
     """
     if transport.component_base_url is not None:
         return history_v2(transport, target, deadline=deadline)
+    share_id_of(target, transport.caller)
+    warn_v1("history", "component")
     return tuple(
         [
             served
@@ -259,6 +266,7 @@ def shown_frame(
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)
     path = f"{SHARES_PATH}/{share_id}"
+    warn_v1("shown_frame", "component")
     response = transport.request("GET", path, deadline=deadline)
     reply = response_json(response)
     with describing(trace_id_of(response, reply)):

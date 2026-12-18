@@ -34,6 +34,7 @@ import { periodObject } from "../core/periods.ts";
 import { quoted, trimEnd } from "../core/text.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
 import { describing } from "../core/trace.ts";
+import { warnV1 } from "../core/warnings.ts";
 import type { Transport } from "../http/transport.ts";
 
 const CARDS_PATH = "/presentation/components";
@@ -111,6 +112,9 @@ async function createCard(
 ): Promise<Card> {
   const ref = oneVersion(data);
   if (transport.componentBaseUrl !== null) return createCardV2(transport, kind, ref, intent);
+  warnV1(`cards.${kind}`, "component", (warning) => {
+    transport.warn(warning);
+  });
   const deadline = transport.callDeadline();
   const [specId, contentVersion] = memberVersion(ref.members[0]!);
   const frame = { spec_id: specId, content_version: contentVersion };

@@ -37,6 +37,7 @@ from dfo._core.codes import (
     NAME_DEPRECATED,
     UNEXPECTED_RESPONSE,
 )
+from dfo._core.deprecations import warn_v1
 from dfo._core.errors import ContractError, client_error, client_warning, warn
 from dfo._core.lookup_results import (
     Catalogue,
@@ -416,6 +417,7 @@ class AsyncLookup:
             body["code_system"] = code_system
         if expand_members:
             body["expand"] = ["members"]
+        warn_v1("lookup.resolve", "graph")
         response = await self._transport.request("POST", "/graph/resolve", json=body)
         return _lookup_body(
             self._transport,
@@ -461,6 +463,7 @@ class AsyncLookup:
                     )
                 return read_node(cast(GraphNode, body))
         params = None if as_of is None else {"as_of": as_of.isoformat()}
+        warn_v1("lookup.node", "graph")
         response = await self._transport.request(
             "GET", f"/graph/node/{quote(dcid, safe='/')}", params=params
         )
@@ -603,11 +606,11 @@ class AsyncLookup:
         check_filters(origin=origin, source=source, dataset=dataset)
         transport = self._transport
         deadline = transport.deadline(transport.call_timeout(timeout))
-        data = (
-            await _v2_stat_var_bytes(transport, deadline=deadline)
-            if transport.graph_base_url is not None
-            else await _stat_var_table(transport, self._cache, deadline=deadline)
-        )
+        if transport.graph_base_url is not None:
+            data = await _v2_stat_var_bytes(transport, deadline=deadline)
+        else:
+            warn_v1("lookup.stat_vars", "graph")
+            data = await _stat_var_table(transport, self._cache, deadline=deadline)
         table = await _offload_within(
             transport,
             deadline,
