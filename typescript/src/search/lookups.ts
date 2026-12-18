@@ -12,6 +12,7 @@
  * `statVars` reads a Parquet table through `stat-vars.ts`.
  */
 
+import { warnV1 } from "../core/warnings.ts";
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { clientWarning, warnOnce } from "../core/warnings.ts";
@@ -207,6 +208,9 @@ export class Lookup {
       ...(codeSystem === undefined ? {} : { code_system: codeSystem }),
       ...(expandMembers ? { expand: ["members"] } : {}),
     };
+    warnV1("lookup.resolve", "graph", (warning) => {
+      this.#transport.warn(warning);
+    });
     const response = await this.#transport.request({
       path: "/graph/resolve",
       json: body,
@@ -232,6 +236,9 @@ export class Lookup {
     const call = checkOptions(NODE_OPTIONS, options);
     checkDcid(dcid);
     const path = `/graph/node/${dcid.split("/").map(encodeURIComponent).join("/")}`;
+    warnV1("lookup.node", "graph", (warning) => {
+      this.#transport.warn(warning);
+    });
     const response = await this.#transport.request({
       path,
       query: { as_of: call.asOf },
@@ -360,6 +367,9 @@ export class Lookup {
     const call = checkOptions(STAT_VARS_OPTIONS, options);
     const filters = checkStatVarFilters(call);
     const wait = callOptions(this.#transport, call);
+    warnV1("lookup.statVars", "graph", (warning) => {
+      this.#transport.warn(warning);
+    });
     const table = await this.#statVarTables.read(this.#transport, wait);
     const listed = selectStatVars(table, filters);
     checkStatVarDeadline(this.#transport, wait.deadline);

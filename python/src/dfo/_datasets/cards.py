@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
+from dfo._core.deprecations import warn_v1
 from dfo._core.errors import client_error
 from dfo._core.periods import period_object
 from dfo._core.refs import DatasetRef, member_version
@@ -67,6 +68,7 @@ async def create_card(
             (`allowance_exhausted`); `retry_after` says when it resets.
     """
     ref = _one_version(data, transport.caller)
+    warn_v1(f"cards.{kind}", "component")
     deadline = transport.deadline(transport.timeout)
     (member,) = ref.members
     spec_id, content_version = member_version(member)

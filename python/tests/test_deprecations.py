@@ -1,0 +1,88 @@
+"""The SDK warns at callers of deprecated v1 component and Graph methods."""
+
+import warnings
+from collections.abc import Callable, Coroutine
+from typing import Any
+
+import httpx2
+import pytest
+
+from dfo._client.client import AsyncClient, Session
+from dfo._core.errors import DfoDeprecationWarning, NotFoundError
+from dfo._http.transport import AsyncTransport
+from tests._async.datasets.test_publication import SHARE_URL, TOKEN, card, dataset
+from tests._fetch_support import BASE
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.mark.parametrize(
+    ("name", "option", "invoke"),
+    [
+        ("lookup.resolve", "graph_api", lambda client: client.lookup.resolve("Kenya")),
+        ("lookup.node", "graph_api", lambda client: client.lookup.node("country/KEN")),
+        ("lookup.stat_vars", "graph_api", lambda client: client.lookup.stat_vars()),
+        ("cards.line", "component_api", lambda client: client.cards.line(dataset())),
+        ("cards.bar", "component_api", lambda client: client.cards.bar(dataset())),
+        ("cards.table", "component_api", lambda client: client.cards.table(dataset())),
+        (
+            "cards.stat",
+            "component_api",
+            lambda client: client.cards.stat(dataset(), year=2020),
+        ),
+        (
+            "cards.source",
+            "component_api",
+            lambda client: client.cards.source(dataset()),
+        ),
+        ("share", "component_api", lambda client: client.share(card(), latest=True)),
+        (
+            "share(replace=)",
+            "component_api",
+            lambda client: client.share(
+                card(), latest=True, replace=SHARE_URL, write_token=TOKEN
+            ),
+        ),
+        (
+            "snapshot",
+            "component_api",
+            lambda client: client.snapshot(SHARE_URL, write_token=TOKEN),
+        ),
+        (
+            "unshare",
+            "component_api",
+            lambda client: client.unshare(SHARE_URL, write_token=TOKEN),
+        ),
+        ("history", "component_api", lambda client: client.history(SHARE_URL)),
+        ("shown_frame", "component_api", lambda client: client.fetch(SHARE_URL)),
+    ],
+)
+async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
+    name: str, option: str, invoke: Callable[[AsyncClient], Coroutine[Any, Any, object]]
+):
+    seen: list[httpx2.Request] = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(404, json={"status": 404, "code": "not_found"})
+
+    transport = AsyncTransport(
+        base_url=BASE, api_key=False, http_transport=httpx2.MockTransport(reply)
+    )
+    async with AsyncClient._over(Session(transport, None)) as client:
+        with (
+            pytest.warns(DfoDeprecationWarning, match=f'{option}="v2"') as emitted,
+            pytest.raises(NotFoundError),
+        ):
+            await invoke(client)
+        assert emitted[0].message.code == "name_deprecated"
+        assert name in str(emitted[0].message)
+        assert emitted[0].filename == __file__
+        with warnings.catch_warnings(record=True) as ignored:
+            warnings.simplefilter("ignore", DfoDeprecationWarning)
+            with pytest.raises(NotFoundError):
+                await invoke(client)
+        assert not ignored
+    assert len(seen) == 2 and all(
+        request.url.path.startswith("/api/v1/") for request in seen
+    )

@@ -40,6 +40,7 @@
  * A share id that names no share, or one taken down, refuses 404 `not_found`.
  */
 
+import { warnV1 } from "../core/warnings.ts";
 import { mintToken } from "./cards.ts";
 import {
   asOfMoment,
@@ -130,6 +131,9 @@ export async function share(
         detail: "writeToken goes with replace, the share whose cards it replaces.",
       });
     }
+    warnV1("share", "component", (warning) => {
+      transport.warn(warning);
+    });
     const token = mintToken("shw_");
     const response = await transport.request({
       path: SHARES_PATH,
@@ -147,6 +151,9 @@ export async function share(
   }
   const token = writeTokenOf(replace, writeToken);
   const path = `${SHARES_PATH}/${id}`;
+  warnV1("share(replace)", "component", (warning) => {
+    transport.warn(warning);
+  });
   const response = await withToken(id, () =>
     transport.request({ method: "PUT", path, json: { cards: shown }, ...tokenHeader(token) }),
   );
@@ -169,6 +176,9 @@ export async function snapshot(
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   const path = `${SHARES_PATH}/${id}/snapshot`;
+  warnV1("snapshot", "component", (warning) => {
+    transport.warn(warning);
+  });
   const response = await withToken(id, () =>
     transport.request({ method: "POST", path, ...tokenHeader(token) }),
   );
@@ -192,6 +202,9 @@ export async function unshare(
   const { writeToken } = checkOptions(UNSHARE, options);
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
+  warnV1("unshare", "component", (warning) => {
+    transport.warn(warning);
+  });
   // DELETE answers 204 with no body, so its bytes are read as they are.
   await withToken(id, () =>
     transport.requestRaw({ method: "DELETE", path: `${SHARES_PATH}/${id}`, ...tokenHeader(token) }),
@@ -212,6 +225,9 @@ export async function history(
   target: unknown,
   wait?: Wait,
 ): Promise<readonly Served[]> {
+  warnV1("history", "component", (warning) => {
+    transport.warn(warning);
+  });
   const served: Served[] = [];
   for await (const page of historyPages(transport, target, wait)) served.push(...page);
   return Object.freeze(served);
@@ -259,6 +275,9 @@ export async function shownFrame(
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);
   const read = `${SHARES_PATH}/${shareId}`;
+  warnV1("shownFrame", "component", (warning) => {
+    transport.warn(warning);
+  });
   const shared = await transport.request({ path: read, ...within(wait) });
   const { count, live } = describing(shared.traceId, () =>
     readSlotCount(shared.body, `GET ${read}`),
