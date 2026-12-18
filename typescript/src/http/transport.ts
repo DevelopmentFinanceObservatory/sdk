@@ -9,6 +9,7 @@ import {
   errorClassFor,
   InvalidRequestError,
   isRetryable,
+  markLanded,
   REFUSAL_CODE,
   refusalMessage,
   serverCode,
@@ -1270,23 +1271,27 @@ export class Transport {
           traceId: traceIdOf(response.headers, undefined, key),
         };
       }
-      throw clientError("unexpected_response", {
-        status: response.status,
-        detail: `${sent.pathname} answered with a redirect, which this call does not follow.`,
-        traceId: traceIdOf(response.headers, undefined, key),
-      });
+      throw markLanded(
+        clientError("unexpected_response", {
+          status: response.status,
+          detail: `${sent.pathname} answered with a redirect, which this call does not follow.`,
+          traceId: traceIdOf(response.headers, undefined, key),
+        }),
+      );
     }
     const url = response.url ? new URL(response.url) : sent;
     let parsed: unknown;
     try {
       parsed = redacted(parseBody(body), key);
     } catch (error) {
-      throw clientError("unexpected_response", {
-        status: response.status,
-        detail: `The response from ${url.pathname} has no JSON body.`,
-        traceId: traceIdOf(response.headers, undefined, key),
-        cause: error,
-      });
+      throw markLanded(
+        clientError("unexpected_response", {
+          status: response.status,
+          detail: `The response from ${url.pathname} has no JSON body.`,
+          traceId: traceIdOf(response.headers, undefined, key),
+          cause: error,
+        }),
+      );
     }
     const { status, headers } = response;
     return { status, headers, url, body: parsed, traceId: traceIdOf(headers, parsed, key) };
@@ -1464,6 +1469,11 @@ export class Transport {
    * only with `follow`, and must then end on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further than
    * `JSON_BODY_MAX_BYTES`.
    *
+   * `mayHaveLanded` says of the error thrown whether DFO may have done the request's work: whether
+   * any attempt was sent and then got no reply, a reply that could not be read, or a 5xx,
+   * whatever the last attempt answered. `fetch` reports a refused connection as it reports a
+   * lost one, so a refused connection counts.
+   *
    * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
    *   goes with a GET or HEAD, or the timeout or retry count is out of range
    *   (`invalid_argument`).
@@ -1493,60 +1503,67 @@ export class Transport {
     let reauthenticated = false;
     // A key lookup that failed after a 401, the cause of the refusal that raises.
     let failure: unknown;
+    let landed = false;
 
-    for (let attempt = 0; ; attempt += 1) {
-      const { headers, key } =
-        options.follow === true
-          ? await this.#followedHeaders(url, options)
-          : await this.#headers(method, url, options);
-      const outcome = await this.#attempt(url, options, {
-        method,
-        headers,
-        redirect: options.follow === true ? "follow" : "manual",
-        ...(body === undefined ? {} : { body }),
-        ...(options.cache === undefined ? {} : { cache: options.cache }),
-      });
+    try {
+      for (let attempt = 0; ; attempt += 1) {
+        const { headers, key } =
+          options.follow === true
+            ? await this.#followedHeaders(url, options)
+            : await this.#headers(method, url, options);
+        const outcome = await this.#attempt(url, options, {
+          method,
+          headers,
+          redirect: options.follow === true ? "follow" : "manual",
+          ...(body === undefined ? {} : { body }),
+          ...(options.cache === undefined ? {} : { cache: options.cache }),
+        });
 
-      let error: DfoError;
-      if (outcome instanceof DfoError) {
-        error = outcome;
-      } else {
-        const { response, body } = outcome;
-        const ended = options.follow === true && response.url ? new URL(response.url) : url;
-        if (ended.origin !== url.origin) {
-          throw clientError("contract_violation", {
-            status: response.status,
-            detail:
-              `The redirect from ${url.pathname} ended on ${quotedOrigin(ended.origin, key)}, ` +
-              "which is not the origin it was sent to.",
-          });
-        }
-        this.#warnFromHeaders(response.headers, url, key);
-        // Only a refusal's body is null, so a 2xx or redirect always has one.
-        if (
-          body !== null &&
-          ((response.status >= 200 && response.status < 300) ||
-            isRedirect(response) ||
-            (options.notModified === true && response.status === 304))
-        ) {
-          return { response, body, key, url };
-        }
-        if (response.status === 401 && !reauthenticated) {
-          // The key is resolved again after a 401, and a different key gets one more try.
-          reauthenticated = true;
-          const rekeyed = await this.#rekey(url, options);
-          if (rekeyed.key !== undefined && rekeyed.key !== key) {
-            attempt -= 1;
-            continue;
+        let error: DfoError;
+        if (outcome instanceof DfoError) {
+          error = outcome;
+          landed = true;
+        } else {
+          const { response, body } = outcome;
+          const ended = options.follow === true && response.url ? new URL(response.url) : url;
+          if (ended.origin !== url.origin) {
+            throw clientError("contract_violation", {
+              status: response.status,
+              detail:
+                `The redirect from ${url.pathname} ended on ${quotedOrigin(ended.origin, key)}, ` +
+                "which is not the origin it was sent to.",
+            });
           }
-          failure = rekeyed.failure;
+          this.#warnFromHeaders(response.headers, url, key);
+          // Only a refusal's body is null, so a 2xx or redirect always has one.
+          if (
+            body !== null &&
+            ((response.status >= 200 && response.status < 300) ||
+              isRedirect(response) ||
+              (options.notModified === true && response.status === 304))
+          ) {
+            return { response, body, key, url };
+          }
+          if (response.status === 401 && !reauthenticated) {
+            // The key is resolved again after a 401, and a different key gets one more try.
+            reauthenticated = true;
+            const rekeyed = await this.#rekey(url, options);
+            if (rekeyed.key !== undefined && rekeyed.key !== key) {
+              attempt -= 1;
+              continue;
+            }
+            failure = rekeyed.failure;
+          }
+          error = this.#refusal(response, body, { method, url, key }, failure);
+          if (response.status >= 500) landed = true;
         }
-        error = this.#refusal(response, body, { method, url, key }, failure);
-      }
 
-      const wait = attempt < retries ? this.refusalWait(error, attempt, deadline) : undefined;
-      if (wait === undefined) throw error;
-      await this.#sleep(wait, options.signal);
+        const wait = attempt < retries ? this.refusalWait(error, attempt, deadline) : undefined;
+        if (wait === undefined) throw error;
+        await this.#sleep(wait, options.signal);
+      }
+    } catch (error) {
+      throw landed ? markLanded(error) : error;
     }
   }
 

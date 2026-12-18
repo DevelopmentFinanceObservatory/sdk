@@ -1,12 +1,14 @@
 """What a share leaves behind on a server that keeps its pages, answers a repeated
 `Idempotency-Key` with the component it made, and drops or refuses a request on cue."""
 
+import asyncio
 import dataclasses
 import json
 import pickle
 import re
 import warnings
 from collections.abc import Callable
+from contextvars import ContextVar
 from datetime import date
 from typing import Any
 
@@ -41,7 +43,19 @@ REFUSALS = {
     "inactive": (410, "subject_inactive"),
     "forbidden": (403, "forbidden"),
     "bad_key": (401, "invalid_api_key"),
+    "missing": (404, "not_found"),
+    "broken": (500, "internal_error"),
+    "limited": (429, "rate_limited"),
 }
+STORED = {
+    "full": (503, "capacity_exhausted"),
+    "undrawn": (410, "version_withdrawn"),
+}
+UNSENT = {"unsent": httpx2.ConnectError, "untunnelled": httpx2.ProxyError}
+
+UNKNOWN = "under an id the client does not know"
+CHANGED = "DFO may have changed the page"
+OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
 class PageServer:
@@ -51,7 +65,9 @@ class PageServer:
     `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
     `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`,
     `DELETE card`) to what happens to the next ones: `lost` does the work and
-    drops the reply, and a refusal in `REFUSALS` does no work. A plain read of a
+    drops the reply, `garbled` and `shapeless` do it and answer what the client
+    cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
+    finds no connection, and a refusal in `REFUSALS` does no work. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes.
     Each request takes `delay` seconds.
     """
@@ -128,9 +144,19 @@ class PageServer:
         if fault in REFUSALS:
             status, code = REFUSALS[fault]
             return httpx2.Response(status, json={"status": status, "code": code})
+        if fault in UNSENT:
+            raise UNSENT[fault]("the connection was refused", request=request)
         answer = self._answer(request, name, sent)
+        if fault in STORED:
+            status, code = STORED[fault]
+            refusal = {"status": status, "code": code}
+            if fault == "undrawn":
+                refusal["current"] = '"withdraw-it"'
+            return httpx2.Response(status, json=refusal)
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
+        if fault in {"garbled", "shapeless"}:
+            return httpx2.Response(201, text="<p>" if fault == "garbled" else "{}")
         return answer
 
     def _create(self, key: str, sent: dict[str, Any]) -> httpx2.Response:
@@ -470,7 +496,7 @@ async def test_unshare_withdraws_a_copy_dfo_cannot_draw() -> None:
     assert server.pages == [] and server.live_cards == []
 
 
-@pytest.mark.parametrize("fault", ["inactive", "forbidden", "bad_key"])
+@pytest.mark.parametrize("fault", ["inactive", "forbidden", "bad_key", "missing"])
 async def test_unshare_asks_for_no_repeat_that_cannot_succeed(fault: str) -> None:
     server = PageServer()
     async with server.client() as api:
@@ -488,15 +514,189 @@ async def test_unshare_asks_for_no_repeat_that_cannot_succeed(fault: str) -> Non
     assert "unshare again" not in message and "on a client" in message
 
 
+async def test_unshare_returns_when_a_concurrent_call_withdrew_the_rest() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        share = await api.share(await api.cards.line(dataset()), latest=True)
+        server.faults["DELETE card"] = ["forbidden"]
+
+        async def reply(request: httpx2.Request) -> httpx2.Response:
+            answer = server.reply(request)
+            if answer.status_code == 403:
+                await api.unshare(share)
+            return answer
+
+        async with server.client(http_transport=httpx2.MockTransport(reply)) as late:
+            await late.unshare(share)
+    assert server.live_cards == [] and server.calls.count("DELETE card") == 2
+
+
+@pytest.mark.parametrize(
+    ("call", "request_name", "faults", "made", "warned"),
+    [
+        ("share", "POST card", ["lost"] * 3, 0, True),
+        ("share", "POST card", ["none", "lost", "spent"], 1, True),
+        ("replace", "POST card", ["none", "lost", "spent"], 1, True),
+        ("share", "POST card", ["lost", "forbidden"], 0, True),
+        ("share", "POST card", ["broken"] * 3, 0, True),
+        ("share", "POST card", ["garbled"], 0, True),
+        ("share", "POST card", ["shapeless"], 0, True),
+        ("share", "POST page", ["lost", "spent"], 3, True),
+        ("share", "POST card", ["lost", "none", "spent"], 1, False),
+        ("share", "POST card", ["spent"], 0, False),
+        ("share", "POST card", ["lost", "inactive"], 0, True),
+        ("share", "POST card", ["full"] * 3, 0, True),
+        ("share", "POST card", ["undrawn"], 0, True),
+        ("share", "POST card", ["limited"] * 3, 0, False),
+        ("share", "POST card", ["unsent", "untunnelled", "unsent"], 0, False),
+    ],
+)
+async def test_a_create_that_may_have_landed_is_told_of(
+    call: str, request_name: str, faults: list[str], made: int, warned: bool
+) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        live = await api.share(line, latest=True)
+        before = server.live_cards
+        server.faults[request_name] = [*faults]
+        replace = live if call == "replace" else None
+        with pytest.raises(DfoError) as failed:
+            await api.share([line] * 3, latest=True, replace=replace)
+    message = str(failed.value)
+    copies = [card for card in server.live_cards if card not in before]
+    assert all(card in message for card in copies[:made])
+    assert not any(card in message for card in copies[made:])
+    assert (UNKNOWN in message) is warned
+    assert message.count(OWNERSHIP) == (1 if warned or made else 0)
+
+
+async def test_a_create_the_deadline_stopped_is_not_called_lost() -> None:
+    server = PageServer()
+    async with server.client(timeout=10.0) as api:
+        line = await api.cards.line(dataset())
+        server.calls.clear()
+        server.delay = 11.0
+        with pytest.raises(DfoTimeoutError) as late:
+            await api.share(line, latest=True)
+    assert "POST card" not in server.calls
+    assert UNKNOWN not in str(late.value)
+
+
+async def test_a_reused_exception_keeps_no_earlier_mark() -> None:
+    server = PageServer()
+    spent = InvalidRequestError("no token")
+    after = ""
+
+    async def provider() -> dict[str, str]:
+        if server.calls and server.calls[-1] == after:
+            raise spent
+        return {}
+
+    async def share() -> str:
+        server.calls.clear()
+        with pytest.raises(InvalidRequestError) as failed:
+            await api.share(line, latest=True)
+        return str(failed.value)
+
+    async with server.client(header_provider=provider) as api:
+        line = await api.cards.line(dataset())
+        server.faults["POST card"] = ["lost"]
+        after = "POST card"
+        assert UNKNOWN in await share()
+        after = "GET card"
+        assert UNKNOWN not in await share()
+    assert server.calls == ["GET card"]
+
+
+async def test_each_concurrent_share_tells_of_its_own_create() -> None:
+    server = PageServer()
+    caller: ContextVar[str] = ContextVar("caller", default="")
+    refused = asyncio.Event()
+    tries = {"guest": 0, "": 0}
+
+    async def credential() -> dict[str, str]:
+        name = caller.get()
+        return {"Authorization": f"Bearer {name}"} if name else {}
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method != "POST" or not armed:
+            return server.reply(request)
+        name = request.headers.get("authorization", "").removeprefix("Bearer ")
+        tries[name] += 1
+        if name and tries[name] == 1:
+            # The guest's create is lost while the anonymous one is refused.
+            await refused.wait()
+            raise httpx2.ReadError("the connection closed", request=request)
+        refused.set()
+        status, code = REFUSALS["spent" if name else "forbidden"]
+        return httpx2.Response(status, json={"status": status, "code": code})
+
+    async def share(name: str) -> str:
+        caller.set(name)
+        with pytest.raises(DfoError) as failed:
+            await api.share(line, latest=True)
+        return str(failed.value)
+
+    armed = False
+    async with server.client(
+        http_transport=httpx2.MockTransport(reply),
+        api_key=False,
+        header_provider=credential,
+    ) as api:
+        line = await api.cards.line(dataset())
+        armed = True
+        guest, nobody = await asyncio.gather(share("guest"), share(""))
+    assert tries == {"guest": 2, "": 1}
+    assert UNKNOWN in guest and OWNERSHIP in guest
+    assert UNKNOWN not in nobody
+
+
+@pytest.mark.parametrize("sent", [True, False])
+async def test_a_cancelled_share_names_its_copies_in_a_note(sent: bool) -> None:
+    server = PageServer()
+    reached = asyncio.Event()
+
+    async def stop(_: float = 0) -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def reply(request: httpx2.Request) -> httpx2.Response:
+        answer = server.reply(request)
+        if sent and server.calls.count("POST card") == 3:
+            await stop()
+        return answer
+
+    transport = httpx2.MockTransport(reply)
+    async with server.client(http_transport=transport, sleep=stop) as api:
+        line = await api.cards.line(dataset())
+        # A create DFO refused is cancelled in the wait before its retry.
+        server.faults["POST card"] = ["none", "none" if sent else "limited"]
+        task = asyncio.create_task(api.share([line] * 2, latest=True))
+        await reached.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError) as stopped:
+            await task
+    assert task.cancelled()
+    known, *lost = server.live_cards
+    (note,) = stopped.value.__notes__
+    assert known in note and not any(card in note for card in lost)
+    assert (UNKNOWN in note) is sent and len(lost) == sent
+    assert note.count(OWNERSHIP) == 1
+
+
 @pytest.mark.parametrize(
     ("call", "faults", "left"),
     [
         ("share", {"POST card": ["none", "none", "spent"]}, 2),
         ("share", {"POST page": ["lost"] * 3}, 3),
         ("replace", {"PATCH page": ["lost"] * 3}, 3),
+        ("replace", {"PATCH page": ["shapeless"]}, 3),
+        ("replace", {"PATCH page": ["forbidden"]}, 3),
+        ("snapshot", {"PATCH page": ["lost"] * 3}, 1),
         ("snapshot", {"GET expand": ["busy"] * 3}, 1),
+        ("unshare", {"DELETE card": ["busy"] * 3}, 1),
     ],
-    ids=["card", "page", "replace", "snapshot"],
 )
 async def test_a_failed_call_names_the_copies_it_left(
     call: str, faults: dict[str, list[str]], left: int
@@ -505,12 +705,14 @@ async def test_a_failed_call_names_the_copies_it_left(
     async with server.client() as api:
         line = await api.cards.line(dataset())
         live = await api.share(line, latest=True)
-        before = [] if call == "snapshot" else server.live_cards
+        before = [] if call in {"snapshot", "unshare"} else server.live_cards
         server.calls.clear()
-        server.faults.update(faults)
+        server.faults.update({key: [*row] for key, row in faults.items()})
         with pytest.raises(DfoError) as failed:
             if call == "snapshot":
                 await api.snapshot(live)
+            elif call == "unshare":
+                await api.unshare(live)
             else:
                 replace = live.url if call == "replace" else None
                 await api.share([line] * 3, latest=True, replace=replace)
@@ -518,8 +720,25 @@ async def test_a_failed_call_names_the_copies_it_left(
     copies = [card for card in server.live_cards if card not in before]
     assert len(copies) == left and all(card in message for card in copies)
     assert not any(card in message for card in before)
-    assert f"{SITE}/v2/components/" in message
-    assert not any(write.startswith("DELETE") for write in server.writes)
+    assert message.count(OWNERSHIP) == 1
+    assert ("unshare again" in message) is (call == "unshare")
+    changed = faults.get("PATCH page", ["forbidden"]) != ["forbidden"]
+    assert (f"{CHANGED} {live.id} at {live.url}" in message) is changed
+    deleted = any(write.startswith("DELETE") for write in server.writes)
+    assert deleted is (call == "unshare")
+
+
+async def test_a_share_that_fails_after_its_page_names_the_page() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        card = await api.cards.line(dataset())
+        server.faults["GET expand"] = ["busy"] * 3
+        with pytest.raises(DfoError) as failed:
+            await api.share(card, latest=False)
+    (page,) = server.pages
+    message = str(failed.value)
+    assert page in message and ".unshare(" in message
+    assert message.count(OWNERSHIP) == 1
 
 
 async def test_the_copies_stay_out_of_a_shares_fields() -> None:

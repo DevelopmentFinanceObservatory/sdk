@@ -79,6 +79,17 @@ class DfoError(Exception):
         return f"{type(self).__name__}({str(self)!r})"
 
 
+def mark_landed(error: BaseException, landed: bool = True, /) -> None:
+    """Record on `error`, raised for one request, whether DFO may have done its work."""
+    error.__dict__["_may_have_landed"] = landed
+
+
+def may_have_landed(error: BaseException, /) -> bool:
+    """Whether DFO may have done the work of the request that raised `error`. A copy
+    `with_hint` makes answers the same."""
+    return getattr(error, "_may_have_landed", False)
+
+
 def message_of(error: BaseException, /) -> str:
     """The message without the bracket `str` adds."""
     return error.args[0] if error.args else ""

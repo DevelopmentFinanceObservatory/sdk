@@ -21,13 +21,11 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx2
 
-from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT, OFFLINE
+from dfo._core.base_error import mark_landed, may_have_landed
+from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
 from dfo._core.errors import (
     DfoError,
-    DfoTimeoutError,
     InvalidRequestError,
-    NetworkError,
-    ServerError,
     client_error,
     with_hint,
 )
@@ -86,6 +84,15 @@ def _body(response: httpx2.Response) -> Mapping[str, Any]:
             CONTRACT_VIOLATION, "The component reply names an invalid id or revision"
         )
     return result
+
+
+def _written(response: httpx2.Response) -> Mapping[str, Any]:
+    """The component a write answered. DFO did the work even when it cannot be read."""
+    try:
+        return _body(response)
+    except DfoError as error:
+        mark_landed(error)
+        raise
 
 
 def _get(
@@ -149,6 +156,8 @@ def create_component(
             deadline=deadline,
         )
     except DfoError as error:
+        if "current" in (error.problem or {}):  # DFO stored it, then could not draw it
+            mark_landed(error)
         if error.code != "subject_inactive":
             raise
         raise with_hint(
@@ -158,7 +167,7 @@ def create_component(
             "the component again only once the move has finished and the component "
             "is not there.",
         ) from error
-    return _body(response)
+    return _written(response)
 
 
 def stored_version(ref: DatasetRef) -> tuple[str, str]:
@@ -374,21 +383,30 @@ def _change(
     component_id: str,
     tag: str,
     patch: Mapping[str, Any],
+    left: list[str],
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    response = transport.request(
-        "PATCH",
-        f"{_base(transport)}/components/{component_id}",
-        headers={
-            "If-Match": tag,
-            "Content-Type": "application/merge-patch+json",
-            **_PRECISE,
-        },
-        json=dict(patch),
-        deadline=deadline,
+    """Change one page, and add to `left` that DFO may have changed it when the
+    request raises and may have landed."""
+    told = (
+        f"DFO may have changed the page {component_id} at "
+        f"{_page_url(transport, component_id)}. Read it before you withdraw a copy or "
+        "try again."
     )
-    return _body(response)
+    with _noting(left, told):
+        response = transport.request(
+            "PATCH",
+            f"{_base(transport)}/components/{component_id}",
+            headers={
+                "If-Match": tag,
+                "Content-Type": "application/merge-patch+json",
+                **_PRECISE,
+            },
+            json=dict(patch),
+            deadline=deadline,
+        )
+        return _written(response)
 
 
 def _replaceable(
@@ -434,7 +452,10 @@ def share_v2(
             or has a newer revision (`invalid_argument`); or `replace` names a
             page that is not live (`share_not_replaceable`).
         DfoError: Whatever a write raised. The message names the live copies of
-            cards this call published before it.
+            cards this call published before it, and says when DFO may hold a
+            component whose id the client never saw or may have changed the page.
+            Any other exception, such as a cancellation, carries the same text as a
+            note.
     """
     if isinstance(cards, Card):
         cards = [cards]
@@ -476,21 +497,19 @@ def share_v2(
         chosen.append(item)
     copies = _copies_of(replace)
     made: list[str] = []
-    try:
+    left: list[str] = []
+    with _telling(transport, made, left):
         return _publish(
             transport,
             chosen,
             drawings,
             copies=copies,
             made=made,
+            left=left,
             edited=edited,
             latest=latest,
             deadline=deadline,
         )
-    except DfoError as error:
-        if not made:
-            raise
-        raise with_hint(error, _copies_left(transport, made)) from error
 
 
 def _publish(
@@ -500,42 +519,47 @@ def _publish(
     *,
     copies: list[str],
     made: list[str],
+    left: list[str],
     edited: tuple[str, str] | None,
     latest: bool,
     deadline: float | None,
 ) -> Share:
     """Put `chosen` on the page whose id and ETag are `edited`, or on a new page.
-    The id of each live copy made for it goes into `copies` and `made` at once."""
+    The id of each live copy made for it goes into `copies` and `made` at once,
+    and what else an error would leave behind goes into `left`."""
     items: list[str] = []
     for item in chosen:
         shown = item
         if latest and "version" in _source(item):
-            shown = _live_copy(transport, item, deadline=deadline)
+            state = {
+                "kind": item["kind"],
+                "source": {"dataset": _source(item)["dataset"]},
+                **{key: item[key] for key in ("title", "select") if key in item},
+            }
+            shown = _create_seen(
+                transport, state, "a live copy of a card", left, deadline=deadline
+            )
             copies.append(shown["id"])
             made.append(shown["id"])
         items.append(shown["id"])
     if edited is not None:
         page_id, tag = edited
-        body = _change(transport, page_id, tag, {"items": items}, deadline=deadline)
-        return _share(transport, body, True, copies)
-    body = _create_page(transport, items, drawings, deadline=deadline)
-    try:
-        return _created_share(
-            transport,
-            body,
-            items,
-            drawings,
-            copies,
-            latest=latest,
-            deadline=deadline,
+        body = _change(
+            transport, page_id, tag, {"items": items}, left, deadline=deadline
         )
-    except DfoError as error:
-        url = _page_url(transport, body["id"])
-        raise with_hint(
-            error,
-            f"DFO published the page {body['id']} at {url} before this error, and "
-            f"{transport.caller}.unshare({url!r}) takes it down.",
-        ) from error
+        return _share(transport, body, True, copies)
+    page: dict[str, Any] = {"kind": "page", "items": items}
+    if drawings:
+        page["snapshot"] = list(drawings)
+    body = _create_seen(transport, page, "the page", left, deadline=deadline)
+    url = _page_url(transport, body["id"])
+    left.append(
+        f"DFO published the page {body['id']} at {url} before this error. Its "
+        f"owner can take it down with {transport.caller}.unshare({url!r})."
+    )
+    return _created_share(
+        transport, body, items, drawings, copies, latest=latest, deadline=deadline
+    )
 
 
 def _current_card(
@@ -560,42 +584,51 @@ def _source(item: Mapping[str, Any]) -> Mapping[str, Any]:
     )
 
 
-def _live_copy(
-    transport: Transport, item: Mapping[str, Any], *, deadline: float | None
-) -> Mapping[str, Any]:
-    """A published copy of `item` that follows the newest version of its dataset."""
-    return create_component(
-        transport,
-        {
-            "kind": item["kind"],
-            "source": {"dataset": _source(item)["dataset"]},
-            **{key: item[key] for key in ("title", "select") if key in item},
-        },
-        deadline=deadline,
-    )
-
-
-def _create_page(
+def _create_seen(
     transport: Transport,
-    items: Sequence[str],
-    drawings: Sequence[Mapping[str, int | str]],
+    state: Mapping[str, Any],
+    what: str,
+    left: list[str],
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    state: dict[str, Any] = {"kind": "page", "items": list(items)}
-    if drawings:
-        state["snapshot"] = list(drawings)
-    try:
+    """Create one component, and add to `left` that DFO may hold `what` when the
+    create raises and may have landed."""
+    told = (
+        f"DFO may have published {what} under an id the client does not know. "
+        "Another share call makes a new one."
+    )
+    with _noting(left, told):
         return create_component(transport, state, deadline=deadline)
-    except (NetworkError, DfoTimeoutError, ServerError) as error:
-        if error.code == OFFLINE.code:
+
+
+@contextmanager
+def _noting(left: list[str], told: str) -> Generator[None]:
+    """Add `told` to `left` when the block raises and its request may have landed."""
+    try:
+        yield
+    except BaseException as error:
+        if may_have_landed(error):
+            left.append(told)
+        raise
+
+
+@contextmanager
+def _telling(
+    transport: Transport, copies: Sequence[str], left: Sequence[str]
+) -> Generator[None]:
+    """Say what an error the block raises leaves behind: in a `DfoError`'s message,
+    and on any other exception, such as a cancellation, in a note on the exception
+    itself, which goes on unchanged."""
+    try:
+        yield
+    except BaseException as error:
+        if not (hint := _left_behind(transport, copies, left)):
             raise
-        raise with_hint(
-            error,
-            "DFO may have published the page before this error. Another share call "
-            f"makes a new page, so look for this one in {_base(transport)}"
-            "/components?owner=me first.",
-        ) from error
+        if isinstance(error, DfoError):
+            raise with_hint(error, hint) from error
+        error.add_note(hint)
+        raise
 
 
 def _created_share(
@@ -649,21 +682,19 @@ def snapshot_v2(
 ) -> Share:
     page, tag = _editable(transport, target, deadline=deadline)
     copies = _copies_of(target)
-    try:
+    left: list[str] = []
+    with _telling(transport, copies, left):
         body = _change(
             transport,
             page["id"],
             tag,
             {"fix": True, "require_snapshot": True},
+            left,
             deadline=deadline,
         )
         expanded = _read_revision(transport, body, deadline=deadline)
         _check_page(expanded, _page(body))
         return _share(transport, expanded, False, copies)
-    except DfoError as error:
-        if not copies:
-            raise
-        raise with_hint(error, _copies_left(transport, copies)) from error
 
 
 def withdraw_v2(
@@ -685,9 +716,9 @@ def _withdraw_copies(
     Raises:
         DfoError: A withdrawal failed, once every copy has been tried. It is the
             first failure a repeat cannot clear, else the first, and names every
-            id left.
+            id left. A copy a concurrent call withdrew meanwhile is not a failure.
     """
-    failures: list[DfoError] = []
+    failures: dict[str, DfoError] = {}
     for copy in tuple(copies):
         try:
             with _withdrawn_is_done():
@@ -701,28 +732,42 @@ def _withdraw_copies(
                         raise
                 _delete(transport, copy, tag, deadline=deadline)
         except DfoError as error:
-            failures.append(error)
+            failures[copy] = error
         else:
             with suppress(ValueError):  # a concurrent unshare took it off
                 copies.remove(copy)
-    if failures:
-        error = min(failures, key=_repeatable)
+    left = [copy for copy in failures if copy in copies]
+    if left:
+        error = min((failures[copy] for copy in left), key=_repeatable)
         raise with_hint(
             error,
             "The page is withdrawn.",
-            _copies_left(transport, copies),
+            _left_behind(transport, left, []),
             *_next_unshare(error),
         ) from error
 
 
-def _copies_left(transport: Transport, copies: Sequence[str]) -> str:
-    """The sentences that name live copies a failed call left, and how to withdraw
-    them."""
-    return (
-        "Live copies of the page's cards may still be published: "
-        f"{', '.join(copies)}. To withdraw one that no page shows, read "
-        f"{_base(transport)}/components/<id> for its ETag and send DELETE to the "
-        "same URL with that ETag in If-Match."
+def _left_behind(
+    transport: Transport, copies: Sequence[str], left: Sequence[str]
+) -> str:
+    """The sentences of `left`, the ids of `copies`, and who can withdraw what they
+    name. Empty when a failed call left nothing."""
+    told = [*left]
+    if copies:
+        ids = ", ".join(copies)
+        told.append(f"Live copies of the page's cards may still be published: {ids}.")
+    if not told:
+        return ""
+    route = f"{_base(transport)}/components"
+    return " ".join(
+        [
+            *told,
+            f"GET {route}?owner=me lists a component made with a key or guest token, "
+            "and the same credential withdraws it, once no page shows it, with "
+            f"DELETE {route}/<id> and its ETag in If-Match. Once a guest's components "
+            "have moved to an account, that takes the account's key. One made without "
+            "either has no owner and cannot be withdrawn.",
+        ]
     )
 
 
@@ -741,10 +786,10 @@ def _next_unshare(error: DfoError) -> tuple[str, ...]:
             "deleted. Once the move has finished, pass the same Share to unshare on "
             "a client that holds the account's key.",
         )
-    if error.status in (401, 403):
+    if error.status in (401, 403, 404):
         return (
-            "Pass the same Share to unshare on a client with a valid key that may "
-            "change this account's components.",
+            "Pass the same Share to unshare on a client with a valid key or guest "
+            "token of their owner. A copy DFO does not find may be gone already.",
         )
     return ()
 
