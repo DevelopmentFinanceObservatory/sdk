@@ -132,22 +132,31 @@ def _check_dcid(dcid: object) -> None:
     )
 
 
+# Graph trims Unicode whitespace, which excludes Python's four information separators.
+_GRAPH_EDGE_SPACE = re.compile(r"^[^\S\x1c-\x1f]+|[^\S\x1c-\x1f]+\Z")
+
+
 def _graph_matches(values: list[object], texts: Sequence[str]) -> list[Match]:
     if len(values) != len(texts):
         raise client_error(
             CONTRACT_VIOLATION, "The node lookup did not answer every name"
         )
-    results = [
-        require_members(item, "NameLookupResult", (("resolution", "object"),))[
-            "resolution"
-        ]
-        for item in values
-    ]
-    found = read_matches({"results": results})
-    if any(match.text != text for match, text in zip(found, texts, strict=True)):
-        raise client_error(
-            CONTRACT_VIOLATION, "Node lookup results arrived in the wrong order"
+    results = []
+    for value, text in zip(values, texts, strict=True):
+        item = require_members(
+            value, "NameLookupResult", (("name", "string"), ("resolution", "object"))
         )
+        if item["name"] != text:
+            raise client_error(
+                CONTRACT_VIOLATION, "The node lookup echoed another name"
+            )
+        results.append(item["resolution"])
+    found = read_matches({"results": results})
+    if any(
+        match.text != _GRAPH_EDGE_SPACE.sub("", text)
+        for match, text in zip(found, texts, strict=True)
+    ):
+        raise client_error(CONTRACT_VIOLATION, "The node lookup resolved another name")
     return found
 
 

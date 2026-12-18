@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { Client } from "../src/client.ts";
+import { ContractError } from "../src/errors.ts";
 
 const base = "https://developmentfinance.org";
 
@@ -44,6 +45,7 @@ test("typed graph options reach v2 and the signed indicator request omits the AP
       return Response.json({
         items: [
           {
+            name: "Kenya",
             resolution: {
               input: "Kenya",
               status: "resolved",
@@ -64,3 +66,29 @@ test("typed graph options reach v2 and the signed indicator request omits the AP
   assert.deepEqual(node.types, ["Country"]);
   assert((await sdk.lookup.statVars()).items.length > 0);
 });
+
+for (const [original, normal] of [
+  [" Kenya ", "Kenya"],
+  ["\u0085Kenya\u2003", "Kenya"],
+  ["\ufeffKenya\ufeff", "\ufeffKenya\ufeff"],
+] as const) {
+  test(`typed Graph checks the envelope and normalises its resolution (${JSON.stringify(original)})`, async () => {
+    let echoed: string = original;
+    let resolved: string = normal;
+    const sdk = gateway(
+      (request) => {
+        assert.deepEqual(new URL(request.url).searchParams.getAll("name"), [original]);
+        return Response.json({
+          items: [{ name: echoed, resolution: { input: resolved, status: "not_found" } }],
+        });
+      },
+      { graphApi: "v2" },
+    );
+    assert.equal((await sdk.lookup.resolve(original))[0]?.text, normal);
+    echoed = "Another name";
+    await assert.rejects(sdk.lookup.resolve(original), ContractError);
+    echoed = original;
+    resolved = "Another name";
+    await assert.rejects(sdk.lookup.resolve(original), ContractError);
+  });
+}

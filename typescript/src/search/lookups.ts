@@ -224,15 +224,20 @@ export class Lookup {
         throw clientError("contract_violation", {
           detail: "The node lookup did not answer every name.",
         });
-      const results: unknown[] = reply.items.map((row: unknown) =>
-        isRecord(row) ? row.resolution : null,
-      );
+      const results: unknown[] = reply.items.map((row: unknown, index: number) => {
+        if (!isRecord(row) || row.name !== body.texts[index])
+          throw clientError("contract_violation", {
+            detail: "The node lookup echoed another name.",
+          });
+        return row.resolution;
+      });
       checkResults({ results });
       return Object.freeze(
         (results as ResolveResponse["results"]).map((result, index) => {
-          if (result.input !== body.texts[index])
+          const trimmed = body.texts[index]?.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
+          if (result.input !== trimmed)
             throw clientError("contract_violation", {
-              detail: "Node lookup results arrived in the wrong order.",
+              detail: "The node lookup resolved another name.",
             });
           return new Match(result);
         }),
