@@ -378,7 +378,7 @@ def _read_snapshot(transport: Transport, body: Mapping[str, Any]) -> Mapping[str
 
 
 def snapshot_v2(transport: Transport, target: object) -> Share:
-    body = _change(transport, target, patch={"fix": True})
+    body = _change(transport, target, patch={"fix": True, "require_snapshot": True})
     assert body is not None
     expanded = _read_snapshot(transport, body)
     _check_page(expanded, _page(body))
