@@ -200,6 +200,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "shape_mismatch": "fix_request",
     "share_id_taken": "fix_request",
     "share_import_not_permitted": "request_scope",
+    "share_not_convertible": "fix_request",
     "share_not_replaceable": "fix_request",
     "share_of_grain_mismatch": "fix_request",
     "share_of_key_unknown": "fix_request",
@@ -230,6 +231,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "upstream_version_changed": "report",
     "variable_not_resolved": "ask_data_question",
     "verify_not_permitted": "request_scope",
+    "version_required": "fix_request",
     "write_refused": "request_scope",
     "write_token_invalid": "stop",
     "write_token_required": "fix_request",
@@ -319,5 +321,6 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
 PROXY_STATUSES: Final[dict[str, int]] = {
     "invalid_api_key": 401,
     "rate_limited": 429,
+    "route_removed": 410,
     "transient_unavailable": 502,
 }
