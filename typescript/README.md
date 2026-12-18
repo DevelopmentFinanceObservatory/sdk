@@ -422,11 +422,11 @@ A live page shows a published copy of each card, which follows new data. `unshar
 
 Given a URL or an id, `unshare` withdraws the page alone, and its copies stay published. To withdraw them too:
 
-1. Before you take the page down, read its `items` at `GET /v2/components/{id}` and keep the ids. A withdrawn page answers 410, and `GET /v2/components?owner=me` does not say which page a copy was made for.
+1. Before you take the page down, read `GET /v2/components/{id}`, then `GET /v2/components/{id}?revision=n` for each `revision` its `revisions` lists, and keep the ids in every `items`. Each `replace` makes new copies and leaves the earlier ones published, so the current `items` alone can miss some. A withdrawn page answers 410 for every revision, and `GET /v2/components?owner=me` does not say which page a copy was made for.
 1. Call `unshare` with the URL.
 1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
 
-When `share` fails after it has made copies, the error names their ids. Before you withdraw them, check that no page shows them, since DFO may have published the page before the error.
+When `share` fails after it has made copies, the error names the ids the client knows. If every reply to a copy's create is lost, DFO may hold a live copy whose id the client never saw. The error then says so, and `GET /v2/components?owner=me` lists the copy among the components you own. A caller with no key or guest token owns no component, so it can neither list that copy nor withdraw any copy the error names. Before you withdraw copies, check that no page shows them, since DFO may have published the page before the error.
 
 A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
 

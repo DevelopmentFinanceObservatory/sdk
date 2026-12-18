@@ -1157,6 +1157,7 @@ class AsyncTransport:
         self._pool = _Pool(http_transport)
         self._owner = True
         self._caller = caller
+        self._identified = False
 
     @property
     def base_url(self) -> str:
@@ -1184,6 +1185,12 @@ class AsyncTransport:
     def caller(self) -> str:
         """What a hint names the owner of a call it suggests, `client` or `dfo`."""
         return self._caller
+
+    @property
+    def identified(self) -> bool:
+        """Whether the latest API request carried a key or a token, the client's own
+        or one from a header of the caller's."""
+        return self._identified
 
     @property
     def origin(self) -> str:
@@ -1595,6 +1602,7 @@ class AsyncTransport:
             headers.update(_checked_headers(extra, "the request"))
         if (authorization := self._authorization()) is not None:
             headers["Authorization"] = authorization
+        self._identified = "Authorization" in headers or "X-API-Key" in headers
         return headers
 
     def _secret(self) -> str | None:

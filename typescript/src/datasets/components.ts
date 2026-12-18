@@ -12,6 +12,7 @@
 
 import {
   clientError,
+  ContractError,
   DfoError,
   DfoTimeoutError,
   InvalidRequestError,
@@ -390,7 +391,7 @@ const notReplaceable = (id: string): InvalidRequestError =>
  *   revision (`invalid_argument`); or `replace` names a page that is not live
  *   (`share_not_replaceable`).
  * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
- *   published before it.
+ *   published before it, and says when DFO may hold one more whose id the client never saw.
  */
 export async function shareV2(
   transport: Transport,
@@ -464,9 +465,10 @@ async function publish(
   const selected: string[] = [];
   for (const { item, copied, dataset } of chosen) {
     const placed = copied
-      ? await makeComponent(
+      ? await makeSeen(
           transport,
           { kind: item.kind, source: { dataset }, title: item.title, select: item.select },
+          "a live copy of a card",
           deadline,
         )
       : item;
@@ -492,7 +494,9 @@ async function publish(
     throw withHint(
       error,
       `DFO published the page ${page.id} at ${url} before this error, and ` +
-        `client.unshare("${url}") takes it down.`,
+        (transport.identified
+          ? `client.unshare("${url}") takes it down.`
+          : "cannot withdraw it for a caller with no account or guest token."),
     );
   }
 }
@@ -519,18 +523,33 @@ async function createPage(
   deadline: number,
 ): Promise<Component> {
   const state = { kind: "page", items: selected, ...(snapshot ? { snapshot } : {}) };
+  return await makeSeen(transport, state, "the page", deadline);
+}
+
+/** Creates one component. An error after which DFO may have stored it says so of `what`, and where
+ *  to look. The transport's retries have repeated the create with its one key by then. */
+async function makeSeen(
+  transport: Transport,
+  state: Record<string, unknown>,
+  what: string,
+  deadline: number,
+): Promise<Component> {
   try {
     return await makeComponent(transport, state, deadline);
   } catch (error) {
     const unsettled =
       error instanceof NetworkError ||
       error instanceof DfoTimeoutError ||
-      error instanceof ServerError;
+      error instanceof ServerError ||
+      error instanceof ContractError;
     if (!unsettled || error.code === "offline") throw error;
     throw withHint(
       error,
-      "DFO may have published the page before this error. Another share call makes a new page, so " +
-        `look for this one in ${base(transport)}/components?owner=me first.`,
+      `DFO may have published ${what} before this error, under an id the client does not know. ` +
+        "Another share call makes a new one. " +
+        (transport.identified
+          ? `${base(transport)}/components?owner=me lists the components you own, so look for it there.`
+          : "The client sent no key or token, so nobody owns it and it cannot be listed."),
     );
   }
 }
@@ -613,14 +632,15 @@ export async function withdrawV2(
  * Withdraws each of `copies`, and takes each withdrawn id off the list.
  *
  * @throws {DfoError} A withdrawal failed, once every copy has been tried. It is the first failure
- *   a repeat cannot clear, else the first, and names every id left.
+ *   a repeat cannot clear, else the first, and names every id left. A copy a concurrent call
+ *   withdrew meanwhile is not a failure.
  */
 async function withdrawCopies(
   transport: Transport,
   copies: string[],
   deadline: number,
 ): Promise<void> {
-  const failures: DfoError[] = [];
+  const failures: { id: string; error: DfoError }[] = [];
   for (const id of [...copies]) {
     try {
       await withdrawOnce(
@@ -630,17 +650,21 @@ async function withdrawCopies(
       );
     } catch (error) {
       if (!(error instanceof DfoError)) throw error;
-      failures.push(error);
+      failures.push({ id, error });
       continue;
     }
     const at = copies.indexOf(id);
     if (at !== -1) copies.splice(at, 1);
   }
-  const failed = failures.find((error) => !repeatable(error)) ?? failures[0];
+  const left = failures.filter(({ id }) => copies.includes(id));
+  const failed = (left.find(({ error }) => !repeatable(error)) ?? left[0])?.error;
   if (failed === undefined) return;
+  const ids = left.map(({ id }) => id);
   throw withHint(
     failed,
-    ["The page is withdrawn.", copiesLeft(transport, copies), ...nextUnshare(failed)].join(" "),
+    ["The page is withdrawn.", copiesLeft(transport, ids), ...nextUnshare(transport, failed)].join(
+      " ",
+    ),
   );
 }
 
@@ -656,17 +680,26 @@ async function withdrawalTag(transport: Transport, id: string, deadline: number)
   }
 }
 
-/** The sentences that name live copies a failed call left, and how to withdraw them. */
+/** The sentences that name live copies a failed call left, and how to withdraw them, which DFO
+ *  lets their owner alone do. */
 const copiesLeft = (transport: Transport, copies: readonly string[]): string =>
-  `Live copies of the page's cards may still be published: ${copies.join(", ")}. To withdraw one ` +
-  `that no page shows, read ${base(transport)}/components/<id> for its ETag and send DELETE to ` +
-  "the same URL with that ETag in If-Match.";
+  `Live copies of the page's cards may still be published: ${copies.join(", ")}. ` +
+  (transport.identified
+    ? `To withdraw one that no page shows, read ${base(transport)}/components/<id> for its ETag ` +
+      "and send DELETE to the same URL with that ETag in If-Match."
+    : "The client sent no key or token, and DFO cannot withdraw them for a caller with no account " +
+      "or guest token.");
 
 /** Whether the same withdrawal can succeed when sent again. */
 const repeatable = (error: DfoError): boolean => error.retryable || error.code === "edit_conflict";
 
 /** What the caller does before `unshare` can withdraw the rest, if anything. */
-function nextUnshare(error: DfoError): string[] {
+function nextUnshare(transport: Transport, error: DfoError): string[] {
+  if (!transport.identified)
+    return [
+      "If an account or a guest owns them, pass the same Share to unshare on a client with that " +
+        "owner's key or token.",
+    ];
   if (repeatable(error)) return ["Call unshare again with the same Share to withdraw the rest."];
   if (error.code === "subject_inactive")
     return [
@@ -677,6 +710,12 @@ function nextUnshare(error: DfoError): string[] {
     return [
       "Pass the same Share to unshare on a client with a valid key that may change this account's " +
         "components.",
+    ];
+  if (error.status === 404)
+    return [
+      "DFO finds no such copy under this client's key, so the copy is already gone or another " +
+        "account owns it. If another account does, pass the same Share to unshare on a client " +
+        "with that account's key.",
     ];
   return [];
 }

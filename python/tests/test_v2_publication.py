@@ -29,9 +29,12 @@ TAG = '"editable-revision"'
 def client(handler, **options) -> AsyncClient:
     transport = AsyncTransport(
         base_url=BASE,
-        api_key="fixture-key",
-        http_transport=httpx2.MockTransport(handler),
-        **{"max_retries": 0, **options},
+        **{
+            "api_key": "fixture-key",
+            "http_transport": httpx2.MockTransport(handler),
+            "max_retries": 0,
+            **options,
+        },
     )
     return AsyncClient._over(Session(transport, None))
 

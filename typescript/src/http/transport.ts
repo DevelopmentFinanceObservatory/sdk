@@ -972,6 +972,7 @@ export class Transport {
   readonly #onWarning: WarningHandler;
   /** The resolved key, shared with every copy `withOptions` makes. */
   readonly #key: { promise: Promise<ResolvedKey> };
+  #identified = false;
 
   /** The base URL and key `withOptions` hands the copy it builds, which reads and resolves
    *  none of its own. */
@@ -1147,6 +1148,12 @@ export class Transport {
     } finally {
       Transport.#sharing = undefined;
     }
+  }
+
+  /** Whether the latest API request carried a key or a token, the client's own or one from a
+   *  header of the caller's. */
+  get identified(): boolean {
+    return this.#identified;
   }
 
   /** The key this transport sends, resolved when the transport was built and again after a
@@ -1673,6 +1680,7 @@ export class Transport {
       await this.#waitForProvider(() => this.#key.promise, url, options, "The apiKey function")
     ).key?.reveal();
     if (key !== undefined) headers.set("authorization", `Bearer ${key}`);
+    this.#identified = headers.has("authorization") || headers.has("x-api-key");
     // The Authorization header the request carries, whichever source set it.
     refuseSecretInBrowser(
       headers.get("authorization") ?? undefined,
