@@ -367,8 +367,9 @@ def _interval_frames(
             if row.slot in initial_slots:
                 continue
             initial_slots.add(row.slot)
-            row = replace(row, first_served=start)
-        frames.append(row)
+            frames.append(replace(row, first_served=start))
+        else:
+            frames.append(row)
     frames.reverse()
     return frames
 
