@@ -605,12 +605,21 @@ async def version_file_url(
     under, and nothing is built or kept.
 
     Raises:
-        NotFoundError: DFO holds no such version.
+        NotFoundError: DFO holds no such version, or the version's facts list no
+            file in `file_format` (`not_found`).
         VersionUnavailableError: The version expired or was withdrawn.
     """
-    _, _, served = await _stored_facts(
+    facts, response, served = await _stored_facts(
         transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
     )
+    files = _object_at(facts.get("files"))
+    if file_format not in files:
+        raise NotFoundError(
+            f"{served.dataset} at {served.version} has no {file_format} file to link "
+            f"to. Its files: {', '.join(files) or 'none'}",
+            code="not_found",
+            trace_id=trace_id_of(response),
+        )
     return (
         f"{base}/datasets/{served.dataset}/versions/{served.version}"
         f"/data?format={file_format}"

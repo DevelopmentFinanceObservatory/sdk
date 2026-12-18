@@ -12,7 +12,7 @@ sends new keys and makes new components."""
 import re
 import secrets
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -336,15 +336,16 @@ def _share(
             }
         )
         data_urls.append(f"{site}/s/{component_id}/data.csv?{query}")
-    return Share(
+    share = Share(
         component_id,
         _page_url(transport, component_id),
         f"{site}/embed/{component_id}",
         tuple(data_urls),
         body["revision"],
         latest,
-        _copies=copies,
     )
+    object.__setattr__(share, "_copies", copies)
+    return share
 
 
 async def _editable(
@@ -435,6 +436,8 @@ async def share_v2(
         InvalidRequestError: An argument is malformed, or a card is unpublished
             or has a newer revision (`invalid_argument`); or `replace` names a
             page that is not live (`share_not_replaceable`).
+        DfoError: Whatever a write raised. The message names the live copies of
+            cards this call published before it.
     """
     if isinstance(cards, Card):
         cards = [cards]
@@ -477,12 +480,44 @@ async def share_v2(
             drawings.append({"revision": item["revision"], "version": version})
         chosen.append(item)
     copies = _copies_of(replace)
+    made: list[str] = []
+    try:
+        return await _publish(
+            transport,
+            chosen,
+            drawings,
+            copies=copies,
+            made=made,
+            edited=edited,
+            latest=latest,
+            deadline=deadline,
+        )
+    except DfoError as error:
+        if not made:
+            raise
+        raise with_hint(error, _copies_left(transport, made)) from error
+
+
+async def _publish(
+    transport: AsyncTransport,
+    chosen: Sequence[Mapping[str, Any]],
+    drawings: Sequence[Mapping[str, int | str]],
+    *,
+    copies: list[str],
+    made: list[str],
+    edited: tuple[str, str] | None,
+    latest: bool,
+    deadline: float | None,
+) -> Share:
+    """Put `chosen` on the page whose id and ETag are `edited`, or on a new page.
+    The id of each live copy made for it goes into `copies` and `made` at once."""
     items: list[str] = []
     for item in chosen:
         shown = item
         if latest and "version" in _source(item):
             shown = await _live_copy(transport, item, deadline=deadline)
             copies.append(shown["id"])
+            made.append(shown["id"])
         items.append(shown["id"])
     if edited is not None:
         page_id, tag = edited
@@ -620,16 +655,22 @@ async def snapshot_v2(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> Share:
     page, tag = await _editable(transport, target, deadline=deadline)
-    body = await _change(
-        transport,
-        page["id"],
-        tag,
-        {"fix": True, "require_snapshot": True},
-        deadline=deadline,
-    )
-    expanded = await _read_revision(transport, body, deadline=deadline)
-    _check_page(expanded, _page(body))
-    return _share(transport, expanded, False, _copies_of(target))
+    copies = _copies_of(target)
+    try:
+        body = await _change(
+            transport,
+            page["id"],
+            tag,
+            {"fix": True, "require_snapshot": True},
+            deadline=deadline,
+        )
+        expanded = await _read_revision(transport, body, deadline=deadline)
+        _check_page(expanded, _page(body))
+        return _share(transport, expanded, False, copies)
+    except DfoError as error:
+        if not copies:
+            raise
+        raise with_hint(error, _copies_left(transport, copies)) from error
 
 
 async def withdraw_v2(
@@ -640,18 +681,79 @@ async def withdraw_v2(
     with _withdrawn_is_done():
         page, tag = await _editable(transport, target, deadline=deadline)
         await _delete(transport, page["id"], tag, deadline=deadline)
-    for copy in _copies_of(target):
+    await _withdraw_copies(transport, _copies_of(target), deadline=deadline)
+
+
+async def _withdraw_copies(
+    transport: AsyncTransport, copies: list[str], *, deadline: float | None
+) -> None:
+    """Withdraw each of `copies`, and take each withdrawn id off the list.
+
+    Raises:
+        DfoError: A withdrawal failed, once every copy has been tried. It is the
+            first failure a repeat cannot clear, else the first, and names every
+            id left.
+    """
+    failures: list[DfoError] = []
+    for copy in tuple(copies):
         try:
             with _withdrawn_is_done():
-                _, tag = await _validated(transport, copy, deadline=deadline)
+                try:
+                    _, tag = await _validated(transport, copy, deadline=deadline)
+                except DfoError as error:
+                    # The owner's read of a copy DFO cannot draw answers a problem
+                    # that carries the validator its withdrawal takes.
+                    tag = (error.problem or {}).get("current")
+                    if not isinstance(tag, str) or not _ETAG.fullmatch(tag):
+                        raise
                 await _delete(transport, copy, tag, deadline=deadline)
         except DfoError as error:
-            raise with_hint(
-                error,
-                f"The page is withdrawn, and {copy}, a live copy of a card made "
-                "for it, may still be published. Call unshare again with the same "
-                "Share to withdraw the rest.",
-            ) from error
+            failures.append(error)
+        else:
+            with suppress(ValueError):  # a concurrent unshare took it off
+                copies.remove(copy)
+    if failures:
+        error = min(failures, key=_repeatable)
+        raise with_hint(
+            error,
+            "The page is withdrawn.",
+            _copies_left(transport, copies),
+            *_next_unshare(error),
+        ) from error
+
+
+def _copies_left(transport: AsyncTransport, copies: Sequence[str]) -> str:
+    """The sentences that name live copies a failed call left, and how to withdraw
+    them."""
+    return (
+        "Live copies of the page's cards may still be published: "
+        f"{', '.join(copies)}. To withdraw one that no page shows, read "
+        f"{_base(transport)}/components/<id> for its ETag and send DELETE to the "
+        "same URL with that ETag in If-Match."
+    )
+
+
+def _repeatable(error: DfoError) -> bool:
+    """Whether the same withdrawal can succeed when sent again."""
+    return error.retryable or error.code == "edit_conflict"
+
+
+def _next_unshare(error: DfoError) -> tuple[str, ...]:
+    """What the caller does before `unshare` can withdraw the rest, if anything."""
+    if _repeatable(error):
+        return ("Call unshare again with the same Share to withdraw the rest.",)
+    if error.code == "subject_inactive":
+        return (
+            "This guest's components are moving to an account, or the account was "
+            "deleted. Once the move has finished, pass the same Share to unshare on "
+            "a client that holds the account's key.",
+        )
+    if error.status in (401, 403):
+        return (
+            "Pass the same Share to unshare on a client with a valid key that may "
+            "change this account's components.",
+        )
+    return ()
 
 
 async def _delete(

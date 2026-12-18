@@ -55,6 +55,7 @@ import {
   optionsOf,
   PermissionDeniedError,
   RateLimitError,
+  serverCode,
   ServerError,
   DfoTimeoutError,
   VersionUnavailableError,
@@ -703,7 +704,8 @@ async function storedFacts(
  * The URL of a stored version's file in `format`, under the v2 URL `base`. One read of the
  * version's facts finds the ids the server holds it under, and nothing is built or kept.
  *
- * @throws {NotFoundError} DFO holds no such version.
+ * @throws {NotFoundError} DFO holds no such version, or the version's facts list no file in `format`
+ *   (`not_found`).
  * @throws {VersionUnavailableError} The version expired or was withdrawn.
  */
 export async function versionFileUrl(
@@ -713,7 +715,17 @@ export async function versionFileUrl(
   format: string,
   call: V2Call,
 ): Promise<string> {
-  const { served } = await storedFacts(transport, base, requested, call);
+  const { facts, sent, served } = await storedFacts(transport, base, requested, call);
+  const files = Object.keys(objectAt(facts["files"]));
+  if (!files.includes(format)) {
+    throw new NotFoundError({
+      code: serverCode("not_found"),
+      detail:
+        `${served.dataset} at ${served.version} has no ${format} file to link to. Its files: ` +
+        `${files.join(", ") || "none"}.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
   return `${base.href}/datasets/${served.dataset}/versions/${served.version}/data?format=${format}`;
 }
 

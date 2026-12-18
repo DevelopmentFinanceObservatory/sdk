@@ -408,7 +408,8 @@ export class Client {
    *   withdrawn.
    * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
    *   frame DFO computed (`invalid_argument`), and no request is sent.
-   * @throws {NotFoundError} DFO never stored the version.
+   * @throws {NotFoundError} DFO never stored the version, or, with `componentApi: "v2"`, the version
+   *   has no file in the member's format.
    */
   fileUrl(member: Member | RefMember | DerivedMember | DerivedRefMember): Promise<string> {
     return fileUrl(this.#transport, member);
@@ -457,7 +458,8 @@ export class Client {
    * again with its token succeeds, so a retry after a lost reply is safe.
    *
    * With `componentApi: "v2"`, a live page shows published copies of its cards. A `Share` that
-   * `share` or `snapshot` returned names them, and they are withdrawn with the page. A URL names the
+   * `share` or `snapshot` returned names them, and they are withdrawn with the page. A copy you
+   * placed on another page is withdrawn there too, and a withdrawal is permanent. A URL names the
    * page alone, so its copies stay published.
    *
    * @throws {InvalidRequestError} `target` is neither a Share nor a share's URL

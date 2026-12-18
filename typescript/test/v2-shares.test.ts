@@ -15,6 +15,7 @@ import {
   DfoError,
   DfoTimeoutError,
   InvalidRequestError,
+  NotFoundError,
   VersionUnavailableError,
 } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
@@ -46,7 +47,15 @@ type Body = {
   fix?: boolean;
   revisions?: unknown[];
 };
-type Fault = "lost" | "busy" | "inactive";
+type Fault = "none" | "lost" | keyof typeof REFUSALS;
+
+const REFUSALS = {
+  busy: [503, "service_unavailable"],
+  spent: [429, "allowance_exhausted"],
+  inactive: [410, "subject_inactive"],
+  forbidden: [403, "forbidden"],
+  badKey: [401, "invalid_api_key"],
+} as const;
 
 const problem = (status: number, code: string): Response =>
   Response.json({ status, code }, { status });
@@ -56,14 +65,16 @@ const problem = (status: number, code: string): Response =>
  * answers.
  *
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
- * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `lost` does the work and drops
- * the reply, `busy` answers 503 and `inactive` 410, and both do no work. Each request takes `delay`
- * milliseconds.
+ * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
+ * `lost` does the work and drops the reply, and a refusal in `REFUSALS` does no work. A plain read of
+ * a component in `undrawable` answers a problem whose `current` a withdrawal takes. Each request
+ * takes `delay` milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
+  readonly undrawable = new Set<string>();
   readonly versions = new Map<string, () => Response>();
   readonly created = new Map<string, { sent: string; id: string }>();
   keys: [call: string, key: string][] = [];
@@ -126,8 +137,10 @@ class PageServer {
     const key = request.headers.get("idempotency-key") ?? "";
     if (request.method === "POST") this.keys.push([call, key]);
     const fault = this.faults[call]?.shift();
-    if (fault === "busy") return problem(503, "service_unavailable");
-    if (fault === "inactive") return problem(410, "subject_inactive");
+    if (fault !== undefined && fault !== "none" && fault !== "lost") {
+      const [status, code] = REFUSALS[fault];
+      return problem(status, code);
+    }
     const answer =
       request.method === "POST" ? this.#create(key, sent) : this.#answer(request, id, sent, expand);
     if (fault === "lost") throw new TypeError("the connection closed");
@@ -152,7 +165,13 @@ class PageServer {
     if (this.withdrawn.has(id)) return problem(410, "component_withdrawn");
     if (request.method === "PATCH") this.beforePatch?.(id);
     const body = this.bodies.get(id)!;
-    const etag = `"${id}-${body.revision}"`;
+    const undrawable = this.undrawable.has(id);
+    const etag = undrawable ? `"withdraw-${id}"` : `"${id}-${body.revision}"`;
+    if (undrawable && request.method === "GET")
+      return Response.json(
+        { status: 410, code: "version_withdrawn", current: etag },
+        { status: 410, headers: { etag } },
+      );
     if (request.method === "GET") {
       const items = expand ? { items: body.items!.map((item) => this.#drawn(item, id)) } : {};
       return Response.json({ ...this.#plain(id), ...items }, { headers: { etag } });
@@ -194,6 +213,16 @@ const refused =
     for (const text of named) assert(error.message.includes(text), error.message);
     return true;
   };
+
+/** The DfoError `call` rejects with. */
+async function failure(call: Promise<unknown>): Promise<DfoError> {
+  const error: unknown = await call.then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  );
+  assert(error instanceof DfoError);
+  return error;
+}
 
 test("a lost reply leaves one page and a second share makes another", async () => {
   const server = new PageServer();
@@ -422,12 +451,82 @@ for (const held of ["first", "last", "snapshot"] as const) {
     const last = await client.share(bar, { latest: true, replace: first });
     assert.equal(server.liveCards.length, 4);
     const target = { first, last, snapshot: await client.snapshot(last) }[held];
-    server.faults["DELETE card"] = ["inactive"];
-    await assert.rejects(client.unshare(target), /unshare again/);
+    server.faults["DELETE card"] = ["busy", "busy", "busy"];
+    const { message } = await failure(client.unshare(target));
+    const left = server.liveCards.filter((id) => !kept.includes(id));
+    assert.equal(left.length, 1);
+    assert.match(message, /unshare again/);
+    assert(message.includes(left[0]!), message);
+    for (const gone of server.withdrawn) assert(!message.includes(gone), message);
+    server.calls = [];
     await client.unshare(target);
+    assert.deepEqual(server.writes, ["DELETE card"]);
+    server.calls = [];
+    await client.unshare(target);
+    assert.deepEqual(server.calls, ["GET page"]);
     assert.deepEqual(server.pages, [other.id]);
     assert.deepEqual(server.liveCards, kept);
     assert(!server.withdrawn.has(line.id) && !server.withdrawn.has(bar.id));
+  });
+}
+
+test("unshare withdraws a copy DFO cannot draw", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const line = await client.cards.line(stored);
+  const share = await client.share([line, line], { latest: true });
+  server.undrawable.add(server.liveCards[0]!);
+  await client.unshare(share);
+  assert.deepEqual([server.pages, server.liveCards], [[], []]);
+});
+
+for (const fault of ["inactive", "forbidden", "badKey"] as const) {
+  const [, code] = REFUSALS[fault];
+  test(`unshare asks for no repeat after ${code}`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const line = await client.cards.line(stored);
+    const share = await client.share([line, line, line], { latest: true });
+    const [first, second, third] = server.liveCards as [string, string, string];
+    // Three tries of the first copy, then one each of the others.
+    server.faults["DELETE card"] = ["busy", "busy", "busy", fault];
+    const error = await failure(client.unshare(share));
+    assert.equal(error.code, code);
+    assert.deepEqual(server.liveCards, [first, second]);
+    assert(error.message.includes(first) && error.message.includes(second), error.message);
+    assert(!error.message.includes(third), error.message);
+    assert.doesNotMatch(error.message, /unshare again/);
+    assert.match(error.message, /on a client/);
+  });
+}
+
+const failing: ["share" | "replace" | "snapshot", string, Fault[], number][] = [
+  ["share", "POST card", ["none", "none", "spent"], 2],
+  ["share", "POST page", ["lost", "lost", "lost"], 3],
+  ["replace", "PATCH page", ["lost", "lost", "lost"], 3],
+  ["snapshot", "GET expand", ["busy", "busy", "busy"], 1],
+];
+for (const [call, request, faults, left] of failing) {
+  test(`a ${call} that fails at ${request} names the copies it left`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const line = await client.cards.line(stored);
+    const live = await client.share(line, { latest: true });
+    const before = call === "snapshot" ? [] : server.liveCards;
+    server.calls = [];
+    server.faults[request] = [...faults];
+    const replace = call === "replace" ? { replace: live.url } : {};
+    const { message } = await failure(
+      call === "snapshot"
+        ? client.snapshot(live)
+        : client.share([line, line, line], { latest: true, ...replace }),
+    );
+    const copies = server.liveCards.filter((id) => !before.includes(id));
+    assert.equal(copies.length, left);
+    for (const id of copies) assert(message.includes(id), message);
+    for (const id of before) assert(!message.includes(id), message);
+    assert(message.includes(`${site}/v2/components/`), message);
+    assert(!server.writes.some((write) => write.startsWith("DELETE")));
   });
 }
 
@@ -444,6 +543,7 @@ const member = stored.members[0]!;
 assert(isDatasetMember(member));
 const versionsPath = `/v2/datasets/${member.spec.spec_id}/versions`;
 const memberPath = `${versionsPath}/${member.contentVersion}`;
+const files = { csv: { href: "c" }, parquet: { href: "p" } };
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 
@@ -455,7 +555,7 @@ for (const format of ["parquet", "csv"] as const) {
       const id = moved ? latest : member.contentVersion;
       const path = `/v2/datasets/${dataset}/versions/${id}`;
       server.versions.set(memberPath, moves(path));
-      server.versions.set(path, () => Response.json({ id, dataset }));
+      server.versions.set(path, () => Response.json({ id, dataset, files }));
       const reading = { ...member, rendering: { ...member.rendering, format } };
       const url = await server.client().fileUrl(reading);
       assert.equal(url, `${site}${path}/data?format=${format}`);
@@ -464,6 +564,18 @@ for (const format of ["parquet", "csv"] as const) {
     });
   }
 }
+
+test("fileUrl refuses a format the version does not hold", async () => {
+  const server = new PageServer();
+  const facts = { id: member.contentVersion, dataset: member.spec.spec_id, files };
+  server.versions.set(memberPath, () => Response.json(facts));
+  const reading = { ...member, rendering: { ...member.rendering, bundle: true } };
+  const error = await failure(server.client().fileUrl(reading));
+  assert(error instanceof NotFoundError);
+  assert.equal(error.code, "not_found");
+  assert.match(error.message, /csv, parquet/);
+  assert.deepEqual(server.calls, ["GET version"]);
+});
 
 test("fileUrl of an expired version throws and rebuilds nothing", async () => {
   const server = new PageServer();

@@ -418,7 +418,15 @@ Each call works within one `timeout`, which covers all its requests and the wait
 
 Each `share` call without `replace` makes a new page, even for cards shared before. The client sends one random `Idempotency-Key` with each component it creates and repeats it on every retry of that create, so a reply lost in transit still leaves one page. When every retry fails, the error says that a page may exist, and another `share` call sends a new key and makes a second one. `GET /v2/components?owner=me` lists the components the caller owns, the pages among them.
 
-A live page shows a published copy of each card, which follows new data. `unshare` withdraws the copies with the page when it takes the `Share` that `share` or `snapshot` returned, since the `Share` holds their ids. Pass it to `replace` too, and the copies of the cards replaced earlier are withdrawn with the rest. Given a URL or an id, `unshare` withdraws the page alone, and the copies stay published until you send `DELETE /v2/components/{id}` for each, with its current `ETag` in `If-Match`. `GET /v2/components?owner=me` lists them.
+A live page shows a published copy of each card, which follows new data. `unshare` withdraws the copies with the page when it takes the `Share` that `share` or `snapshot` returned, since the `Share` holds their ids. Pass it to `replace` too, and the copies of the cards replaced earlier are withdrawn with the rest. A copy you placed on another page is withdrawn there too, and a withdrawal is permanent. The ids last as long as the `Share` object. A `Share` saved as JSON or cloned loses them, and `unshare` then withdraws the page alone. When a copy cannot be withdrawn, `unshare` tries the others, then rejects with one error that names every id left.
+
+Given a URL or an id, `unshare` withdraws the page alone, and its copies stay published. To withdraw them too:
+
+1. Before you take the page down, read its `items` at `GET /v2/components/{id}` and keep the ids. A withdrawn page answers 410, and `GET /v2/components?owner=me` does not say which page a copy was made for.
+1. Call `unshare` with the URL.
+1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
+
+When `share` fails after it has made copies, the error names their ids. Before you withdraw them, check that no page shows them, since DFO may have published the page before the error.
 
 A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
 

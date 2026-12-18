@@ -3,6 +3,7 @@
 
 import dataclasses
 import json
+import pickle
 import re
 import warnings
 from collections.abc import Callable
@@ -18,10 +19,12 @@ from dfo._core.errors import (
     DfoError,
     DfoTimeoutError,
     InvalidRequestError,
+    NotFoundError,
     QuotaExceededError,
     VersionUnavailableError,
 )
 from dfo._datasets.dataset import build_dataset
+from dfo._datasets.publication import Share
 from tests._async.datasets.test_publication import dataset, derived
 from tests._datasets import other_member, recorded_member
 from tests.test_v2_publication import LATEST, OLD, client
@@ -32,6 +35,15 @@ SITE = "https://developmentfinance.org"
 SINCE = "2026-03-01T00:00:00Z"
 
 
+REFUSALS = {
+    "busy": (503, "service_unavailable"),
+    "spent": (429, "allowance_exhausted"),
+    "inactive": (410, "subject_inactive"),
+    "forbidden": (403, "forbidden"),
+    "bad_key": (401, "invalid_api_key"),
+}
+
+
 class PageServer:
     """The `/v2` component routes over components held in memory, and the facts of
     the dataset versions in `versions`, by path, or the redirect or problem there.
@@ -39,13 +51,15 @@ class PageServer:
     `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
     `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`,
     `DELETE card`) to what happens to the next ones: `lost` does the work and
-    drops the reply, `busy` answers 503, `spent` 429 and `inactive` 410, and
-    these do no work. Each request takes `delay` seconds.
+    drops the reply, and a refusal in `REFUSALS` does no work. A plain read of a
+    component in `undrawable` answers a problem whose `current` a withdrawal takes.
+    Each request takes `delay` seconds.
     """
 
     def __init__(self) -> None:
         self.bodies: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
+        self.undrawable: set[str] = set()
         self.versions: dict[str, httpx2.Response] = {}
         self.created: dict[str, tuple[dict[str, Any], str]] = {}
         self.keys: list[tuple[str, str]] = []
@@ -111,18 +125,9 @@ class PageServer:
             call = "GET expand"
         self.calls.append(call)
         fault = self.faults[call].pop(0) if self.faults.get(call) else None
-        if fault == "busy":
-            return httpx2.Response(
-                503, json={"status": 503, "code": "service_unavailable"}
-            )
-        if fault == "spent":
-            return httpx2.Response(
-                429, json={"status": 429, "code": "allowance_exhausted"}
-            )
-        if fault == "inactive":
-            return httpx2.Response(
-                410, json={"status": 410, "code": "subject_inactive"}
-            )
+        if fault in REFUSALS:
+            status, code = REFUSALS[fault]
+            return httpx2.Response(status, json={"status": status, "code": code})
         answer = self._answer(request, name, sent)
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
@@ -159,7 +164,12 @@ class PageServer:
                 410, json={"status": 410, "code": "component_withdrawn"}
             )
         tag = f'"{name}-{self.bodies[name]["revision"]}"'
+        if name in self.undrawable:
+            tag = f'"withdraw-{name}"'
         if request.method == "GET":
+            if name in self.undrawable:
+                problem = {"status": 410, "code": "version_withdrawn", "current": tag}
+                return httpx2.Response(410, json=problem, headers={"ETag": tag})
             shown = self._plain(name)
             if request.url.params.get("expand"):
                 shown["items"] = [
@@ -169,7 +179,10 @@ class PageServer:
             return httpx2.Response(200, json=shown, headers={"ETag": tag})
         if request.headers["if-match"] != tag:
             return httpx2.Response(412, json={"status": 412, "code": "edit_conflict"})
-        if request.method == "DELETE":
+        return self._change(request.method, name, sent)
+
+    def _change(self, method: str, name: str, sent: dict[str, Any]) -> httpx2.Response:
+        if method == "DELETE":
             self.withdrawn.add(name)
             return httpx2.Response(204)
         body = self.bodies[name]
@@ -413,7 +426,7 @@ async def test_a_repeated_unshare_succeeds(lost: bool) -> None:
     assert server.pages == []
 
 
-@pytest.mark.parametrize("held", ["first", "last", "snapshot"])
+@pytest.mark.parametrize("held", ["first", "last", "snapshot", "pickled"])
 async def test_unshare_withdraws_the_live_copies_made_for_the_page(held: str) -> None:
     server = PageServer()
     async with server.client() as api:
@@ -425,13 +438,109 @@ async def test_unshare_withdraws_the_live_copies_made_for_the_page(held: str) ->
         last = await api.share(bar, latest=True, replace=share)
         assert len(server.live_cards) == 4
         fixed = await api.snapshot(last)
-        server.faults["DELETE card"] = ["inactive"]
-        target = {"first": share, "last": last, "snapshot": fixed}[held]
-        with pytest.raises(DfoError, match="unshare again"):
+        server.faults["DELETE card"] = ["busy"] * 3
+        target = {
+            "first": share,
+            "last": last,
+            "snapshot": fixed,
+            "pickled": pickle.loads(pickle.dumps(last)),
+        }[held]
+        with pytest.raises(DfoError, match="unshare again") as failed:
             await api.unshare(target)
+        (left,) = set(server.live_cards) - set(kept)
+        assert left in str(failed.value)
+        assert not any(gone in str(failed.value) for gone in server.withdrawn)
+        server.calls.clear()
         await api.unshare(target)
+        assert server.writes == ["DELETE card"]
+        server.calls.clear()
+        await api.unshare(target)
+        assert server.calls == ["GET page"]
     assert server.pages == [other.id] and server.live_cards == kept
     assert server.withdrawn.isdisjoint({line.id, bar.id})
+
+
+async def test_unshare_withdraws_a_copy_dfo_cannot_draw() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        share = await api.share([line, await api.cards.bar(dataset())], latest=True)
+        server.undrawable.add(server.live_cards[0])
+        await api.unshare(share)
+    assert server.pages == [] and server.live_cards == []
+
+
+@pytest.mark.parametrize("fault", ["inactive", "forbidden", "bad_key"])
+async def test_unshare_asks_for_no_repeat_that_cannot_succeed(fault: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        share = await api.share([line, line, line], latest=True)
+        first, second, third = server.live_cards
+        # Three tries of the first copy, then one each of the others.
+        server.faults["DELETE card"] = ["busy"] * 3 + [fault]
+        with pytest.raises(DfoError) as failed:
+            await api.unshare(share)
+    message = str(failed.value)
+    assert failed.value.code == REFUSALS[fault][1]
+    assert server.live_cards == [first, second]
+    assert first in message and second in message and third not in message
+    assert "unshare again" not in message and "on a client" in message
+
+
+@pytest.mark.parametrize(
+    ("call", "faults", "left"),
+    [
+        ("share", {"POST card": ["none", "none", "spent"]}, 2),
+        ("share", {"POST page": ["lost"] * 3}, 3),
+        ("replace", {"PATCH page": ["lost"] * 3}, 3),
+        ("snapshot", {"GET expand": ["busy"] * 3}, 1),
+    ],
+    ids=["card", "page", "replace", "snapshot"],
+)
+async def test_a_failed_call_names_the_copies_it_left(
+    call: str, faults: dict[str, list[str]], left: int
+) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        live = await api.share(line, latest=True)
+        before = [] if call == "snapshot" else server.live_cards
+        server.calls.clear()
+        server.faults.update(faults)
+        with pytest.raises(DfoError) as failed:
+            if call == "snapshot":
+                await api.snapshot(live)
+            else:
+                replace = live.url if call == "replace" else None
+                await api.share([line] * 3, latest=True, replace=replace)
+    message = str(failed.value)
+    copies = [card for card in server.live_cards if card not in before]
+    assert len(copies) == left and all(card in message for card in copies)
+    assert not any(card in message for card in before)
+    assert f"{SITE}/v2/components/" in message
+    assert not any(write.startswith("DELETE") for write in server.writes)
+
+
+async def test_the_copies_stay_out_of_a_shares_fields() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        share = await api.share(await api.cards.line(dataset()), latest=True)
+    (made,) = server.live_cards
+    public = ["id", "url", "embed_url", "data_urls", "revision", "latest"]
+    names = [*public, "write_token"]
+    assert [one.name for one in dataclasses.fields(share)] == names
+    assert list(dataclasses.asdict(share)) == names
+    assert made not in repr(share)
+    assert share == Share(**dataclasses.asdict(share))
+
+
+def test_a_share_pickled_without_copies_loads() -> None:
+    values = ["7NHGA70g", "u", "e", ("d",), 1, True, None]
+    share = Share.__new__(Share)
+    share.__setstate__(values)
+    assert share == Share(*values)
+    assert pickle.loads(pickle.dumps(share)) == share
 
 
 async def test_unshare_by_url_withdraws_the_page_alone() -> None:
@@ -443,7 +552,9 @@ async def test_unshare_by_url_withdraws_the_page_alone() -> None:
 
 
 def facts(dataset_id: str, version: str) -> httpx2.Response:
-    return httpx2.Response(200, json={"id": version, "dataset": dataset_id})
+    files = {"csv": {"href": "c"}, "parquet": {"href": "p"}}
+    body = {"id": version, "dataset": dataset_id, "files": files}
+    return httpx2.Response(200, json=body)
 
 
 @pytest.mark.parametrize("file_format", ["parquet", "csv"])
@@ -468,6 +579,18 @@ async def test_file_url_links_the_version_and_writes_nothing(
         url = await api.file_url(member)
     assert url == f"{SITE}{path}/data?format={file_format}"
     assert server.writes == [] and server.bodies == {}
+
+
+async def test_file_url_refuses_a_format_the_version_does_not_hold() -> None:
+    (member,) = dataset().members
+    rendering = dataclasses.replace(member.rendering, bundle=True)
+    ids = (member.spec.spec_id, member.content_version)
+    server = PageServer()
+    server.versions["/v2/datasets/{}/versions/{}".format(*ids)] = facts(*ids)
+    async with server.client() as api:
+        with pytest.raises(NotFoundError, match="csv, parquet") as refused:
+            await api.file_url(dataclasses.replace(member, rendering=rendering))
+    assert refused.value.code == "not_found" and server.calls == ["GET version"]
 
 
 async def test_file_url_of_an_expired_version_raises_and_rebuilds_nothing() -> None:

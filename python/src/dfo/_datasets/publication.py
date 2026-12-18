@@ -18,7 +18,7 @@ This module is sync and shared by both clients.
 import re
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any, Literal, override
 from urllib.parse import urlsplit
@@ -139,8 +139,18 @@ class Card:
         )
 
 
+class _Copies:
+    """The slot where a `Share` keeps the ids of the live copies of cards v2 share
+    calls made for its page, which `unshare` withdraws. It stands outside the
+    dataclass fields, so `fields`, `asdict`, the repr and equality leave it out.
+    A `Share` that a replace or a snapshot of another returned holds the same list."""
+
+    __slots__ = ("_copies",)
+    _copies: list[str]
+
+
 @dataclass(frozen=True, slots=True)
-class Share:
+class Share(_Copies):
     """Cards published under one link, each in a numbered slot.
 
     Attributes:
@@ -174,9 +184,19 @@ class Share:
     revision: int
     latest: bool
     write_token: str | None = field(default=None, repr=False)
-    # The live copies of cards v2 share calls made for this page. Every Share of
-    # the page those calls return holds the same list, and `unshare` reads it.
-    _copies: list[str] = field(default_factory=list, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_copies", [])
+
+    @override
+    def __getstate__(self) -> list[Any]:
+        return [*(getattr(self, one.name) for one in fields(self)), self._copies]
+
+    def __setstate__(self, state: list[Any]) -> None:
+        # A pickle written without the copies ends at the last field.
+        names = [one.name for one in fields(self)]
+        for name, value in zip([*names, "_copies"], [*state, []], strict=False):
+            object.__setattr__(self, name, value)
 
     @override
     def __repr__(self) -> str:

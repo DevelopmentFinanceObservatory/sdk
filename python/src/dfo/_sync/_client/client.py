@@ -666,7 +666,9 @@ class Client:
             InvalidRequestError: `member` is not a Member or RefMember, or names
                 a frame DFO computed (`invalid_argument`), and no request is
                 sent.
-            NotFoundError: DFO never stored the version.
+            NotFoundError: DFO never stored the version, or, with
+                `component_api="v2"`, the version has no file in the member's
+                format.
         """
         return pinned_file_url(self._session.transport, member)
 
@@ -753,8 +755,9 @@ class Client:
 
         With `component_api="v2"`, a live page shows published copies of its
         cards. A `Share` that `share` or `snapshot` returned names them, and they
-        are withdrawn with the page. A URL names the page alone, so its copies
-        stay published.
+        are withdrawn with the page. A copy you placed on another page is
+        withdrawn there too, and a withdrawal is permanent. A URL names the page
+        alone, so its copies stay published.
 
         Args:
             share: The share, or its URL.

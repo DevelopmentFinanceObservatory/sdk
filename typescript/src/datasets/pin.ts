@@ -130,7 +130,8 @@ async function pinMember(transport: Transport, member: Member, deadline: number)
  * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
  *   frame DFO computed (`invalid_argument`), and no request is sent.
  * @throws {DfoError} Whatever reading the version's manifest threw, such as `NotFoundError` for a
- *   version DFO never stored.
+ *   version DFO never stored. With `componentApi: "v2"`, `NotFoundError` also for a version with no
+ *   file in the member's format.
  */
 export async function fileUrl(
   transport: Transport,

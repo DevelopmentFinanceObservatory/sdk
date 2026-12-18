@@ -164,7 +164,9 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
         InvalidRequestError: `member` is not a Member or RefMember, or names a
             frame DFO computed (`invalid_argument`), and no request is sent.
         DfoError: Whatever reading the version's manifest raised, such as
-            `NotFoundError` for a version DFO never stored.
+            `NotFoundError` for a version DFO never stored. With
+            `component_api="v2"`, `NotFoundError` also for a version with no file
+            in the member's format.
     """
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version

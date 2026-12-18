@@ -40,6 +40,7 @@ import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const VERSION = /^cv_[0-9a-f]{32}$/;
 const SAVED_VERSION = /^(?:cv|ocv)_[a-z0-9]{1,128}$/;
+const ETAG = /^"[^"\r\n]+"$/;
 const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
@@ -264,8 +265,8 @@ function drawnVersion(item: Component): unknown {
   return drawn ?? source;
 }
 
-/** The live copies of cards `shareV2` made for each page. Every Share of the page those calls
- *  return holds the same list, and `withdrawV2` reads it. */
+/** The live copies of cards `shareV2` made for each page, which `withdrawV2` withdraws. A Share
+ *  that a replace or a snapshot of another returned holds the same list. */
 const copiesMade = new WeakMap<Share, string[]>();
 
 /** The ids of the live copies made for the page of `target`, which only a `Share` knows. */
@@ -335,7 +336,7 @@ async function validated(
 ): Promise<{ body: Component; tag: string }> {
   const { body, response } = await get(transport, id, { deadline });
   const tag = response.headers.get("etag");
-  if (tag === null || !/^"[^"\r\n]+"$/.test(tag))
+  if (tag === null || !ETAG.test(tag))
     return invalid("The editable component read has no strong ETag.");
   return { body, tag };
 }
@@ -388,6 +389,8 @@ const notReplaceable = (id: string): InvalidRequestError =>
  * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished or has a newer
  *   revision (`invalid_argument`); or `replace` names a page that is not live
  *   (`share_not_replaceable`).
+ * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
+ *   published before it.
  */
 export async function shareV2(
   transport: Transport,
@@ -406,7 +409,7 @@ export async function shareV2(
       detail: "Replace a page with latest: true, or create a snapshot with latest: false.",
     });
   const edit = replace === undefined ? undefined : await replaceable(transport, replace, deadline);
-  const chosen: { item: Component; copied: boolean; dataset: string }[] = [];
+  const chosen: Chosen[] = [];
   const drawings: SnapshotDrawing[] = [];
   for (const card of shown) {
     const item = await currentCard(transport, card, deadline);
@@ -430,6 +433,34 @@ export async function shareV2(
     chosen.push({ item, copied, dataset: source.dataset });
   }
   const copies = copiesOf(replace);
+  const made: string[] = [];
+  try {
+    return await publish(
+      transport,
+      chosen,
+      latest ? undefined : drawings,
+      { copies, made },
+      edit,
+      deadline,
+    );
+  } catch (error) {
+    if (!(error instanceof DfoError) || made.length === 0) throw error;
+    throw withHint(error, copiesLeft(transport, made));
+  }
+}
+
+type Chosen = { item: Component; copied: boolean; dataset: string };
+
+/** Puts `chosen` on the page `edit` names, or on a new page. The id of each live copy made for it
+ *  goes into `copies` and `made` at once. */
+async function publish(
+  transport: Transport,
+  chosen: readonly Chosen[],
+  drawings: readonly SnapshotDrawing[] | undefined,
+  { copies, made }: { copies: string[]; made: string[] },
+  edit: { page: Component; tag: string } | undefined,
+  deadline: number,
+): Promise<Share> {
   const selected: string[] = [];
   for (const { item, copied, dataset } of chosen) {
     const placed = copied
@@ -439,7 +470,10 @@ export async function shareV2(
           deadline,
         )
       : item;
-    if (copied) copies.push(placed.id);
+    if (copied) {
+      copies.push(placed.id);
+      made.push(placed.id);
+    }
     selected.push(placed.id);
   }
   if (edit !== undefined)
@@ -449,16 +483,9 @@ export async function shareV2(
       true,
       copies,
     );
-  const page = await createPage(transport, selected, latest ? undefined : drawings, deadline);
+  const page = await createPage(transport, selected, drawings, deadline);
   try {
-    return await createdShare(
-      transport,
-      page,
-      selected,
-      latest ? undefined : drawings,
-      copies,
-      deadline,
-    );
+    return await createdShare(transport, page, selected, drawings, copies, deadline);
   } catch (error) {
     if (!(error instanceof DfoError)) throw error;
     const url = pageUrl(transport, page.id);
@@ -552,10 +579,16 @@ export async function snapshotV2(
   deadline: number,
 ): Promise<Share> {
   const edit = await editable(transport, target, deadline);
-  const page = await change(transport, edit, { fix: true, require_snapshot: true }, deadline);
-  const expanded = await readRevision(transport, page, deadline);
-  checkPage(expanded, items(page));
-  return shareValue(transport, expanded, false, copiesOf(target));
+  const copies = copiesOf(target);
+  try {
+    const page = await change(transport, edit, { fix: true, require_snapshot: true }, deadline);
+    const expanded = await readRevision(transport, page, deadline);
+    checkPage(expanded, items(page));
+    return shareValue(transport, expanded, false, copies);
+  } catch (error) {
+    if (!(error instanceof DfoError) || copies.length === 0) throw error;
+    throw withHint(error, copiesLeft(transport, copies));
+  }
 }
 
 /** Withdraws the page, then the live copies `target` says were made for it. A component already
@@ -573,22 +606,79 @@ export async function withdrawV2(
     },
     deadline,
   );
-  for (const id of copiesOf(target)) {
+  await withdrawCopies(transport, copiesOf(target), deadline);
+}
+
+/**
+ * Withdraws each of `copies`, and takes each withdrawn id off the list.
+ *
+ * @throws {DfoError} A withdrawal failed, once every copy has been tried. It is the first failure
+ *   a repeat cannot clear, else the first, and names every id left.
+ */
+async function withdrawCopies(
+  transport: Transport,
+  copies: string[],
+  deadline: number,
+): Promise<void> {
+  const failures: DfoError[] = [];
+  for (const id of [...copies]) {
     try {
       await withdrawOnce(
         transport,
-        async () => ({ id, tag: (await validated(transport, id, deadline)).tag }),
+        async () => ({ id, tag: await withdrawalTag(transport, id, deadline) }),
         deadline,
       );
     } catch (error) {
       if (!(error instanceof DfoError)) throw error;
-      throw withHint(
-        error,
-        `The page is withdrawn, and ${id}, a live copy of a card made for it, may still be ` +
-          "published. Call unshare again with the same Share to withdraw the rest.",
-      );
+      failures.push(error);
+      continue;
     }
+    const at = copies.indexOf(id);
+    if (at !== -1) copies.splice(at, 1);
   }
+  const failed = failures.find((error) => !repeatable(error)) ?? failures[0];
+  if (failed === undefined) return;
+  throw withHint(
+    failed,
+    ["The page is withdrawn.", copiesLeft(transport, copies), ...nextUnshare(failed)].join(" "),
+  );
+}
+
+/** The validator a withdrawal of `id` sends. The owner's read of a component DFO cannot draw
+ *  answers a problem that carries it. */
+async function withdrawalTag(transport: Transport, id: string, deadline: number): Promise<string> {
+  try {
+    return (await validated(transport, id, deadline)).tag;
+  } catch (error) {
+    const current = error instanceof DfoError ? error.problem?.["current"] : undefined;
+    if (typeof current !== "string" || !ETAG.test(current)) throw error;
+    return current;
+  }
+}
+
+/** The sentences that name live copies a failed call left, and how to withdraw them. */
+const copiesLeft = (transport: Transport, copies: readonly string[]): string =>
+  `Live copies of the page's cards may still be published: ${copies.join(", ")}. To withdraw one ` +
+  `that no page shows, read ${base(transport)}/components/<id> for its ETag and send DELETE to ` +
+  "the same URL with that ETag in If-Match.";
+
+/** Whether the same withdrawal can succeed when sent again. */
+const repeatable = (error: DfoError): boolean => error.retryable || error.code === "edit_conflict";
+
+/** What the caller does before `unshare` can withdraw the rest, if anything. */
+function nextUnshare(error: DfoError): string[] {
+  if (repeatable(error)) return ["Call unshare again with the same Share to withdraw the rest."];
+  if (error.code === "subject_inactive")
+    return [
+      "This guest's components are moving to an account, or the account was deleted. Once the move " +
+        "has finished, pass the same Share to unshare on a client that holds the account's key.",
+    ];
+  if (error.status === 401 || error.status === 403)
+    return [
+      "Pass the same Share to unshare on a client with a valid key that may change this account's " +
+        "components.",
+    ];
+  return [];
 }
 
 async function withdrawOnce(
