@@ -97,7 +97,9 @@ async function createCard(
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
   const ref = oneVersion(data);
-  warnV1(`cards.${kind}`, "component", (warning) => transport.warn(warning));
+  warnV1(`cards.${kind}`, "component", (warning) => {
+    transport.warn(warning);
+  });
   const deadline = transport.callDeadline();
   const [specId, contentVersion] = memberVersion(ref.members[0]!);
   const frame = { spec_id: specId, content_version: contentVersion };

@@ -28,9 +28,9 @@ for (const [method, option, invoke] of methods) {
       apiKey: false,
       baseUrl: "https://developmentfinance.org/api/v1",
       onWarning: (warning) => warnings.push(warning),
-      fetch: async (target) => {
-        paths.push(new URL(String(target)).pathname);
-        return Response.json({ status: 404, code: "not_found" }, { status: 404 });
+      fetch: (target) => {
+        paths.push(new URL(target instanceof Request ? target.url : target).pathname);
+        return Promise.resolve(Response.json({ status: 404, code: "not_found" }, { status: 404 }));
       },
     });
     await assert.rejects(invoke(client));
