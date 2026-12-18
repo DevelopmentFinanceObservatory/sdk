@@ -53,6 +53,7 @@ def card(revision: int = 1, **fields) -> dict:
 @pytest.mark.parametrize("tag", [TAG, "", 'W/"weak"'])
 async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
     methods = []
+    note = "comp_" + "0" * 25 + "3"
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         methods.append(request.method)
@@ -63,10 +64,10 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             assert request.headers["if-match"] == TAG
             assert request.headers["content-type"] == "application/merge-patch+json"
             assert request.read() == b'{"fix":true}'
-            return httpx2.Response(200, json=page(2))
+            return httpx2.Response(200, json=page(2, [note, CARD]))
         assert request.headers["accept-encoding"] == "identity"
         expanded = [
-            {"id": "comp_" + "0" * 25 + "3", "kind": "note", "revision": 1},
+            {"id": note, "kind": "note", "revision": 1},
             card(
                 1,
                 source={"dataset": DATASET, "version": EARLIER},
@@ -75,7 +76,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
         ]
         return httpx2.Response(
             200,
-            json=page(2, expanded) if request.url.params else page(1),
+            json=page(2, expanded) if request.url.params else page(1, [note, CARD]),
             headers={"ETag": tag},
         )
 
@@ -249,35 +250,54 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
     )
 
 
-async def test_explicit_snapshot_refuses_a_slot_left_live_by_fix():
+@pytest.mark.parametrize("projection", ["placeholder", "wrong_id", "malformed", "live"])
+async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
     methods = []
+    missing = (
+        "not-a-component" if projection == "malformed" else "comp_" + "0" * 25 + "3"
+    )
+    other = "comp_" + "0" * 25 + "4"
+    slots = [missing, CARD]
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         methods.append(request.method)
         if request.method == "PATCH":
             assert request.headers["if-match"] == TAG
             assert json.loads(request.read()) == {"fix": True}
-            return httpx2.Response(200, json=page(2, [CARD]))
+            return httpx2.Response(200, json=page(2, slots))
         if request.url.params.get("expand") == "items":
+            assert request.url.params.get("revision") == "2"
+            drawn_on = {"version": LATEST}
+            if projection == "live":
+                drawn_on["since"] = "2026-01-03T00:00:00Z"
             return httpx2.Response(
                 200,
                 json=page(
                     2,
                     [
-                        card(
-                            drawn_on={
-                                "since": "2026-01-03T00:00:00Z",
-                                "version": LATEST,
-                            },
-                        )
+                        other if projection == "wrong_id" else missing,
+                        card(drawn_on=drawn_on),
                     ],
                 ),
             )
-        return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+        return httpx2.Response(200, json=page(1, slots), headers={"ETag": TAG})
 
     async with client(reply, component_api="v2") as api:
-        with pytest.raises(ContractError):
-            await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
+        target = f"https://developmentfinance.org/s/{PAGE}"
+        if projection == "placeholder":
+            saved = await api.snapshot(target)
+            assert saved.revision == 2 and not saved.latest
+            (csv,) = saved.data_urls
+            assert parse_qs(urlsplit(csv).query) == {
+                "page_revision": ["2"],
+                "component_id": [CARD],
+                "revision": ["1"],
+                "content_version": [LATEST],
+                "slot": ["2"],
+            }
+        else:
+            with pytest.raises(ContractError):
+                await api.snapshot(target)
     assert methods == ["GET", "PATCH", "GET"]
 
 

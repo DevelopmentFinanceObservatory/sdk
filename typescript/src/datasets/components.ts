@@ -170,7 +170,7 @@ function items(page: Component): unknown[] {
 
 type SnapshotDrawing = { revision: number; version: string };
 
-function checkPage(page: Component, expected: readonly string[]): void {
+function checkPage(page: Component, expected: readonly unknown[]): void {
   const actual = items(page);
   if (
     actual.length !== expected.length ||
@@ -199,6 +199,8 @@ function shareValue(transport: Transport, page: Component, latest: boolean): Sha
         ? [`${site}/s/${page.id}/data.csv?slot=${index + 1}`]
         : [];
     }
+    // An unavailable saved drawing is represented by its component ID.
+    if (typeof one === "string" && ID.test(one)) return [];
     const saved = component(one);
     const version = drawnVersion(saved);
     if (typeof version !== "string" || !SAVED_VERSION.test(version))
@@ -334,7 +336,9 @@ async function readSnapshot(transport: Transport, page: Component): Promise<Comp
 
 export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
   const page = await change(transport, target, { fix: true });
-  return shareValue(transport, await readSnapshot(transport, page), false);
+  const expanded = await readSnapshot(transport, page);
+  checkPage(expanded, items(page));
+  return shareValue(transport, expanded, false);
 }
 
 export async function withdrawV2(transport: Transport, target: unknown): Promise<void> {

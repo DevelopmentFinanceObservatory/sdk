@@ -29,6 +29,7 @@ function gateway(fetch: (request: Request) => Promise<Response> | Response, opti
 for (const validator of [tag, "", 'W/"weak"']) {
   test(`v2 snapshot follows an old alias and requires a strong validator (${validator || "empty"})`, async () => {
     const methods: string[] = [];
+    const note = `comp_${"0".repeat(25)}3`;
     const sdk = gateway(
       async (request) => {
         methods.push(request.method);
@@ -43,7 +44,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
           assert.equal(request.headers.get("if-match"), tag);
           assert.equal(request.headers.get("content-type"), "application/merge-patch+json");
           assert.deepEqual(await request.json(), { fix: true });
-          return Response.json({ id: page, kind: "page", revision: 2, items: [] });
+          return Response.json({ id: page, kind: "page", revision: 2, items: [note, card] });
         }
         if (!url.searchParams.has("expand"))
           assert.equal(request.headers.get("accept-encoding"), "identity");
@@ -54,7 +55,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
             revision: url.searchParams.has("expand") ? 2 : 1,
             items: url.searchParams.has("expand")
               ? [
-                  { id: `comp_${"0".repeat(25)}3`, kind: "note", revision: 1 },
+                  { id: note, kind: "note", revision: 1 },
                   {
                     id: card,
                     kind: "line",
@@ -63,7 +64,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
                     drawn_on: { version: latest },
                   },
                 ]
-              : [],
+              : [note, card],
           },
           { headers: { etag: validator } },
         );
@@ -226,37 +227,60 @@ for (const phase of [
   });
 }
 
-test("explicit snapshot refuses a slot left live by fix", async () => {
-  const methods: string[] = [];
-  const sdk = gateway(
-    async (request) => {
-      methods.push(request.method);
-      const url = new URL(request.url);
-      const saved = { id: page, kind: "page", revision: 2 };
-      if (request.method === "PATCH") {
-        assert.equal(request.headers.get("if-match"), tag);
-        assert.deepEqual(await request.json(), { fix: true });
-        return Response.json({ ...saved, items: [card] });
-      }
-      if (url.searchParams.get("expand") === "items")
-        return Response.json({
-          ...saved,
-          items: [
-            {
-              id: card,
-              kind: "line",
-              revision: 1,
-              drawn_on: { since: "2026-01-03T00:00:00Z", version: latest },
-            },
-          ],
-        });
-      return Response.json({ ...saved, revision: 1, items: [card] }, { headers: { etag: tag } });
-    },
-    { componentApi: "v2" },
-  );
-  await assert.rejects(() => sdk.snapshot(`${base}/s/${page}`), ContractError);
-  assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
-});
+for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
+  test(`explicit snapshot checks and preserves saved slots (${projection})`, async () => {
+    const methods: string[] = [];
+    const missing = projection === "malformed" ? "not-a-component" : `comp_${"0".repeat(25)}3`;
+    const sdk = gateway(
+      async (request) => {
+        methods.push(request.method);
+        const url = new URL(request.url);
+        const saved = { id: page, kind: "page", revision: 2, items: [missing, card] };
+        if (request.method === "PATCH") {
+          assert.equal(request.headers.get("if-match"), tag);
+          assert.deepEqual(await request.json(), { fix: true });
+          return Response.json(saved);
+        }
+        if (url.searchParams.get("expand") === "items") {
+          assert.equal(url.searchParams.get("revision"), "2");
+          return Response.json({
+            ...saved,
+            items: [
+              projection === "wrong ID" ? `comp_${"0".repeat(25)}4` : missing,
+              {
+                id: card,
+                kind: "line",
+                revision: 1,
+                drawn_on: {
+                  version: latest,
+                  ...(projection === "live" ? { since: "2026-01-03T00:00:00Z" } : {}),
+                },
+              },
+            ],
+          });
+        }
+        return Response.json(
+          {
+            ...saved,
+            revision: 1,
+          },
+          { headers: { etag: tag } },
+        );
+      },
+      { componentApi: "v2" },
+    );
+    const target = `${base}/s/${page}` as const;
+    if (projection === "placeholder") {
+      const saved = await sdk.snapshot(target);
+      assert.equal(saved.revision, 2);
+      assert.equal(saved.latest, false);
+      assert.deepEqual(saved.dataUrls, [
+        `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=2`,
+      ]);
+    } else await assert.rejects(() => sdk.snapshot(target), ContractError);
+    assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
+  });
+}
 
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];
