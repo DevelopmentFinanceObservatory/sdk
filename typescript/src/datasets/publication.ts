@@ -452,15 +452,17 @@ function retentionOf(
  * `https://developmentfinance.org/s/k3Qx8vTa`, on any host, with a trailing slash or a query
  * allowed; null when it is neither.
  */
+function isShareId(value: string): boolean {
+  return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
+}
+
 export function shareIdIn(target: unknown): string | null {
   if (target instanceof Share) return target.id;
   if (typeof target !== "string") return null;
   const path = pathOf(target);
   const segments = trimTrailingSlashes(path).split("/");
   const [page, id] = segments.slice(-2);
-  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && SHARE_ID.test(id ?? "")
-    ? id!
-    : null;
+  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && isShareId(id ?? "") ? id! : null;
 }
 
 /** The path of `url`, read against a placeholder base so a bare path reads too, or "" when it

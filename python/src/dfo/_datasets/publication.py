@@ -74,6 +74,14 @@ _MONTHS = (
 
 
 @dataclass(frozen=True, slots=True)
+class ComponentCitation:
+    """The citation text and the permanent URL of the cited version."""
+
+    text: str
+    url: str
+
+
+@dataclass(frozen=True, slots=True)
 class Card:
     """A card DFO stores and draws from one frame.
 
@@ -432,7 +440,10 @@ def share_id_in(target: object) -> str | None:
         if (
             len(segments) >= 2
             and segments[-2] in _SHARE_PAGES
-            and SHARE_ID.fullmatch(segments[-1])
+            and (
+                SHARE_ID.fullmatch(segments[-1])
+                or re.fullmatch(r"comp_[0-9A-HJKMNP-TV-Z]{26}", segments[-1])
+            )
         ):
             return segments[-1]
     return None

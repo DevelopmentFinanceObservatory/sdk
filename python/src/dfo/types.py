@@ -97,6 +97,7 @@ from dfo._datasets.dataset import (
 from dfo._datasets.publication import (
     Card,
     CardKind,
+    ComponentCitation,
     Moment,
     Served,
     Share,
@@ -144,6 +145,7 @@ __all__ = [
     "ClientTimeoutArgument",
     "Code",
     "Columns",
+    "ComponentCitation",
     "ConversionCurrency",
     "DeclinedReason",
     "DefinitePart",

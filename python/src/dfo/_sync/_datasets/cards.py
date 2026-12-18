@@ -38,11 +38,13 @@ from dfo._datasets.publication import (
     CARD_TYPES,
     Card,
     CardKind,
+    ComponentCitation,
     Source,
     StatChange,
     read_card,
 )
 from dfo._datasets.recipe import Year
+from dfo._sync._datasets.components import cite_version, create_card_v2
 from dfo._sync._http.transport import Transport
 
 CARDS_PATH = "/presentation/components"
@@ -68,6 +70,8 @@ def create_card(
             (`allowance_exhausted`); `retry_after` says when it resets.
     """
     ref = _one_version(data, transport.caller)
+    if transport.component_base_url is not None:
+        return create_card_v2(transport, kind, ref, intent)
     deadline = transport.deadline(transport.timeout)
     (member,) = ref.members
     spec_id, content_version = member_version(member)
@@ -334,6 +338,17 @@ class Cards:
             year=year, compare_to=compare_to, change=change, title=title
         )
         return create_card(self._transport, "stat", data, intent)
+
+    def keep(self, data: Source, /) -> Card:
+        """Create an unpublished source component for the dataset's exact version."""
+        ref = _one_version(data, self._transport.caller)
+        return create_card_v2(self._transport, "source", ref, {}, published=False)
+
+    def cite(self, data: Source, /) -> ComponentCitation:
+        """Cite the exact version and return its citation and permanent link."""
+        (member,) = _one_version(data, self._transport.caller).members
+        dataset, version = member_version(member)
+        return cite_version(self._transport, dataset, version)
 
     def source(self, data: Source, /) -> Card:
         """The source, licence, dates and citation of a version's data.

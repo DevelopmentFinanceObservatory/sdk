@@ -1,0 +1,474 @@
+"""The v2 component and page operations over the existing publication values."""
+
+import re
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx2
+
+from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
+from dfo._core.errors import client_error
+from dfo._core.parse import require_members
+from dfo._core.refs import DatasetRef, member_version
+from dfo._datasets.build import response_json
+from dfo._datasets.publication import (
+    Card,
+    CardKind,
+    ComponentCitation,
+    Served,
+    Share,
+    ShownFrame,
+    as_of_moment,
+    check_slot,
+    chosen_slot,
+    share_id_of,
+)
+from dfo._http.transport import AsyncTransport
+
+_ID = re.compile(r"comp_[0-9A-HJKMNP-TV-Z]{26}")
+_ETAG = re.compile(r'"[^"\r\n]+"')
+_DRAW_KIND = {"stat": "key_number"}
+_PRECISE = {"Accept-Encoding": "identity"}
+
+
+def _base(transport: AsyncTransport) -> str:
+    if transport.component_base_url is None:
+        raise client_error(
+            INVALID_ARGUMENT, 'Use component_api="v2" for this operation'
+        )
+    return transport.component_base_url
+
+
+def _target_id(transport: AsyncTransport, target: object) -> str:
+    if isinstance(target, str) and _ID.fullmatch(target):
+        return target
+    return share_id_of(target, transport.caller)
+
+
+def _body(response: httpx2.Response) -> Mapping[str, Any]:
+    result = require_members(
+        response_json(response),
+        "Component",
+        (("id", "string"), ("revision", "integer"), ("kind", "string")),
+    )
+    if not _ID.fullmatch(result["id"]) or result["revision"] < 1:
+        raise client_error(
+            CONTRACT_VIOLATION, "The component reply names an invalid id or revision"
+        )
+    return result
+
+
+async def _get(
+    transport: AsyncTransport,
+    component_id: str,
+    *,
+    expand: bool = False,
+    revision: int | None = None,
+    deadline: float | None = None,
+) -> tuple[Mapping[str, Any], httpx2.Response]:
+    prefix = f"{_base(transport)}/components/"
+    params = ({"expand": "items"} if expand else {}) | (
+        {"revision": revision} if revision else {}
+    )
+    response = await transport.request(
+        "GET", prefix + component_id, params=params, headers=_PRECISE, deadline=deadline
+    )
+    if response.status_code == 308:
+        location = response.headers.get("location")
+        if not location:
+            raise client_error(
+                CONTRACT_VIOLATION, "An old component redirect has no Location"
+            )
+        moved = transport.origin_url(location)
+        target = urlsplit(moved).path
+        if not moved.startswith(prefix) or not _ID.fullmatch(target.rsplit("/", 1)[-1]):
+            raise client_error(
+                CONTRACT_VIOLATION,
+                "An old component redirects outside the component route",
+            )
+        response = await transport.request(
+            "GET", moved, headers=_PRECISE, deadline=deadline
+        )
+    return _body(response), response
+
+
+async def create_component(
+    transport: AsyncTransport, state: Mapping[str, Any]
+) -> Mapping[str, Any]:
+    """Create a durable component, using its canonical body as the server's deduplication key."""
+    return _body(
+        await transport.request(
+            "POST", f"{_base(transport)}/components", json=dict(state)
+        )
+    )
+
+
+async def create_card_v2(
+    transport: AsyncTransport,
+    kind: CardKind,
+    ref: DatasetRef,
+    intent: Mapping[str, Any],
+    *,
+    published: bool = True,
+) -> Card:
+    """Create a card on the exact version, with the drawing controls v2 defines."""
+    if intent.keys() - {"title"}:
+        raise client_error(
+            INVALID_ARGUMENT,
+            "Build a frame restricted to those periods before drawing it with v2 cards",
+        )
+    (member,) = ref.members
+    dataset, version = member_version(member)
+    body = await create_component(
+        transport,
+        {
+            "kind": _DRAW_KIND.get(kind, kind),
+            "source": {"dataset": dataset, "version": version},
+            "published": published,
+            **intent,
+        },
+    )
+    return Card(body["id"], body["revision"], kind, ref, body.get("title"), "")
+
+
+def _site(transport: AsyncTransport) -> str:
+    base = urlsplit(transport.base_url)
+    return f"{base.scheme}://{base.netloc}"
+
+
+def _page(body: Mapping[str, Any]) -> list[Any]:
+    if body.get("kind") != "page" or not isinstance(items := body.get("items"), list):
+        raise client_error(INVALID_ARGUMENT, "This component is not a share page")
+    return items
+
+
+def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> Share:
+    component_id = body["id"]
+    site = _site(transport)
+    data_urls = []
+    for item in _page(body):
+        if isinstance(item, Mapping):
+            suffix = (
+                f"?format=csv&revision={item['revision']}"
+                if not latest
+                else "?format=csv"
+            )
+            data_urls.append(f"{_base(transport)}/components/{item['id']}{suffix}")
+        elif isinstance(item, str) and _ID.fullmatch(item):
+            data_urls.append(f"{_base(transport)}/components/{item}?format=csv")
+    return Share(
+        component_id,
+        f"{site}/s/{component_id}",
+        f"{site}/embed/{component_id}",
+        tuple(data_urls),
+        body["revision"],
+        latest,
+    )
+
+
+async def _change(
+    transport: AsyncTransport,
+    target: object,
+    *,
+    patch: Mapping[str, Any] | None = None,
+) -> Mapping[str, Any] | None:
+    body, result = await _get(transport, _target_id(transport, target))
+    _page(body)
+    tag = result.headers.get("etag", "")
+    if not _ETAG.fullmatch(tag):
+        raise client_error(
+            CONTRACT_VIOLATION, "The editable component read has no strong ETag"
+        )
+    url = f"{_base(transport)}/components/{body['id']}"
+    if patch is None:
+        await transport.request("DELETE", url, headers={"If-Match": tag})
+        return None
+    response = await transport.request(
+        "PATCH",
+        url,
+        headers={
+            "If-Match": tag,
+            "Content-Type": "application/merge-patch+json",
+            **_PRECISE,
+        },
+        json=dict(patch),
+    )
+    return _body(response)
+
+
+async def share_v2(
+    transport: AsyncTransport,
+    cards: object,
+    *,
+    latest: object,
+    replace: object,
+) -> Share:
+    if isinstance(cards, Card):
+        cards = [cards]
+    if (
+        not isinstance(cards, Sequence)
+        or not 1 <= len(cards) <= 24
+        or not all(isinstance(card, Card) for card in cards)
+    ):
+        raise client_error(INVALID_ARGUMENT, "Supply one to 24 cards for the page")
+    if not isinstance(latest, bool) or (replace is not None and not latest):
+        raise client_error(
+            INVALID_ARGUMENT,
+            "Replace a page with latest=True, or create a snapshot with latest=False",
+        )
+    items: list[str] = []
+    for card in cards:
+        assert isinstance(card, Card)
+        item, _ = await _get(
+            transport,
+            card.id,
+            revision=card.revision if not _ID.fullmatch(card.id) else None,
+        )
+        head = item
+        if not _ID.fullmatch(card.id):
+            head, _ = await _get(transport, item["id"])
+        if head["revision"] != item["revision"] or item["revision"] != card.revision:
+            raise client_error(
+                INVALID_ARGUMENT, "Use the current card revision to add a page item"
+            )
+        if latest:
+            source = require_members(
+                item.get("source"), "ComponentSource", (("dataset", "string"),)
+            )
+            if "version" in source:
+                item = await create_component(
+                    transport,
+                    {
+                        "kind": item["kind"],
+                        "source": {"dataset": source["dataset"]},
+                        **{
+                            key: item[key] for key in ("title", "select") if key in item
+                        },
+                    },
+                )
+        items.append(item["id"])
+    if replace is None:
+        body = await create_component(transport, {"kind": "page", "items": items})
+        return (
+            _share(transport, body, True)
+            if latest
+            else await snapshot_v2(transport, body["id"])
+        )
+    body = await _change(transport, replace, patch={"items": items})
+    assert body is not None
+    return _share(transport, body, latest)
+
+
+async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
+    body = await _change(transport, target, patch={"fix": True})
+    assert body is not None
+    expanded, _ = await _get(
+        transport, body["id"], expand=True, revision=body["revision"]
+    )
+    return _share(transport, expanded, False)
+
+
+async def withdraw_v2(transport: AsyncTransport, target: object) -> None:
+    await _change(transport, target)
+
+
+def _stamp(value: str) -> datetime:
+    try:
+        stamp = datetime.fromisoformat(value)
+        if stamp.tzinfo is not None:
+            return stamp
+    except (ValueError, TypeError):
+        pass
+    raise client_error(
+        CONTRACT_VIOLATION, "The component history has an invalid timestamp"
+    )
+
+
+def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
+    drawn: list[Served] = []
+    for slot, raw in enumerate(_page(body), 1):
+        if not isinstance(raw, Mapping):
+            continue
+        source = raw.get("source")
+        if not isinstance(source, Mapping) or not isinstance(
+            source.get("dataset"), str
+        ):
+            continue
+        history = raw.get("history") or []
+        revision = next(
+            (
+                entry
+                for entry in raw.get("revisions", [])
+                if entry.get("revision") == raw["revision"]
+            ),
+            {},
+        )
+        if not history:
+            current = raw.get("drawn_on") or {}
+            version = (
+                current.get("version")
+                or source.get("version")
+                or revision.get("version")
+            )
+            if version is not None:
+                history = [
+                    {
+                        "version": version,
+                        "revision": raw["revision"],
+                        "since": current.get("since")
+                        or revision.get("created_at")
+                        or raw["created_at"],
+                    }
+                ]
+        drawn.extend(
+            Served(
+                slot,
+                raw["id"],
+                entry["revision"],
+                source["dataset"],
+                entry["version"],
+                _stamp(entry["since"]),
+                False,
+                None,
+                True,
+            )
+            for entry in history
+        )
+    return tuple(sorted(drawn, key=lambda row: row.first_served, reverse=True))
+
+
+async def history_v2(
+    transport: AsyncTransport, target: object, *, deadline: float | None = None
+) -> tuple[Served, ...]:
+    page, _ = await _get(
+        transport, _target_id(transport, target), expand=True, deadline=deadline
+    )
+    all_drawn = dict.fromkeys(_item_frames(page))
+    for revision in page.get("revisions", []):
+        if revision["revision"] == page["revision"]:
+            continue
+        saved, _ = await _get(
+            transport,
+            page["id"],
+            expand=True,
+            revision=revision["revision"],
+            deadline=deadline,
+        )
+        all_drawn.update(dict.fromkeys(_item_frames(saved)))
+    return tuple(
+        sorted(all_drawn, key=lambda row: (row.first_served, -row.slot), reverse=True)
+    )
+
+
+async def shown_frame_v2(
+    transport: AsyncTransport,
+    target: object,
+    *,
+    slot: object,
+    as_of: object,
+    deadline: float | None,
+) -> ShownFrame:
+    check_slot(slot)
+    asked = as_of_moment(as_of) if as_of is not None else None
+    page, _ = await _get(
+        transport, _target_id(transport, target), expand=True, deadline=deadline
+    )
+    if asked is not None:
+        candidates = [
+            rev
+            for rev in page.get("revisions", [])
+            if _stamp(rev["created_at"]) <= asked[0]
+        ]
+        if not candidates:
+            raise client_error(
+                INVALID_ARGUMENT, "The page has no revision as of that date"
+            )
+        revision = max(candidates, key=lambda rev: rev["revision"])["revision"]
+        if revision != page["revision"]:
+            page, _ = await _get(
+                transport, page["id"], expand=True, revision=revision, deadline=deadline
+            )
+    items = _page(page)
+    number = chosen_slot(
+        slot if isinstance(slot, int) else None, len(items), page["id"]
+    )
+    selected = next(
+        (
+            row
+            for row in _item_frames(page)
+            if row.slot == number and (asked is None or row.first_served <= asked[0])
+        ),
+        None,
+    )
+    if selected is None or selected.spec_id is None or selected.content_version is None:
+        raise client_error(
+            INVALID_ARGUMENT, "The selected slot has no drawn version at that date"
+        )
+    item = items[number - 1]
+    title = item.get("title") if isinstance(item, Mapping) else None
+    dataset = selected.spec_id
+    if (
+        asked is not None
+        and isinstance(item, Mapping)
+        and item["revision"] != selected.card_revision
+    ):
+        saved, _ = await _get(
+            transport, item["id"], revision=selected.card_revision, deadline=deadline
+        )
+        title = saved.get("title")
+        source = require_members(
+            saved.get("source"), "ComponentSource", (("dataset", "string"),)
+        )
+        dataset = source["dataset"]
+    return ShownFrame(
+        page["id"],
+        number,
+        title,
+        dataset,
+        selected.content_version,
+        asked[1] if asked else datetime.now(UTC).date(),
+        bool(asked and item.get("history")),
+    )
+
+
+async def cite_version(
+    transport: AsyncTransport, dataset: str, version: str
+) -> ComponentCitation:
+    """Keep the exact version permanently and read its citation facts."""
+    component = await create_component(
+        transport,
+        {
+            "kind": "source",
+            "source": {"dataset": dataset, "version": version},
+            "published": True,
+            "cite": True,
+        },
+    )
+    links = require_members(
+        component.get("links"), "ComponentCitation links", (("version", "string"),)
+    )
+    url = transport.origin_url(links["version"])
+    facts = require_members(
+        response_json(await transport.request("GET", url)),
+        "VersionFacts",
+        (("id", "string"),),
+    )
+    cited_source = require_members(
+        component.get("source"), "ComponentCitation source", (("version", "string"),)
+    )
+    if facts["id"] != cited_source["version"]:
+        raise client_error(
+            CONTRACT_VIOLATION, "The citation link named another version"
+        )
+    name = facts.get("title") or facts.get("label") or dataset
+    sources = "; ".join(
+        source["source"]
+        for source in facts.get("citation", [])
+        if isinstance(source, Mapping) and isinstance(source.get("source"), str)
+    )
+    return ComponentCitation(
+        f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{url}",
+        url,
+    )

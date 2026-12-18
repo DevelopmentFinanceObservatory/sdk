@@ -115,7 +115,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
     passed,
 )
-from dfo._core.types import DataApi, SearchApi
+from dfo._core.types import ComponentApi, DataApi, GraphApi, SearchApi
 from dfo._http.hooks import (
     Clock,
     HeaderProvider,
@@ -365,6 +365,17 @@ def resolve_search_api(
             'needs data_api="v2" as well: build the client with data_api="v2"',
         )
     return True
+
+
+def _surface_v2(option: str | None, surface: str) -> bool:
+    variable = f"DFO_{surface.upper()}_API"
+    chosen = option if option is not None else os.environ.get(variable)
+    if chosen in (None, "", "v1"):
+        return False
+    if chosen == "v2":
+        return True
+    name = f"{surface}_api" if option is not None else variable
+    raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
 
 
 def _setting(source: BaseUrlSource) -> str:
@@ -1064,6 +1075,8 @@ class Transport:
         data_api: DataApi | None = None,
         v2_base_url: str | None = None,
         search_api: SearchApi | None = None,
+        component_api: ComponentApi | None = None,
+        graph_api: GraphApi | None = None,
     ) -> None:
         """Build the transport and resolve its key.
 
@@ -1120,6 +1133,15 @@ class Transport:
         self._in_clear = resolved.in_clear
         self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
         self._search_v2 = resolve_search_api(search_api, v2_base_url=self._v2_base_url)
+        use_components = _surface_v2(component_api, "component")
+        use_graph = _surface_v2(graph_api, "graph")
+        surface_url = (
+            self._v2_base_url or resolve_v2_base_url("v2", v2_base_url, base=resolved)
+            if use_components or use_graph
+            else None
+        )
+        self.component_base_url = surface_url if use_components else None
+        self.graph_base_url = surface_url if use_graph else None
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout
@@ -1728,7 +1750,14 @@ class Transport:
             )
             request_headers = self._headers(headers, limit)
             if content is not None:
-                request_headers["Content-Type"] = "application/json"
+                request_headers["Content-Type"] = next(
+                    (
+                        value
+                        for name, value in (headers or {}).items()
+                        if name.lower() == "content-type"
+                    ),
+                    "application/json",
+                )
             request = self._pool.client.build_request(
                 method,
                 url,

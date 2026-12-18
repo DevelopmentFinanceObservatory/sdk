@@ -19,6 +19,7 @@
  * an unpinned version for 30 days and a committed link to it breaks after that.
  */
 
+import { citeVersion } from "./components.ts";
 import { Dataset, dayText, heldUntilOf, pinnedDataset } from "./dataset.ts";
 import type { DerivedMember, Member } from "./dataset.ts";
 import { invalid } from "./fetch.ts";
@@ -96,6 +97,10 @@ const typeName = (value: unknown): string =>
 
 /** Pins one member's artifact, once DFO's answer names its version and digest. */
 async function pinMember(transport: Transport, member: Member, deadline: number): Promise<void> {
+  if (transport.componentBaseUrl !== null) {
+    await citeVersion(transport, member.spec.spec_id, member.contentVersion);
+    return;
+  }
   const path = `/datasets/${member.spec.spec_id}/${member.contentVersion}/pin`;
   const response = await transport.request({
     path,
@@ -131,6 +136,10 @@ export async function fileUrl(
 ): Promise<string> {
   const reading = readingOf(member);
   const { spec_id: specId } = reading.spec;
+  if (transport.componentBaseUrl !== null) {
+    const citation = await citeVersion(transport, specId, reading.contentVersion);
+    return `${citation.url}/data?format=parquet`;
+  }
   const { manifest, traceId } = await storedManifest(transport, specId, reading.contentVersion, {
     deadline: transport.callDeadline(),
   });

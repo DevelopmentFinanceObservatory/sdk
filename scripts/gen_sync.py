@@ -53,6 +53,7 @@ ASYNC_MODULES = (
     "_datasets.analysis",
     "_datasets.pin",
     "_datasets.cards",
+    "_datasets.components",
     "_datasets.shares",
     "_datasets.resolve",
     "_datasets.v2",

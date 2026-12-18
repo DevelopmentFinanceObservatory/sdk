@@ -1155,3 +1155,11 @@ type DataApi = Literal["v1", "v2"]
 
 # The Search path a client posts `search` through.
 type SearchApi = Literal["v1", "v2"]
+
+
+type ComponentApi = Literal["v1", "v2"]
+"""Selects the API used by component and sharing operations."""
+
+
+type GraphApi = Literal["v1", "v2"]
+"""Selects the API used by graph lookups."""

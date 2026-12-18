@@ -1,0 +1,156 @@
+"""The opt-in SDK uses v2 graph and exact component routes through a gateway."""
+
+import json
+from datetime import date
+
+import httpx2
+import pytest
+
+from dfo._client.client import AsyncClient, Session
+from dfo._core.errors import ContractError, DfoError
+from dfo._http.transport import AsyncTransport
+from tests._async.datasets.test_publication import dataset
+
+pytestmark = pytest.mark.anyio
+
+BASE = "https://developmentfinance.org/api/v1"
+PAGE = "comp_" + "0" * 25 + "1"
+CARD = "comp_" + "0" * 25 + "2"
+OLD = "https://developmentfinance.org/s/lBm1RKBw"
+DATASET = "spec_" + "1" * 32
+EARLIER = "cv_" + "2" * 32
+LATEST = "cv_" + "3" * 32
+TAG = '"editable-revision"'
+
+
+def client(handler, **options) -> AsyncClient:
+    transport = AsyncTransport(
+        base_url=BASE,
+        api_key="fixture-key",
+        max_retries=0,
+        http_transport=httpx2.MockTransport(handler),
+        **options,
+    )
+    return AsyncClient._over(Session(transport, None))
+
+
+def page(revision: int = 1, items=()) -> dict:
+    return {"id": PAGE, "kind": "page", "revision": revision, "items": list(items)}
+
+
+def card(revision: int = 1, **fields) -> dict:
+    return {"id": CARD, "kind": "line", "revision": revision, **fields}
+
+
+@pytest.mark.parametrize("tag", [TAG, "", 'W/"weak"'])
+async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
+    methods = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        methods.append(request.method)
+        if request.url.path.endswith("/lBm1RKBw"):
+            return httpx2.Response(308, headers={"Location": f"/v2/components/{PAGE}"})
+        assert request.url.path == f"/v2/components/{PAGE}"
+        if request.method == "PATCH":
+            assert request.headers["if-match"] == TAG
+            assert request.headers["content-type"] == "application/merge-patch+json"
+            assert request.read() == b'{"fix":true}'
+            return httpx2.Response(200, json=page(2))
+        assert request.headers["accept-encoding"] == "identity"
+        return httpx2.Response(
+            200, json=page(2 if request.url.params else 1), headers={"ETag": tag}
+        )
+
+    async with client(reply, component_api="v2") as api:
+        if tag == TAG:
+            saved = await api.snapshot(OLD)
+            assert saved.id == PAGE and saved.revision == 2 and not saved.latest
+            assert methods == ["GET", "GET", "PATCH", "GET"]
+        else:
+            with pytest.raises(ContractError, match="strong ETag"):
+                await api.snapshot(OLD)
+            assert methods == ["GET", "GET"]
+
+
+async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
+    calls = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request.method)
+        if request.method == "GET":
+            return httpx2.Response(200, json=page(), headers={"ETag": TAG})
+        assert request.method == "DELETE" and request.headers["if-match"] == TAG
+        return httpx2.Response(
+            412, json={"status": 412, "code": "edit_conflict", "action": "fix_request"}
+        )
+
+    async with client(reply, component_api="v2") as api:
+        with pytest.raises(DfoError) as exc:
+            await api.unshare(f"https://developmentfinance.org/s/{PAGE}")
+        assert exc.value.code == "edit_conflict"
+    assert calls == ["GET", "DELETE"]
+
+
+async def test_shown_frame_as_of_uses_the_draw_history():
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.params.get("expand") == "items"
+        item = card(
+            1,
+            source={"dataset": DATASET},
+            title="A drawing",
+            history=[
+                {"version": LATEST, "since": "2026-03-01T00:00:00Z", "revision": 1},
+                {"version": EARLIER, "since": "2026-01-01T00:00:00Z", "revision": 1},
+            ],
+        )
+        return httpx2.Response(
+            200,
+            json={
+                **page(items=[item]),
+                "revisions": [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}],
+            },
+        )
+
+    async with client(reply, component_api="v2") as api:
+        drawing = await api.shown_frame(
+            f"https://developmentfinance.org/s/{PAGE}", as_of=date(2026, 2, 1)
+        )
+        assert (
+            drawing.content_version == EARLIER
+            and drawing.title == "A drawing"
+            and drawing.newer_now
+        )
+
+
+async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
+    bodies = []
+    data = dataset()
+    (version,) = data.members
+    path = f"/v2/datasets/{version.spec.spec_id}/versions/{version.content_version}"
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            assert request.url.path == path
+            return httpx2.Response(
+                200,
+                json={
+                    "id": version.content_version,
+                    "title": "Kenya",
+                    "citation": [{"source": "World Bank"}],
+                },
+            )
+        assert request.url.path == "/v2/components"
+        sent = json.loads(request.read())
+        bodies.append(sent)
+        return httpx2.Response(201, json={**card(), **sent, "links": {"version": path}})
+
+    async with client(reply, component_api="v2") as api:
+        private = await api.keep(data)
+        citation = await api.cite(data)
+    assert private.id == CARD
+    assert (
+        citation.url == f"https://developmentfinance.org{path}"
+        and "World Bank" in citation.text
+    )
+    assert [body["published"] for body in bodies] == [False, True]
+    assert [body.get("cite") for body in bodies] == [None, True]

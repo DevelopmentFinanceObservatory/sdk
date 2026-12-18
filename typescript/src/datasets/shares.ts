@@ -40,6 +40,7 @@
  * A share id that names no share, or one taken down, refuses 404 `not_found`.
  */
 
+import { historyV2, shareV2, shownFrameV2, snapshotV2, withdrawV2 } from "./components.ts";
 import { mintToken } from "./cards.ts";
 import {
   asOfMoment,
@@ -115,8 +116,9 @@ export async function share(
   cards: unknown,
   options: ShareOptions,
 ): Promise<Share> {
-  const shown = shownCards(cards);
   const { latest, replace, writeToken } = checkOptions(SHARE, options);
+  if (transport.componentBaseUrl !== null) return shareV2(transport, cards, latest, replace);
+  const shown = shownCards(cards);
   if (typeof latest !== "boolean") {
     throw clientError("invalid_argument", {
       detail:
@@ -166,6 +168,7 @@ export async function snapshot(
   options?: WriteTokenOptions,
 ): Promise<Share> {
   const { writeToken } = checkOptions(SNAPSHOT, options);
+  if (transport.componentBaseUrl !== null) return snapshotV2(transport, target);
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   const path = `${SHARES_PATH}/${id}/snapshot`;
@@ -190,6 +193,7 @@ export async function unshare(
   options?: WriteTokenOptions,
 ): Promise<void> {
   const { writeToken } = checkOptions(UNSHARE, options);
+  if (transport.componentBaseUrl !== null) return withdrawV2(transport, target);
   const id = shareIdOf(target);
   const token = writeTokenOf(target, writeToken);
   // DELETE answers 204 with no body, so its bytes are read as they are.
@@ -212,6 +216,7 @@ export async function history(
   target: unknown,
   wait?: Wait,
 ): Promise<readonly Served[]> {
+  if (transport.componentBaseUrl !== null) return historyV2(transport, target, wait?.deadline);
   const served: Served[] = [];
   for await (const page of historyPages(transport, target, wait)) served.push(...page);
   return Object.freeze(served);
@@ -255,6 +260,8 @@ export async function shownFrame(
   { slot, asOf }: { slot?: unknown; asOf?: unknown },
   wait: Wait,
 ): Promise<ShownFrame> {
+  if (transport.componentBaseUrl !== null)
+    return shownFrameV2(transport, target, slot, asOf, wait.deadline);
   const shareId = shareIdOf(target);
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);

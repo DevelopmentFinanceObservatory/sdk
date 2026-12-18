@@ -54,6 +54,13 @@ from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, NotFoundError, client_error, recast
 from dfo._core.refusals import describing, trace_id_of
 from dfo._datasets.build import response_json
+from dfo._datasets.components import (
+    history_v2,
+    share_v2,
+    shown_frame_v2,
+    snapshot_v2,
+    withdraw_v2,
+)
 from dfo._datasets.publication import (
     Card,
     Served,
@@ -100,6 +107,8 @@ async def share(
         QuotaExceededError: The daily share allowance is spent
             (`allowance_exhausted`).
     """
+    if transport.component_base_url is not None:
+        return await share_v2(transport, cards, latest=latest, replace=replace)
     shown = _shown_cards(cards, transport.caller)
     if not isinstance(latest, bool):
         raise client_error(
@@ -147,6 +156,8 @@ async def snapshot(
         PermissionDeniedError: The token is not the share's
             (`write_token_invalid`).
     """
+    if transport.component_base_url is not None:
+        return await snapshot_v2(transport, target)
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     path = f"{SHARES_PATH}/{share_id}/snapshot"
@@ -168,6 +179,8 @@ async def unshare(
             (`write_token_invalid`).
         NotFoundError: No share has that id (`not_found`).
     """
+    if transport.component_base_url is not None:
+        return await withdraw_v2(transport, target)
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     await _change(transport, "DELETE", f"{SHARES_PATH}/{share_id}", share_id, token)
@@ -187,6 +200,8 @@ async def history(
         ContractError: A page repeats a cursor, or is empty and names a next
             page (`contract_violation`).
     """
+    if transport.component_base_url is not None:
+        return await history_v2(transport, target, deadline=deadline)
     return tuple(
         [
             served
@@ -239,6 +254,10 @@ async def shown_frame(
         NotFoundError: No share has that id, or the slot is empty, or with
             `as_of` it showed no card at that moment (`not_found`).
     """
+    if transport.component_base_url is not None:
+        return await shown_frame_v2(
+            transport, target, slot=slot, as_of=as_of, deadline=deadline
+        )
     share_id = share_id_of(target, transport.caller)
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)

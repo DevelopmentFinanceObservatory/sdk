@@ -18,6 +18,8 @@
  * create answer the first card instead of storing a second one.
  */
 
+import { citeVersion, createCardV2 } from "./components.ts";
+import type { ComponentCitation } from "./components.ts";
 import { Dataset, datasetTable } from "./dataset.ts";
 import { columnValues } from "./parquet.ts";
 import { CARD_TYPES, readCard } from "./publication.ts";
@@ -96,6 +98,7 @@ async function createCard(
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
   const ref = oneVersion(data);
+  if (transport.componentBaseUrl !== null) return createCardV2(transport, kind, ref, intent);
   const deadline = transport.callDeadline();
   const [specId, contentVersion] = memberVersion(ref.members[0]!);
   const frame = { spec_id: specId, content_version: contentVersion };
@@ -321,6 +324,18 @@ export class Cards {
    * @throws {QuotaExceededError} The daily card allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
    */
+  /** Keeps one exact version with an unpublished source. */
+  keep(data: Dataset | DatasetRef): Promise<Card> {
+    return createCardV2(this.#transport, "source", oneVersion(data), {}, false);
+  }
+
+  /** Cites one exact version permanently and returns its citation and URL. */
+  cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
+    const [member] = oneVersion(data).members;
+    const [dataset, version] = memberVersion(member!);
+    return citeVersion(this.#transport, dataset, version);
+  }
+
   async source(data: Dataset | DatasetRef): Promise<Card> {
     return createCard(this.#transport, "source", data, {});
   }

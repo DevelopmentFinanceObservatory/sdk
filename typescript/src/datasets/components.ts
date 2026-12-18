@@ -1,0 +1,431 @@
+/** The v2 component and page operations over the existing publication values. */
+
+import { clientError } from "../core/errors.ts";
+import { isRecord } from "../core/json.ts";
+import { DatasetRef, memberVersion } from "../core/ref.ts";
+import type { JsonResponse, Transport } from "../http/transport.ts";
+import {
+  Card,
+  Share,
+  Served,
+  asOfMoment,
+  checkSlot,
+  chosenSlot,
+  shareIdOf,
+  today,
+} from "./publication.ts";
+import type { CardKind, ShareUrl, ShownFrame } from "./publication.ts";
+
+const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
+const EDITABLE = { "accept-encoding": "identity" };
+
+type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
+
+export type ComponentCitation = { readonly text: string; readonly url: string };
+
+function base(transport: Transport): string {
+  if (transport.componentBaseUrl === null)
+    throw clientError("invalid_argument", {
+      detail: 'Use componentApi: "v2" for this operation.',
+    });
+  return transport.componentBaseUrl.href.replace(/\/$/, "");
+}
+
+function targetId(target: unknown): string {
+  return typeof target === "string" && ID.test(target) ? target : shareIdOf(target);
+}
+
+function invalid(detail: string): never {
+  throw clientError("contract_violation", { detail });
+}
+
+function component(value: unknown): Component {
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    !ID.test(value.id) ||
+    typeof value.kind !== "string" ||
+    typeof value.revision !== "number" ||
+    !Number.isSafeInteger(value.revision) ||
+    value.revision < 1
+  ) {
+    return invalid("The component reply names an invalid id or revision.");
+  }
+  return value as Component;
+}
+
+async function get(
+  transport: Transport,
+  id: string,
+  options: { expand?: boolean; revision?: number; deadline?: number } = {},
+): Promise<{ body: Component; response: JsonResponse }> {
+  const prefix = `${base(transport)}/components/`;
+  const deadline = options.deadline === undefined ? {} : { deadline: options.deadline };
+  let response = await transport.request({
+    url: prefix + id,
+    headers: EDITABLE,
+    returnRedirect: true,
+    query: { expand: options.expand ? "items" : undefined, revision: options.revision },
+    ...deadline,
+  });
+  if (response.status === 0) {
+    response = await transport.request({
+      url: prefix + id,
+      headers: EDITABLE,
+      follow: true,
+      query: { expand: options.expand ? "items" : undefined, revision: options.revision },
+      ...deadline,
+    });
+    if (
+      !response.url.href.startsWith(prefix) ||
+      !ID.test(response.url.pathname.split("/").at(-1) ?? "")
+    )
+      return invalid("An old component redirects outside the component route.");
+  } else if (response.status === 308) {
+    const location = response.headers.get("location");
+    if (!location) return invalid("An old component redirect has no Location.");
+    const moved = transport.originUrl(location);
+    if (!moved.href.startsWith(prefix) || !ID.test(moved.pathname.split("/").at(-1) ?? ""))
+      return invalid("An old component redirects outside the component route.");
+    response = await transport.request({ url: moved.href, headers: EDITABLE, ...deadline });
+  }
+  return { body: component(response.body), response };
+}
+
+export async function makeComponent(
+  transport: Transport,
+  state: Record<string, unknown>,
+): Promise<Component> {
+  return component(
+    (await transport.request({ url: `${base(transport)}/components`, json: state })).body,
+  );
+}
+
+export async function createCardV2(
+  transport: Transport,
+  kind: CardKind,
+  ref: DatasetRef,
+  intent: Readonly<Record<string, unknown>>,
+  published = true,
+): Promise<Card> {
+  if (Object.keys(intent).some((key) => key !== "title"))
+    throw clientError("invalid_argument", {
+      detail: "Build a frame restricted to those periods before drawing it with v2 cards.",
+    });
+  const [member] = ref.members;
+  if (!member) return invalid("The card names no version.");
+  const [dataset, version] = memberVersion(member);
+  const saved = await makeComponent(transport, {
+    kind: kind === "stat" ? "key_number" : kind,
+    source: { dataset, version },
+    published,
+    ...intent,
+  });
+  return new Card({
+    id: saved.id,
+    revision: saved.revision,
+    kind,
+    ref,
+    title: typeof saved.title === "string" ? saved.title : null,
+    writeToken: "",
+    heldUntil: null,
+    pinned: false,
+    series: 0,
+    seriesCut: 0,
+  });
+}
+
+function items(page: Component): unknown[] {
+  if (page.kind !== "page" || !Array.isArray(page.items))
+    throw clientError("invalid_argument", {
+      detail: "This component is not a share page.",
+    });
+  return page.items;
+}
+
+function shareValue(transport: Transport, page: Component, latest: boolean): Share {
+  const site = transport.baseUrl.origin;
+  const dataUrls = items(page).flatMap((one) => {
+    if (typeof one === "string" && ID.test(one))
+      return [`${base(transport)}/components/${one}?format=csv`];
+    if (isRecord(one) && typeof one.id === "string" && ID.test(one.id)) {
+      const revision =
+        !latest && typeof one.revision === "number" ? `&revision=${one.revision}` : "";
+      return [`${base(transport)}/components/${one.id}?format=csv${revision}`];
+    }
+    return [];
+  });
+  return new Share({
+    id: page.id,
+    url: `${site}/s/${page.id}` as ShareUrl,
+    embedUrl: `${site}/embed/${page.id}` as ShareUrl,
+    dataUrls,
+    revision: page.revision,
+    latest,
+    writeToken: null,
+  });
+}
+
+async function change(transport: Transport, target: unknown): Promise<undefined>;
+async function change(
+  transport: Transport,
+  target: unknown,
+  patch: Record<string, unknown>,
+): Promise<Component>;
+async function change(
+  transport: Transport,
+  target: unknown,
+  patch?: Record<string, unknown>,
+): Promise<Component | undefined> {
+  const current = await get(transport, targetId(target));
+  items(current.body);
+  const tag = current.response.headers.get("etag");
+  if (tag === null || !/^"[^"\r\n]+"$/.test(tag))
+    return invalid("The editable component read has no strong ETag.");
+  const url = `${base(transport)}/components/${current.body.id}`;
+  if (patch === undefined) {
+    await transport.requestRaw({ url, method: "DELETE", headers: { "if-match": tag } });
+    return undefined;
+  }
+  return component(
+    (
+      await transport.request({
+        url,
+        method: "PATCH",
+        headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
+        json: patch,
+      })
+    ).body,
+  );
+}
+
+export async function shareV2(
+  transport: Transport,
+  cards: unknown,
+  latest: unknown,
+  replace: unknown,
+): Promise<Share> {
+  const shown: unknown[] = cards instanceof Card ? [cards] : Array.isArray(cards) ? cards : [];
+  if (shown.length < 1 || shown.length > 24)
+    throw clientError("invalid_argument", { detail: "Supply one to 24 cards for the page." });
+  if (typeof latest !== "boolean" || (replace !== undefined && !latest))
+    throw clientError("invalid_argument", {
+      detail: "Replace a page with latest: true, or create a snapshot with latest: false.",
+    });
+  const selected: string[] = [];
+  for (const card of shown) {
+    if (!(card instanceof Card))
+      throw clientError("invalid_argument", { detail: "A page item must be a Card." });
+    let { body } = await get(
+      transport,
+      card.id,
+      ID.test(card.id) ? {} : { revision: card.revision },
+    );
+    const head = ID.test(card.id) ? body : (await get(transport, body.id)).body;
+    if (head.revision !== body.revision || body.revision !== card.revision)
+      throw clientError("invalid_argument", {
+        detail: "Use the current card revision to add a page item.",
+      });
+    if (latest) {
+      const source = body.source;
+      if (!isRecord(source) || typeof source.dataset !== "string")
+        return invalid("A live card needs a source dataset.");
+      if ("version" in source) {
+        body = await makeComponent(transport, {
+          kind: body.kind,
+          source: { dataset: source.dataset },
+          title: body.title,
+          select: body.select,
+        });
+      }
+    }
+    selected.push(body.id);
+  }
+  if (replace !== undefined)
+    return shareValue(transport, await change(transport, replace, { items: selected }), true);
+  const page = await makeComponent(transport, { kind: "page", items: selected });
+  return latest ? shareValue(transport, page, true) : await snapshotV2(transport, page.id);
+}
+
+export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
+  const page = await change(transport, target, { fix: true });
+  const { body } = await get(transport, page.id, { expand: true, revision: page.revision });
+  return shareValue(transport, body, false);
+}
+
+export async function withdrawV2(transport: Transport, target: unknown): Promise<void> {
+  await change(transport, target);
+}
+
+function timestamp(value: unknown): Date {
+  if (typeof value !== "string") return invalid("The component history has no timestamp.");
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()))
+    return invalid("The component history has an invalid timestamp.");
+  return date;
+}
+
+function itemFrames(page: Component): Served[] {
+  return items(page)
+    .flatMap((item, index) => {
+      if (!isRecord(item) || !isRecord(item.source) || typeof item.source.dataset !== "string")
+        return [];
+      const card = component(item);
+      const specId = item.source.dataset;
+      const drawn = isRecord(item.drawn_on) ? item.drawn_on : {};
+      const revisions: unknown[] = Array.isArray(item.revisions) ? item.revisions : [];
+      const entry = revisions.find((one) => isRecord(one) && one.revision === card.revision);
+      const revision = isRecord(entry) ? entry : {};
+      const version = drawn.version ?? item.source.version ?? revision.version;
+      const history: unknown[] =
+        Array.isArray(item.history) && item.history.length > 0
+          ? item.history
+          : typeof version === "string"
+            ? [
+                {
+                  version,
+                  revision: card.revision,
+                  since: drawn.since ?? revision.created_at ?? item.created_at,
+                },
+              ]
+            : [];
+      return history.map((row) => {
+        if (!isRecord(row) || typeof row.version !== "string" || typeof row.revision !== "number")
+          return invalid("The component history contains an invalid draw.");
+        return new Served({
+          slot: index + 1,
+          cardId: card.id,
+          cardRevision: row.revision,
+          specId,
+          contentVersion: row.version,
+          firstServed: timestamp(row.since),
+          pinned: false,
+          heldUntil: null,
+          fetchable: true,
+        });
+      });
+    })
+    .sort((a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot);
+}
+
+export async function historyV2(
+  transport: Transport,
+  target: unknown,
+  deadline?: number,
+): Promise<readonly Served[]> {
+  const wait = deadline === undefined ? {} : { deadline };
+  const { body } = await get(transport, targetId(target), { expand: true, ...wait });
+  const frames = itemFrames(body);
+  for (const revision of Array.isArray(body.revisions) ? body.revisions : []) {
+    if (
+      !isRecord(revision) ||
+      typeof revision.revision !== "number" ||
+      revision.revision === body.revision
+    )
+      continue;
+    const saved = await get(transport, body.id, {
+      expand: true,
+      revision: revision.revision,
+      ...wait,
+    });
+    frames.push(...itemFrames(saved.body));
+  }
+  const keyed = new Map(frames.map((row) => [JSON.stringify(row), row]));
+  return Object.freeze(
+    [...keyed.values()].sort(
+      (a, b) => b.firstServed.getTime() - a.firstServed.getTime() || a.slot - b.slot,
+    ),
+  );
+}
+
+export async function shownFrameV2(
+  transport: Transport,
+  target: unknown,
+  slot: unknown,
+  asOf: unknown,
+  deadline?: number,
+): Promise<ShownFrame> {
+  checkSlot(slot);
+  const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
+  const wait = deadline === undefined ? {} : { deadline };
+  let { body: page } = await get(transport, targetId(target), { expand: true, ...wait });
+  if (asked !== null) {
+    const revisions: unknown[] = Array.isArray(page.revisions) ? page.revisions : [];
+    const eligible = revisions.flatMap((revision) =>
+      isRecord(revision) &&
+      typeof revision.revision === "number" &&
+      timestamp(revision.created_at) <= asked.moment
+        ? [revision.revision]
+        : [],
+    );
+    if (eligible.length === 0)
+      throw clientError("invalid_argument", {
+        detail: "The page has no revision as of that date.",
+      });
+    const revision = Math.max(...eligible);
+    if (revision !== page.revision)
+      ({ body: page } = await get(transport, page.id, { expand: true, revision, ...wait }));
+  }
+  const slotItems = items(page);
+  const number = chosenSlot(slot ?? undefined, slotItems.length, page.id);
+  const drawn = itemFrames(page).find(
+    (row) => row.slot === number && (asked === null || row.firstServed <= asked.moment),
+  );
+  if (drawn === undefined || drawn.specId === null || drawn.contentVersion === null)
+    throw clientError("invalid_argument", {
+      detail: "The selected slot has no drawn version at that date.",
+    });
+  const item = component(slotItems[number - 1]);
+  const drawing =
+    asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
+      ? (await get(transport, item.id, { revision: drawn.cardRevision, ...wait })).body
+      : item;
+  return {
+    shareId: page.id,
+    slot: number,
+    title: typeof drawing.title === "string" ? drawing.title : null,
+    specId:
+      isRecord(drawing.source) && typeof drawing.source.dataset === "string"
+        ? drawing.source.dataset
+        : drawn.specId,
+    contentVersion: drawn.contentVersion,
+    on: asked?.day ?? today(),
+    newerNow: asked !== null && Array.isArray(item.history),
+  };
+}
+
+export async function citeVersion(
+  transport: Transport,
+  dataset: string,
+  version: string,
+): Promise<ComponentCitation> {
+  const citation = await makeComponent(transport, {
+    kind: "source",
+    source: { dataset, version },
+    published: true,
+    cite: true,
+  });
+  const links = citation.links;
+  if (!isRecord(links) || typeof links.version !== "string")
+    return invalid("The citation reply has no permanent link.");
+  const url = transport.originUrl(links.version).href;
+  const facts = (await transport.request({ url })).body;
+  if (!isRecord(facts) || !isRecord(citation.source) || facts.id !== citation.source.version)
+    return invalid("The citation link named another version.");
+  const name =
+    typeof facts.title === "string"
+      ? facts.title
+      : typeof facts.label === "string"
+        ? facts.label
+        : dataset;
+  const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
+  const publishers = sources
+    .flatMap((source) =>
+      isRecord(source) && typeof source.source === "string" ? [source.source] : [],
+    )
+    .join("; ");
+  return Object.freeze({
+    text: `${name} (${String(facts.id)}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
+    url,
+  });
+}

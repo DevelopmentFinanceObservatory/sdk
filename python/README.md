@@ -303,3 +303,7 @@ uv run ruff check
 uv run ruff format --check
 uv run ty check
 ```
+
+## Publish components through v2
+
+Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `file_url` also create a citation. For a windowed drawing, give the card a frame already restricted to the periods you need.
