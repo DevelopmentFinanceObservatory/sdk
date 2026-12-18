@@ -335,7 +335,7 @@ async function readSnapshot(transport: Transport, page: Component): Promise<Comp
 }
 
 export async function snapshotV2(transport: Transport, target: unknown): Promise<Share> {
-  const page = await change(transport, target, { fix: true });
+  const page = await change(transport, target, { fix: true, require_snapshot: true });
   const expanded = await readSnapshot(transport, page);
   checkPage(expanded, items(page));
   return shareValue(transport, expanded, false);

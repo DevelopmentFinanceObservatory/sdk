@@ -43,7 +43,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
         if (request.method === "PATCH") {
           assert.equal(request.headers.get("if-match"), tag);
           assert.equal(request.headers.get("content-type"), "application/merge-patch+json");
-          assert.deepEqual(await request.json(), { fix: true });
+          assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
           return Response.json({ id: page, kind: "page", revision: 2, items: [note, card] });
         }
         if (!url.searchParams.has("expand"))
@@ -238,7 +238,7 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
         const saved = { id: page, kind: "page", revision: 2, items: [missing, card] };
         if (request.method === "PATCH") {
           assert.equal(request.headers.get("if-match"), tag);
-          assert.deepEqual(await request.json(), { fix: true });
+          assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
           return Response.json(saved);
         }
         if (url.searchParams.get("expand") === "items") {
@@ -281,6 +281,37 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
     assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
   });
 }
+
+test("explicit snapshot surfaces a rejected fix without readback", async () => {
+  const methods: string[] = [];
+  const sdk = gateway(
+    async (request) => {
+      methods.push(request.method);
+      if (request.method === "GET") {
+        assert.equal(new URL(request.url).search, "");
+        return Response.json(
+          { id: page, kind: "page", revision: 1, items: [card] },
+          { headers: { etag: tag } },
+        );
+      }
+      assert.equal(request.method, "PATCH");
+      assert.equal(request.headers.get("if-match"), tag);
+      assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
+      return Response.json({ status: 400, code: "request_invalid" }, { status: 400 });
+    },
+    { componentApi: "v2" },
+  );
+  await assert.rejects(
+    () => sdk.snapshot(`${base}/s/${page}`),
+    (error) => {
+      assert(error instanceof DfoError);
+      assert.equal(error.status, 400);
+      assert.equal(error.code, "request_invalid");
+      return true;
+    },
+  );
+  assert.deepEqual(methods, ["GET", "PATCH"]);
+});
 
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];

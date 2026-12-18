@@ -310,5 +310,6 @@ uv run ty check
 
 Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `file_url` also create a citation. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
+`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any slot would remain live, the server returns `request_invalid` before saving a page revision.
 
 V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.

@@ -385,7 +385,9 @@ async def _read_snapshot(
 
 
 async def snapshot_v2(transport: AsyncTransport, target: object) -> Share:
-    body = await _change(transport, target, patch={"fix": True})
+    body = await _change(
+        transport, target, patch={"fix": True, "require_snapshot": True}
+    )
     assert body is not None
     expanded = await _read_snapshot(transport, body)
     _check_page(expanded, _page(body))

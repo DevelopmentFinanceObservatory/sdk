@@ -63,7 +63,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
         if request.method == "PATCH":
             assert request.headers["if-match"] == TAG
             assert request.headers["content-type"] == "application/merge-patch+json"
-            assert request.read() == b'{"fix":true}'
+            assert request.read() == b'{"fix":true,"require_snapshot":true}'
             return httpx2.Response(200, json=page(2, [note, CARD]))
         assert request.headers["accept-encoding"] == "identity"
         expanded = [
@@ -263,7 +263,7 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
         methods.append(request.method)
         if request.method == "PATCH":
             assert request.headers["if-match"] == TAG
-            assert json.loads(request.read()) == {"fix": True}
+            assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
             return httpx2.Response(200, json=page(2, slots))
         if request.url.params.get("expand") == "items":
             assert request.url.params.get("revision") == "2"
@@ -299,6 +299,25 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
             with pytest.raises(ContractError):
                 await api.snapshot(target)
     assert methods == ["GET", "PATCH", "GET"]
+
+
+async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
+    methods = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        methods.append(request.method)
+        if request.method == "GET":
+            assert not request.url.params
+            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+        assert request.method == "PATCH" and request.headers["if-match"] == TAG
+        assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
+        return httpx2.Response(400, json={"status": 400, "code": "request_invalid"})
+
+    async with client(reply, component_api="v2") as api:
+        with pytest.raises(DfoError) as exc:
+            await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
+        assert (exc.value.status, exc.value.code) == (400, "request_invalid")
+    assert methods == ["GET", "PATCH"]
 
 
 async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
