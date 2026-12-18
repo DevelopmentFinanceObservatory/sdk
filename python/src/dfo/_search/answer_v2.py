@@ -114,8 +114,6 @@ _DECLINED = "declined"
 _STATUSES = frozenset(
     ("definite", "candidates", "no_data", "unsupported", "mixed", _DECLINED)
 )
-# The tool of the `next` request a part with steps and a dataset adds.
-_RUN_STEPS = "run_steps"
 # The v2 role each `role_text` a parsed entity posts reads as.
 _ROLES = {"from": "provider", "to": "recipient"}
 # The v2 role each v1 flow role key in `open_roles` reads as.
@@ -430,8 +428,8 @@ def replace_part(
     The new body's status is the parts' shared status, else `mixed`, and it has
     no `sentence`, so the reader joins the parts' sentences. Its warnings are
     `answer`'s with `reply`'s added, each once, and its `next` requests
-    `answer`'s and `reply`'s, less the `run_steps` request when no part still
-    has steps and a dataset, the condition under which Search adds it.
+    `answer`'s and `reply`'s, less the derive request when no part still has
+    steps and a dataset, the condition under which Search adds it.
 
     `release` names the release every part was read against and is required.
     The new body takes `reply`'s when the replaced part is the only one, and
@@ -473,7 +471,7 @@ def replace_part(
     if requests := [
         each
         for each in _joined(answer.get("next"), reply.get("next"))
-        if stepped or each.get("tool") != _RUN_STEPS
+        if stepped or not _derives(each)
     ]:
         body["next"] = requests
     return body
@@ -482,6 +480,16 @@ def replace_part(
 # The top-level members of a `/v2` answer that name what all its parts were
 # read against.
 _READ_AGAINST = ("release", "as_of")
+
+
+def _derives(request: Mapping[str, Any]) -> bool:
+    """Whether a `next` request of an answer is a derive, whose body the caller
+    writes: a POST to the datasets route without a body."""
+    return (
+        request.get("method") == "POST"
+        and request.get("href") == "/v2/datasets"
+        and request.get("body") is None
+    )
 
 
 def _joined(first: object, second: object) -> list[Mapping[str, Any]]:
@@ -990,7 +998,6 @@ def _refusal(value: object, pointer: str) -> Refusal | None:
                 method=item["method"],
                 href=item["href"],
                 body=body if isinstance(body := item.get("body"), Mapping) else None,
-                tool=_text(item.get("tool")),
             )
             for item in _objects(value.get("next"))
             if isinstance(item.get("method"), str) and isinstance(item.get("href"), str)

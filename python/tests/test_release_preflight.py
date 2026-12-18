@@ -2,11 +2,13 @@
 and each check fails on the answers it exists to catch."""
 
 import dataclasses
+import sys
 from types import SimpleNamespace
 
 import httpx2
 import pyarrow as pa
 import pytest
+import release_preflight
 from release_preflight import (
     DONOR,
     RECIPIENT,
@@ -215,3 +217,39 @@ def test_a_followed_definite_part_reading_the_source_passes() -> None:
 def test_a_followed_answer_without_a_reading_fails(parts: str, says: str) -> None:
     with pytest.raises(PreflightError, match=says):
         check_follow(_following(parts))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "routes"), [([], ["v1"]), (["--graph-v2"], ["v1", "v2"])]
+)
+def test_the_statvar_check_reads_v2_only_when_asked(
+    monkeypatch, arguments, routes
+) -> None:
+    """The release check covers the routes a default client reads, whatever
+    DFO_GRAPH_API says, and the v2 Graph route behind its flag."""
+    read: list[str] = []
+
+    def record(client: dfo.Client, route: str = "v1") -> None:
+        v2 = client._session.transport.graph_base_url is not None
+        assert v2 is (route == "v2")
+        read.append(route)
+
+    for check in ("structured_search", "file_route", "rank_per", "follow"):
+        monkeypatch.setattr(release_preflight, f"check_{check}", lambda *_: None)
+    monkeypatch.setattr(
+        release_preflight, "check_party_totals", lambda _client: (None, None)
+    )
+    monkeypatch.setattr(release_preflight, "check_stat_vars", record)
+    monkeypatch.setenv("DFO_GRAPH_API", "v2")
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "release_preflight.py",
+            "--base-url",
+            "https://api.example/api/v1",
+            *arguments,
+        ],
+    )
+    assert release_preflight.main() == 0
+    assert read == routes

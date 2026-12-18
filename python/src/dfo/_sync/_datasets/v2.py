@@ -563,11 +563,8 @@ def _version_facts(
         facts = _object(response)
         return facts, response, served_identity(response, facts)
     try:
-        response = _send(
-            transport,
-            "GET",
-            f"{base}/datasets/{dataset_id}/versions/{version}",
-            deadline=deadline,
+        return _stored_facts(
+            transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
         )
     except DfoError as failure:
         rebuild = _expired_rebuild(transport, failure, version)
@@ -581,10 +578,53 @@ def _version_facts(
             requested = VersionRefMember(dataset=dataset_id, version=version)
             raise _rebuilt_elsewhere(failure, requested, served.version) from None
         return facts, response, served
+
+
+def _stored_facts(
+    transport: Transport, url: str, deadline: float | None
+) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
+    """The facts of the stored version at `url`, the response that carried them,
+    and the version `served_identity` reads. It builds nothing."""
+    response = _send(transport, "GET", url, deadline=deadline)
     if response.status_code != 200:
         raise _unexpected(response)
     facts = _object(response)
     return facts, response, served_identity(response, facts)
+
+
+def version_file_url(
+    transport: Transport,
+    base: str,
+    dataset_id: str,
+    version: str,
+    file_format: str,
+    *,
+    deadline: float | None,
+) -> str:
+    """The URL of a stored version's file in `file_format`, under the v2 URL
+    `base`. One read of the version's facts finds the ids the server holds it
+    under, and nothing is built or kept.
+
+    Raises:
+        NotFoundError: DFO holds no such version, or the version's facts list no
+            file in `file_format` (`not_found`).
+        VersionUnavailableError: The version expired or was withdrawn.
+    """
+    facts, response, served = _stored_facts(
+        transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
+    )
+    files = _object_at(facts.get("files"))
+    if file_format not in files:
+        raise NotFoundError(
+            f"{served.dataset} at {served.version} has no {file_format} file to link "
+            f"to. Its files: {', '.join(files) or 'none'}",
+            code="not_found",
+            trace_id=trace_id_of(response),
+        )
+    return (
+        f"{base}/datasets/{served.dataset}/versions/{served.version}"
+        f"/data?format={file_format}"
+    )
 
 
 def _version_request(

@@ -348,6 +348,8 @@ An answer that carries series codes holds them, one per part. An answer to a sea
 
 ## Look up names and codes
 
+Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. Name filters, expanded members and dated node reads use those routes. Indicator tables download from a signed location, using the SDK key only on the gateway.
+
 `client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
 ```text
@@ -400,7 +402,37 @@ const ours = await client.lookup.statVars({ origin: "dfo" });
 console.log(ours.total, ours.builtFrom);
 ```
 
-The client reads the whole list as one Parquet file of about 5 MB in one request, and keeps the newest one it read, keyed by the sha256 the response's `ETag` names. In Node a later call sends that digest in `If-None-Match`, and the server answers 304 with no body until the list changes. In a browser the browser's HTTP cache revalidates the file, and the client skips decoding a table whose `ETag` names the one it holds. Concurrent calls share one request, which an aborted or timed-out call leaves running for the others. The filters run on that list, so a filtered list never disagrees with the whole one. `complete` says whether `items` holds every StatVar the filters keep, and `total` counts them, or is null when the list is not complete. `complete` is false when the server marks the list incomplete. An `origin` the deployment does not serve gives no items, `complete` false and the gap `origin_not_served` in `gaps`. A filtered list carries the whole list's gaps, such as `labels_not_held`, which says some StatVar has no name. A `source` or `dataset` DFO does not hold throws `NotFoundError` with the code `node_not_held` and the nearest one it holds. One it holds with no StatVars gives an empty, complete list. `builtFrom` names the builds the list was read from.
+The client reads the whole list as one Parquet file of about 5 MB in one request, and keeps the newest one it read, keyed by the sha256 the response's `ETag` names. In Node a later call sends that digest in `If-None-Match`, and the server answers 304 with no body until the list changes. In a browser the browser's HTTP cache revalidates the file, and the client skips decoding a table whose `ETag` names the one it holds. With `graphApi: "v2"` no digest is sent and each call downloads the file, and the client skips decoding bytes whose sha256 it holds. Concurrent calls share one request, which an aborted or timed-out call leaves running for the others. The filters run on that list, so a filtered list never disagrees with the whole one. `complete` says whether `items` holds every StatVar the filters keep, and `total` counts them, or is null when the list is not complete. `complete` is false when the server marks the list incomplete. An `origin` the deployment does not serve gives no items, `complete` false and the gap `origin_not_served` in `gaps`. A filtered list carries the whole list's gaps, such as `labels_not_held`, which says some StatVar has no name. A `source` or `dataset` DFO does not hold throws `NotFoundError` with the code `node_not_held` and the nearest one it holds. One it holds with no StatVars gives an empty, complete list. `builtFrom` names the builds the list was read from.
+
+## Publish components through v2
+
+Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` also creates a citation, which makes the version permanent. `fileUrl` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+
+`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
+
+V1 cards have `cmp_` IDs, and a share's `dataUrls` point to JSON. V2 cards and pages have `comp_` IDs, and `dataUrls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
+
+Each call works within one `timeout`, which covers all its requests and the waits between retries. A `writeToken` argument rejects with `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, rejects with `invalid_argument` before any request.
+
+`share(cards, { latest: true, replace: page })` reads the page first and rejects with `share_not_replaceable` when it is not live, as a snapshot or an empty page is, before it writes anything. The page itself says whether it is live, so its `Share`, URL and id all work. A snapshot of an unpublished card, such as one `keep` made, rejects with `invalid_argument` before the page is made. An error after the page is made names the page's id and URL.
+
+Each `share` call without `replace` makes a new page, even for cards shared before. The client sends one random `Idempotency-Key` with each component it creates and repeats it on every retry of that create, so a reply lost in transit still leaves one page. When every retry fails, the error says that a page may exist, and another `share` call sends a new key and makes a second one. `GET /v2/components?owner=me` lists the components the caller owns, the pages among them.
+
+A live page shows a published copy of each card, which follows new data. `unshare` withdraws the copies with the page when it takes the `Share` that `share` or `snapshot` returned, since the `Share` holds their ids. Pass it to `replace` too, and the copies of the cards replaced earlier are withdrawn with the rest. A copy you placed on another page is withdrawn there too, and a withdrawal is permanent. The ids last as long as the `Share` object. A `Share` saved as JSON or cloned loses them, and `unshare` then withdraws the page alone. When a copy cannot be withdrawn, `unshare` tries the others, then rejects with one error that names every id left.
+
+Given a URL or an id, `unshare` withdraws the page alone, and its copies stay published. To withdraw them too:
+
+1. Before you take the page down, read its `items` at `GET /v2/components/{id}` and keep the ids. A withdrawn page answers 410, and `GET /v2/components?owner=me` does not say which page a copy was made for.
+1. Call `unshare` with the URL.
+1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
+
+When `share` fails after it has made copies, the error names their ids. Before you withdraw them, check that no page shows them, since DFO may have published the page before the error.
+
+A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
+
+`dataUrls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `client.fetch(share, { slot: n })`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
+
+A client without this option rejects with `invalid_argument` for a `comp_` page before any request, and the message names `componentApi: "v2"`.
 
 ## Errors
 

@@ -19,6 +19,11 @@ the query of the rendering the member was built in, so it serves the same
 table. It reads the version's manifest first and refuses a version that is not
 pinned, since DFO holds an unpinned version for 30 days and a committed link to
 it breaks after that.
+
+With `component_api="v2"`, `pin` cites each version, which makes it permanent, and
+`file_url` links to `GET /v2/datasets/{id}/versions/{cv}/data`. It reads the
+version's facts once and changes nothing. The facts do not say how long DFO holds
+the version, so the link is given whether or not the version is permanent.
 """
 
 from collections.abc import Mapping
@@ -36,8 +41,10 @@ from dfo._core.refs import (
 )
 from dfo._core.refusals import trace_id_of
 from dfo._datasets.build import file_params, read_held_until, response_json
+from dfo._datasets.components import cite_version
 from dfo._datasets.dataset import Dataset, day_text
 from dfo._datasets.resolve import selector_path, stored_manifest
+from dfo._datasets.v2 import version_file_url
 from dfo._http.transport import AsyncTransport
 
 
@@ -114,6 +121,11 @@ async def _pin_member(
         ContractError: The answer names another version or artifact
             (`contract_violation`).
     """
+    if transport.component_base_url is not None:
+        await cite_version(
+            transport, member.spec.spec_id, member.content_version, deadline=deadline
+        )
+        return
     path = f"/datasets/{member.spec.spec_id}/{member.content_version}/pin"
     response = await transport.request(
         "POST",
@@ -140,16 +152,34 @@ async def _pin_member(
 async def file_url(transport: AsyncTransport, member: object) -> str:
     """The URL of a pinned member's file, in the rendering it was built in.
 
+    With `component_api="v2"`, the URL of the version's file in the member's
+    format, for as long as DFO holds the version.
+
     Raises:
         VersionNotPinnedError: The version is not pinned (`version_not_pinned`),
-            with `held_until` naming the date DFO stops guaranteeing it.
+            with `held_until` naming the date DFO stops guaranteeing it. Not
+            raised with `component_api="v2"`.
+        VersionUnavailableError: With `component_api="v2"`, the version expired
+            or was withdrawn.
         InvalidRequestError: `member` is not a Member or RefMember, or names a
             frame DFO computed (`invalid_argument`), and no request is sent.
         DfoError: Whatever reading the version's manifest raised, such as
-            `NotFoundError` for a version DFO never stored.
+            `NotFoundError` for a version DFO never stored. With
+            `component_api="v2"`, `NotFoundError` also for a version with no file
+            in the member's format.
     """
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version
+    if transport.component_base_url is not None:
+        rendering = reading.rendering
+        return await version_file_url(
+            transport,
+            transport.component_base_url,
+            spec_id,
+            content_version,
+            "bundle" if rendering.bundle else rendering.format,
+            deadline=transport.deadline(transport.timeout),
+        )
     manifest, trace_id = await stored_manifest(
         transport,
         spec_id,

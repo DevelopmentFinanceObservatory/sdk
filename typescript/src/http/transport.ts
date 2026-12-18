@@ -163,6 +163,8 @@ export type TransportOptions = {
   /** `v2` posts `search` to `/v2/search/resolve`, and needs `dataApi` `v2`; `v1` keeps it on
    *  `/api/v1`. Unset, `DFO_SEARCH_API` from `env`, else `v1`. */
   searchApi?: SearchApi | undefined;
+  componentApi?: DataApi | undefined;
+  graphApi?: DataApi | undefined;
 };
 
 /** A request target: a `path` under the base URL, or a `url` the server returned, which
@@ -319,6 +321,19 @@ function resolveV2BaseUrl(
   }
   url.pathname = trimTrailingSlashes(url.pathname);
   return url;
+}
+
+function usesV2(
+  option: DataApi | undefined,
+  surface: "component" | "graph",
+  env: EnvReader,
+): boolean {
+  const variable = `DFO_${surface.toUpperCase()}_API`;
+  const chosen = option ?? env(variable);
+  if (chosen === undefined || chosen === "" || chosen === "v1") return false;
+  if (chosen === "v2") return true;
+  const name = option === undefined ? variable : `${surface}Api`;
+  throw clientError("invalid_argument", { detail: `${name} is "v1" or "v2".` });
 }
 
 /**
@@ -943,6 +958,8 @@ export class Transport {
   readonly v2BaseUrl: URL | null;
   /** Whether `search` posts to `/v2/search/resolve` under `v2BaseUrl`. */
   readonly searchV2: boolean;
+  readonly componentBaseUrl: URL | null;
+  readonly graphBaseUrl: URL | null;
   /** The client's default bound on a whole call, in milliseconds; undefined leaves each call
    *  its own default. */
   readonly timeout: number | undefined;
@@ -964,6 +981,8 @@ export class Transport {
         baseUrlSource: BaseUrlSource;
         v2BaseUrl: URL | null;
         searchV2: boolean;
+        componentBaseUrl: URL | null;
+        graphBaseUrl: URL | null;
         key: { promise: Promise<ResolvedKey> };
       }
     | undefined;
@@ -1000,6 +1019,20 @@ export class Transport {
         this.baseUrlSource,
       );
       this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, options.env ?? readProcessEnv);
+      const environment = options.env ?? readProcessEnv;
+      const useComponents = usesV2(options.componentApi, "component", environment);
+      const useGraph = usesV2(options.graphApi, "graph", environment);
+      const surfaceUrl =
+        useComponents || useGraph
+          ? (this.v2BaseUrl ??
+            resolveV2BaseUrl(
+              { dataApi: "v2", v2BaseUrl: options.v2BaseUrl },
+              this.baseUrl,
+              environment,
+            ))
+          : null;
+      this.componentBaseUrl = useComponents ? surfaceUrl : null;
+      this.graphBaseUrl = useGraph ? surfaceUrl : null;
       this.searchV2 = resolveSearchApi(
         options.searchApi,
         this.v2BaseUrl,
@@ -1010,6 +1043,8 @@ export class Transport {
       this.baseUrl = sharing.baseUrl;
       this.v2BaseUrl = sharing.v2BaseUrl;
       this.searchV2 = sharing.searchV2;
+      this.componentBaseUrl = sharing.componentBaseUrl;
+      this.graphBaseUrl = sharing.graphBaseUrl;
     }
     setHeaders(new Headers(), Object.entries(options.defaultHeaders ?? {}), "the headers option");
     // A copy `withOptions` builds reads no variable: it passes every limit, undefined for none.
@@ -1096,6 +1131,8 @@ export class Transport {
       baseUrlSource: this.baseUrlSource,
       v2BaseUrl: this.v2BaseUrl,
       searchV2: this.searchV2,
+      componentBaseUrl: this.componentBaseUrl,
+      graphBaseUrl: this.graphBaseUrl,
       key: this.#key,
     };
     try {
@@ -1219,9 +1256,20 @@ export class Transport {
    *  `ContractError` `unexpected_response` for a response with no JSON body. A redirect is never
    *  followed, so no client header reaches another host. The key sent reads as `[redacted]` in
    *  the parsed body, as in a refusal's, so no error built from the body quotes it. */
-  async request(options: RequestOptions): Promise<JsonResponse> {
+  async request(
+    options: RequestOptions & { returnRedirect?: boolean; follow?: boolean },
+  ): Promise<JsonResponse> {
     const { response, body, key, url: sent } = await this.#send(options);
     if (isRedirect(response)) {
+      if (options.returnRedirect) {
+        return {
+          status: response.status,
+          headers: response.headers,
+          url: sent,
+          body: null,
+          traceId: traceIdOf(response.headers, undefined, key),
+        };
+      }
       throw clientError("unexpected_response", {
         status: response.status,
         detail: `${sent.pathname} answered with a redirect, which this call does not follow.`,

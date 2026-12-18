@@ -444,7 +444,7 @@ def expired(
         "fix",
         next=[
             {"method": "GET", "href": f"/v2/datasets/{DATASET}"},
-            {"method": method, "href": href, "tool": "get_data"},
+            {"method": method, "href": href},
         ],
     )
 

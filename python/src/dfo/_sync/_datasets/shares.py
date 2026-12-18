@@ -43,6 +43,11 @@ until one holds that entry. When that entry is an empty
 slot it raises `not_found` without requesting a frame.
 
 A share id that names no share, or one taken down, refuses 404 `not_found`.
+
+With `component_api="v2"` each call goes to `dfo._sync._datasets.components`, which the
+account key authorises, so a `write_token` argument is refused and the token a
+`Share` carries is left unsent. One deadline, the client's `timeout`, bounds the
+whole call.
 """
 
 import secrets
@@ -74,10 +79,32 @@ from dfo._datasets.publication import (
     to_millisecond,
     write_token_of,
 )
+from dfo._sync._datasets.components import (
+    LegacyShareNotMappedError,
+    history_v2,
+    share_v2,
+    shown_frame_v2,
+    snapshot_v2,
+    withdraw_v2,
+)
 from dfo._sync._http.transport import Transport
 
 SHARES_PATH = "/presentation/shares"
 WRITE_TOKEN_HEADER = "x-dfo-write-token"
+
+
+def _refuse_write_token(write_token: object) -> None:
+    """Refuse a token passed to a `/v2` call, which the account key authorises.
+
+    Raises:
+        InvalidRequestError: A token was passed (`invalid_argument`).
+    """
+    if write_token is not None:
+        raise client_error(
+            INVALID_ARGUMENT,
+            'With component_api="v2" the account key authorises a change to a '
+            "share, so leave write_token out",
+        )
 
 
 def share(
@@ -102,6 +129,15 @@ def share(
         QuotaExceededError: The daily share allowance is spent
             (`allowance_exhausted`).
     """
+    if transport.component_base_url is not None:
+        _refuse_write_token(write_token)
+        return share_v2(
+            transport,
+            cards,
+            latest=latest,
+            replace=replace,
+            deadline=transport.deadline(transport.timeout),
+        )
     shown = _shown_cards(cards, transport.caller)
     if not isinstance(latest, bool):
         raise client_error(
@@ -149,6 +185,11 @@ def snapshot(
         PermissionDeniedError: The token is not the share's
             (`write_token_invalid`).
     """
+    if transport.component_base_url is not None:
+        _refuse_write_token(write_token)
+        return snapshot_v2(
+            transport, target, deadline=transport.deadline(transport.timeout)
+        )
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     path = f"{SHARES_PATH}/{share_id}/snapshot"
@@ -171,6 +212,11 @@ def unshare(
             (`write_token_invalid`).
         NotFoundError: No share has that id (`not_found`).
     """
+    if transport.component_base_url is not None:
+        _refuse_write_token(write_token)
+        return withdraw_v2(
+            transport, target, deadline=transport.deadline(transport.timeout)
+        )
     share_id = share_id_of(target, transport.caller)
     token = write_token_of(target, write_token)
     warn_v1("unshare", "component")
@@ -191,8 +237,14 @@ def history(
         ContractError: A page repeats a cursor, or is empty and names a next
             page (`contract_violation`).
     """
+    if transport.component_base_url is not None:
+        try:
+            return history_v2(transport, target, deadline=deadline)
+        except LegacyShareNotMappedError:
+            pass
     share_id_of(target, transport.caller)
-    warn_v1("history", "component")
+    if transport.component_base_url is None:
+        warn_v1("history", "component")
     return tuple(
         [
             served
@@ -243,11 +295,19 @@ def shown_frame(
         NotFoundError: No share has that id, or the slot is empty, or with
             `as_of` it showed no card at that moment (`not_found`).
     """
+    if transport.component_base_url is not None:
+        try:
+            return shown_frame_v2(
+                transport, target, slot=slot, as_of=as_of, deadline=deadline
+            )
+        except LegacyShareNotMappedError:
+            pass
     share_id = share_id_of(target, transport.caller)
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)
     path = f"{SHARES_PATH}/{share_id}"
-    warn_v1("shown_frame", "component")
+    if transport.component_base_url is None:
+        warn_v1("shown_frame", "component")
     response = transport.request("GET", path, deadline=deadline)
     reply = response_json(response)
     with describing(trace_id_of(response, reply)):

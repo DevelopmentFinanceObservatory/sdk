@@ -791,12 +791,15 @@ async def test_a_part_in_place_keeps_both_answers_warnings_and_drops_its_next() 
     candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
     kept = {"code": "kept", "severity": "warn", "detail": "Of the question."}
     added = {"code": "added", "severity": "warn", "detail": "Of the dataset."}
-    run_steps = {"tool": "run_steps", "method": "POST", "href": "/v2/datasets"}
-    other = {"method": "GET", "href": "/v2/datasets"}
+    derive = {"method": "POST", "href": "/v2/datasets"}
+    others = [
+        {"method": "GET", "href": "/v2/datasets"},
+        {**derive, "body": {"spec_id": candidate}},
+    ]
     stepped = copy.deepcopy(asked)
     stepped["parts"][1]["steps"] = [{"verb": "rank", "phrase": "top 5"}]
     stepped["warnings"] = [kept]
-    stepped["next"] = [run_steps, other]
+    stepped["next"] = [derive, *others]
     description = {**described(candidate, chosen, 1), "warnings": [kept, added]}
     server = Server(served(description))
     answer = read(stepped, server)
@@ -805,5 +808,5 @@ async def test_a_part_in_place_keeps_both_answers_warnings_and_drops_its_next() 
 
     assert got.raw["warnings"] == [kept, added]
     assert [notice.code for notice in got.warnings] == ["kept", "added"]
-    assert got.raw["next"] == [other]
+    assert got.raw["next"] == others
     conforms(got.raw, "Answer")

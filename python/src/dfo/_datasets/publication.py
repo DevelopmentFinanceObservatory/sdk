@@ -16,9 +16,9 @@ This module is sync and shared by both clients.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any, Literal, override
 from urllib.parse import urlsplit
@@ -73,6 +73,18 @@ _MONTHS = (
 )
 
 
+type CardSelection = Mapping[str, str | Sequence[str]]
+"""The frame coordinates a card binds, by column name."""
+
+
+@dataclass(frozen=True, slots=True)
+class ComponentCitation:
+    """The citation text and the permanent URL of the cited version."""
+
+    text: str
+    url: str
+
+
 @dataclass(frozen=True, slots=True)
 class Card:
     """A card DFO stores and draws from one frame.
@@ -82,15 +94,16 @@ class Card:
     retention when the card was made.
 
     Attributes:
-        id: The card's id, `cmp_<...>`.
+        id: The card's id, `cmp_<...>` in v1 and `comp_<...>` in v2.
         revision: The card revision this value names, 1 for a new card.
         kind: What the card draws.
         ref: The exact version the card draws, which `dfo.fetch(card.ref)`
             reads back.
         title: The title the card shows, DFO's own when none was given. None
             for a source card, which shows no title.
-        write_token: The `cmw_` token that grants revising the card. Keep it
-            as a secret; the repr leaves it out.
+        write_token: The v1 `cmw_` token for revising the card. Keep it as a
+            secret. The repr leaves it out. Empty for v2 cards, which use
+            account credentials.
         held_until: The date the version the card draws stops being
             guaranteed, 30 days after DFO stored it, when the card was made.
             None when pinned or when DFO holds no record of the version.
@@ -126,19 +139,32 @@ class Card:
         )
 
 
+class _Copies:
+    """The slot where a `Share` keeps the ids of the live copies of cards v2 share
+    calls made for its page, which `unshare` withdraws. It stands outside the
+    dataclass fields, so `fields`, `asdict`, the repr and equality leave it out.
+    A `Share` that a replace or a snapshot of another returned holds the same list."""
+
+    __slots__ = ("_copies",)
+    _copies: list[str]
+
+
 @dataclass(frozen=True, slots=True)
-class Share:
+class Share(_Copies):
     """Cards published under one link, each in a numbered slot.
 
     Attributes:
-        id: The share's id, 8 letters and digits.
+        id: An eight-character v1 share id or a v2 `comp_<...>` page id.
         url: The share's page, `/s/<id>`.
         embed_url: The share's embeddable page, `/embed/<id>`.
-        data_urls: One JSON data URL per slot, in slot order. A slot keeps its
-            URL when the share's cards are replaced, so `data_urls[0]` always
-            reads the first slot. A slot a replacement left without a card
-            keeps its URL, which answers not found. Any page may read them,
-            with no key.
+        data_urls: Public JSON URLs in v1 and CSV URLs in v2, in slot order.
+            A live URL follows its slot through replacement. It answers not
+            found when the slot is empty and stops serving when the page is
+            withdrawn. A v2 snapshot URL names the saved drawing. In v2 a slot
+            that shows a note has no URL here, nor has a snapshot's slot whose
+            card is unavailable, so an index in this tuple can differ from the
+            slot's number. The `slot` value in each URL is the slot's number,
+            and `dfo.fetch(share, slot=n)` reads slot n.
         revision: The share revision this value names, 1 for a new share.
         latest: True for a live share, which follows new data and takes new
             cards; False for a snapshot, which keeps the versions its cards
@@ -158,6 +184,19 @@ class Share:
     revision: int
     latest: bool
     write_token: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "_copies", [])
+
+    @override
+    def __getstate__(self) -> list[Any]:
+        return [*(getattr(self, one.name) for one in fields(self)), self._copies]
+
+    def __setstate__(self, state: list[Any]) -> None:
+        # A pickle written without the copies ends at the last field.
+        names = [one.name for one in fields(self)]
+        for name, value in zip([*names, "_copies"], [*state, []], strict=False):
+            object.__setattr__(self, name, value)
 
     @override
     def __repr__(self) -> str:
@@ -432,19 +471,32 @@ def share_id_in(target: object) -> str | None:
         if (
             len(segments) >= 2
             and segments[-2] in _SHARE_PAGES
-            and SHARE_ID.fullmatch(segments[-1])
+            and (
+                SHARE_ID.fullmatch(segments[-1])
+                or re.fullmatch(r"comp_[0-9A-HJKMNP-TV-Z]{26}", segments[-1])
+            )
         ):
             return segments[-1]
     return None
 
 
-def share_id_of(target: object, caller: str) -> str:
-    """The id of the share `target` names, as `share_id_in` reads it.
+def share_id_of(target: object, caller: str, *, components: bool = False) -> str:
+    """The id of the share `target` names, as `share_id_in` reads it. A `comp_`
+    id names a `/v2` page, which only a caller that sets `components` reads.
 
     Raises:
-        InvalidRequestError: `target` names no share (`invalid_argument`).
+        InvalidRequestError: `target` names no share, or names a `/v2` page
+            without `components` (`invalid_argument`).
     """
-    if (share_id := share_id_in(target)) is not None:
+    share_id = share_id_in(target)
+    if share_id is not None and share_id.startswith("comp_") and not components:
+        raise client_error(
+            INVALID_ARGUMENT,
+            f'Share {share_id} is a v2 page, which a client with component_api="v2" '
+            "reads. Pass that option to the client or to dfo.configure, or set "
+            "DFO_COMPONENT_API=v2",
+        )
+    if share_id is not None:
         return share_id
     raise client_error(
         INVALID_ARGUMENT,
@@ -463,18 +515,26 @@ _AS_OF_MOMENT = re.compile(
     r"(?:([Zz])|([+-])(\d{2}):(\d{2}))",
     re.ASCII,
 )
-# The last millisecond of a day, where a day read as a moment ends.
-_DAY_END = time(23, 59, 59, 999_000)
 
 
 def as_of_moment(as_of: object) -> tuple[datetime, date]:
-    """The moment `as_of` names, to the millisecond, and its day.
+    """`as_of_instant`, with the moment cut to the millisecond, as the
+    TypeScript client's is.
 
-    A date reads as the last millisecond of that day in UTC, so it names what
+    Raises:
+        InvalidRequestError: `as_of` names no moment (`invalid_argument`).
+    """
+    moment, day = as_of_instant(as_of)
+    return to_millisecond(moment), day
+
+
+def as_of_instant(as_of: object) -> tuple[datetime, date]:
+    """The moment `as_of` names, to the microsecond, and its day.
+
+    A date reads as the last microsecond of that day in UTC, so it names what
     the share showed on that day; a datetime must carry its time zone. Text is
     a day, `YYYY-MM-DD`, read as a date, or an RFC 3339 date-time with its
     offset, such as `2026-10-28T10:00:00Z`, whose day is the date it writes.
-    The moment keeps milliseconds, as the TypeScript client's does.
 
     Raises:
         InvalidRequestError: `as_of` is none of those (`invalid_argument`).
@@ -482,9 +542,9 @@ def as_of_moment(as_of: object) -> tuple[datetime, date]:
     if isinstance(as_of, str):
         as_of = _written_moment(as_of) or as_of
     if isinstance(as_of, datetime) and as_of.tzinfo is not None:
-        return to_millisecond(as_of), as_of.date()
+        return as_of, as_of.date()
     if isinstance(as_of, date) and not isinstance(as_of, datetime):
-        return datetime.combine(as_of, _DAY_END, tzinfo=UTC), as_of
+        return datetime.combine(as_of, time.max, tzinfo=UTC), as_of
     raise client_error(
         INVALID_ARGUMENT,
         "as_of is a date, a datetime with a time zone, a date such as "
@@ -516,7 +576,7 @@ def _written_moment(text: str) -> date | datetime | None:
     if minutes > 59:
         return None
     shift = timedelta(hours=hours, minutes=minutes) * (-1 if sign == "-" else 1)
-    milliseconds = int((fraction or "").ljust(3, "0")[:3])
+    microseconds = int((fraction or "").ljust(6, "0")[:6])
     with suppress(ValueError):
         return datetime(
             int(year),
@@ -525,7 +585,7 @@ def _written_moment(text: str) -> date | datetime | None:
             int(hour),
             int(minute),
             int(second),
-            milliseconds * 1000,
+            microseconds,
             tzinfo=timezone(shift),
         )
     return None

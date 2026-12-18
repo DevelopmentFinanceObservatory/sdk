@@ -203,6 +203,8 @@ Answer JSON that comes back from a browser can carry any reading, and its build 
 
 ## Look up a place code
 
+Set `graph_api="v2"` on `Client` or `dfo.configure`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. Name filters, expanded members and dated node reads use those routes. Indicator tables download from a signed location, using the SDK key only on the gateway.
+
 `dfo.lookup.resolve` turns names into the codes `entities` takes, and `entities` takes its matches too, as in `entities={"destination": dfo.lookup.resolve("Nigeria")}`. A match that did not resolve raises `InvalidRequestError` before any request. It returns one `Match` per name, which prints what the name resolved to. A name that matches several places lists them, and a misspelt name names the nearest:
 
 ```python
@@ -236,7 +238,7 @@ print(len(debt))
 179
 ```
 
-The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table.
+The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table. With `graph_api="v2"` each call downloads the file, calls made at once share one download, and the client keeps the decoded table in memory while the file is unchanged.
 
 ## Settings, keys, and errors
 
@@ -303,3 +305,33 @@ uv run ruff check
 uv run ruff format --check
 uv run ty check
 ```
+
+## Publish components through v2
+
+Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` also creates a citation, which makes the version permanent. `file_url` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+
+`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
+
+V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
+
+Each call works within one `timeout`, which covers all its requests and the waits between retries. A `write_token` argument raises `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, raises `invalid_argument` before any request.
+
+`share(cards, latest=True, replace=page)` reads the page first and raises `share_not_replaceable` when it is not live, as a snapshot or an empty page is, before it writes anything. The page itself says whether it is live, so its `Share`, URL and id all work. A snapshot of an unpublished card, such as one `keep` made, raises `invalid_argument` before the page is made. An error after the page is made names the page's id and URL.
+
+Each `share` call without `replace` makes a new page, even for cards shared before. The client sends one random `Idempotency-Key` with each component it creates and repeats it on every retry of that create, so a reply lost in transit still leaves one page. When every retry fails, the error says that a page may exist, and another `share` call sends a new key and makes a second one. `GET /v2/components?owner=me` lists the components the caller owns, the pages among them.
+
+A live page shows a published copy of each card, which follows new data. `unshare` withdraws the copies with the page when it takes the `Share` that `share` or `snapshot` returned, since the `Share` holds their ids. Pass it to `replace` too, and the copies of the cards replaced earlier are withdrawn with the rest. A copy you placed on another page is withdrawn there too, and a withdrawal is permanent. The ids stay with a copied or pickled `Share`, and a `Share` you build from its public fields has none. When a copy cannot be withdrawn, `unshare` tries the others, then raises one error that names every id left.
+
+Given a URL or an id, `unshare` withdraws the page alone, and its copies stay published. To withdraw them too:
+
+1. Before you take the page down, read its `items` at `GET /v2/components/{id}` and keep the ids. A withdrawn page answers 410, and `GET /v2/components?owner=me` does not say which page a copy was made for.
+1. Call `unshare` with the URL.
+1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
+
+When `share` fails after it has made copies, the error names their ids. Before you withdraw them, check that no page shows them, since DFO may have published the page before the error.
+
+A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
+
+`data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
+
+A client without this option raises `invalid_argument` for a `comp_` page before any request, and the message names `component_api="v2"`.

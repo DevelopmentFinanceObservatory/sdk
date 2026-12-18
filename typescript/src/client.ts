@@ -1,5 +1,7 @@
 /** The client: one connection to the DFO API, with its key, and every call made through it. */
 
+import type { ShownFrame } from "./datasets/publication.ts";
+import type { ComponentCitation } from "./datasets/components.ts";
 import { registerClient } from "./search/answer.ts";
 import type { Answer, AnswerContext, SearchOptions } from "./search/answer.ts";
 import type { Dataset, DerivedMember, Member } from "./datasets/dataset.ts";
@@ -10,8 +12,8 @@ import { checkOptions, declareOptions } from "./core/options.ts";
 import { Analysis } from "./datasets/analysis.ts";
 import { Cards } from "./datasets/cards.ts";
 import type { Card, Served, Share, ShareUrl } from "./datasets/publication.ts";
-import { history, share, snapshot, unshare } from "./datasets/shares.ts";
-import type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";
+import { history, share, SHOWN_FRAME, shownFrame, snapshot, unshare } from "./datasets/shares.ts";
+import type { ShareOptions, ShownFrameOptions, WriteTokenOptions } from "./datasets/shares.ts";
 import { fileUrl, pin } from "./datasets/pin.ts";
 import type { Recipe } from "./datasets/recipe.ts";
 import { fetchDataset } from "./datasets/resolve.ts";
@@ -96,6 +98,10 @@ export type ClientOptions = {
    *  `Answer`, whose definite parts name dataset ids in `answer.datasets`. It needs `dataApi:
    *  "v2"`. Unset, the client reads `DFO_SEARCH_API`, else takes `"v1"`. */
   searchApi?: "v1" | "v2";
+  /** Use the v2 component routes for cards and shares. Defaults to DFO_COMPONENT_API or v1. */
+  componentApi?: "v1" | "v2";
+  /** Use the v2 node routes for graph lookups. Defaults to DFO_GRAPH_API or v1. */
+  graphApi?: "v1" | "v2";
 };
 
 export type RawRequestOptions = LookupOptions & {
@@ -119,6 +125,8 @@ const CLIENT_OPTIONS = declareOptions<ClientOptions>("new Client", {
   dataApi: true,
   v2BaseUrl: true,
   searchApi: true,
+  componentApi: true,
+  graphApi: true,
 });
 
 const LIMITS = declareOptions<Parameters<Client["withOptions"]>[0]>("client.withOptions", {
@@ -348,6 +356,26 @@ export class Client {
   }
 
   /**
+   * Keeps one exact version with an unpublished source.
+   *
+   * @throws {InvalidRequestError} The client has no `componentApi: "v2"`, or `data` is data DFO
+   *   computed (`invalid_argument`), and no request is sent.
+   */
+  keep(data: Dataset | DatasetRef): Promise<Card> {
+    return this.cards.keep(data);
+  }
+
+  /**
+   * Cites one exact version permanently and returns its citation and URL.
+   *
+   * @throws {InvalidRequestError} The client has no `componentApi: "v2"`, or `data` is data DFO
+   *   computed (`invalid_argument`), and no request is sent.
+   */
+  cite(data: Dataset | DatasetRef): Promise<ComponentCitation> {
+    return this.cards.cite(data);
+  }
+
+  /**
    * Keeps `data`'s exact versions fetchable by its ref with no time limit, and returns the same
    * dataset, now pinned. Pinning cannot be undone, and each new pin counts against a daily
    * allowance. `data.save(path)` or `data.toBytes()` keeps the rows in a file of your own instead.
@@ -368,11 +396,20 @@ export class Client {
    * rendering the member was built in, so it serves the same table. The call reads the version's
    * manifest once to check the version is pinned.
    *
+   * With `componentApi: "v2"` the URL is the version's file under `/v2`, in the member's format. The
+   * call reads the version once and keeps nothing. The link works for as long as DFO holds the
+   * version, and answers 410 once the version expires. `client.pin(data)` or `client.cite(data)`
+   * makes the version permanent, and the link with it.
+   *
    * @throws {VersionNotPinnedError} The version is not pinned (`version_not_pinned`), and
-   *   `heldUntil` says when DFO stops guaranteeing it. Run `client.pin(data)` first.
+   *   `heldUntil` says when DFO stops guaranteeing it. Run `client.pin(data)` first. Not thrown
+   *   with `componentApi: "v2"`.
+   * @throws {VersionUnavailableError} With `componentApi: "v2"`, the version expired or was
+   *   withdrawn.
    * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
    *   frame DFO computed (`invalid_argument`), and no request is sent.
-   * @throws {NotFoundError} DFO never stored the version.
+   * @throws {NotFoundError} DFO never stored the version, or, with `componentApi: "v2"`, the version
+   *   has no file in the member's format.
    */
   fileUrl(member: Member | RefMember | DerivedMember | DerivedRefMember): Promise<string> {
     return fileUrl(this.#transport, member);
@@ -385,13 +422,16 @@ export class Client {
    * page, embed and data URLs and the `shw_` write token that changes it. DFO returns the token
    * only here and the client saves it nowhere else, so keep `share.writeToken` on your server
    * beside `share.url`, and pass both to `unshare` or `snapshot` later. With `replace`, the live share it names shows these cards under its URLs instead.
-   * Each new share counts against a daily allowance.
+   * Each new share counts against a daily allowance. The client's own retries of a lost reply leave
+   * one page, and each call without `replace` makes a new page, whether or not its cards were
+   * shared before.
    *
    * @throws {InvalidRequestError} `cards` is not a Card or a non-empty list of them, `latest`
    *   is not a boolean, `replace` goes with `latest: false`, `writeToken` goes without
    *   `replace`, or `replace` is neither a Share nor a share's URL (`invalid_argument`), and no
    *   request is sent; or the change carried no token (`write_token_required`) or `replace`
-   *   names a snapshot (`share_not_replaceable`).
+   *   names a snapshot (`share_not_replaceable`). With `componentApi: "v2"`, a `writeToken` is
+   *   given or a card is unpublished (`invalid_argument`).
    * @throws {PermissionDeniedError} The token is not the share's (`write_token_invalid`).
    * @throws {QuotaExceededError} The daily share allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
@@ -416,6 +456,11 @@ export class Client {
   /**
    * Takes a share down. It sends the `writeToken` given, else the `Share`'s own. Taking it down
    * again with its token succeeds, so a retry after a lost reply is safe.
+   *
+   * With `componentApi: "v2"`, a live page shows published copies of its cards. A `Share` that
+   * `share` or `snapshot` returned names them, and they are withdrawn with the page. A copy you
+   * placed on another page is withdrawn there too, and a withdrawal is permanent. A URL names the
+   * page alone, so its copies stay published.
    *
    * @throws {InvalidRequestError} `target` is neither a Share nor a share's URL
    *   (`invalid_argument`), and no request is sent; or no token was sent
@@ -466,6 +511,13 @@ export class Client {
   ): Promise<StoredVersions> {
     const call = checkOptions(STORED_VERSIONS_OPTIONS, options);
     return storedVersions(this.#transport, targets, waitFor(this.#transport, call));
+  }
+
+  /** The exact version a page slot draws now or drew at the given date. */
+  async shownFrame(target: Share | ShareUrl, options: ShownFrameOptions = {}): Promise<ShownFrame> {
+    return shownFrame(this.#transport, target, checkOptions(SHOWN_FRAME, options), {
+      deadline: this.#transport.callDeadline(),
+    });
   }
 
   /**

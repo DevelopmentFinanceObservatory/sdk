@@ -115,6 +115,8 @@ The link serves the member's version as Parquet, in the rendering the member was
 
 `file_url` reads the version's manifest once. An unpinned version raises `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.held_until` is the date DFO stops guaranteeing it. Run `dfo.pin(data)`, then ask again. A member of a derived dataset from `dfo.analysis` raises `invalid_argument`.
 
+With `component_api="v2"`, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `file_url` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `dfo.pin(data)` or `dfo.cite(data)` before you commit it. Either makes the version permanent. An expired version raises `VersionUnavailableError`.
+
 The link serves a plain Parquet file, which pyarrow reads. `dfo.load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `dfo.fetch(ref)` gives the same version as a Dataset with its provenance.
 
 ## Record provenance

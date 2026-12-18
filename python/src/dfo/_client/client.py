@@ -35,7 +35,9 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import (
+    ComponentApi,
     DataApi,
+    GraphApi,
     Layout,
     PriceBasis,
     SearchApi,
@@ -50,11 +52,20 @@ from dfo._datasets.dataset import Dataset
 from dfo._datasets.fetch import Session
 from dfo._datasets.pin import file_url as pinned_file_url
 from dfo._datasets.pin import pin as pin_versions
-from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
+from dfo._datasets.publication import (
+    Card,
+    ComponentCitation,
+    Moment,
+    Served,
+    Share,
+    ShareTarget,
+    ShownFrame,
+)
 from dfo._datasets.recipe import Recipe
 from dfo._datasets.resolve import fetch
 from dfo._datasets.shares import history as share_history
 from dfo._datasets.shares import share as publish
+from dfo._datasets.shares import shown_frame as read_shown_frame
 from dfo._datasets.shares import snapshot as fix_share
 from dfo._datasets.shares import unshare as take_down
 from dfo._datasets.stored_versions import (
@@ -104,6 +115,8 @@ class AsyncClient:
         data_api: DataApi | None = None,
         v2_base_url: str | None = None,
         search_api: SearchApi | None = None,
+        component_api: ComponentApi | None = None,
+        graph_api: GraphApi | None = None,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -149,6 +162,10 @@ class AsyncClient:
                 and read the `/v2` answer into the same `Answer`, whose
                 definite parts name dataset ids. It needs `data_api="v2"`.
                 None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
+            component_api: `"v2"` uses the component routes for cards and shares.
+                None uses `DFO_COMPONENT_API`, defaulting to `"v1"`.
+            graph_api: `"v2"` uses the node routes for graph lookups.
+                None uses `DFO_GRAPH_API`, defaulting to `"v1"`.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -180,6 +197,8 @@ class AsyncClient:
             data_api=data_api,
             v2_base_url=v2_base_url,
             search_api=search_api,
+            component_api=component_api,
+            graph_api=graph_api,
         )
         self._attach(Session(transport, local))
 
@@ -579,6 +598,26 @@ class AsyncClient:
             cache=self._session.cache,
         )
 
+    async def keep(self, data: Dataset | DatasetRef, /) -> Card:
+        """Keep the exact version in an unpublished source component.
+
+        Raises:
+            InvalidRequestError: The client has no `component_api="v2"`, or
+                `data` is data DFO computed (`invalid_argument`), and no request
+                is sent.
+        """
+        return await self.cards.keep(data)
+
+    async def cite(self, data: Dataset | DatasetRef, /) -> ComponentCitation:
+        """Cite the exact version and return its permanent link and citation.
+
+        Raises:
+            InvalidRequestError: The client has no `component_api="v2"`, or
+                `data` is data DFO computed (`invalid_argument`), and no request
+                is sent.
+        """
+        return await self.cards.cite(data)
+
     async def pin(self, data: Dataset, /) -> Dataset:
         """Keep `data`'s exact versions fetchable by its ref with no time limit,
         and return the same Dataset, now pinned.
@@ -607,17 +646,28 @@ class AsyncClient:
         built in, so it serves the same table. It reads the version's manifest
         once to check the version is pinned.
 
+        With `component_api="v2"` the URL is the version's file under `/v2`, in
+        the member's format. The call reads the version once and keeps nothing.
+        The link works for as long as DFO holds the version, and answers 410
+        once the version expires. `client.pin(data)` or `client.cite(data)`
+        makes the version permanent, and the link with it.
+
         Args:
             member: One of `data.members` or `data.ref.members`.
 
         Raises:
             VersionNotPinnedError: The version is not pinned
                 (`version_not_pinned`), and `held_until` says when DFO stops
-                guaranteeing it. Run `client.pin(data)` first.
+                guaranteeing it. Run `client.pin(data)` first. Not raised with
+                `component_api="v2"`.
+            VersionUnavailableError: With `component_api="v2"`, the version
+                expired or was withdrawn.
             InvalidRequestError: `member` is not a Member or RefMember, or names
                 a frame DFO computed (`invalid_argument`), and no request is
                 sent.
-            NotFoundError: DFO never stored the version.
+            NotFoundError: DFO never stored the version, or, with
+                `component_api="v2"`, the version has no file in the member's
+                format.
         """
         return await pinned_file_url(self._session.transport, member)
 
@@ -640,7 +690,10 @@ class AsyncClient:
         saves it nowhere else, so keep `share.write_token` with the share's URL
         and pass both to `unshare` or `snapshot` later. The client mints that
         token, so a create retried after a lost reply answers the first share
-        and spends no allowance.
+        and spends no allowance. With `component_api="v2"` the account key
+        authorises a change, no token is made or taken, and the client's own
+        retries of a lost reply leave one page. Each call without `replace`
+        makes a new page, whether or not its cards were shared before.
 
         Args:
             cards: A card from `cards`, or a list of them in slot order.
@@ -660,7 +713,9 @@ class AsyncClient:
                 `latest=False`, or `replace` is not a Share or a share URL
                 (`invalid_argument`), and no request is sent; DFO refused a
                 replace without a token (`write_token_required`) or of a
-                snapshot (`share_not_replaceable`).
+                snapshot (`share_not_replaceable`). With `component_api="v2"`,
+                a `write_token` is given or a card is unpublished
+                (`invalid_argument`).
             PermissionDeniedError: The token is not the share's
                 (`write_token_invalid`).
             QuotaExceededError: The daily share allowance is spent
@@ -699,6 +754,12 @@ class AsyncClient:
         """Take a share's link down. Taking it down again with its token
         succeeds, so a retry after a lost reply is safe.
 
+        With `component_api="v2"`, a live page shows published copies of its
+        cards. A `Share` that `share` or `snapshot` returned names them, and they
+        are withdrawn with the page. A copy you placed on another page is
+        withdrawn there too, and a withdrawal is permanent. A URL names the page
+        alone, so its copies stay published.
+
         Args:
             share: The share, or its URL.
             write_token: The share's write token, `share.write_token` of the
@@ -733,6 +794,24 @@ class AsyncClient:
         transport = self._session.transport
         return await share_history(
             transport, share, deadline=transport.deadline(transport.timeout)
+        )
+
+    async def shown_frame(
+        self,
+        share: ShareTarget,
+        /,
+        *,
+        slot: int | None = None,
+        as_of: Moment | None = None,
+    ) -> ShownFrame:
+        """The exact version a page slot draws now or drew at the specified time."""
+        transport = self._session.transport
+        return await read_shown_frame(
+            transport,
+            share,
+            slot=slot,
+            as_of=as_of,
+            deadline=transport.deadline(transport.timeout),
         )
 
     async def stored_versions(

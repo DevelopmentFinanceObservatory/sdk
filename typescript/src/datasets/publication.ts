@@ -19,7 +19,7 @@ import type { ContractError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { memberVersion } from "../core/ref.ts";
 import type { DatasetRef } from "../core/ref.ts";
-import { inline, quoted, trimTrailingSlashes } from "../core/text.ts";
+import { inline, quoted, trimEnd, trimTrailingSlashes } from "../core/text.ts";
 
 /** What a card draws: a line chart, a bar chart, a table, a headline number, or the source and
  *  citation of its data. */
@@ -64,7 +64,7 @@ type CardFields = {
  *  the first share that includes it pins the version it draws, which `heldUntil` and `pinned`
  *  do not follow. */
 export class Card {
-  /** The card's id, `cmp_<...>`. */
+  /** The card's id, `cmp_<...>` in v1 and `comp_<...>` in v2. */
   readonly id: string;
   /** The card revision this value names, 1 for a new card. */
   readonly revision: number;
@@ -139,15 +139,18 @@ type ShareFields = {
 
 /** Cards published under one link, each in a numbered slot. */
 export class Share {
-  /** The share's id, 8 letters and digits. */
+  /** An eight-character v1 share id or a v2 `comp_<...>` page id. */
   readonly id: string;
   /** The share's page, `/s/<id>`. */
   readonly url: ShareUrl;
   /** The share's embeddable page, `/embed/<id>`. */
   readonly embedUrl: ShareUrl;
-  /** One JSON data URL per slot, in slot order. A slot keeps its URL when the share's cards are
-   *  replaced, so `dataUrls[0]` always reads the first slot. A slot a replacement left without
-   *  a card keeps its URL, which answers not found. Any page may read them, with no key. */
+  /** Public JSON URLs in v1 and CSV URLs in v2, in slot order. A live URL follows its slot
+   *  through replacement. It answers not found when the slot is empty and stops serving when
+   *  the page is withdrawn. A v2 snapshot URL names the saved drawing. In v2 a slot that shows a
+   *  note has no URL here, nor has a snapshot's slot whose card is unavailable, so an index in
+   *  this list can differ from the slot's number. The `slot` value in each URL is the slot's
+   *  number, and `client.fetch(share, { slot: n })` reads slot n. */
   readonly dataUrls: readonly string[];
   /** The share revision this value names, 1 for a new share. */
   readonly revision: number;
@@ -194,7 +197,7 @@ export class Share {
 }
 
 /** A served frame's fields, as the client reads them from a history reply. */
-type ServedFields = {
+export type ServedFields = {
   readonly slot: number;
   readonly cardId: string | null;
   readonly cardRevision: number | null;
@@ -447,6 +450,10 @@ function retentionOf(
   return { pinned: false, heldUntil: heldUntilOf(held["held_until"]) };
 }
 
+function isShareId(value: string): boolean {
+  return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
+}
+
 /**
  * The id of the share `target` names: a `Share`, or the URL of its page or embed, such as
  * `https://developmentfinance.org/s/k3Qx8vTa`, on any host, with a trailing slash or a query
@@ -458,9 +465,7 @@ export function shareIdIn(target: unknown): string | null {
   const path = pathOf(target);
   const segments = trimTrailingSlashes(path).split("/");
   const [page, id] = segments.slice(-2);
-  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && SHARE_ID.test(id ?? "")
-    ? id!
-    : null;
+  return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && isShareId(id ?? "") ? id! : null;
 }
 
 /** The path of `url`, read against a placeholder base so a bare path reads too, or "" when it
@@ -475,12 +480,21 @@ function pathOf(url: string): string {
 }
 
 /**
- * The id of the share `target` names, as `shareIdIn` reads it.
+ * The id of the share `target` names, as `shareIdIn` reads it. A `comp_` id names a `/v2` page,
+ * which only a caller that sets `components` reads.
  *
- * @throws {InvalidRequestError} `target` names no share (`invalid_argument`).
+ * @throws {InvalidRequestError} `target` names no share, or names a `/v2` page without
+ *   `components` (`invalid_argument`).
  */
-export function shareIdOf(target: unknown): string {
+export function shareIdOf(target: unknown, { components = false } = {}): string {
   const id = shareIdIn(target);
+  if (id?.startsWith("comp_") && !components) {
+    throw clientError("invalid_argument", {
+      detail:
+        `Share ${id} is a v2 page, which a client with componentApi: "v2" reads. Pass that ` +
+        "option to new Client, or set DFO_COMPONENT_API=v2.",
+    });
+  }
   if (id !== null) return id;
   throw clientError("invalid_argument", {
     detail:
@@ -729,3 +743,11 @@ const violation = (route: string, pointer: string, fault = "is missing"): Contra
     detail: `${route} answered a body whose ${pointer} ${fault}.`,
     ...(pointer.startsWith("/") ? { pointer } : {}),
   });
+
+/** A write token as DFO mints one, or an `Idempotency-Key`: `prefix` and 16 random bytes in
+ *  unpadded URL-safe base64, as Python's `prefix + secrets.token_urlsafe(16)`. */
+export function mintToken(prefix: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const base64 = btoa(String.fromCharCode(...bytes));
+  return prefix + trimEnd(base64.replace(/\+/g, "-").replace(/\//g, "_"), "=");
+}
