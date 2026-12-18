@@ -68,7 +68,7 @@ export { Analysis } from "./datasets/analysis.ts";
 export type { RunOptions } from "./datasets/analysis.ts";
 export { Cards } from "./datasets/cards.ts";
 export type { ComponentCitation } from "./datasets/components.ts";
-export type { CardOptions, StatChange, StatOptions } from "./datasets/cards.ts";
+export type { CardOptions, CardSelection, StatChange, StatOptions } from "./datasets/cards.ts";
 export { Card, Served, Share } from "./datasets/publication.ts";
 export type { CardKind, ShareUrl, ShownFrame } from "./datasets/publication.ts";
 export type { ShareOptions, WriteTokenOptions } from "./datasets/shares.ts";

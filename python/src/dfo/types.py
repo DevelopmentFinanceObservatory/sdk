@@ -97,6 +97,7 @@ from dfo._datasets.dataset import (
 from dfo._datasets.publication import (
     Card,
     CardKind,
+    CardSelection,
     ComponentCitation,
     Moment,
     Served,
@@ -139,6 +140,7 @@ __all__ = [
     "CandidatesPart",
     "Card",
     "CardKind",
+    "CardSelection",
     "Catalogue",
     "Citation",
     "CitationSource",

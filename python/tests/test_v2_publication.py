@@ -8,6 +8,7 @@ import pytest
 
 from dfo._client.client import AsyncClient, Session
 from dfo._core.errors import ContractError, DfoError
+from dfo._core.periods import latest_year
 from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import dataset
 
@@ -154,3 +155,48 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
     )
     assert [body["published"] for body in bodies] == [False, True]
     assert [body.get("cite") for body in bodies] == [None, True]
+
+
+async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary():
+    seen = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        sent = json.loads(request.read())
+        seen.append(sent)
+        return httpx2.Response(
+            201,
+            json={
+                **card(),
+                **sent,
+                "payload": {
+                    "chart": {
+                        "resolved_payload": {
+                            "component": {"title": {"text": "A baked title"}}
+                        },
+                        "fact_summary": {"series": [{}], "series_cut": 2},
+                    }
+                },
+            },
+        )
+
+    data = dataset()
+    async with client(reply, component_api="v2") as api:
+        line = await api.cards.line(
+            data,
+            window=(latest_year(-9), latest_year()),
+            select={"recipient": ["country/KEN"]},
+        )
+        await api.cards.stat(data, year=2020, compare_to=2010, change="percent")
+    assert (line.title, line.series, line.series_cut) == ("A baked title", 3, 2)
+    assert seen[0]["select"]["intent"] == {
+        "window": {
+            "start": {"anchor": "latest", "offset": -9},
+            "end": {"anchor": "latest", "offset": 0},
+        },
+        "select": {"recipient": ["country/KEN"]},
+    }
+    assert seen[1]["kind"] == "key_number"
+    assert seen[1]["select"]["intent"] == {
+        "window": {"start": "2010", "end": "2020"},
+        "change": {"basis": ["2010", "2020"], "derivation": "percent_change"},
+    }

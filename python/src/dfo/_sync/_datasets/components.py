@@ -22,6 +22,7 @@ from dfo._datasets.publication import (
     Share,
     ShownFrame,
     as_of_moment,
+    card_title,
     check_slot,
     chosen_slot,
     share_id_of,
@@ -111,23 +112,41 @@ def create_card_v2(
     published: bool = True,
 ) -> Card:
     """Create a card on the exact version, with the drawing controls v2 defines."""
-    if intent.keys() - {"title"}:
-        raise client_error(
-            INVALID_ARGUMENT,
-            "Build a frame restricted to those periods before drawing it with v2 cards",
-        )
     (member,) = ref.members
     dataset, version = member_version(member)
-    body = create_component(
-        transport,
-        {
-            "kind": _DRAW_KIND.get(kind, kind),
-            "source": {"dataset": dataset, "version": version},
-            "published": published,
-            **intent,
-        },
+    editor = dict(intent)
+    title = editor.pop("title", None)
+    state: dict[str, Any] = {
+        "kind": _DRAW_KIND.get(kind, kind),
+        "source": {"dataset": dataset, "version": version},
+        "published": published,
+    }
+    if title is not None:
+        state["title"] = title
+    if kind != "source":
+        state["select"] = {"intent": editor}
+    body = create_component(transport, state)
+    payload = body.get("payload") or {}
+    chart = payload.get("chart") or {} if isinstance(payload, Mapping) else {}
+    chart = chart if isinstance(chart, Mapping) else {}
+    summary = chart.get("fact_summary") or {}
+    if not isinstance(summary, Mapping):
+        summary = {}
+    series = summary.get("series")
+    cut = summary.get("series_cut", 0)
+    count = len(series) if isinstance(series, list) else 0
+    series_cut = cut if type(cut) is int and cut >= 0 else 0
+    title = body.get("title") or card_title(chart)
+    return Card(
+        body["id"],
+        body["revision"],
+        kind,
+        ref,
+        title if isinstance(title, str) else None,
+        "",
+        series=count + series_cut,
+        series_cut=series_cut,
     )
-    return Card(body["id"], body["revision"], kind, ref, body.get("title"), "")
 
 
 def _site(transport: Transport) -> str:

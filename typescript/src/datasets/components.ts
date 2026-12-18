@@ -9,6 +9,7 @@ import {
   Share,
   Served,
   asOfMoment,
+  cardTitle,
   checkSlot,
   chosenSlot,
   shareIdOf,
@@ -108,30 +109,37 @@ export async function createCardV2(
   intent: Readonly<Record<string, unknown>>,
   published = true,
 ): Promise<Card> {
-  if (Object.keys(intent).some((key) => key !== "title"))
-    throw clientError("invalid_argument", {
-      detail: "Build a frame restricted to those periods before drawing it with v2 cards.",
-    });
   const [member] = ref.members;
   if (!member) return invalid("The card names no version.");
   const [dataset, version] = memberVersion(member);
+  const { title, ...editor } = intent;
   const saved = await makeComponent(transport, {
     kind: kind === "stat" ? "key_number" : kind,
     source: { dataset, version },
     published,
-    ...intent,
+    ...(title === undefined ? {} : { title }),
+    ...(kind === "source" ? {} : { select: { intent: editor } }),
   });
+  const payload = isRecord(saved.payload) ? saved.payload : {};
+  const chart = isRecord(payload.chart) ? payload.chart : {};
+  const summary = isRecord(chart.fact_summary) ? chart.fact_summary : {};
+  const seriesCut =
+    typeof summary.series_cut === "number" &&
+    Number.isSafeInteger(summary.series_cut) &&
+    summary.series_cut >= 0
+      ? summary.series_cut
+      : 0;
   return new Card({
     id: saved.id,
     revision: saved.revision,
     kind,
     ref,
-    title: typeof saved.title === "string" ? saved.title : null,
+    title: typeof saved.title === "string" ? saved.title : cardTitle(chart),
     writeToken: "",
     heldUntil: null,
     pinned: false,
-    series: 0,
-    seriesCut: 0,
+    series: (Array.isArray(summary.series) ? summary.series.length : 0) + seriesCut,
+    seriesCut,
   });
 }
 

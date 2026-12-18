@@ -1139,8 +1139,8 @@ class AsyncTransport:
             if use_components or use_graph
             else None
         )
-        self.component_base_url = surface_url if use_components else None
-        self.graph_base_url = surface_url if use_graph else None
+        self.component_base_url: str | None = surface_url if use_components else None
+        self.graph_base_url: str | None = surface_url if use_graph else None
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout

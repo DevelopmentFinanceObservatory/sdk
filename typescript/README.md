@@ -406,7 +406,7 @@ The client reads the whole list as one Parquet file of about 5 MB in one request
 
 ## Publish components through v2
 
-Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `fileUrl` also create a citation. For a windowed drawing, give the card a frame already restricted to the periods you need.
+Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `fileUrl` also create a citation. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
 ## Errors
 

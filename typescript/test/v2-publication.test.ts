@@ -1,6 +1,9 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 
+import { DatasetRef } from "../src/core/ref.ts";
+import { latestYear } from "../src/core/periods.ts";
+import { recordedJson } from "./support.ts";
 import { Client } from "../src/client.ts";
 import { ContractError } from "../src/errors.ts";
 
@@ -98,4 +101,52 @@ test("shownFrame uses the draw history as of the selected date", async () => {
   assert.equal(saved.contentVersion, earlier);
   assert.equal(saved.title, "A drawing");
   assert.equal(saved.newerNow, true);
+});
+
+test("card windows, filters and comparisons use the baked intent", async () => {
+  const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+  const ref = DatasetRef.fromJSON(reading.ref);
+  const sent: Record<string, unknown>[] = [];
+  const sdk = gateway(
+    async (request) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      sent.push(body);
+      return Response.json(
+        {
+          id: card,
+          revision: 1,
+          ...body,
+          payload: {
+            chart: {
+              resolved_payload: { component: { title: { text: "A baked title" } } },
+              fact_summary: { series: [{}], series_cut: 2 },
+            },
+          },
+        },
+        { status: 201 },
+      );
+    },
+    { componentApi: "v2" },
+  );
+  const line = await sdk.cards.line(ref, {
+    window: [latestYear(-9), latestYear()],
+    select: { recipient: ["country/KEN"] },
+  });
+  await sdk.cards.stat(ref, { year: 2020, compareTo: 2010, change: "percent" });
+  assert.deepEqual([line.title, line.series, line.seriesCut], ["A baked title", 3, 2]);
+  assert.deepEqual(sent[0]?.select, {
+    intent: {
+      window: { start: { anchor: "latest", offset: -9 }, end: { anchor: "latest", offset: 0 } },
+      select: { recipient: ["country/KEN"] },
+    },
+  });
+  const comparison = sent[1];
+  assert(comparison);
+  assert.equal(comparison.kind, "key_number");
+  assert.deepEqual(comparison.select, {
+    intent: {
+      window: { start: "2010", end: "2020" },
+      change: { basis: ["2010", "2020"], derivation: "percent_change" },
+    },
+  });
 });

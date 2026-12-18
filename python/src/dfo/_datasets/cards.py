@@ -23,7 +23,7 @@ of the same create answer the first card instead of storing a second one.
 """
 
 import secrets
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
@@ -38,6 +38,7 @@ from dfo._datasets.publication import (
     CARD_TYPES,
     Card,
     CardKind,
+    CardSelection,
     ComponentCitation,
     Source,
     StatChange,
@@ -77,9 +78,12 @@ async def create_card(
     frame = {"spec_id": spec_id, "content_version": content_version}
     body: dict[str, Any] = {"type": CARD_TYPES[kind], "frame_ref": frame, **intent}
     if kind != "source":
-        body["select"] = {
-            _STAT_VAR: await _variables(transport, data, frame, deadline=deadline)
-        }
+        select = dict(intent.get("select", {}))
+        if _STAT_VAR not in select:
+            select[_STAT_VAR] = await _variables(
+                transport, data, frame, deadline=deadline
+            )
+        body["select"] = select
     token = "cmw_" + secrets.token_urlsafe(16)
     response = await transport.request(
         "POST",
@@ -191,6 +195,35 @@ def _windowed(window: object) -> dict[str, Any]:
     return {} if window is None else {"window": card_window(window)}
 
 
+def _selected(select: CardSelection | None) -> dict[str, Any]:
+    if select is None:
+        return {}
+    if not isinstance(select, Mapping):
+        raise client_error(
+            INVALID_ARGUMENT, "select maps frame columns to one or more values"
+        )
+    selected: dict[str, str | list[str]] = {}
+    for key, values in select.items():
+        if not isinstance(key, str) or not key:
+            raise client_error(
+                INVALID_ARGUMENT, "select names a non-empty frame column"
+            )
+        if isinstance(values, str) and values:
+            selected[key] = values
+        elif (
+            isinstance(values, Sequence)
+            and values
+            and all(isinstance(value, str) and value for value in values)
+        ):
+            selected[key] = list(values)
+        else:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"The select for {key} needs one or more non-empty values",
+            )
+    return {"select": selected} if selected else {}
+
+
 def stat_intent(
     *, year: object, compare_to: object, change: object, title: object
 ) -> dict[str, Any]:
@@ -251,6 +284,7 @@ class AsyncCards:
         *,
         window: tuple[Year, Year] | None = None,
         title: str | None = None,
+        select: CardSelection | None = None,
     ) -> Card:
         """A line chart with one line per series, over time.
 
@@ -259,6 +293,8 @@ class AsyncCards:
             window: The first and last years drawn, such as
                 `(latest_year(-9), latest_year())`; None draws every year.
             title: The chart's title; None lets DFO title it.
+            select: Frame columns and the values to draw, such as
+                `{"recipient": ["country/KEN"]}`.
 
         Raises:
             InvalidRequestError: `data` holds no version, several, or no rows,
@@ -268,7 +304,7 @@ class AsyncCards:
             QuotaExceededError: The daily card allowance is spent
                 (`allowance_exhausted`); `retry_after` says when it resets.
         """
-        intent = {**_windowed(window), **_titled(title)}
+        intent = {**_windowed(window), **_titled(title), **_selected(select)}
         return await create_card(self._transport, "line", data, intent)
 
     async def bar(
@@ -278,12 +314,13 @@ class AsyncCards:
         *,
         window: tuple[Year, Year] | None = None,
         title: str | None = None,
+        select: CardSelection | None = None,
     ) -> Card:
         """A bar chart that compares the series' members or the years.
 
         Takes `line`'s arguments.
         """
-        intent = {**_windowed(window), **_titled(title)}
+        intent = {**_windowed(window), **_titled(title), **_selected(select)}
         return await create_card(self._transport, "bar", data, intent)
 
     async def table(
@@ -293,12 +330,13 @@ class AsyncCards:
         *,
         window: tuple[Year, Year] | None = None,
         title: str | None = None,
+        select: CardSelection | None = None,
     ) -> Card:
         """A table of every series over the years.
 
         Takes `line`'s arguments.
         """
-        intent = {**_windowed(window), **_titled(title)}
+        intent = {**_windowed(window), **_titled(title), **_selected(select)}
         return await create_card(self._transport, "table", data, intent)
 
     async def stat(
@@ -310,6 +348,7 @@ class AsyncCards:
         compare_to: Year | None = None,
         change: StatChange = "difference",
         title: str | None = None,
+        select: CardSelection | None = None,
     ) -> Card:
         """One headline value of a single series, with its change since another
         year.
@@ -324,6 +363,7 @@ class AsyncCards:
                 earlier, in the data's unit; or `percent`, that difference as a
                 percentage of the earlier value, where 25.0 is a 25% rise.
             title: The card's title; None lets DFO title it.
+            select: Frame columns and values that identify the single series.
 
         Raises:
             InvalidRequestError: `compare_to` is given without `year`, or
@@ -336,7 +376,9 @@ class AsyncCards:
         intent = stat_intent(
             year=year, compare_to=compare_to, change=change, title=title
         )
-        return await create_card(self._transport, "stat", data, intent)
+        return await create_card(
+            self._transport, "stat", data, {**intent, **_selected(select)}
+        )
 
     async def keep(self, data: Source, /) -> Card:
         """Create an unpublished source component for the dataset's exact version."""

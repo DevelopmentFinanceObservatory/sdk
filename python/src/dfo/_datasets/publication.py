@@ -16,7 +16,7 @@ This module is sync and shared by both clients.
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta, timezone
@@ -71,6 +71,10 @@ _MONTHS = (
     "Nov",
     "Dec",
 )
+
+
+type CardSelection = Mapping[str, str | Sequence[str]]
+"""The frame coordinates a card binds, by column name."""
 
 
 @dataclass(frozen=True, slots=True)
