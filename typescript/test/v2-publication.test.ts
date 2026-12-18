@@ -54,6 +54,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
             revision: url.searchParams.has("expand") ? 2 : 1,
             items: url.searchParams.has("expand")
               ? [
+                  { id: `comp_${"0".repeat(25)}3`, kind: "note", revision: 1 },
                   {
                     id: card,
                     kind: "line",
@@ -74,7 +75,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
       assert.equal(share.url, `${base}/s/${page}`);
       assert.equal(share.latest, false);
       assert.deepEqual(share.dataUrls, [
-        `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=1`,
+        `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=2`,
       ]);
       assert.deepEqual(methods, ["GET", "GET", "PATCH", "GET"]);
     } else {

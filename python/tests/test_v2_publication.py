@@ -66,11 +66,12 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             return httpx2.Response(200, json=page(2))
         assert request.headers["accept-encoding"] == "identity"
         expanded = [
+            {"id": "comp_" + "0" * 25 + "3", "kind": "note", "revision": 1},
             card(
                 1,
                 source={"dataset": DATASET, "version": EARLIER},
                 drawn_on={"version": LATEST},
-            )
+            ),
         ]
         return httpx2.Response(
             200,
@@ -93,7 +94,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
                 "component_id": [CARD],
                 "revision": ["1"],
                 "content_version": [LATEST],
-                "slot": ["1"],
+                "slot": ["2"],
             }
             assert methods == ["GET", "GET", "PATCH", "GET"]
         else:

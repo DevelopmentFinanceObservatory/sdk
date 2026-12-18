@@ -185,6 +185,8 @@ def _share(transport: Transport, body: Mapping[str, Any], latest: bool) -> Share
     site = _site(transport)
     data_urls = []
     for slot, item in enumerate(_page(body), 1):
+        if isinstance(item, Mapping) and item.get("kind") == "note":
+            continue
         if latest:
             item_id = item.get("id") if isinstance(item, Mapping) else item
             if isinstance(item_id, str) and _ID.fullmatch(item_id):

@@ -169,6 +169,7 @@ function items(page: Component): unknown[] {
 function shareValue(transport: Transport, page: Component, latest: boolean): Share {
   const site = transport.baseUrl.origin;
   const dataUrls = items(page).flatMap((one, index) => {
+    if (isRecord(one) && one.kind === "note") return [];
     if (latest) {
       const id = isRecord(one) ? one.id : one;
       return typeof id === "string" && ID.test(id)
