@@ -40,7 +40,14 @@
  * A share id that names no share, or one taken down, refuses 404 `not_found`.
  */
 
-import { historyV2, shareV2, shownFrameV2, snapshotV2, withdrawV2 } from "./components.ts";
+import {
+  LegacyShareNotMappedError,
+  historyV2,
+  shareV2,
+  shownFrameV2,
+  snapshotV2,
+  withdrawV2,
+} from "./components.ts";
 import { mintToken } from "./cards.ts";
 import {
   asOfMoment,
@@ -229,7 +236,13 @@ export async function history(
   target: unknown,
   wait?: Wait,
 ): Promise<readonly Served[]> {
-  if (transport.componentBaseUrl !== null) return historyV2(transport, target, wait?.deadline);
+  if (transport.componentBaseUrl !== null) {
+    try {
+      return await historyV2(transport, target, wait?.deadline);
+    } catch (error) {
+      if (!(error instanceof LegacyShareNotMappedError)) throw error;
+    }
+  }
   shareIdOf(target);
   warnV1("history", "component", (warning) => {
     transport.warn(warning);
@@ -277,8 +290,13 @@ export async function shownFrame(
   { slot, asOf }: { slot?: unknown; asOf?: unknown },
   wait: Wait,
 ): Promise<ShownFrame> {
-  if (transport.componentBaseUrl !== null)
-    return shownFrameV2(transport, target, slot, asOf, wait.deadline);
+  if (transport.componentBaseUrl !== null) {
+    try {
+      return await shownFrameV2(transport, target, slot, asOf, wait.deadline);
+    } catch (error) {
+      if (!(error instanceof LegacyShareNotMappedError)) throw error;
+    }
+  }
   const shareId = shareIdOf(target);
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);

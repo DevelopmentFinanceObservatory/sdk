@@ -75,6 +75,7 @@ from dfo._datasets.publication import (
     write_token_of,
 )
 from dfo._sync._datasets.components import (
+    LegacyShareNotMappedError,
     history_v2,
     share_v2,
     shown_frame_v2,
@@ -205,7 +206,10 @@ def history(
             page (`contract_violation`).
     """
     if transport.component_base_url is not None:
-        return history_v2(transport, target, deadline=deadline)
+        try:
+            return history_v2(transport, target, deadline=deadline)
+        except LegacyShareNotMappedError:
+            pass
     share_id_of(target, transport.caller)
     warn_v1("history", "component")
     return tuple(
@@ -259,9 +263,12 @@ def shown_frame(
             `as_of` it showed no card at that moment (`not_found`).
     """
     if transport.component_base_url is not None:
-        return shown_frame_v2(
-            transport, target, slot=slot, as_of=as_of, deadline=deadline
-        )
+        try:
+            return shown_frame_v2(
+                transport, target, slot=slot, as_of=as_of, deadline=deadline
+            )
+        except LegacyShareNotMappedError:
+            pass
     share_id = share_id_of(target, transport.caller)
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)

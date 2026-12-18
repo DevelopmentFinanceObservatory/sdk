@@ -64,6 +64,10 @@ async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
+        if request.url.path.startswith("/v2/components/"):
+            return httpx2.Response(
+                410, json={"status": 410, "code": "component_withdrawn"}
+            )
         return httpx2.Response(404, json={"status": 404, "code": "not_found"})
 
     transport = AsyncTransport(

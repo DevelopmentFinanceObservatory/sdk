@@ -121,6 +121,72 @@ async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
     assert calls == ["GET", "DELETE"]
 
 
+async def test_unmapped_old_share_reads_fall_back_without_retrying_mutations():
+    paths = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        paths.append(request.url.path)
+        if request.url.path.startswith("/v2/"):
+            return httpx2.Response(404, json={"status": 404, "code": "not_found"})
+        if request.url.path.endswith("/history"):
+            return httpx2.Response(200, json={"served": []})
+        if request.url.path.endswith("/slots/1"):
+            return httpx2.Response(
+                200,
+                json={
+                    "resolved_payload": {
+                        "provenance": {
+                            "inputs": [
+                                {"spec_id": DATASET, "content_version": EARLIER},
+                            ]
+                        }
+                    }
+                },
+            )
+        return httpx2.Response(200, json={"mode": "snapshot", "slots": [{}]})
+
+    async with client(reply, component_api="v2") as api:
+        assert await api.history(OLD) == ()
+        assert (await api.shown_frame(OLD)).content_version == EARLIER
+        with pytest.raises(DfoError) as error:
+            await api.unshare(OLD)
+        assert error.value.code == "not_found"
+    alias = "/v2/components/lBm1RKBw"
+    legacy = "/api/v1/presentation/shares/lBm1RKBw"
+    assert paths == [
+        alias,
+        f"{legacy}/history",
+        alias,
+        legacy,
+        f"{legacy}/slots/1",
+        alias,
+    ]
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+async def test_share_reads_preserve_withdrawal_and_missing_canonical_targets(
+    redirected,
+):
+    paths = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        paths.append(request.url.path)
+        if redirected and request.url.path.endswith("/lBm1RKBw"):
+            return httpx2.Response(308, headers={"Location": f"/v2/components/{PAGE}"})
+        code = "not_found" if redirected else "component_withdrawn"
+        status = 404 if redirected else 410
+        return httpx2.Response(status, json={"status": status, "code": code})
+
+    async with client(reply, component_api="v2") as api:
+        with pytest.raises(DfoError) as error:
+            await api.history(OLD)
+    assert error.value.code == ("not_found" if redirected else "component_withdrawn")
+    assert paths == [
+        "/v2/components/lBm1RKBw",
+        *([f"/v2/components/{PAGE}"] if redirected else []),
+    ]
+
+
 async def test_shown_frame_as_of_uses_the_draw_history():
     def reply(request: httpx2.Request) -> httpx2.Response:
         assert request.url.params.get("expand") == "items"

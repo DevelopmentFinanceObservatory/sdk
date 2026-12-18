@@ -115,6 +115,66 @@ test("a stale v2 delete supplies the strong validator and surfaces the conflict"
   assert.deepEqual(methods, ["GET", "DELETE"]);
 });
 
+test("an unmapped legacy share falls back only for reads", async () => {
+  const paths: string[] = [];
+  const sdk = gateway(
+    (request) => {
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      if (path.startsWith("/v2/"))
+        return Response.json({ status: 404, code: "not_found" }, { status: 404 });
+      if (path.endsWith("/history")) return Response.json({ served: [] });
+      if (path.endsWith("/slots/1"))
+        return Response.json({
+          resolved_payload: {
+            provenance: { inputs: [{ spec_id: dataset, content_version: earlier }] },
+          },
+        });
+      return Response.json({ mode: "snapshot", slots: [{}] });
+    },
+    { componentApi: "v2" },
+  );
+
+  assert.deepEqual(await sdk.history(old), []);
+  assert.equal((await sdk.shownFrame(old)).contentVersion, earlier);
+  await assert.rejects(
+    () => sdk.unshare(old),
+    (error) => error instanceof DfoError && error.code === "not_found",
+  );
+  const alias = "/v2/components/lBm1RKBw";
+  const legacy = "/api/v1/presentation/shares/lBm1RKBw";
+  assert.deepEqual(paths, [alias, `${legacy}/history`, alias, legacy, `${legacy}/slots/1`, alias]);
+});
+
+for (const redirected of [false, true]) {
+  test(`legacy reads preserve ${redirected ? "a missing canonical target" : "withdrawal"}`, async () => {
+    const paths: string[] = [];
+    const status = redirected ? 404 : 410;
+    const code = redirected ? "not_found" : "component_withdrawn";
+    const sdk = gateway(
+      (request) => {
+        const path = new URL(request.url).pathname;
+        paths.push(path);
+        if (redirected && path.endsWith("/lBm1RKBw"))
+          return new Response(null, {
+            status: 308,
+            headers: { location: `/v2/components/${page}` },
+          });
+        return Response.json({ status, code }, { status });
+      },
+      { componentApi: "v2" },
+    );
+    await assert.rejects(
+      () => sdk.history(old),
+      (error) => error instanceof DfoError && error.code === code,
+    );
+    assert.deepEqual(paths, [
+      "/v2/components/lBm1RKBw",
+      ...(redirected ? [`/v2/components/${page}`] : []),
+    ]);
+  });
+}
+
 test("shownFrame uses the draw history as of the selected date", async () => {
   const sdk = gateway(
     (request) => {

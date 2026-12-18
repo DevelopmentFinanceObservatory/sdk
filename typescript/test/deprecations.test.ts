@@ -40,7 +40,12 @@ for (const [method, option, invoke] of methods) {
       onWarning: (warning: DfoWarning) => warnings.push(warning),
       fetch: (target: Parameters<typeof fetch>[0]) => {
         const url = target instanceof Request ? target.url : target;
-        paths.push(new URL(url).pathname);
+        const path = new URL(url).pathname;
+        paths.push(path);
+        if (path.startsWith("/v2/components/"))
+          return Promise.resolve(
+            Response.json({ status: 410, code: "component_withdrawn" }, { status: 410 }),
+          );
         return Promise.resolve(Response.json({ status: 404, code: "not_found" }, { status: 404 }));
       },
     } as const;

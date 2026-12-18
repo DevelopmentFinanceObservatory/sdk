@@ -1,6 +1,6 @@
 /** The v2 component and page operations over the existing publication values. */
 
-import { clientError } from "../core/errors.ts";
+import { clientError, DfoError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
 import type { JsonResponse, Transport } from "../http/transport.ts";
@@ -23,6 +23,8 @@ const EDITABLE = { "accept-encoding": "identity" };
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
 export type ComponentCitation = { readonly text: string; readonly url: string };
+
+export class LegacyShareNotMappedError extends Error {}
 
 function base(transport: Transport): string {
   if (transport.componentBaseUrl === null)
@@ -58,17 +60,30 @@ function component(value: unknown): Component {
 async function get(
   transport: Transport,
   id: string,
-  options: { expand?: boolean; revision?: number; deadline?: number } = {},
+  options: { expand?: boolean; legacyRead?: boolean; revision?: number; deadline?: number } = {},
 ): Promise<{ body: Component; response: JsonResponse }> {
   const prefix = `${base(transport)}/components/`;
   const deadline = options.deadline === undefined ? {} : { deadline: options.deadline };
-  let response = await transport.request({
-    url: prefix + id,
-    headers: EDITABLE,
-    returnRedirect: true,
-    query: { expand: options.expand ? "items" : undefined, revision: options.revision },
-    ...deadline,
-  });
+  let response: JsonResponse;
+  try {
+    response = await transport.request({
+      url: prefix + id,
+      headers: EDITABLE,
+      returnRedirect: true,
+      query: { expand: options.expand ? "items" : undefined, revision: options.revision },
+      ...deadline,
+    });
+  } catch (error) {
+    if (
+      options.legacyRead &&
+      /^[A-Za-z0-9]{8}$/.test(id) &&
+      error instanceof DfoError &&
+      error.status === 404 &&
+      error.code === "not_found"
+    )
+      throw new LegacyShareNotMappedError(undefined, { cause: error });
+    throw error;
+  }
   if (response.status === 0) {
     response = await transport.request({
       url: prefix + id,
@@ -384,7 +399,11 @@ export async function historyV2(
   deadline?: number,
 ): Promise<readonly Served[]> {
   const wait = deadline === undefined ? {} : { deadline };
-  const { body } = await get(transport, targetId(target), { expand: true, ...wait });
+  const { body } = await get(transport, targetId(target), {
+    expand: true,
+    legacyRead: true,
+    ...wait,
+  });
   const revisions = new Map<number, Date>();
   for (const entry of Array.isArray(body.revisions) ? body.revisions : []) {
     if (isRecord(entry) && typeof entry.revision === "number")
@@ -459,7 +478,11 @@ export async function shownFrameV2(
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
   const wait = deadline === undefined ? {} : { deadline };
-  let { body: page } = await get(transport, targetId(target), { expand: true, ...wait });
+  let { body: page } = await get(transport, targetId(target), {
+    expand: true,
+    legacyRead: true,
+    ...wait,
+  });
   if (asked !== null) {
     const revisions: unknown[] = Array.isArray(page.revisions) ? page.revisions : [];
     const eligible = revisions.flatMap((revision) =>

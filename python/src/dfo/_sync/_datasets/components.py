@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx2
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
-from dfo._core.errors import client_error
+from dfo._core.errors import DfoError, client_error
 from dfo._core.parse import require_members
 from dfo._core.refs import DatasetRef, member_version
 from dfo._datasets.build import response_json
@@ -34,6 +34,10 @@ _ID = re.compile(r"comp_[0-9A-HJKMNP-TV-Z]{26}")
 _ETAG = re.compile(r'"[^"\r\n]+"')
 _DRAW_KIND = {"stat": "key_number"}
 _PRECISE = {"Accept-Encoding": "identity"}
+
+
+class LegacyShareNotMappedError(Exception):
+    """The v2 alias lookup has no mapping for this old share."""
 
 
 def _base(transport: Transport) -> str:
@@ -68,6 +72,7 @@ def _get(
     component_id: str,
     *,
     expand: bool = False,
+    legacy_read: bool = False,
     revision: int | None = None,
     deadline: float | None = None,
 ) -> tuple[Mapping[str, Any], httpx2.Response]:
@@ -75,9 +80,23 @@ def _get(
     params = ({"expand": "items"} if expand else {}) | (
         {"revision": revision} if revision else {}
     )
-    response = transport.request(
-        "GET", prefix + component_id, params=params, headers=_PRECISE, deadline=deadline
-    )
+    try:
+        response = transport.request(
+            "GET",
+            prefix + component_id,
+            params=params,
+            headers=_PRECISE,
+            deadline=deadline,
+        )
+    except DfoError as error:
+        if (
+            legacy_read
+            and re.fullmatch(r"[A-Za-z0-9]{8}", component_id)
+            and error.status == 404
+            and error.code == "not_found"
+        ):
+            raise LegacyShareNotMappedError from error
+        raise
     if response.status_code == 308:
         location = response.headers.get("location")
         if not location:
@@ -437,7 +456,11 @@ def history_v2(
     transport: Transport, target: object, *, deadline: float | None = None
 ) -> tuple[Served, ...]:
     page, _ = _get(
-        transport, _target_id(transport, target), expand=True, deadline=deadline
+        transport,
+        _target_id(transport, target),
+        expand=True,
+        legacy_read=True,
+        deadline=deadline,
     )
     revisions = {
         entry["revision"]: _stamp(entry["created_at"])
@@ -500,7 +523,11 @@ def shown_frame_v2(
     check_slot(slot)
     asked = as_of_moment(as_of) if as_of is not None else None
     page, _ = _get(
-        transport, _target_id(transport, target), expand=True, deadline=deadline
+        transport,
+        _target_id(transport, target),
+        expand=True,
+        legacy_read=True,
+        deadline=deadline,
     )
     if asked is not None:
         candidates = [
