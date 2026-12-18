@@ -40,7 +40,9 @@ with no key:
    production does not list a part's `sources` or does not answer the request a
    row carries.
 
-    cd python && uv run python ../scripts/release_preflight.py [--base-url URL]
+    cd python && uv run python ../scripts/release_preflight.py [--base-url URL] [--apis PATH]
+
+Release CI passes --apis with full history to verify the deployed revision.
 
 `--base-url` runs the checks against another deployment, such as the dev
 website's `/api/v1` proxy, in place of production. A non-empty
@@ -56,18 +58,22 @@ of any error the client raised.
 import argparse
 import math
 import os
+import re
 import sys
 from collections.abc import Callable, Mapping
+from pathlib import Path
 
 import httpx2
 import pyarrow as pa
 import pyarrow.parquet as pq
+from check_contract_pin import check_pin
 from dfo import Client, __version__
 from dfo._core.refs import Member
 from dfo._datasets.build import file_params
 from dfo._datasets.resolve import selector_path
 from dfo.errors import DfoError
 from dfo.types import DefinitePart
+from sync_contract import FetchError
 
 QUESTION = "Kenya population, 2015 to 2024"
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]
@@ -397,11 +403,25 @@ def request_headers(token: str | None) -> dict[str, str]:
     return headers
 
 
+def check_deployment(apis: Path, response: httpx2.Response) -> None:
+    """Require the actual deployed build to include the SDK contract."""
+    revision = response.headers.get("x-dfo-commit", "")
+    if response.status_code != 200 or not re.fullmatch(r"[a-f0-9]{7,40}", revision):
+        raise PreflightError("Cannot establish the deployed API commit")
+    try:
+        check_pin(apis, revision)
+    except FetchError as error:
+        raise PreflightError(f"Deployed API commit {revision}: {error}") from error
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--base-url",
         help="the API to check, such as a dev URL; the client's default otherwise",
+    )
+    parser.add_argument(
+        "--apis", type=Path, help="check the deployed commit against this API checkout"
     )
     arguments = parser.parse_args()
     token = os.environ.get("DFO_E2E_ID_TOKEN")
@@ -412,6 +432,11 @@ def main() -> int:
         api_key=False, cache=False, base_url=arguments.base_url, headers=headers
     ) as client:
         try:
+            if arguments.apis:
+                check_deployment(
+                    arguments.apis,
+                    httpx2.get(client.base_url + "/datasets/healthz", headers=headers),
+                )
             member, rows = check_party_totals(client)
             check_structured_search(client)
             check_file_route(client, member, rows, headers)

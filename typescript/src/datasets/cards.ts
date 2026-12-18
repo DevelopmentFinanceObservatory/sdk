@@ -31,7 +31,7 @@ import { isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { periodObject } from "../core/periods.ts";
 import { quoted, trimEnd } from "../core/text.ts";
-import { DatasetRef } from "../core/ref.ts";
+import { DatasetRef, memberVersion } from "../core/ref.ts";
 import { describing } from "../core/trace.ts";
 import type { Transport } from "../http/transport.ts";
 
@@ -99,8 +99,8 @@ async function createCard(
   const ref = oneVersion(data);
   warnV1(`cards.${kind}`, "component", (warning) => transport.warn(warning));
   const deadline = transport.callDeadline();
-  const [member] = ref.members;
-  const frame = { spec_id: member!.spec.spec_id, content_version: member!.contentVersion };
+  const [specId, contentVersion] = memberVersion(ref.members[0]!);
+  const frame = { spec_id: specId, content_version: contentVersion };
   const body: Record<string, unknown> = { type: CARD_TYPES[kind], frame_ref: frame, ...intent };
   if (kind !== "source") {
     body["select"] = { [STAT_VAR]: await variables(transport, data, frame, deadline) };

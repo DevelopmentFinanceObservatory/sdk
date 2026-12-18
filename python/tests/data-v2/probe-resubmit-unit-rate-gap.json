@@ -1,0 +1,62 @@
+{
+ "as_of": "2026-12-14",
+ "parts": [
+  {
+   "departures": [
+    {
+     "about": "unit:",
+     "code": "year_unavailable",
+     "detail": "Constant prices leave out Germany, which the price deflators do not cover."
+    }
+   ],
+   "index": 0,
+   "names": [],
+   "question": "bilateral ODA",
+   "refusal": {
+    "action": "stop",
+    "code": "rate_coverage_gap",
+    "detail": "DFO elected 1 reading. No data is available for this query. No other dataset serves this.",
+    "params": {
+     "elected_count": 1
+    }
+   },
+   "sentence": "No data is available for this query. Constant prices leave out Germany, which the price deflators do not cover.",
+   "status": "no_data",
+   "tokens": [
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": "No data is available for this query."
+    },
+    {
+     "kind": "text",
+     "segment": "departure",
+     "text": " Constant prices leave out Germany, which the price deflators do not cover."
+    }
+   ],
+   "warnings": [
+    {
+     "code": "deflator_missing_omitted",
+     "detail": "A constant-price conversion left out each entity's rows in the years the deflator table holds no value for it, and every row of an entity it holds no value for in the base year. It left out rows of 1 entity.",
+     "params": {
+      "count": 1,
+      "entities": [
+       "country/DEU"
+      ],
+      "entity_labels": [
+       "Germany"
+      ],
+      "entity_years": [
+       "2015-2022"
+      ]
+     },
+     "severity": "warn"
+    }
+   ]
+  }
+ ],
+ "question": "bilateral ODA",
+ "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
+ "sentence": "No data is available for this query. Constant prices leave out Germany, which the price deflators do not cover.",
+ "status": "no_data"
+}

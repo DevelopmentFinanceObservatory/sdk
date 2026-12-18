@@ -6,6 +6,68 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `Alternative.settledBy` says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); Null where the server leaves it out. `@developmentfinance/client/types` exports `SettledBy`.
+- `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
+- The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
+- The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.
+- `dataApi: "v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. The default stays on `/api/v1`.
+- `DatasetRef` writes format 3, and the saved file writes format 4. The contract follows apis `e85654c18`.
+- `client.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `toBytes()` and `Dataset.fromBytes` keep every member. A ref of one version returns the same Dataset as before.
+- In a browser, a `/v2` fetch reads the file the rows URL redirects to: the browser hides the 302's `Location`, so the client asks the rows URL again and lets the browser follow the redirect to the storage host. A 308 on a facts route that the browser hides is followed by the browser too. `RawResponse.opaqueRedirect` says whether a response is such a hidden redirect.
+- A `/v2` fetch of an exact version that the server moves with a 308 to its kept version returns the kept version. The Dataset's ref names the served ids, and each moved `VersionRefMember` lists the requested ids in `movedFrom`, so `ref.sameData(old)` is true; the stored format writes the served ids alone. Requests that the server moves to one version make one member and download its file once. Requests that it moves to one dataset at two versions raise `FormatError` (`repeated_spec_id`), naming both requests and the served versions, since a ref holds each dataset once. `RawResponse.endedUrl` holds the URL a followed redirect ended on.
+- `Transport.fetchSigned` refuses a URL on neither the API's origin nor the storage host with `contract_violation` before any request, through `Transport.fileTarget`, which `locate` uses for a 302's `Location` too. A request whose redirect the browser follows carries the key, `accept`, `content-type` and `prefer` alone: the `headers` option, the `headerProvider` and `X-DFO-Client` are left out.
+- A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
+- `DatasetRef.members` now includes `VersionRefMember`, a member that names a dataset and a content version without a `spec`. Code that reads `.spec` from a member narrows with `isDatasetMember` first.
+
+### Changed
+
+- The contract follows apis `b77ea66bc`. The OpenAPI capture is from `a0384c157` and the scenario recordings are from `878b296d`.
+
+#### Breaking wire changes
+
+The update removes 19 exports from `@developmentfinance/client/wire` compared with 0.11.0. Update the 18 renamed imports below. Code constructing `FrameDimensionValuesResponse`, `FrameFilteredViewResponse`, `FrameStructuralViewResponse` or their `Newest` counterparts must supply `labels`.
+
+| Previous name | New name |
+| --- | --- |
+| `DatasetsApiCapabilitiesCapabilities` | `DatasetsCapabilities` |
+| `DatasetsApiCapabilitiesCapabilityCaps` | `DatasetsCapabilityCaps` |
+| `DatasetsApiCapabilitiesCodeIndexStamp` | `DatasetsCodeIndexStamp` |
+| `GraphApiCapabilitiesCapabilities` | `GraphCapabilities` |
+| `GraphApiCapabilitiesCapabilityCaps` | `GraphCapabilityCaps` |
+| `GraphApiCapabilitiesCapabilityDoor` | `GraphCapabilityDoor` |
+| `GraphApiOriginModelsDataCommonsRef` | `GraphDataCommonsRef` |
+| `GraphApiResolveModelsResolveRequest` | `GraphResolveRequest` |
+| `SearchEngineCapabilitiesCapabilities` | `SearchCapabilities` |
+| `SearchEngineCapabilitiesCapabilityCaps` | `SearchCapabilityCaps` |
+| `SearchEngineCapabilitiesCapabilityDoor` | `SearchCapabilityDoor` |
+| `SearchEngineCapabilitiesCodeIndexStamp` | `SearchCodeIndexStamp` |
+| `SearchModelsGrammarDataCommonsRef` | `DataCommonsRef` |
+| `SearchModelsRequestResolveRequest` | `ResolveRequest` |
+| `DatasetsApiManifestModelsHeldBack` | `DatasetsHeldBack` |
+| `DatasetsApiManifestModelsReportedShare` | `DatasetsReportedShare` |
+| `SearchModelsCoverageHeldBack` | `HeldBack` |
+| `SearchModelsCoverageReportedShare` | `ReportedShare` |
+
+The `DatasetOption` type and the `dataset_options` field on `DefinitePart` and `NoDataPart` were removed. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
+
+#### Changes for users of the unreleased `v2` branch
+
+A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
+
+In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
+
+`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, or of an answer whose parts name several datasets, throws `InvalidRequestError` (`invalid_argument`) before any request. The message names `const frames = []; for (const dataset of answer.datasets) frames.push(await client.fetch(dataset))`, one fetch after another, as `String(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.toJSON()` writes no `v1_request`, and `Answer.fromJSON` refuses one with `FormatError` (`format_invalid`).
+
+`answer.datasets` is typed `readonly DatasetId[]`, where `DatasetId` is `` `spec_${string}` | `ops_${string}` ``, so `client.fetch(dataset)` of each compiles. `@developmentfinance/client/types` exports `DatasetId`.
+
+A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
+
+### Fixed
+
+- An `answer.choose` or `answer.follow` of a part of a several-part answer raises `InvalidRequestError` (`choice_invalid`) when Search read the new part against another release than the other parts, since one answer holds one required `release`. Ask the question again to read every part against the same release. The answer's `release` and `as_of` were dropped before, which left a body the contract's `Answer` schema rejects.
+
 ## [0.11.0] - 2026-12-14
 
 ### Added

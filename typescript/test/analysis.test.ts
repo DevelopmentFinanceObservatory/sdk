@@ -18,7 +18,7 @@ import { recipe } from "../src/datasets/recipe.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { InvalidRequestError, VersionNotPinnedError } from "../src/core/errors.ts";
 import { latestYear } from "../src/core/periods.ts";
-import { DatasetRef, isDerived } from "../src/core/ref.ts";
+import { DatasetRef, isDatasetMember, isDerived, isVersionMember } from "../src/core/ref.ts";
 import type { DerivedRefMember, Rendering, Spec } from "../src/core/ref.ts";
 import { Transport } from "../src/http/transport.ts";
 import { SeriesLeftOutWarning } from "../src/core/warnings.ts";
@@ -510,7 +510,7 @@ describe("pin", () => {
     const { transport, seen } = make(pinned);
     const kept = await pin(transport, data);
     const [only] = data.members;
-    assert.ok(only && !isDerived(only));
+    assert.ok(only && isDatasetMember(only));
     assert.deepEqual(calls(seen), [
       `POST ${BASE}/datasets/${only.spec.spec_id}/${only.contentVersion}/pin`,
     ]);
@@ -592,7 +592,7 @@ async function storedVersion(retention: Record<string, unknown>, rendering: Rend
   const record = await scenario("fetch-ref");
   const served = record.exchanges[0]!.response.json as Record<string, unknown>;
   const [refMember] = DatasetRef.fromJSON((record.call[0] as { ref: unknown }).ref).members;
-  assert.ok(refMember && !isDerived(refMember));
+  assert.ok(refMember && isDatasetMember(refMember));
   const data = await scenarioBytes("fetch-ref.parquet");
   const dataset = await Dataset.create(
     [
@@ -621,7 +621,7 @@ describe("fileUrl", () => {
     test(`links a pinned member of data.${source} in its rendering under the base URL`, async () => {
       const { dataset, manifest } = await storedVersion({ pinned: true }, rendering);
       const [reading] = source === "members" ? dataset.members : dataset.ref.members;
-      assert.ok(reading);
+      assert.ok(reading && !isVersionMember(reading));
       const { transport, seen } = make(manifest);
       const url = await fileUrl(transport, reading);
       const version = `${BASE}/datasets/${reading.spec.spec_id}/${reading.contentVersion}`;

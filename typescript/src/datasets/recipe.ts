@@ -30,7 +30,7 @@ import type { InvalidRequestError } from "../core/errors.ts";
 import { canonicalJson, isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { LatestYear, periodObject } from "../core/periods.ts";
-import { DatasetRef, isDatasetMember } from "../core/ref.ts";
+import { DatasetRef, isDatasetMember, memberVersion } from "../core/ref.ts";
 import type { Spec } from "../core/ref.ts";
 import { inline, quoted } from "../core/text.ts";
 
@@ -494,15 +494,15 @@ function refRoot(ref: DatasetRef): RootNode {
     // DFO refuses several readings with `several_members`, naming them.
     return root({ ref: structuredClone(ref.toJSON()) }, `${ref.members.length} readings`);
   }
-  const specId = member.spec.spec_id;
+  const [specId, contentVersion] = memberVersion(member);
   if (isDatasetMember(member)) {
     const rendering = { without_party_totals: member.rendering.without_party_totals === true };
-    return root({ spec_id: specId, content_version: member.contentVersion, rendering }, specId, {
+    return root({ spec_id: specId, content_version: contentVersion, rendering }, specId, {
       spec_id: specId,
       rendering,
     });
   }
-  return root({ spec_id: specId, content_version: member.contentVersion }, specId);
+  return root({ spec_id: specId, content_version: contentVersion }, specId);
 }
 
 const root = (

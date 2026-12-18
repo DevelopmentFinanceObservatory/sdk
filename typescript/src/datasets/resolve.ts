@@ -75,6 +75,7 @@ import { shareIdIn, shownLine } from "./publication.ts";
 import type { Share, ShownFrame } from "./publication.ts";
 import { Recipe } from "./recipe.ts";
 import { shownFrame } from "./shares.ts";
+import { fetchVersion as fetchV2Version, fetchVersions as fetchV2Versions } from "./v2.ts";
 import type { Built, Manifest, Wait } from "./operation.ts";
 import {
   CONTENT_VERSION,
@@ -82,6 +83,7 @@ import {
   FormatError,
   isDatasetMember,
   isDerived,
+  isVersionMember,
   layoutOf,
   mintOptions,
   OPS_ID,
@@ -153,6 +155,29 @@ export async function fetchDataset(
     checkOptions(FETCH_OPTIONS, options);
   const narrowing = narrowingOf({ window, entities, facets });
   const conversion = { currency, priceBasis, baseYear };
+  if (
+    typeof target === "string" &&
+    transport.v2BaseUrl !== null &&
+    (SPEC_ID.test(target) || OPS_ID.test(target))
+  ) {
+    const given = [
+      ...givenOptions(narrowing, rest, conversion),
+      ...(latest === undefined || latest === false ? [] : ["latest"]),
+      ...(asOf === undefined || asOf === null ? [] : ["asOf"]),
+      ...(slot === undefined || slot === null ? [] : ["slot"]),
+      ...(rest.onProgress === undefined ? [] : ["onProgress"]),
+    ];
+    if (given.length > 0) {
+      throw invalid(
+        `A /v2 fetch of a dataset id takes strict, timeout and signal alone, not ${given.join(", ")}.`,
+      );
+    }
+    return fetchV2Version(transport, target, {
+      strict: rest.strict,
+      timeout: rest.timeout,
+      signal: rest.signal,
+    });
+  }
   if (latest !== undefined && !LATEST_VALUES.has(latest)) {
     throw invalid(`latest is true, false or "stored", not ${capped(JSON.stringify(latest))}.`);
   }
@@ -177,6 +202,25 @@ export async function fetchDataset(
       "asOf and slot pick what a share showed, so they go with a Share or its URL, such as " +
         "client.fetch(share, { slot: 1 }).",
     );
+  }
+  if (target instanceof DatasetRef && target.members.some(isVersionMember)) {
+    const given = [
+      ...givenOptions(narrowing, rest, conversion),
+      ...(latest === STORED ? ['latest: "stored"'] : []),
+      ...(rest.onProgress === undefined ? [] : ["onProgress"]),
+    ];
+    if (given.length > 0) {
+      throw invalid(
+        "A ref of /v2 versions takes latest, strict, timeout and signal alone, not " +
+          `${given.join(", ")}.`,
+      );
+    }
+    return fetchV2Ref(transport, target, {
+      latest: latest === true,
+      strict: rest.strict,
+      timeout: rest.timeout,
+      signal: rest.signal,
+    });
   }
   if (
     target instanceof Recipe ||
@@ -243,6 +287,38 @@ export async function fetchDataset(
     { ...rest, narrowing: entityDcids(narrowing) },
     request,
   );
+}
+
+/**
+ * Fetches every version member of a ref through the `/v2` data path: each exact version, or with
+ * `latest` each dataset's latest version, as one Dataset whose members follow the ref's order.
+ *
+ * @throws {InvalidRequestError} The client was not built with `dataApi: "v2"`
+ *   (`invalid_argument`); no request is sent.
+ */
+function fetchV2Ref(
+  transport: Transport,
+  ref: DatasetRef,
+  {
+    latest,
+    ...options
+  }: {
+    latest: boolean;
+    strict?: boolean | undefined;
+    timeout?: number | undefined;
+    signal?: AbortSignal | undefined;
+  },
+): Promise<Dataset> {
+  if (transport.v2BaseUrl === null) {
+    throw invalid(
+      'The ref names versions fetched through /v2, which a client built with dataApi: "v2" ' +
+        'fetches again; build one with dataApi: "v2", or set DFO_DATA_API=v2.',
+    );
+  }
+  const versions = ref.members
+    .filter(isVersionMember)
+    .map(({ dataset, version }) => ({ dataset, ...(latest ? {} : { version }) }));
+  return fetchV2Versions(transport, versions, options);
 }
 
 /** A currency as a refusal's example call shows it: the caller's when it is a string. */

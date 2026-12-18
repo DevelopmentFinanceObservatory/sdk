@@ -14,7 +14,7 @@ The package root holds what Python's `dfo` holds at its top level: `Client`, `An
 
 - `@developmentfinance/client/errors`: every error and warning, with `isDfoError` and the types their fields carry, as Python's `dfo.errors` holds them.
 - `@developmentfinance/client/types`: what answers, datasets, cards, shares and lookups contain, the options each call takes, and the helpers that read parts, members and specs, such as `specRoles`, `partFacts` and `isDerived`. Python keeps these in `dfo.types`.
-- `@developmentfinance/client/wire`: the wire types generated from the served OpenAPI document.
+- `@developmentfinance/client/wire`: the wire types generated from the served OpenAPI document at the apis revision recorded in the SDK’s `contract/SOURCE`. Search uses `DataCommonsRef` and `ResolveRequest`. Graph uses `GraphDataCommonsRef` and `GraphResolveRequest`.
 - `@developmentfinance/client/arrow`: `toArrow`.
 - `@developmentfinance/client/package.json`: the package manifest.
 

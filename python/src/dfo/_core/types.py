@@ -9,7 +9,7 @@ one line that names what it is and summarises its children, cutting long text wi
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import (
     Any,
     Literal,
@@ -19,7 +19,7 @@ from typing import (
 )
 
 from dfo._core.base_error import DfoError
-from dfo._core.json_text import loads
+from dfo._core.json_text import jcs_text, loads
 from dfo._core.text import single_line
 from dfo._generated.error_map import GapKind as SearchGapKind
 from dfo._generated.role_keys import FLOW_KEYS, ROLE_KEYS
@@ -71,6 +71,10 @@ type SourceKind = Literal["default", "equivalent", "same_series"]
 
 # Whether a source row can answer the question: `offered` or `greyed`.
 type SourceStatus = Literal["offered", "greyed"]
+
+# Who fixed the value an alternative offers: the question (`asked`), dfo-apis
+# (`assumed`) or a described dataset (`held`).
+type SettledBy = Literal["asked", "assumed", "held"]
 
 # Why a greyed source row cannot answer the question.
 type SourceReason = Literal[
@@ -334,12 +338,15 @@ class Notice:
             send others.
         message: The server's message.
         spec_id: The spec the warning concerns, when the server names one.
+        params: The warning's parameters as a `/v2` answer gives them, such as
+            the matched label of `loose_match`; empty for a `/api/v1` answer.
     """
 
     code: str
     severity: Severity | str
     message: str
     spec_id: str | None = None
+    params: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     @override
     def __repr__(self) -> str:
@@ -471,6 +478,8 @@ class Candidate:
         raw: The server's spec object, decoded and untouched.
         assumptions: What Search assumed for this reading, from the part's
             `reading_assumptions`. A pick posts them back to Search.
+        reason: Why a `/v2` answer offers the reading, such as `nominated`;
+            None when it gives no reason, and for a `/api/v1` answer.
     """
 
     spec: Spec
@@ -480,6 +489,7 @@ class Candidate:
     unit: str | None
     raw: Mapping[str, Any] = field(compare=False)
     assumptions: tuple[Assumption, ...] = field(default=(), kw_only=True)
+    reason: str | None = field(default=None, kw_only=True)
 
     @override
     def __repr__(self) -> str:
@@ -550,6 +560,137 @@ class PartSource:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Alternative:
+    """Another reading a `/v2` answer offers beside a part, by its relation to
+    the part.
+
+    Attributes:
+        relation: `measure` (another measure of the same quantity), `related`
+            (a related quantity), `nearest` (the nearest reading that holds
+            data), `alternate` (another reading of the words), `scope` (another
+            value on one of the part's axes) or `edit` (a change to ask for);
+            another string from a newer server.
+        label: The reading as the user reads it.
+        dataset: The id of the dataset the reading names, when it names one.
+        axis: The axis a `scope` or `measure` alternative varies, such as
+            `unit`.
+        about: The binding the alternative concerns, such as `unit:`.
+        sentence: Search's sentence for the reading, when given.
+        reason: Why the alternative is offered or, for one not available, why
+            not.
+        node: The graph node the alternative binds, when it names one.
+        active: For a `scope` alternative, whether the part reads it now.
+        available: For a `scope` alternative, whether it can be read.
+        settled_by: Who fixed the value, on a `scope` alternative of the unit
+            axis and any other alternative that carries it: `asked` (the
+            question fixed it), `assumed` (dfo-apis chose it) or `held` (a
+            described dataset holds it); another string from a newer server;
+            None where the server leaves it out.
+        caveats: Codes for how the alternative's figures differ.
+        rows: The rows the reading holds, when the server counts them.
+        rows_exact: Whether `rows` is exact.
+        raw: The server's alternative object, decoded and untouched; an `edit`
+            alternative's `edit` and `ask` are here.
+
+    Two alternatives are equal when every attribute is, `raw` compared as
+    canonical JSON, so the order of its members does not count, as the
+    TypeScript client compares them.
+    """
+
+    relation: str
+    label: str
+    dataset: str | None = None
+    axis: str | None = None
+    about: str | None = None
+    sentence: str | None = None
+    reason: str | None = None
+    node: str | None = None
+    active: bool | None = None
+    available: bool | None = None
+    settled_by: SettledBy | str | None = None
+    caveats: tuple[str, ...] = ()
+    rows: int | None = None
+    rows_exact: bool | None = None
+    raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
+
+    @override
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Alternative):
+            return NotImplemented
+        return _compared(self) == _compared(other)
+
+    @override
+    def __hash__(self) -> int:
+        # `raw` is left out, so equal alternatives hash equal.
+        return hash(_compared(self)[:-1])
+
+    @override
+    def __repr__(self) -> str:
+        return _joined("Alternative", self.relation, _quoted(self.label), self.dataset)
+
+
+def _compared(alternative: Alternative) -> tuple[object, ...]:
+    """What `Alternative` equality compares: each attribute, and `raw` as
+    canonical JSON, or as it is when JSON has no form for it."""
+    try:
+        raw: object = jcs_text(alternative.raw)
+    except (TypeError, ValueError):
+        raw = alternative.raw
+    return (
+        *(
+            getattr(alternative, each.name)
+            for each in fields(alternative)
+            if each.compare
+        ),
+        raw,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class NextRequest:
+    """A request a `/v2` refusal names as the one to make next.
+
+    Attributes:
+        method: The HTTP method, such as `GET`.
+        href: The path or URL to send it to, such as `/v2`.
+        body: The JSON body to send, when it takes one.
+        tool: The MCP tool that makes the same request, when one does.
+    """
+
+    method: str
+    href: str
+    body: Mapping[str, Any] | None = field(default=None, compare=False)
+    tool: str | None = None
+
+    @override
+    def __repr__(self) -> str:
+        return _joined("NextRequest", f"{self.method} {self.href}", self.tool)
+
+
+@dataclass(frozen=True, slots=True)
+class Refusal:
+    """Why a `/v2` answer, or one of its parts, holds no reading.
+
+    Attributes:
+        code: The refusal's code, such as `catalogue_question`.
+        action: `retry`, `fix` or `stop`: whether asking again can help.
+        detail: The server's explanation.
+        next: The requests the refusal names as the ones to make next.
+        alternatives: The readings the refusal offers instead.
+    """
+
+    code: str
+    action: str
+    detail: str | None = None
+    next: tuple[NextRequest, ...] = ()
+    alternatives: tuple[Alternative, ...] = ()
+
+    @override
+    def __repr__(self) -> str:
+        return _joined("Refusal", self.code, self.action)
+
+
 # `match_args=False` on every part keeps the dataclass from declaring an empty
 # `__match_args__` on `Part`, which type checkers would hold each subclass to, and
 # `repr=False` on each subclass keeps `Part.__repr__` in place of a generated one.
@@ -570,6 +711,10 @@ class Part:
         sources: The sources the part's answer can read from, in Search's
             order; `answer.follow` follows an offered one. Empty when Search
             lists none.
+        alternatives: The other readings a `/v2` answer offers beside the
+            part, in the server's order; empty for a `/api/v1` answer.
+        alternatives_truncated: Whether the server left out alternatives it
+            found.
         raw: The server's part object, decoded and untouched.
     """
 
@@ -582,6 +727,8 @@ class Part:
     operations: tuple[RequestedOperation, ...] = ()
     assumptions: tuple[Assumption, ...] = ()
     sources: tuple[PartSource, ...] = ()
+    alternatives: tuple[Alternative, ...] = ()
+    alternatives_truncated: bool = False
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
 
     @override
@@ -633,13 +780,15 @@ class NoDataPart(Part):
     """A part with no reading. Matches as `NoDataPart(reason)`.
 
     `options` lists the choices that settle the part, when it awaits a choice of
-    place or source. It is empty otherwise.
+    place or source. It is empty otherwise. `refusal` is the refusal of a
+    `/v2` answer's part, whose code is `reason`; None for a `/api/v1` answer.
     """
 
     __match_args__ = ("reason",)
     reason: NoDataReason | str
     message: str | None = None
     options: tuple[Option, ...] = ()
+    refusal: Refusal | None = None
 
     @override
     def _shown(self) -> tuple[str | None, ...]:
@@ -654,11 +803,14 @@ class UnsupportedPart(Part):
     """A part understood but not supported. Matches as `UnsupportedPart(reason)`.
 
     `reason` is the refusal code. `message` is the server's explanation.
+    `refusal` is the refusal of a `/v2` answer's part; None for a `/api/v1`
+    answer.
     """
 
     __match_args__ = ("reason",)
     reason: str
     message: str | None = None
+    refusal: Refusal | None = None
 
     @override
     def _shown(self) -> tuple[str | None, ...]:
@@ -996,3 +1148,10 @@ type GraphNode = (
     | OtherNode
 )
 """One graph node as the server sends it, told apart by its `kind`."""
+
+
+# The data path a client fetches a dataset id through.
+type DataApi = Literal["v1", "v2"]
+
+# The Search path a client posts `search` through.
+type SearchApi = Literal["v1", "v2"]

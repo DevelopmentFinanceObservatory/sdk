@@ -80,7 +80,7 @@ const NAMED_ENUMS: Record<string, { path: readonly string[]; doc: string }> = {
     doc: "Why Search declined a question.",
   },
   ResolveKind: {
-    path: ["graph_api__resolve_models__ResolveRequest", "properties", "kinds", "items"],
+    path: ["GraphResolveRequest", "properties", "kinds", "items"],
     doc: "A kind of graph node a name can resolve to.",
   },
 };

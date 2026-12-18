@@ -6,13 +6,13 @@ import { envFrom } from "../src/config/env.ts";
 import { ContractError, DfoTimeoutError, VersionUnavailableError } from "../src/core/errors.ts";
 import { fetchDataset, VERSIONS_PAGE_BUDGET } from "../src/datasets/resolve.ts";
 import type { ProgressEvent } from "../src/datasets/operation.ts";
-import { DatasetRef, isDerived } from "../src/core/ref.ts";
+import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
 import { DfoWarning } from "../src/core/warnings.ts";
 import type { DatasetRefJson } from "../src/core/ref.ts";
 import { Transport } from "../src/http/transport.ts";
 import { mint, resume } from "./builds.ts";
 import { scenario, scenarioBytes, stepOf } from "./replay.ts";
-import { json, mockFetch, problem } from "./support.ts";
+import { json, mockFetch, problem, specMember } from "./support.ts";
 
 const BASE = "https://api.example/api";
 const OP = `op_${"a".repeat(64)}`;
@@ -702,13 +702,16 @@ describe("a stored version's lookup order", () => {
    *  totals. */
   const stored = async (isCut = true) => {
     const record = await scenario("fetch-ref");
-    const saved = structuredClone(stepOf(record, 0, "fetch").ref) as DatasetRefJson;
+    const saved = structuredClone(stepOf(record, 0, "fetch").ref) as Extract<
+      DatasetRefJson,
+      { format_version: 1 }
+    >;
     const { rendering } = saved.members[0]!.artifact;
     if (isCut) rendering.without_party_totals = true;
     else delete rendering.without_party_totals;
     const ref = DatasetRef.fromJSON(saved);
     const member = ref.members[0]!;
-    assert.ok(!isDerived(member));
+    assert.ok(isDatasetMember(member));
     return {
       ref,
       member,
@@ -828,7 +831,7 @@ describe("a stored version's lookup order", () => {
     const { transport, warnings } = client(fetch);
     const dataset = await fetchDataset(transport, ref);
     assert.equal(seen[6]!.method, "POST");
-    assert.equal(dataset.ref.members[0]!.digest, digest);
+    assert.equal(specMember(dataset.ref.members[0]).digest, digest);
     assert.equal(dataset.rowCount, 30);
     assert.deepEqual(
       warnings.map((warning) => warning.code),
@@ -839,7 +842,7 @@ describe("a stored version's lookup order", () => {
   for (const strict of [false, true]) {
     test(`warns that a rebuilt file has another digest, naming both, and returns it${strict ? " under strict" : ""}`, async () => {
       const { ref, manifest, parquet } = await stored();
-      const saved = ref.toJSON();
+      const saved = ref.toJSON() as Extract<DatasetRefJson, { format_version: 1 }>;
       const held = `sha256:${"0".repeat(64)}`;
       saved.members[0]!.artifact.digest = held;
       const served = String(
@@ -848,7 +851,7 @@ describe("a stored version's lookup order", () => {
       const { fetch } = mockFetch(expired, json(manifest), ...download(parquet));
       const { transport, warnings } = client(fetch);
       const dataset = await fetchDataset(transport, DatasetRef.fromJSON(saved), { strict });
-      assert.equal(dataset.ref.members[0]!.digest, served);
+      assert.equal(specMember(dataset.ref.members[0]).digest, served);
       assert.equal(warnings.length, 1);
       const [warning] = warnings;
       // The client's own warning: the server attached nothing to the manifest.

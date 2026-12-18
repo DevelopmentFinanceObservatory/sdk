@@ -51,8 +51,17 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install '3.12'
 
+      - name: Check out API history for the deployed commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: DevelopmentFinanceObservatory/apis
+          ref: main
+          fetch-depth: 0
+          path: apis
+          persist-credentials: false
+
       - name: Check that production serves what this release calls
-        run: uv run --python 3.12 python ../scripts/release_preflight.py
+        run: uv run --python 3.12 python ../scripts/release_preflight.py --apis ../apis
 
   # The full CI on the tagged commit, path filters off. ci.yml's changes job
   # asks for pull-requests: read, and a called workflow gets no more than this.

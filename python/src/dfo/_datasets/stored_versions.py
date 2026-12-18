@@ -20,7 +20,13 @@ from typing import Any, cast, override
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import ContractError, InvalidRequestError, client_error
 from dfo._core.parse import require, violation
-from dfo._core.refs import OPS_ID, DatasetRef, DerivedRefMember, load_ref
+from dfo._core.refs import (
+    OPS_ID,
+    DatasetRef,
+    DerivedRefMember,
+    load_ref,
+    member_version,
+)
 from dfo._core.refusals import describing
 from dfo._core.types import (
     CONTENT_VERSION,
@@ -291,7 +297,7 @@ def _ref_ids(ref: DatasetRef) -> Iterator[str]:
         if isinstance(member, DerivedRefMember):
             yield from (root.spec_id for root in member.roots)
         else:
-            yield member.spec.spec_id
+            yield member_version(member)[0]
 
 
 def _refusal(message: str) -> InvalidRequestError:

@@ -83,6 +83,19 @@ export type ClientOptions = {
   onWarning?: WarningHandler;
   /** Sends a secret key from a browser page or worker, where every visitor can read it. */
   dangerouslyAllowBrowser?: boolean;
+  /** `"v2"` makes `fetch` of a dataset id, a `spec_` or `ops_` string, go through the `/v2` data
+   *  path and return the same `Dataset` a `/api/v1` fetch with `layout: "frame"` returns. Every
+   *  other target keeps the `/api/v1` path. Unset, the client reads `DFO_DATA_API`, else takes
+   *  `"v1"`. */
+  dataApi?: "v1" | "v2";
+  /** The URL `/v2` paths resolve under when `dataApi` is `"v2"`, on the base URL's origin, such
+   *  as `https://developmentfinance.org/v2`. Unset, the client reads `DFO_V2_BASE_URL`, else
+   *  takes the base URL's origin followed by `/v2`. */
+  v2BaseUrl?: string;
+  /** `"v2"` makes `search` post to `/v2/search/resolve` and read the `/v2` answer into the same
+   *  `Answer`, whose definite parts name dataset ids in `answer.datasets`. It needs `dataApi:
+   *  "v2"`. Unset, the client reads `DFO_SEARCH_API`, else takes `"v1"`. */
+  searchApi?: "v1" | "v2";
 };
 
 export type RawRequestOptions = LookupOptions & {
@@ -103,6 +116,9 @@ const CLIENT_OPTIONS = declareOptions<ClientOptions>("new Client", {
   headerProvider: true,
   onWarning: true,
   dangerouslyAllowBrowser: true,
+  dataApi: true,
+  v2BaseUrl: true,
+  searchApi: true,
 });
 
 const LIMITS = declareOptions<Parameters<Client["withOptions"]>[0]>("client.withOptions", {
@@ -156,8 +172,9 @@ export class Client {
    *   character, or a header is named `X-DFO-Client` (`header_invalid`); `timeout` is not null
    *   or a number above 0, `attemptTimeout` not a finite number above 0, `maxRetries` not an
    *   integer from 0 to 10, `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an option left out, not
-   *   seconds above 0 such as `300` or `2.5` or a count from 0 to 10 in digits, or `options`
-   *   holds a key outside `ClientOptions` (`invalid_argument`).
+   *   seconds above 0 such as `300` or `2.5` or a count from 0 to 10 in digits, `searchApi`, or
+   *   `DFO_SEARCH_API` read in its place, is not `"v1"` or `"v2"`, or is `"v2"` without
+   *   `dataApi` `"v2"`, or `options` holds a key outside `ClientOptions` (`invalid_argument`).
    * @throws {InvalidRequestError} A secret key is given in a browser page or worker without
    *   `dangerouslyAllowBrowser` (`invalid_argument`).
    */
@@ -272,6 +289,13 @@ export class Client {
    * series out for missing data issues one `SeriesLeftOutWarning`, which
    * `strict: true` raises.
    *
+   * A client built with `dataApi: "v2"` fetches a dataset id, a `spec_` id of either identity
+   * version or an `ops_` id, through the `/v2` data path: the version request with
+   * `Prefer: wait`, the job it hands back when the build outlasts the wait, and the version's
+   * canonical Parquet. It returns a Dataset of one member in the frame layout, made from the
+   * version's facts and the Parquet, and takes `strict`, `timeout` and `signal` alone. A
+   * `/api/v1` client refuses a dataset id.
+   *
    * A share, or the URL of its page or embed such as `https://developmentfinance.org/s/k3Qx8vTa`,
    * reads the frame its slot shows now, or with `asOf` the one it showed then, in the frame
    * layout, and the dataset's text form names the share, slot, card title and day. It takes
@@ -313,11 +337,11 @@ export class Client {
   fetch(target: Recipe, options?: RecipeFetchOptions): Promise<Dataset>;
   fetch(target: Share | ShareUrl, options?: ShareFetchOptions): Promise<Dataset>;
   fetch(
-    target: Spec | DatasetRef | Recipe | Share | ShareUrl,
+    target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
     options?: Pick<CallOptions, "signal" | "timeout" | "strict">,
   ): Promise<Dataset>;
   async fetch(
-    target: Spec | DatasetRef | Recipe | Share | ShareUrl,
+    target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
     options: FetchOptions = {},
   ): Promise<Dataset> {
     return fetchDataset(this.#transport, target, options, withEntityDcids);
@@ -425,7 +449,8 @@ export class Client {
    * Save `JSON.stringify(check)` with what you built. Later, check the same targets again and
    * read again only the specs `check.changedSince(StoredVersions.fromJSON(saved))` names. The
    * check is read-only, and DFO learns of newer source data from stored reads and imports, never
-   * from the check. Edge caches may answer a repeated check for up to five minutes.
+   * from the check. Edge caches may answer a repeated check for up to five minutes. The check
+   * reads the v1 heads route (`GET /datasets/heads`) whatever `dataApi` is set to.
    *
    * @throws {InvalidRequestError} `targets` is not an array of specs, DatasetRefs, Datasets and
    *   Recipes, names no spec or more than 64, or a recipe root reads a frame DFO computed, which

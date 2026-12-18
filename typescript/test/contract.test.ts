@@ -165,7 +165,7 @@ const checks = (answer: Answer): readonly (string | null)[] => {
 
 /** The index of each part other than `part` whose reading (`partReading`), ready entries'
  *  `asked` or series code differs between the two answers, or that only one of them holds, as
- *  spec-kit's `tools/validate_client_contract.py` `changed_parts` gives it. The series codes are
+ *  the API repository's `contract/tools/validate_client_contract.py` `changed_parts` gives it. The series codes are
  *  those each answer checks its parts against, so the client's own carried codes are compared. */
 function changedParts(before: Answer, after: Answer, part: number): number[] {
   const held = checks(before);

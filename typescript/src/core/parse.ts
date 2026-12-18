@@ -88,6 +88,88 @@ export type PartFacts = {
   /** The sources the part's answer can read from, one per item of its `sources` in order, so a
    *  row's index is its index in the response; empty when Search lists none. */
   readonly sources: readonly PartSource[];
+  /** The other readings an answer from `/v2/search/resolve` offers beside the part, in the
+   *  server's order; empty for a `/api/v1` answer. */
+  readonly alternatives: readonly Alternative[];
+  /** Whether the server left out alternatives it found. */
+  readonly alternativesTruncated: boolean;
+  /** The refusal of a no-data or unsupported part of an answer from `/v2/search/resolve`, whose
+   *  code is the part's reason; null otherwise. */
+  readonly refusal: Refusal | null;
+};
+
+/** Who fixed the value an alternative offers: the question (`asked`), dfo-apis (`assumed`) or
+ *  a described dataset (`held`); another string from a newer server. */
+export type SettledBy = "asked" | "assumed" | "held" | (string & {});
+
+/**
+ * Another reading an answer from `/v2/search/resolve` offers beside a part, by its relation to
+ * the part. The members a relation does not carry are null, `caveats` empty.
+ */
+export type Alternative = {
+  /** `measure` (another measure of the same quantity), `related` (a related quantity),
+   *  `nearest` (the nearest reading that holds data), `alternate` (another reading of the
+   *  words), `scope` (another value on one of the part's axes) or `edit` (a change to ask for);
+   *  another string from a newer server. */
+  readonly relation:
+    "measure" | "related" | "nearest" | "alternate" | "scope" | "edit" | (string & {});
+  /** The reading as the user reads it. */
+  readonly label: string;
+  /** The id of the dataset the reading names, when it names one. */
+  readonly dataset: string | null;
+  /** The axis a `scope` or `measure` alternative varies, such as `unit`. */
+  readonly axis: string | null;
+  /** The binding the alternative concerns, such as `unit:`. */
+  readonly about: string | null;
+  /** Search's sentence for the reading. */
+  readonly sentence: string | null;
+  /** Why the alternative is offered or, for one not available, why not. */
+  readonly reason: string | null;
+  /** The graph node the alternative binds. */
+  readonly node: string | null;
+  /** For a `scope` alternative, whether the part reads it now. */
+  readonly active: boolean | null;
+  /** For a `scope` alternative, whether it can be read. */
+  readonly available: boolean | null;
+  /** Who fixed the value, on a `scope` alternative of the unit axis and any other alternative
+   *  that carries it: `asked` (the question fixed it), `assumed` (dfo-apis chose it) or `held`
+   *  (a described dataset holds it). Null where the server leaves it out. */
+  readonly settledBy: SettledBy | null;
+  /** Codes for how the alternative's figures differ. */
+  readonly caveats: readonly string[];
+  /** The rows the reading holds, when the server counts them. */
+  readonly rows: number | null;
+  /** Whether `rows` is exact. */
+  readonly rowsExact: boolean | null;
+  /** The server's alternative object, untouched; an `edit` alternative's `edit` and `ask` are
+   *  here. */
+  readonly raw: Readonly<Record<string, unknown>>;
+};
+
+/** A request a `/v2` refusal names as the one to make next. */
+export type NextRequest = {
+  /** The HTTP method, such as `GET`. */
+  readonly method: string;
+  /** The path or URL to send it to, such as `/v2`. */
+  readonly href: string;
+  /** The JSON body to send, when it takes one. */
+  readonly body: Readonly<Record<string, unknown>> | null;
+  /** The MCP tool that makes the same request, when one does. */
+  readonly tool: string | null;
+};
+
+/** Why an answer from `/v2/search/resolve`, or one of its parts, holds no reading. */
+export type Refusal = {
+  /** The refusal's code, such as `catalogue_question`. */
+  readonly code: string;
+  /** `retry`, `fix` or `stop`: whether asking again can help. */
+  readonly action: string;
+  /** The server's explanation. */
+  readonly detail: string | null;
+  /** The requests the refusal names as the ones to make next. */
+  readonly next: readonly NextRequest[];
+  /** The readings the refusal offers instead. */
+  readonly alternatives: readonly Alternative[];
 };
 
 /** A part's facts, read afresh on each call. `answer.facts[i]` is `partFacts(answer.parts[i])`. */
@@ -107,6 +189,9 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
     operations: operationsOf(part["operations"]),
     warnings: warningsOf(part["warnings"]),
     sources: sourcesOf(part["sources"]),
+    alternatives: alternativesOf(part["alternatives"]),
+    alternativesTruncated: part["alternatives_truncated"] === true,
+    refusal: refusalOf(part["refusal"]),
   });
 }
 
@@ -234,15 +319,10 @@ function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]
 
 type Param = NonNullable<Warning["params"]>[string];
 
-const isParam = (value: unknown): value is Param =>
-  typeof value === "number" ||
-  typeof value === "string" ||
-  (Array.isArray(value) && value.every((item) => typeof item === "string"));
-
+/** A warning's `params` with every JSON value kept, as the Python client keeps them. The
+ *  generated type lists only the shapes the API sends today; the wire holds any JSON. */
 function paramsOf(value: Record<string, unknown>): Record<string, Param> {
-  const params: Record<string, Param> = {};
-  for (const [name, param] of Object.entries(value)) if (isParam(param)) params[name] = param;
-  return params;
+  return { ...value } as Record<string, Param>;
 }
 
 /** Search's warnings in a JSON array: an answer's `diagnostics.warnings` or a part's. A warning
@@ -298,4 +378,59 @@ export function parsedInputOf(value: unknown): ParsedInput | null {
     parts.push(part);
   }
   return { ...value, kind: "parsed", parts };
+}
+
+const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
+
+/** The alternatives of a `/v2` part or refusal, one per object in the list. A member of another
+ *  JSON type reads as absent. */
+export function alternativesOf(value: unknown): readonly Alternative[] {
+  return Object.freeze(
+    objects(value).map((item): Alternative => {
+      const dataset = item["dataset"];
+      const rows = item["rows"];
+      return Object.freeze({
+        relation: text(item["relation"]) ?? "",
+        label: text(item["label"]) ?? "",
+        dataset: isRecord(dataset) ? text(dataset["id"]) : null,
+        axis: text(item["axis"]),
+        about: text(item["about"]),
+        sentence: text(item["sentence"]),
+        reason: text(item["reason"]),
+        node: text(item["node"]),
+        active: flag(item["active"]),
+        available: flag(item["available"]),
+        settledBy: text(item["settled_by"]),
+        caveats: Object.freeze(strings(item["caveats"])),
+        rows: typeof rows === "number" && Number.isInteger(rows) ? rows : null,
+        rowsExact: flag(item["rows_exact"]),
+        raw: frozenJson(item),
+      });
+    }),
+  );
+}
+
+/** A `/v2` refusal, or null when the value is not an object naming a code. */
+export function refusalOf(value: unknown): Refusal | null {
+  if (!isRecord(value) || typeof value["code"] !== "string") return null;
+  return Object.freeze({
+    code: value["code"],
+    action: text(value["action"]) ?? "",
+    detail: text(value["detail"]),
+    next: Object.freeze(
+      objects(value["next"]).flatMap((item): NextRequest[] => {
+        const { method, href, body } = item;
+        if (typeof method !== "string" || typeof href !== "string") return [];
+        return [
+          Object.freeze({
+            method,
+            href,
+            body: isRecord(body) ? frozenJson(body) : null,
+            tool: text(item["tool"]),
+          }),
+        ];
+      }),
+    ),
+    alternatives: alternativesOf(value["alternatives"]),
+  });
 }

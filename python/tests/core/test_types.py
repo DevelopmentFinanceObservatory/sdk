@@ -10,7 +10,14 @@ import pytest
 from dfo._core.errors import InvalidRequestError
 from dfo._core.json_text import JSON_MAX_DEPTH
 from dfo._core.parse import parse_citation, parse_parts
-from dfo._core.refs import DatasetRef, DerivedRefMember, Groupby, Member, RefMember
+from dfo._core.refs import (
+    DatasetRef,
+    DerivedRefMember,
+    Groupby,
+    Member,
+    RefMember,
+    VersionRefMember,
+)
 from dfo._core.types import DefinitePart, FormatError, Rendering, Spec
 from tests._data import CONTRACT, load
 from tests.rule_vectors import ids, vectors
@@ -36,11 +43,32 @@ def written(ref_json: dict[str, Any]) -> dict[str, Any]:
     `without_party_totals: true`, whichever spelling it was read in."""
     ref_json = json.loads(json.dumps(ref_json))
     for member in ref_json["members"]:
+        if "artifact" not in member:
+            continue
         rendering = member["artifact"]["rendering"]
         if rendering.pop("party_totals", None) is False:
             rendering.pop("without_party_totals", None)
             rendering["without_party_totals"] = True
     return ref_json
+
+
+def test_a_ref_naming_an_identity_version_2_id_round_trips() -> None:
+    """Identity version 1 and version 2 `spec_` ids share one grammar, so a ref
+    member that names a `/v2` dataset and version reads and writes back."""
+    ref_json = example(CONTRACT / "refs" / "ref-one-member.json")["ref"]
+    old_id = ref_json["members"][0]["spec"]["spec_id"]
+    v2_id, v2_version = (
+        "spec_0c41acf54a7c0d2e74ef665e261f5cfa",
+        "cv_e41f0eed4c2657bedc73118f49f188cd",
+    )
+    text = json.dumps(ref_json).replace(old_id, v2_id)
+    ref_json = json.loads(text)
+    ref_json["members"][0]["content_version"] = v2_version
+    ref = DatasetRef.from_json(json.dumps(ref_json))
+    member = ref.members[0]
+    assert isinstance(member, RefMember)
+    assert (member.spec.spec_id, member.content_version) == (v2_id, v2_version)
+    assert DatasetRef.from_json(ref.to_json()) == ref
 
 
 @pytest.mark.parametrize("path", ACCEPTED, ids=lambda path: path.stem)
@@ -111,7 +139,7 @@ def _edited(ref: dict[str, Any], pointer: str, value: object) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("pointer", "value"),
     [
-        ("/format_version", 3),
+        ("/format_version", 4),
         ("/format_version", True),
         ("/extra", 1),
         ("/members/0/parts", [""]),
@@ -433,3 +461,66 @@ def test_a_rendering_matches_on_format_bundle_and_frame(
     selector: Rendering, server: dict[str, Any], matches: bool
 ) -> None:
     assert selector.matches(server) is matches
+
+
+_V2_REF = {
+    "format_version": 3,
+    "members": [
+        {
+            "dataset": "spec_0c41acf54a7c0d2e74ef665e261f5cfa",
+            "version": "cv_e41f0eed4c2657bedc73118f49f188cd",
+        }
+    ],
+}
+
+
+def test_a_ref_of_version_members_round_trips_in_format_3() -> None:
+    ref = DatasetRef.from_json(json.dumps(_V2_REF))
+    assert ref.members == (
+        VersionRefMember(
+            dataset="spec_0c41acf54a7c0d2e74ef665e261f5cfa",
+            version="cv_e41f0eed4c2657bedc73118f49f188cd",
+        ),
+    )
+    assert json.loads(ref.to_json()) == _V2_REF
+    assert ref.same_data(DatasetRef.from_json(ref.to_json()))
+    assert repr(ref) == (
+        "DatasetRef(1 member: spec_0c41acf54a7c0d2e74ef665e261f5cfa at "
+        "cv_e41f0eed4c2657bedc73118f49f188cd, exact)"
+    )
+
+
+@pytest.mark.parametrize(
+    ("pointer", "value"),
+    [
+        ("/members/0/dataset", "ops_" + "0" * 32),
+        ("/members/0/version", "ocv_" + "0" * 32),
+        ("/members/0/digest", "sha256:" + "0" * 64),
+    ],
+)
+def test_version_members_breaking_the_format_name_the_pointer(
+    pointer: str, value: str
+) -> None:
+    ref = json.loads(json.dumps(_V2_REF))
+    ref["members"][0][pointer.rsplit("/", 1)[1]] = value
+    with pytest.raises(FormatError) as raised:
+        DatasetRef.from_json(json.dumps(ref))
+    assert (raised.value.reason, raised.value.pointer) == ("format_invalid", pointer)
+
+
+def test_a_dataset_member_in_format_3_is_refused() -> None:
+    ref = accepted_ref() | {"format_version": 3}
+    with pytest.raises(FormatError) as raised:
+        DatasetRef.from_json(json.dumps(ref))
+    assert raised.value.pointer == "/members/0/dataset"
+
+
+def test_a_repeated_version_member_is_refused() -> None:
+    ref = json.loads(json.dumps(_V2_REF))
+    ref["members"].append(ref["members"][0])
+    with pytest.raises(FormatError) as raised:
+        DatasetRef.from_json(json.dumps(ref))
+    assert (raised.value.reason, raised.value.pointer) == (
+        "repeated_spec_id",
+        "/members/1/dataset",
+    )
