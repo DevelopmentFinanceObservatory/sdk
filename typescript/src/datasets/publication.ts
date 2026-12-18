@@ -447,15 +447,15 @@ function retentionOf(
   return { pinned: false, heldUntil: heldUntilOf(held["held_until"]) };
 }
 
+function isShareId(value: string): boolean {
+  return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
+}
+
 /**
  * The id of the share `target` names: a `Share`, or the URL of its page or embed, such as
  * `https://developmentfinance.org/s/k3Qx8vTa`, on any host, with a trailing slash or a query
  * allowed; null when it is neither.
  */
-function isShareId(value: string): boolean {
-  return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
-}
-
 export function shareIdIn(target: unknown): string | null {
   if (target instanceof Share) return target.id;
   if (typeof target !== "string") return null;

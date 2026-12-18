@@ -20,10 +20,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Transport.fetchSigned` refuses a URL on neither the API's origin nor the storage host with `contract_violation` before any request, through `Transport.fileTarget`, which `locate` uses for a 302's `Location` too. A request whose redirect the browser follows carries the key, `accept`, `content-type` and `prefer` alone: the `headers` option, the `headerProvider` and `X-DFO-Client` are left out.
 - A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
 - `DatasetRef.members` now includes `VersionRefMember`, a member that names a dataset and a content version without a `spec`. Code that reads `.spec` from a member narrows with `isDatasetMember` first.
+- `componentApi: "v2"`, or `DFO_COMPONENT_API=v2`, sends cards and shares to the `/v2` component routes, and `pin` and `fileUrl` cite the version there. `graphApi: "v2"`, or `DFO_GRAPH_API=v2`, sends `lookup.resolve`, `lookup.node` and `lookup.statVars` to the `/v2` node routes. Both default to `v1`.
+- `client.keep(data)` stores an exact version in an unpublished source card, and `client.cite(data)` returns a `ComponentCitation` with the citation text and the version's permanent URL. Both need `componentApi: "v2"`, and `client.cards` has them too.
+- `client.shownFrame(share, { slot, asOf })` gives the exact version a page slot draws now or drew at a date.
+- `cards.line`, `cards.bar`, `cards.table` and `cards.stat` take `select`, a record of frame columns and the values the card draws. `@developmentfinance/client/types` exports `CardSelection`, `ComponentCitation` and `ShownFrame`.
+- The client reads Parquet files with Zstandard pages, which `/v2` serves. It depends on `fzstd` 0.1.1.
+- The proxy code `route_removed` throws `NotFoundError`.
 
 ### Changed
 
-- The contract follows apis `b77ea66bc`. The OpenAPI capture is from `a0384c157` and the scenario recordings are from `878b296d`.
+- The contract follows apis `7b362f780`. The OpenAPI capture is from `56d9c5221` and the scenario recordings are from `878b296d`.
 
 #### Breaking wire changes
 

@@ -1,9 +1,9 @@
 {
- "apis_commit": "2d479b5dc60a8662d61f1257b27383a295f3d059",
+ "apis_commit": "7b362f780b6ced3c4e9a6bf0ab1d0f2365787f86",
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "218af21027903ed58dd83ee41de7143944920334825983d51f5e2caaaf8eca48",
+ "contract_sha256": "a4165834185ff67dc8390452ca9251b81c710a1f0ed2dac8fd2d5c68e59d9604",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -1042,7 +1042,7 @@
  },
  "format": 3,
  "outputs": {
-  "equality.json": "f00b08f6a3f0312bb65c05a3ab66ec202b9310ca1d8d2c8c0c8b3dae051f5d28",
+  "equality.json": "dce1097c8a47b54880b36bebb655d812db4e40f682d01dfea05f6533ab05786f",
   "probe-option-posted.json": "7691eec1a6495122dc9bf7183fb568a719cfe9c87edb9e2cb32d50c0f55e76ac",
   "probe-resubmit-candidate-chosen.json": "a323f776b8c55c2a660ae010d98a15de09db6f1cbe1012e15fd5c51a712a9000",
   "probe-resubmit-code-part.json": "3029c1c7d4f01dbb8e0223abe572f357f80c96bcaebddde30858bed9fb6aa567",

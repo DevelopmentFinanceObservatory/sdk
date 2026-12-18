@@ -355,16 +355,6 @@ export class Client {
     return fetchDataset(this.#transport, target, options, withEntityDcids);
   }
 
-  /**
-   * Keeps `data`'s exact versions fetchable by its ref with no time limit, and returns the same
-   * dataset, now pinned. Pinning cannot be undone, and each new pin counts against a daily
-   * allowance. `data.save(path)` or `data.toBytes()` keeps the rows in a file of your own instead.
-   *
-   * @throws {InvalidRequestError} `data` is not a Dataset, or holds a frame DFO computed, which
-   *   the pin route does not take (`invalid_argument`); no request is sent.
-   * @throws {QuotaExceededError} The daily pin allowance is spent (`allowance_exhausted`);
-   *   `retryAfterMs` says when it resets.
-   */
   /** Keeps one exact version with an unpublished source. */
   keep(data: Dataset | DatasetRef): Promise<Card> {
     return this.cards.keep(data);
@@ -375,6 +365,16 @@ export class Client {
     return this.cards.cite(data);
   }
 
+  /**
+   * Keeps `data`'s exact versions fetchable by its ref with no time limit, and returns the same
+   * dataset, now pinned. Pinning cannot be undone, and each new pin counts against a daily
+   * allowance. `data.save(path)` or `data.toBytes()` keeps the rows in a file of your own instead.
+   *
+   * @throws {InvalidRequestError} `data` is not a Dataset, or holds a frame DFO computed, which
+   *   the pin route does not take (`invalid_argument`); no request is sent.
+   * @throws {QuotaExceededError} The daily pin allowance is spent (`allowance_exhausted`);
+   *   `retryAfterMs` says when it resets.
+   */
   pin(data: Dataset): Promise<Dataset> {
     return pin(this.#transport, data);
   }

@@ -16,10 +16,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `dfo.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `data.save` and `dfo.load` keep every member. A ref of one version returns the same Dataset as before.
 - A `/v2` fetch of an exact version that the server moves with a 308 to its kept version returns the kept version. The Dataset's ref names the served ids, and each moved `VersionRefMember` lists the requested ids in `moved_from`, so `ref.same_data(old)` is true; the stored format writes the served ids alone. Requests that the server moves to one version make one member and download its file once. Requests that it moves to one dataset at two versions raise `FormatError` (`repeated_spec_id`), naming both requests and the served versions, since a ref holds each dataset once.
 - A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
+- `component_api="v2"`, or `DFO_COMPONENT_API=v2`, sends cards and shares to the `/v2` component routes, and `pin` and `file_url` cite the version there. `graph_api="v2"`, or `DFO_GRAPH_API=v2`, sends `lookup.resolve`, `lookup.node` and `lookup.stat_vars` to the `/v2` node routes. Both default to `v1`. `Client`, `AsyncClient` and `dfo.configure` take them.
+- `dfo.keep(data)` stores an exact version in an unpublished source card, and `dfo.cite(data)` returns a `ComponentCitation` with the citation text and the version's permanent URL. Both need `component_api="v2"`, and both clients and their `cards` have them.
+- `dfo.shown_frame(share, slot=None, as_of=None)`, on both clients too, gives the exact version a page slot draws now or drew at a date.
+- `cards.line`, `cards.bar`, `cards.table` and `cards.stat` take `select`, a mapping of frame columns to the values the card draws. `dfo.types` exports `CardSelection` and `ComponentCitation`.
+- The proxy code `route_removed` raises `NotFoundError`.
 
 ### Changed
 
-- The contract follows apis `b77ea66bc`. The OpenAPI capture is from `a0384c157` and the scenario recordings are from `878b296d`.
+- The contract follows apis `7b362f780`. The OpenAPI capture is from `56d9c5221` and the scenario recordings are from `878b296d`.
 
 #### Breaking wire changes
 

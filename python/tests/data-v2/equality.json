@@ -1,7 +1,7 @@
 {
  "approved_list_sha256": "14c66f91102ae1616e5baf73eaf3e8ba5eebc14578cf3e67dc41ab6b3fb9e4bf",
  "consumer": "sdk",
- "contract_sha256": "218af21027903ed58dd83ee41de7143944920334825983d51f5e2caaaf8eca48",
+ "contract_sha256": "a4165834185ff67dc8390452ca9251b81c710a1f0ed2dac8fd2d5c68e59d9604",
  "differences": {
   "probe-option-posted.json": [
    {
