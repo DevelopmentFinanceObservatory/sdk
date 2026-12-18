@@ -1470,9 +1470,9 @@ export class Transport {
    * `JSON_BODY_MAX_BYTES`.
    *
    * `mayHaveLanded` says of the error thrown whether DFO may have done the request's work: whether
-   * any attempt was sent and then got no reply, a reply that could not be read, or a 5xx other
-   * than `capacity_exhausted`, whatever the last attempt answered. `fetch` reports a refused
-   * connection as it reports a lost one, so a refused connection counts.
+   * any attempt was sent and then got no reply, a reply that could not be read, or a 5xx,
+   * whatever the last attempt answered. `fetch` reports a refused connection as it reports a
+   * lost one, so a refused connection counts.
    *
    * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
    *   goes with a GET or HEAD, or the timeout or retry count is out of range
@@ -1555,7 +1555,7 @@ export class Transport {
             failure = rekeyed.failure;
           }
           error = this.#refusal(response, body, { method, url, key }, failure);
-          if (response.status >= 500 && error.code !== "capacity_exhausted") landed = true;
+          if (response.status >= 500) landed = true;
         }
 
         const wait = attempt < retries ? this.refusalWait(error, attempt, deadline) : undefined;

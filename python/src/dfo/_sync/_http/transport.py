@@ -682,7 +682,12 @@ def retry_after(response: httpx2.Response) -> float | None:
 
 
 # The failures of an attempt that never had a connection to send on.
-_UNSENT = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
+_UNSENT = (
+    httpx2.ConnectError,
+    httpx2.ConnectTimeout,
+    httpx2.PoolTimeout,
+    httpx2.ProxyError,
+)
 
 # The clock and the reading the attempt in flight must end by, or None when it
 # has no deadline. `_DeadlineBackend` reads it at each network operation.
@@ -1681,9 +1686,9 @@ class Transport:
 
         `may_have_landed` says of the error raised, a cancellation included,
         whether DFO may have done the request's work: whether any attempt was
-        sent and then got no reply, a reply that could not be read, or a 5xx
-        other than `capacity_exhausted`, whatever the last attempt answered. An
-        attempt that never connected did not.
+        sent and then got no reply, a reply that could not be read, or a 5xx,
+        whatever the last attempt answered. An attempt that failed to connect
+        did not, but one cancelled while it connects counts.
 
         Args:
             method: The HTTP method, in any case.
@@ -1807,10 +1812,7 @@ class Transport:
                         route=f"{method} {url}",
                         key=self._secret(),
                     )
-                    landed = earlier or (
-                        response.status_code >= 500
-                        and error.code != "capacity_exhausted"
-                    )
+                    landed = earlier or response.status_code >= 500
                     if response.status_code == 401 and not rekeyed:
                         rekeyed = True
                         if self._rekeyed(error):
@@ -1824,8 +1826,7 @@ class Transport:
                 self._sleep(wait)
                 attempt += 1
         except BaseException as raised:
-            if landed:
-                mark_landed(raised)
+            mark_landed(raised, landed)
             raise
 
     def download(

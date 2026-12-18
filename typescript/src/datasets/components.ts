@@ -62,9 +62,8 @@ function targetId(target: unknown): string {
     : shareIdOf(target, { components: true });
 }
 
-/** Throws for a reply the client cannot read, which DFO sent once it had done the work. */
 function invalid(detail: string): never {
-  throw markLanded(clientError("contract_violation", { detail }));
+  throw clientError("contract_violation", { detail });
 }
 
 function component(value: unknown): Component {
@@ -80,6 +79,15 @@ function component(value: unknown): Component {
     return invalid("The component reply names an invalid id or revision.");
   }
   return value as Component;
+}
+
+/** The component a write answered. DFO did the work even when it cannot be read. */
+function written(body: unknown): Component {
+  try {
+    return component(body);
+  } catch (error) {
+    throw markLanded(error);
+  }
 }
 
 async function get(
@@ -147,8 +155,10 @@ export async function makeComponent(
       json: state,
       deadline,
     });
-    return component(body);
+    return written(body);
   } catch (error) {
+    // DFO stored the component before a refusal that carries its validator.
+    if (error instanceof DfoError && error.problem?.["current"] !== undefined) markLanded(error);
     if (!(error instanceof DfoError) || error.code !== "subject_inactive") throw error;
     throw withHint(
       error,
@@ -341,20 +351,32 @@ async function validated(
   return { body, tag };
 }
 
+/** Changes one page, and adds to `left` that DFO may have changed it when the request throws and may
+ *  have landed. */
 async function change(
   transport: Transport,
   { page, tag }: { page: Component; tag: string },
   patch: Record<string, unknown>,
+  left: string[],
   deadline: number,
 ): Promise<Component> {
-  const { body } = await transport.request({
-    url: `${base(transport)}/components/${page.id}`,
-    method: "PATCH",
-    headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
-    json: patch,
-    deadline,
-  });
-  return component(body);
+  try {
+    const { body } = await transport.request({
+      url: `${base(transport)}/components/${page.id}`,
+      method: "PATCH",
+      headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
+      json: patch,
+      deadline,
+    });
+    return written(body);
+  } catch (error) {
+    if (mayHaveLanded(error))
+      left.push(
+        `DFO may have changed the page ${page.id} at ${pageUrl(transport, page.id)}. Read it ` +
+          "before you withdraw a copy or try again.",
+      );
+    throw error;
+  }
 }
 
 /**
@@ -391,7 +413,8 @@ const notReplaceable = (id: string): InvalidRequestError =>
  *   (`share_not_replaceable`).
  * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
  *   published before it, and says when DFO may hold a component whose id the client
- *   never saw.
+ *   never saw or may have changed the page. An error that is not a `DfoError`, such as one the
+ *   caller's own warning handler throws, gets no added text.
  */
 export async function shareV2(
   transport: Transport,
@@ -481,7 +504,7 @@ async function publish(
   if (edit !== undefined)
     return shareValue(
       transport,
-      await change(transport, edit, { items: selected }, deadline),
+      await change(transport, edit, { items: selected }, left, deadline),
       true,
       copies,
     );
@@ -489,8 +512,8 @@ async function publish(
   const page = await makeSeen(transport, state, "the page", left, deadline);
   const url = pageUrl(transport, page.id);
   left.push(
-    `DFO published the page ${page.id} at ${url} before this error. With the credential that made ` +
-      `it, client.unshare("${url}") takes it down.`,
+    `DFO published the page ${page.id} at ${url} before this error. Its owner can take it ` +
+      `down with client.unshare("${url}").`,
   );
   return await createdShare(transport, page, selected, drawings, copies, deadline);
 }
@@ -591,8 +614,10 @@ export async function snapshotV2(
 ): Promise<Share> {
   const edit = await editable(transport, target, deadline);
   const copies = copiesOf(target);
-  return await telling(transport, copies, [], async () => {
-    const page = await change(transport, edit, { fix: true, require_snapshot: true }, deadline);
+  const left: string[] = [];
+  return await telling(transport, copies, left, async () => {
+    const patch = { fix: true, require_snapshot: true };
+    const page = await change(transport, edit, patch, left, deadline);
     const expanded = await readRevision(transport, page, deadline);
     checkPage(expanded, items(page));
     return shareValue(transport, expanded, false, copies);
@@ -682,7 +707,8 @@ function leftBehind(
   return (
     `${told.join(" ")} GET ${route}?owner=me lists a component made with a key or guest token, and ` +
     `the same credential withdraws it, once no page shows it, with DELETE ${route}/<id> and its ` +
-    "ETag in If-Match. One made without either has no owner and cannot be withdrawn."
+    "ETag in If-Match. Once a guest's components have moved to an account, that takes the " +
+    "account's key. One made without either has no owner and cannot be withdrawn."
   );
 }
 

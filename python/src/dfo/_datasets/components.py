@@ -85,6 +85,15 @@ def _body(response: httpx2.Response) -> Mapping[str, Any]:
     return result
 
 
+def _written(response: httpx2.Response) -> Mapping[str, Any]:
+    """The component a write answered. DFO did the work even when it cannot be read."""
+    try:
+        return _body(response)
+    except DfoError as error:
+        mark_landed(error)
+        raise
+
+
 async def _get(
     transport: AsyncTransport,
     component_id: str,
@@ -148,6 +157,8 @@ async def create_component(
             deadline=deadline,
         )
     except DfoError as error:
+        if "current" in (error.problem or {}):  # DFO stored it, then could not draw it
+            mark_landed(error)
         if error.code != "subject_inactive":
             raise
         raise with_hint(
@@ -157,11 +168,7 @@ async def create_component(
             "the component again only once the move has finished and the component "
             "is not there.",
         ) from error
-    try:
-        return _body(response)
-    except DfoError as error:
-        mark_landed(error)
-        raise
+    return _written(response)
 
 
 def stored_version(ref: DatasetRef) -> tuple[str, str]:
@@ -379,21 +386,30 @@ async def _change(
     component_id: str,
     tag: str,
     patch: Mapping[str, Any],
+    left: list[str],
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    response = await transport.request(
-        "PATCH",
-        f"{_base(transport)}/components/{component_id}",
-        headers={
-            "If-Match": tag,
-            "Content-Type": "application/merge-patch+json",
-            **_PRECISE,
-        },
-        json=dict(patch),
-        deadline=deadline,
+    """Change one page, and add to `left` that DFO may have changed it when the
+    request raises and may have landed."""
+    told = (
+        f"DFO may have changed the page {component_id} at "
+        f"{_page_url(transport, component_id)}. Read it before you withdraw a copy or "
+        "try again."
     )
-    return _body(response)
+    with _noting(left, told):
+        response = await transport.request(
+            "PATCH",
+            f"{_base(transport)}/components/{component_id}",
+            headers={
+                "If-Match": tag,
+                "Content-Type": "application/merge-patch+json",
+                **_PRECISE,
+            },
+            json=dict(patch),
+            deadline=deadline,
+        )
+        return _written(response)
 
 
 async def _replaceable(
@@ -440,8 +456,9 @@ async def share_v2(
             page that is not live (`share_not_replaceable`).
         DfoError: Whatever a write raised. The message names the live copies of
             cards this call published before it, and says when DFO may hold a
-            component whose id the client never saw. Any other exception, such as a
-            cancellation, carries the same text as a note.
+            component whose id the client never saw or may have changed the page.
+            Any other exception, such as a cancellation, carries the same text as a
+            note.
     """
     if isinstance(cards, Card):
         cards = [cards]
@@ -533,7 +550,7 @@ async def _publish(
     if edited is not None:
         page_id, tag = edited
         body = await _change(
-            transport, page_id, tag, {"items": items}, deadline=deadline
+            transport, page_id, tag, {"items": items}, left, deadline=deadline
         )
         return _share(transport, body, True, copies)
     page: dict[str, Any] = {"kind": "page", "items": items}
@@ -542,8 +559,8 @@ async def _publish(
     body = await _create_seen(transport, page, "the page", left, deadline=deadline)
     url = _page_url(transport, body["id"])
     left.append(
-        f"DFO published the page {body['id']} at {url} before this error. With the "
-        f"credential that made it, {transport.caller}.unshare({url!r}) takes it down."
+        f"DFO published the page {body['id']} at {url} before this error. Its "
+        f"owner can take it down with {transport.caller}.unshare({url!r})."
     )
     return await _created_share(
         transport, body, items, drawings, copies, latest=latest, deadline=deadline
@@ -582,14 +599,22 @@ async def _create_seen(
 ) -> Mapping[str, Any]:
     """Create one component, and add to `left` that DFO may hold `what` when the
     create raises and may have landed."""
-    try:
+    told = (
+        f"DFO may have published {what} under an id the client does not know. "
+        "Another share call makes a new one."
+    )
+    with _noting(left, told):
         return await create_component(transport, state, deadline=deadline)
+
+
+@contextmanager
+def _noting(left: list[str], told: str) -> Generator[None]:
+    """Add `told` to `left` when the block raises and its request may have landed."""
+    try:
+        yield
     except BaseException as error:
         if may_have_landed(error):
-            left.append(
-                f"DFO may have published {what} under an id the client does not know. "
-                "Another share call makes a new one."
-            )
+            left.append(told)
         raise
 
 
@@ -662,12 +687,14 @@ async def snapshot_v2(
 ) -> Share:
     page, tag = await _editable(transport, target, deadline=deadline)
     copies = _copies_of(target)
-    with _telling(transport, copies, []):
+    left: list[str] = []
+    with _telling(transport, copies, left):
         body = await _change(
             transport,
             page["id"],
             tag,
             {"fix": True, "require_snapshot": True},
+            left,
             deadline=deadline,
         )
         expanded = await _read_revision(transport, body, deadline=deadline)
@@ -742,8 +769,9 @@ def _left_behind(
             *told,
             f"GET {route}?owner=me lists a component made with a key or guest token, "
             "and the same credential withdraws it, once no page shows it, with "
-            f"DELETE {route}/<id> and its ETag in If-Match. One made without either "
-            "has no owner and cannot be withdrawn.",
+            f"DELETE {route}/<id> and its ETag in If-Match. Once a guest's components "
+            "have moved to an account, that takes the account's key. One made without "
+            "either has no owner and cannot be withdrawn.",
         ]
     )
 

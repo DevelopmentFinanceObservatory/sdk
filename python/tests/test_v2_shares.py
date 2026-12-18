@@ -45,11 +45,17 @@ REFUSALS = {
     "bad_key": (401, "invalid_api_key"),
     "missing": (404, "not_found"),
     "broken": (500, "internal_error"),
-    "full": (503, "capacity_exhausted"),
+    "limited": (429, "rate_limited"),
 }
+STORED = {
+    "full": (503, "capacity_exhausted"),
+    "undrawn": (410, "version_withdrawn"),
+}
+UNSENT = {"unsent": httpx2.ConnectError, "untunnelled": httpx2.ProxyError}
 
 UNKNOWN = "under an id the client does not know"
-OWNERSHIP = "One made without either has no owner and cannot be withdrawn."
+CHANGED = "DFO may have changed the page"
+OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
 class PageServer:
@@ -60,8 +66,8 @@ class PageServer:
     `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`,
     `DELETE card`) to what happens to the next ones: `lost` does the work and
     drops the reply, `garbled` and `shapeless` do it and answer what the client
-    cannot read, `unsent` finds no connection, and a refusal in `REFUSALS` does no
-    work. A plain read of a
+    cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
+    finds no connection, and a refusal in `REFUSALS` does no work. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes.
     Each request takes `delay` seconds.
     """
@@ -138,9 +144,15 @@ class PageServer:
         if fault in REFUSALS:
             status, code = REFUSALS[fault]
             return httpx2.Response(status, json={"status": status, "code": code})
-        if fault == "unsent":
-            raise httpx2.ConnectError("the connection was refused", request=request)
+        if fault in UNSENT:
+            raise UNSENT[fault]("the connection was refused", request=request)
         answer = self._answer(request, name, sent)
+        if fault in STORED:
+            status, code = STORED[fault]
+            refusal = {"status": status, "code": code}
+            if fault == "undrawn":
+                refusal["current"] = '"withdraw-it"'
+            return httpx2.Response(status, json=refusal)
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
         if fault in {"garbled", "shapeless"}:
@@ -532,8 +544,11 @@ async def test_unshare_returns_when_a_concurrent_call_withdrew_the_rest() -> Non
         ("share", "POST page", ["lost", "spent"], 3, True),
         ("share", "POST card", ["lost", "none", "spent"], 1, False),
         ("share", "POST card", ["spent"], 0, False),
-        ("share", "POST card", ["full"] * 3, 0, False),
-        ("share", "POST card", ["unsent"] * 3, 0, False),
+        ("share", "POST card", ["lost", "inactive"], 0, True),
+        ("share", "POST card", ["full"] * 3, 0, True),
+        ("share", "POST card", ["undrawn"], 0, True),
+        ("share", "POST card", ["limited"] * 3, 0, False),
+        ("share", "POST card", ["unsent", "untunnelled", "unsent"], 0, False),
     ],
 )
 async def test_a_create_that_may_have_landed_is_told_of(
@@ -566,6 +581,32 @@ async def test_a_create_the_deadline_stopped_is_not_called_lost() -> None:
             await api.share(line, latest=True)
     assert "POST card" not in server.calls
     assert UNKNOWN not in str(late.value)
+
+
+async def test_a_reused_exception_keeps_no_earlier_mark() -> None:
+    server = PageServer()
+    spent = InvalidRequestError("no token")
+    after = ""
+
+    async def provider() -> dict[str, str]:
+        if server.calls and server.calls[-1] == after:
+            raise spent
+        return {}
+
+    async def share() -> str:
+        server.calls.clear()
+        with pytest.raises(InvalidRequestError) as failed:
+            await api.share(line, latest=True)
+        return str(failed.value)
+
+    async with server.client(header_provider=provider) as api:
+        line = await api.cards.line(dataset())
+        server.faults["POST card"] = ["lost"]
+        after = "POST card"
+        assert UNKNOWN in await share()
+        after = "GET card"
+        assert UNKNOWN not in await share()
+    assert server.calls == ["GET card"]
 
 
 async def test_each_concurrent_share_tells_of_its_own_create() -> None:
@@ -629,8 +670,8 @@ async def test_a_cancelled_share_names_its_copies_in_a_note(sent: bool) -> None:
     transport = httpx2.MockTransport(reply)
     async with server.client(http_transport=transport, sleep=stop) as api:
         line = await api.cards.line(dataset())
-        # A create DFO had no room for is cancelled in the wait before its retry.
-        server.faults["POST card"] = ["none", "none" if sent else "full"]
+        # A create DFO refused is cancelled in the wait before its retry.
+        server.faults["POST card"] = ["none", "none" if sent else "limited"]
         task = asyncio.create_task(api.share([line] * 2, latest=True))
         await reached.wait()
         task.cancel()
@@ -650,10 +691,12 @@ async def test_a_cancelled_share_names_its_copies_in_a_note(sent: bool) -> None:
         ("share", {"POST card": ["none", "none", "spent"]}, 2),
         ("share", {"POST page": ["lost"] * 3}, 3),
         ("replace", {"PATCH page": ["lost"] * 3}, 3),
+        ("replace", {"PATCH page": ["shapeless"]}, 3),
+        ("replace", {"PATCH page": ["forbidden"]}, 3),
+        ("snapshot", {"PATCH page": ["lost"] * 3}, 1),
         ("snapshot", {"GET expand": ["busy"] * 3}, 1),
         ("unshare", {"DELETE card": ["busy"] * 3}, 1),
     ],
-    ids=["card", "page", "replace", "snapshot", "unshare"],
 )
 async def test_a_failed_call_names_the_copies_it_left(
     call: str, faults: dict[str, list[str]], left: int
@@ -679,6 +722,8 @@ async def test_a_failed_call_names_the_copies_it_left(
     assert not any(card in message for card in before)
     assert message.count(OWNERSHIP) == 1
     assert ("unshare again" in message) is (call == "unshare")
+    changed = faults.get("PATCH page", ["forbidden"]) != ["forbidden"]
+    assert (f"{CHANGED} {live.id} at {live.url}" in message) is changed
     deleted = any(write.startswith("DELETE") for write in server.writes)
     assert deleted is (call == "unshare")
 

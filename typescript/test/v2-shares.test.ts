@@ -48,7 +48,7 @@ type Body = {
   fix?: boolean;
   revisions?: unknown[];
 };
-type Fault = "none" | "lost" | "garbled" | "shapeless" | keyof typeof REFUSALS;
+type Fault = "none" | "lost" | "garbled" | "shapeless" | "full" | "undrawn" | keyof typeof REFUSALS;
 
 const REFUSALS = {
   busy: [503, "service_unavailable"],
@@ -58,11 +58,12 @@ const REFUSALS = {
   badKey: [401, "invalid_api_key"],
   missing: [404, "not_found"],
   broken: [500, "internal_error"],
-  full: [503, "capacity_exhausted"],
+  limited: [429, "rate_limited"],
 } as const;
 
 const unknown = "under an id the client does not know";
-const ownership = /One made without either has no owner and cannot be withdrawn\./g;
+const ownership =
+  /that takes the account's key\. One made without either has no owner and cannot be withdrawn\./g;
 /** How many times a message states who can withdraw a component. */
 const rules = (message: string): number => [...message.matchAll(ownership)].length;
 
@@ -76,7 +77,7 @@ const problem = (status: number, code: string): Response =>
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
  * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
  * `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer what the
- * client cannot read, and a refusal in `REFUSALS` does no work. A plain read of
+ * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
  * a component in `undrawable` answers a problem whose `current` a withdrawal takes. Each request
  * takes `delay` milliseconds.
  */
@@ -154,6 +155,12 @@ class PageServer {
     const answer =
       request.method === "POST" ? this.#create(key, sent) : this.#answer(request, id, sent, expand);
     if (fault === "lost") throw new TypeError("the connection closed");
+    if (fault === "full") return problem(503, "capacity_exhausted");
+    if (fault === "undrawn")
+      return Response.json(
+        { status: 410, code: "version_withdrawn", current: '"withdraw-it"' },
+        { status: 410 },
+      );
     if (fault === "garbled" || fault === "shapeless")
       return new Response(fault === "garbled" ? "<p>" : "{}", { status: 201 });
     return answer;
@@ -539,7 +546,10 @@ const creates: ["POST card" | "POST page", Fault[], number, boolean][] = [
   ["POST page", ["lost", "spent"], 3, true],
   ["POST card", ["lost", "none", "spent"], 1, false],
   ["POST card", ["spent"], 0, false],
-  ["POST card", ["full", "full", "full"], 0, false],
+  ["POST card", ["lost", "inactive"], 0, true],
+  ["POST card", ["full", "full", "full"], 0, true],
+  ["POST card", ["undrawn"], 0, true],
+  ["POST card", ["limited", "limited", "limited"], 0, false],
 ];
 for (const [request, faults, made, warned] of creates) {
   for (const call of request === "POST page" ? ["share"] : ["share", "replace"]) {
@@ -619,11 +629,14 @@ const failing: ["share" | "replace" | "snapshot" | "unshare", string, Fault[], n
   ["share", "POST card", ["none", "none", "spent"], 2],
   ["share", "POST page", ["lost", "lost", "lost"], 3],
   ["replace", "PATCH page", ["lost", "lost", "lost"], 3],
+  ["replace", "PATCH page", ["shapeless"], 3],
+  ["replace", "PATCH page", ["forbidden"], 3],
+  ["snapshot", "PATCH page", ["lost", "lost", "lost"], 1],
   ["snapshot", "GET expand", ["busy", "busy", "busy"], 1],
   ["unshare", "DELETE card", ["busy", "busy", "busy"], 1],
 ];
 for (const [call, request, faults, left] of failing) {
-  test(`${call} that fails at ${request} names the copies it left`, async () => {
+  test(`${call} that fails at ${request} (${faults.join()}) names the copies it left`, async () => {
     const server = new PageServer();
     const client = server.client();
     const line = await client.cards.line(stored);
@@ -645,6 +658,11 @@ for (const [call, request, faults, left] of failing) {
     for (const id of before) assert(!message.includes(id), message);
     assert.equal(rules(message), 1, message);
     assert.equal(message.includes("unshare again"), call === "unshare", message);
+    assert.equal(
+      message.includes(`DFO may have changed the page ${live.id} at ${live.url}`),
+      request === "PATCH page" && faults[0] !== "forbidden",
+      message,
+    );
     assert.equal(
       server.writes.some((write) => write.startsWith("DELETE")),
       call === "unshare",
