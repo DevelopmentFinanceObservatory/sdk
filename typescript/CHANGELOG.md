@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `Alternative.settledBy` says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); Null where the server leaves it out. `@developmentfinance/client/types` exports `SettledBy`.
 - `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
 - The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
 - The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.
@@ -65,6 +66,20 @@ If you used the unreleased `v2` branch, 19 previous wire exports are gone. In ad
 | `SearchModelsCoverageReportedShare` | `ReportedShare` |
 
 The unreleased `DatasetOption` type and the `dataset_options` field on `DefinitePart` and `NoDataPart` were removed. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
+
+A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
+
+In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
+
+`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, or of an answer whose parts name several datasets, throws `InvalidRequestError` (`invalid_argument`) before any request. The message names `const frames = []; for (const dataset of answer.datasets) frames.push(await client.fetch(dataset))`, one fetch after another, as `String(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.toJSON()` writes no `v1_request`, and `Answer.fromJSON` refuses one with `FormatError` (`format_invalid`).
+
+`answer.datasets` is typed `readonly DatasetId[]`, where `DatasetId` is `` `spec_${string}` | `ops_${string}` ``, so `client.fetch(dataset)` of each compiles. `@developmentfinance/client/types` exports `DatasetId`.
+
+A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
+
+### Fixed
+
+- An `answer.choose` or `answer.follow` of a part of a several-part answer raises `InvalidRequestError` (`choice_invalid`) when Search read the new part against another release than the other parts, since one answer holds one required `release`. Ask the question again to read every part against the same release. The answer's `release` and `as_of` were dropped before, which left a body the contract's `Answer` schema rejects.
 
 ## [0.10.0] - 2026-12-04
 

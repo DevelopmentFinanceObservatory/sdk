@@ -201,7 +201,7 @@ def test_codes_read_back_trimmed_one_per_part_in_the_lowest_format(
         (edited(lambda value: value.update(format_version=True)), "/format_version"),
         (edited(lambda value: value.update(question=5)), "/question"),
         (edited(lambda value: value.update(answer=[])), "/answer"),
-        (edited(lambda value: value.update(format_version=4)), "/format_version"),
+        (edited(lambda value: value.update(format_version=5)), "/format_version"),
         (with_codes("DT.TDS.MLAT.CD"), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD"]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", " "]), "/codes"),

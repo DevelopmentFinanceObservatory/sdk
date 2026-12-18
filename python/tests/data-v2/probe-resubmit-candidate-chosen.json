@@ -26,11 +26,68 @@
      "relation": "measure",
      "rows": 8,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_9228e0b343069b1ef9b7f8710c92b03f",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_9228e0b343069b1ef9b7f8710c92b03f",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "places": 1,
     "rows": 8,
     "rows_exact": true,
@@ -49,12 +106,55 @@
    "members": {
     "count": 1,
     "digest": "9a2c6c88a5c7db0a4c0a4c5ead745192971375fdca1fc6961c78a7097c05a801",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
+   "names": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "gross disbursements",
+     "node": "amount",
+     "role": "assumed"
+    },
+    {
+     "about": "how:dac1AidType",
+     "kind": "slot",
+     "label": "official development assistance",
+     "node": "DAC1AidType1010",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2022",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC1",
+     "node": "provenance/OECDDAC1",
+     "role": "provider_reported"
+    }
+   ],
    "open_axes": [
     {
      "axis": "dacTypeOfFinance",
      "distinct": 2,
+     "summable": false,
      "unstated": 1,
      "values": [
       {
@@ -73,13 +173,22 @@
    "status": "definite",
    "tokens": [
     {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
      "kind": "text",
      "segment": "heading",
-     "text": "Germany's "
+     "text": "'s "
     },
     {
      "kind": "measure",
-     "origin": "asked",
+     "node": "amount",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross disbursements"
     },
@@ -91,6 +200,7 @@
     {
      "about": "how:dac1AidType",
      "kind": "slot",
+     "node": "DAC1AidType1010",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -120,6 +230,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -131,6 +242,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC1",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC1"
@@ -145,6 +257,7 @@
   {
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "rows": 8,
     "rows_exact": true,
     "series": 1,
@@ -162,8 +275,55 @@
    "members": {
     "count": 1,
     "digest": "e118bc2c1c5ac817a6d4a269c5276b7d2c74f3033dde9cad5925de58239c55b4",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "place",
+     "label": "Germany",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "primary income",
+     "node": "primaryIncome",
+     "role": "asked"
+    },
+    {
+     "about": "how:fixedCapitalConsumptionBasis",
+     "kind": "slot",
+     "label": "gross of fixed capital consumption",
+     "node": "GrossOfFixedCapitalConsumption",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2022",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC1",
+     "node": "provenance/OECDDAC1",
+     "role": "provider_reported"
+    },
+    {
+     "kind": "place",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    }
+   ],
    "question": "gross national income",
    "sentence": "Germany's primary income for gross of fixed capital consumption, 2015 to 2022. Current US dollars · OECD DAC1.",
    "status": "definite",
@@ -182,6 +342,7 @@
     },
     {
      "kind": "measure",
+     "node": "primaryIncome",
      "origin": "asked",
      "segment": "heading",
      "text": "primary income"
@@ -194,6 +355,7 @@
     {
      "about": "how:fixedCapitalConsumptionBasis",
      "kind": "slot",
+     "node": "GrossOfFixedCapitalConsumption",
      "origin": "asked",
      "segment": "heading",
      "text": "gross of fixed capital consumption"
@@ -223,6 +385,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -234,6 +397,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC1",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC1"

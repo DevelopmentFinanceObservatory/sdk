@@ -29,22 +29,56 @@ reader puts the same fact:
 - a declined answer's refusal code is its `reason`, and its `next` requests
   are on `answer.refusal`.
 
-A part asked by a series code is checked against its tokens of kind `code`:
-a definite part whose code tokens are not that code alone is a gap of kind
-`no_data`, as in a `/api/v1` answer.
+A part's `tokens` are its sentence and are not read for references. A part
+asked by a series code is checked against its `names` of kind `code`: a
+definite part whose code names are not that code alone, each with `exact`
+true, is a gap of kind `no_data`, as in a `/api/v1` answer. A code name whose
+`exact` is false or missing leaves the gap, so `fetch` asks the reader to
+confirm the series.
+
+The actions on a `/v2` answer post to `/v2` alone:
+
+- a chosen candidate, or a followed alternative that names a dataset and
+  carries no edit, posts `{"base": <dataset id>}` to `/v2/search/resolve`,
+  which describes that dataset as a one-part answer with no model call; a
+  base body carries nothing else;
+- a followed alternative that carries an `edit` posts the edit to
+  `POST /v2/datasets`, then the stored dataset's id as a `base`, as above;
+- a chosen option, or a followed alternative that carries only an `ask`,
+  posts the ask.
+
+Each reply of one part replaces the chosen part alone (`replace_part`): the
+new answer keeps every other part as it was, and its status is the parts'
+shared status and its sentence the parts' sentences. An ask answered with
+another number of parts, or declined, and an alternative of a declined
+answer's refusal, are a new question, and the new answer is Search's answer
+to it whole. An ask with a coded part reads one part per part it asks, so a
+reply with another number of parts is a contract violation
+(`contract_violation`).
+
+Each reply is checked against the series codes of the request posted
+(`request_codes`): a part an ask asks by a code is a gap unless its code names
+name that code alone, each with `exact` true, whatever the answer it came from
+carried, and a described dataset's part is checked against none. An
+`Alternative` binds to its own place in the answer, and `follow` posts the
+server object the answer holds. `fetch` reads the latest version of one
+dataset whole, and refuses an answer of several datasets, or a narrowing or
+conversion, before any request.
 """
 
 import json
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
-from dfo._core.codes import CONTRACT_VIOLATION, UNEXPECTED_RESPONSE
+from dfo._core.codes import CHOICE_INVALID, CONTRACT_VIOLATION, UNEXPECTED_RESPONSE
 from dfo._core.errors import client_error
 from dfo._core.refusals import describing, trace_id_of
 from dfo._core.text import cited
-from dfo._core.timeouts import SEARCH_TIMEOUT, CallTimeout
+from dfo._core.timeouts import CLIENT_TIMEOUT, SEARCH_TIMEOUT, CallTimeout
 from dfo._core.types import (
+    SPEC_ID,
     Alternative,
     Assumption,
     Candidate,
@@ -66,15 +100,22 @@ from dfo._core.types import (
 )
 from dfo._datasets.build import response_json
 from dfo._datasets.fetch import SessionSource
-from dfo._datasets.v2 import _send
+from dfo._datasets.v2 import _object, _send, _unexpected
 from dfo._search import display as _display
 from dfo._search.answer import AsyncAnswer, _gap
-from dfo._search.structured import check_reply
+from dfo._search.answer_json import V2_FORMAT_VERSION
+from dfo._search.structured import check_reply, held_code_gap
 
 RESOLVE_V2_PATH = "/search/resolve"
-# The format `to_json` writes a `/v2` answer in.
-V2_ANSWER_FORMAT = 4
+# Route 5, which stores a definition or applies an edit.
+DATASETS_PATH = "/datasets"
 _DECLINED = "declined"
+# The statuses `Answer.status` takes in the `/v2` contract.
+_STATUSES = frozenset(
+    ("definite", "candidates", "no_data", "unsupported", "mixed", _DECLINED)
+)
+# The tool of the `next` request a part with steps and a dataset adds.
+_RUN_STEPS = "run_steps"
 # The v2 role each `role_text` a parsed entity posts reads as.
 _ROLES = {"from": "provider", "to": "recipient"}
 # The v2 role each v1 flow role key in `open_roles` reads as.
@@ -143,13 +184,33 @@ async def resolve_v2(
         ContractError: The body is not JSON (`unexpected_response`), or not an
             answer the client can read (`contract_violation`).
     """
-    session = source()
-    transport = session.transport
-    base = transport.v2_base_url
+    answer, trace_id = await _post_answer(source, body, timeout=timeout)
+    with describing(trace_id):
+        return answer_from_v2_body(
+            answer,
+            question=question,
+            source=source,
+            trace_id=trace_id,
+            codes=codes,
+        )
+
+
+def _v2_base(source: SessionSource) -> str:
+    base = source().transport.v2_base_url
     if base is None:
         raise client_error(
-            CONTRACT_VIOLATION, 'A /v2 search needs a client built with data_api="v2"'
+            CONTRACT_VIOLATION,
+            'A /v2 answer\'s requests need a client built with data_api="v2"',
         )
+    return base
+
+
+async def _post_answer(
+    source: SessionSource, body: Mapping[str, Any], /, *, timeout: CallTimeout
+) -> tuple[Any, str | None]:
+    """Post one body to `/v2/search/resolve`: the decoded answer and its trace id."""
+    base = _v2_base(source)
+    transport = source().transport
     response = await _send(
         transport,
         "POST",
@@ -169,11 +230,414 @@ async def resolve_v2(
             trace_id=trace_id_of(response),
         )
     answer = response_json(response)
-    trace_id = trace_id_of(response, answer)
+    return answer, trace_id_of(response, answer)
+
+
+async def _described(
+    source: SessionSource, dataset_id: str, /, *, timeout: CallTimeout
+) -> tuple[Mapping[str, Any], str | None]:
+    """The one-part answer `/v2/search/resolve` gives for `{"base": dataset_id}`,
+    and its trace id.
+
+    Raises:
+        ContractError: The answer is not an object of one part
+            (`contract_violation`).
+    """
+    body, trace_id = await _post_answer(source, {"base": dataset_id}, timeout=timeout)
+    parts = body.get("parts") if isinstance(body, Mapping) else None
+    if (
+        not isinstance(body, Mapping)
+        or not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], Mapping)
+    ):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"Search described {dataset_id} with no answer of one part",
+            trace_id=trace_id,
+        )
+    return body, trace_id
+
+
+async def _stored_edit(
+    source: SessionSource, edit: Mapping[str, Any], /, *, timeout: CallTimeout
+) -> str:
+    """Post an edit to `POST /v2/datasets` and return the stored dataset's id.
+
+    Raises:
+        DfoError: The server answered a problem, mapped by its `action`.
+        ContractError: The answer is not a dataset with a `spec_` id
+            (`contract_violation`), or has a status the contract does not give
+            (`unexpected_response`).
+    """
+    base = _v2_base(source)
+    transport = source().transport
+    response = await _send(
+        transport,
+        "POST",
+        f"{base}{DATASETS_PATH}",
+        json=dict(edit),
+        deadline=transport.deadline(transport.call_timeout(timeout)),
+    )
+    if response.status_code not in (200, 201):
+        raise _unexpected(response)
+    dataset = _object(response).get("id")
+    if not isinstance(dataset, str) or not SPEC_ID.fullmatch(dataset):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"POST {response.request.url.path} answered no spec_ id at /id",
+            trace_id=trace_id_of(response),
+        )
+    return dataset
+
+
+async def choose_v2(
+    answer: AsyncAnswer, index: int, chosen: Candidate | Option, /
+) -> AsyncAnswer:
+    """The answer `answer.choose` returns for a `/v2` answer: a chosen candidate
+    described in place of part `index`, or a chosen option's ask answered in
+    place of it."""
+    if isinstance(chosen, Option):
+        return await _asked(answer, index, chosen.data_query)
+    return await _described_in_place(
+        answer, index, chosen.spec.spec_id, codes=_cleared(answer._codes, index)
+    )
+
+
+def _cleared(
+    codes: Sequence[str | None] | None, index: int | None
+) -> list[str | None] | None:
+    """`codes` with part `index`'s code cleared: a described dataset's part is
+    the reader's choice, checked against no code."""
+    if codes is None:
+        return None
+    cleared = list(codes)
+    if index is not None:
+        cleared[index] = None
+    return cleared
+
+
+async def follow_v2(
+    answer: AsyncAnswer, source: int | str | Alternative, part: int | str | None, /
+) -> AsyncAnswer:
+    """The answer `answer.follow` returns for a `/v2` answer."""
+    with describing(answer.trace_id):
+        index, alternative = _followed(answer, source, part)
+    codes = _cleared(answer._codes, index)
+    edit = alternative.raw.get("edit")
+    if isinstance(edit, Mapping):
+        dataset = await _stored_edit(answer._source, edit, timeout=CLIENT_TIMEOUT)
+    elif alternative.dataset is not None:
+        dataset = alternative.dataset
+    else:
+        return await _asked(answer, index, alternative.raw["ask"])
+    return await _described_in_place(answer, index, dataset, codes=codes)
+
+
+async def _asked(
+    answer: AsyncAnswer, index: int | None, ask: Mapping[str, Any]
+) -> AsyncAnswer:
+    """Search's answer to an alternative's or option's ask, in place of part
+    `index` when it answers with one part to an ask of at most one coded part,
+    else whole, as a new question. Either way the answer holds no `/api/v1`
+    search."""
+    question = ask.get("question")
+    question = question if isinstance(question, str) else None
+    body, trace_id = await _post_answer(answer._source, ask, timeout=CLIENT_TIMEOUT)
+    parts = body.get("parts") if isinstance(body, Mapping) else None
+    asks = request_codes(ask)
+    if (
+        index is None
+        or not isinstance(body, Mapping)
+        or body.get("status") == _DECLINED
+        or not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], Mapping)
+        or (asks is not None and len(asks) != 1)
+    ):
+        with describing(trace_id):
+            return answer_from_v2_body(
+                body,
+                question=question,
+                source=answer._source,
+                trace_id=trace_id,
+                codes=asks,
+            )
+    codes: list[str | None] = (
+        [None] * len(answer.parts) if answer._codes is None else list(answer._codes)
+    )
+    codes[index] = None if asks is None else asks[0]
     with describing(trace_id):
         return answer_from_v2_body(
-            answer, question=question, source=source, trace_id=trace_id, codes=codes
+            replace_part(answer.raw, index, body),
+            question=answer.question,
+            source=answer._source,
+            trace_id=trace_id,
+            codes=None if answer._codes is None and not any(codes) else codes,
         )
+
+
+def request_codes(request: Mapping[str, Any], /) -> list[str | None] | None:
+    """The series code each part of a submitted `/v2` request asks by, in part
+    order, None for a part that names none; None for a request with no part that
+    names a code, such as a question in words or a `base`. The answer to the
+    request is checked against these codes whatever the answer it came from
+    carried."""
+    parts = request.get("parts")
+    codes = [
+        code if isinstance(code := _mapping(part).get("code"), str) and code else None
+        for part in (parts if isinstance(parts, list) else [])
+    ]
+    return codes if any(codes) else None
+
+
+async def _described_in_place(
+    answer: AsyncAnswer,
+    index: int | None,
+    dataset: str,
+    *,
+    codes: Sequence[str | None] | None,
+) -> AsyncAnswer:
+    """`answer` with part `index` replaced by Search's description of
+    `dataset`, or that description whole when `index` is None."""
+    described, trace_id = await _described(
+        answer._source, dataset, timeout=CLIENT_TIMEOUT
+    )
+    if index is None:
+        with describing(trace_id):
+            return answer_from_v2_body(
+                described,
+                question=None,
+                source=answer._source,
+                trace_id=trace_id,
+            )
+    with describing(trace_id):
+        return answer_from_v2_body(
+            replace_part(answer.raw, index, described),
+            question=answer.question,
+            source=answer._source,
+            trace_id=trace_id,
+            codes=codes,
+        )
+
+
+def replace_part(
+    answer: Mapping[str, Any], index: int, reply: Mapping[str, Any], /
+) -> dict[str, Any]:
+    """The `/v2` answer body `answer` with part `index` replaced by the one part
+    of `reply`, and every other part kept as it is.
+
+    The new body's status is the parts' shared status, else `mixed`, and it has
+    no `sentence`, so the reader joins the parts' sentences. Its warnings are
+    `answer`'s with `reply`'s added, each once, and its `next` requests
+    `answer`'s and `reply`'s, less the `run_steps` request when no part still
+    has steps and a dataset, the condition under which Search adds it.
+
+    `release` names the release every part was read against and is required.
+    The new body takes `reply`'s when the replaced part is the only one, and
+    keeps the shared value when both answers name the same. When the kept parts
+    were read against another release, the body would belong to none, so the
+    call raises `choice_invalid` and the caller asks the question again.
+    `as_of` follows `release`, and is dropped when the days differ.
+    """
+    parts = list(answer["parts"])
+    if len(parts) > 1 and answer.get("release") != reply.get("release"):
+        raise client_error(
+            CHOICE_INVALID,
+            "Search read the new part against another release than the other "
+            "parts, so one answer cannot hold them; ask the question again.",
+        )
+    part = dict(reply["parts"][0])
+    if "index" in part:
+        part["index"] = index
+    parts[index] = part
+    statuses = {each.get("status") for each in parts if isinstance(each, Mapping)}
+    body: dict[str, Any] = {
+        **{
+            name: value
+            for name, value in answer.items()
+            if name not in ("sentence", "warnings", "next", *_READ_AGAINST)
+        },
+        "status": statuses.pop() if len(statuses) == 1 else "mixed",
+        "parts": parts,
+    }
+    for name in _READ_AGAINST:
+        if name in reply and (len(parts) == 1 or answer.get(name) == reply[name]):
+            body[name] = reply[name]
+    if warnings := _joined(answer.get("warnings"), reply.get("warnings")):
+        body["warnings"] = warnings
+    stepped = any(
+        isinstance(each, Mapping) and each.get("steps") and each.get("dataset")
+        for each in parts
+    )
+    if requests := [
+        each
+        for each in _joined(answer.get("next"), reply.get("next"))
+        if stepped or each.get("tool") != _RUN_STEPS
+    ]:
+        body["next"] = requests
+    return body
+
+
+# The top-level members of a `/v2` answer that name what all its parts were
+# read against.
+_READ_AGAINST = ("release", "as_of")
+
+
+def _joined(first: object, second: object) -> list[Mapping[str, Any]]:
+    """The objects of two lists, each once, in order."""
+    joined: list[Mapping[str, Any]] = []
+    for item in (*_objects(first), *_objects(second)):
+        if item not in joined:
+            joined.append(item)
+    return joined
+
+
+def _followed(
+    answer: AsyncAnswer, source: int | str | Alternative, part: int | str | None
+) -> tuple[int | None, Alternative]:
+    """The part `follow` reads again, None for an alternative of the declined
+    answer's refusal, and the alternative it follows."""
+    if part is not None and (isinstance(part, bool) or not isinstance(part, int | str)):
+        raise client_error(CHOICE_INVALID, f"{part!r} is not an index or a key.")
+    if isinstance(source, Alternative):
+        index, alternative = _held(answer, source, part)
+    elif isinstance(source, bool) or not isinstance(source, int | str):
+        raise client_error(
+            CHOICE_INVALID, f"{source!r} is not an index, a key or an Alternative."
+        )
+    else:
+        index = _sourced_part(answer) if part is None else answer._part_named(part)
+        alternative = _source_alternative(answer.parts[index], index, source)
+    named = cited(alternative.label)
+    at = "this answer" if index is None else f"part {index}"
+    if alternative.active is True:
+        raise client_error(CHOICE_INVALID, f"{named} is what {at} reads already.")
+    if alternative.available is False:
+        raise client_error(
+            CHOICE_INVALID,
+            f"{named} cannot answer {at} ({alternative.reason or 'not available'}).",
+        )
+    if not _followable(alternative):
+        raise client_error(
+            CHOICE_INVALID, f"{named} carries no dataset, edit or ask to follow."
+        )
+    return index, alternative
+
+
+def _held(
+    answer: AsyncAnswer, alternative: Alternative, part: int | str | None
+) -> tuple[int | None, Alternative]:
+    """The part that offers `alternative`, None for the refusal of a declined
+    answer, and the alternative as this answer holds it, whose server object
+    `follow` posts.
+
+    `part` names the part, else the alternative's own place in this answer
+    binds it: the object itself, else the one place with an equal alternative.
+    A copy equal to alternatives of several places is refused, since each would
+    replace another part.
+    """
+    indices = range(len(answer.parts)) if part is None else (answer._part_named(part),)
+    places: list[tuple[int | None, Alternative]] = [
+        (index, each) for index in indices for each in _offered(answer.parts[index])
+    ]
+    if part is None and answer.refusal is not None:
+        places += [(None, each) for each in answer.refusal.alternatives]
+    for place in places:
+        if place[1] is alternative:
+            return place
+    found = [place for place in places if place[1] == alternative]
+    at = list(dict.fromkeys(index for index, _ in found))
+    if len(at) == 1:
+        return found[0]
+    named = cited(alternative.label)
+    if at:
+        listed = " and ".join(
+            "the refusal" if index is None else f"part {index}" for index in at
+        )
+        raise client_error(
+            CHOICE_INVALID,
+            f"{named} is an alternative of {listed}; name the part: "
+            "answer.follow(alternative, part=part).",
+        )
+    where = "this answer" if part is None else f"part {indices[0]}"
+    raise client_error(CHOICE_INVALID, f"{named} is not an alternative of {where}.")
+
+
+def _offered(part: Part) -> tuple[Alternative, ...]:
+    refusal = getattr(part, "refusal", None)
+    return part.alternatives + (refusal.alternatives if refusal is not None else ())
+
+
+def _followable(alternative: Alternative) -> bool:
+    """Whether an alternative names a dataset, carries an edit, or carries an
+    ask to follow."""
+    raw = alternative.raw
+    return (
+        isinstance(raw.get("edit"), Mapping)
+        or alternative.dataset is not None
+        or isinstance(raw.get("ask"), Mapping)
+    )
+
+
+def _source_rows(part: Part) -> list[tuple[PartSource, Alternative]]:
+    """A part's source rows, each with the `scope` alternative it reads."""
+    by_raw = {id(each.raw): each for each in part.alternatives}
+    return [(row, by_raw[id(row.raw)]) for row in part.sources]
+
+
+def _sourced_part(answer: AsyncAnswer) -> int:
+    """The index of the only part with a source row to follow."""
+    listed = [
+        index
+        for index, part in enumerate(answer.parts)
+        if any(
+            row.status == "offered" and not row.current and _followable(alternative)
+            for row, alternative in _source_rows(part)
+        )
+    ]
+    if len(listed) == 1:
+        return listed[0]
+    if not listed:
+        raise client_error(
+            CHOICE_INVALID, "No part of this answer has another source to follow."
+        )
+    raise client_error(
+        CHOICE_INVALID,
+        f"{len(listed)} parts of this answer have another source to follow; "
+        "name the part: answer.follow(source, part=part).",
+    )
+
+
+def _source_alternative(part: Part, index: int, key: int | str) -> Alternative:
+    """The source alternative `key` names among a part's rows: by index, else by
+    `key` (its node), else by exact label."""
+    rows = _source_rows(part)
+    if not rows:
+        raise client_error(CHOICE_INVALID, f"Part {index} lists no sources.")
+    if isinstance(key, int):
+        if 0 <= key < len(rows):
+            return rows[key][1]
+        raise client_error(
+            CHOICE_INVALID,
+            f"Source {key} is out of range; part {index} lists {len(rows)}.",
+        )
+    for found in (
+        [each for row, each in rows if row.key == key],
+        [each for row, each in rows if row.label == key],
+    ):
+        if len(found) == 1:
+            return found[0]
+        if found:
+            raise client_error(
+                CHOICE_INVALID,
+                f"{len(found)} sources of part {index} are named {cited(key)}; "
+                "name one by its index.",
+            )
+    listed = ", ".join(f"{at} = {row.key}" for at, (row, _) in enumerate(rows))
+    raise client_error(
+        CHOICE_INVALID, f"Part {index} lists no source {cited(key)}: {listed}."
+    )
 
 
 def answer_from_v2_body(
@@ -191,8 +655,9 @@ def answer_from_v2_body(
     in words is checked against no code.
 
     Raises:
-        ContractError: The body is not an object, its status is unknown, a
-            declined answer has no refusal, a part lacks a member the client
+        ContractError: The body is not an object, its status is not one the
+            contract gives, a declined answer has no refusal, any other answer
+            has no parts, a part names no status or lacks a member the client
             acts on, or, for a search by codes, the parts do not match the
             codes one to one (`contract_violation`).
     """
@@ -201,8 +666,13 @@ def answer_from_v2_body(
     status = body.get("status")
     if not isinstance(status, str):
         raise client_error(CONTRACT_VIOLATION, "The Search answer names no status")
+    if status not in _STATUSES:
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"The Search answer's status {cited(status)} is not one the /v2 "
+            "contract gives",
+        )
     warnings = _notices(body.get("warnings"))
-    saved = _saved(question, body, codes)
     if status == _DECLINED:
         refusal = _refusal(body.get("refusal"), "/refusal")
         if refusal is None:
@@ -220,12 +690,16 @@ def answer_from_v2_body(
             trace_id=trace_id,
             raw=body,
             _source=source,
-            _json=saved,
+            _json=_saved(question, body, None, trace_id),
+            _v2=True,
         )
-    parts = tuple(
-        _part(part, f"/parts/{index}")
-        for index, part in enumerate(_list(body, "parts"))
-    )
+    listed = body.get("parts")
+    if not isinstance(listed, list) or not listed:
+        raise client_error(
+            CONTRACT_VIOLATION,
+            "The Search answer has no parts, which this client acts on",
+        )
+    parts = tuple(_part(part, f"/parts/{index}") for index, part in enumerate(listed))
     if codes is not None:
         check_reply(parts, warnings, codes, years=question is None)
     gaps = tuple(
@@ -266,18 +740,23 @@ def answer_from_v2_body(
         raw=body,
         _source=source,
         _codes=tuple(codes) if codes is not None else None,
-        _json=saved,
+        _json=_saved(question, body, codes, trace_id),
+        _v2=True,
     )
 
 
 def _saved(
-    question: str | None, body: Mapping[str, Any], codes: Sequence[str | None] | None
+    question: str | None,
+    body: Mapping[str, Any],
+    codes: Sequence[str | None] | None,
+    trace_id: str | None,
 ) -> str:
-    """The answer as `to_json` writes it: format 4, holding the answer whole."""
+    """The answer as `to_json` writes it: format 4, holding the answer whole
+    with its trace id as `trace_id`, which `from_json` takes off again."""
     saved: dict[str, Any] = {
-        "format_version": V2_ANSWER_FORMAT,
+        "format_version": V2_FORMAT_VERSION,
         "question": question,
-        "answer": body,
+        "answer": body if trace_id is None else {**body, "trace_id": trace_id},
     }
     if codes is not None:
         saved["codes"] = list(codes)
@@ -291,7 +770,12 @@ def _part(part: object, pointer: str) -> Part:
             f"The Search answer's part at {pointer} is not an object",
         )
     status = part.get("status")
-    common = _common(part, status if isinstance(status, str) else "")
+    if not isinstance(status, str):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"The Search answer's part at {pointer} names no status",
+        )
+    common = _common(part, status)
     match status:
         case "definite":
             dataset = _dataset_id(part.get("dataset"), f"{pointer}/dataset")
@@ -407,31 +891,86 @@ def _candidate(item: object, pointer: str) -> Candidate:
     )
 
 
+def saved_gaps(gaps: Sequence[Gap], /) -> tuple[Gap, ...]:
+    """The gaps of a `/v2` answer with each part's `raw` in the `/api/v1` part
+    form, which a saved Dataset and its provenance store and `dfo.load` reads
+    back. The parts are equal, since a part's `raw` takes no part in equality."""
+    return tuple(
+        replace(gap, part=replace(gap.part, raw=_v1_part(gap.part))) for gap in gaps
+    )
+
+
+def _v1_part(part: Part) -> dict[str, Any]:
+    """A `/v2` part in the `/api/v1` form of the facts a gap holds: its status,
+    question and sentence, its warnings, and the candidates, refusal options
+    or code its status reads."""
+    body: dict[str, Any] = {"status": part.status}
+    if part.variable_text is not None:
+        body["variable_text"] = part.variable_text
+    if part.sentence is not None:
+        body["rendered_sentence"] = part.sentence
+    if part.warnings:
+        body["warnings"] = [
+            {
+                "code": each.code,
+                "severity": each.severity,
+                "message": each.message,
+                **({"params": dict(each.params)} if each.params else {}),
+            }
+            for each in part.warnings
+        ]
+    match part:
+        case DefinitePart():
+            body["spec"] = _v1_spec(part.spec)
+        case CandidatesPart():
+            body["candidates"] = {
+                "specs": [_v1_spec(each.spec) for each in part.candidates],
+                "truncated": part.truncated,
+            }
+        case NoDataPart():
+            body["no_data"] = {
+                "reason": part.reason,
+                "message": part.message,
+                "options": [
+                    {
+                        "label": each.label,
+                        "mentions": list(each.mentions),
+                        "data_query": dict(each.data_query),
+                    }
+                    for each in part.options
+                ],
+            }
+        case UnsupportedPart():
+            body["unsupported"] = {"code": part.reason, "detail": part.message}
+    return body
+
+
+def _v1_spec(spec: Spec) -> dict[str, Any]:
+    return {
+        "spec_id": spec.spec_id,
+        "definition": {"spec_id": spec.spec_id, "identity": {}},
+        "resolved": {"rendered_sentence": spec.sentence},
+    }
+
+
 def _code_gap(index: int, part: Part, code: str | None) -> Gap | None:
-    """The gap a definite part asked by `code` leaves when its tokens of kind
-    `code` are not that code alone. None when they are, or no code was asked."""
+    """The gap a definite part asked by `code` leaves when its `names` of kind
+    `code` are not that code alone, each with `exact` true. None when they are,
+    or no code was asked."""
     if code is None or not isinstance(part, DefinitePart):
         return None
     held = [
-        token.get("text")
-        for token in _objects(part.raw.get("tokens"))
-        if token.get("kind") == "code"
+        {"code": name.get("text"), "exact": name.get("exact")}
+        for name in _objects(part.raw.get("names"))
+        if name.get("kind") == "code"
     ]
-    if held and all(
-        isinstance(each, str) and each.upper() == code.upper() for each in held
-    ):
-        return None
-    fact = (
-        f"Search's reading for series code {cited(code)} names "
-        + (", ".join(cited(each) for each in held) if held else "no series code")
-        + ", so it may hold another series"
+    return held_code_gap(
+        index,
+        part,
+        code,
+        held,
+        take=f"client.fetch(answer.parts[{index}].spec.spec_id)",
     )
-    exits = (
-        f"Narrow it with variable= or source=, as in dfo.search(codes=[{cited(code)}], "
-        f"source=...), or take the reading as it is: "
-        f"client.fetch(answer.parts[{index}].spec.spec_id)"
-    )
-    return Gap(index, part, "no_data", f"{fact}. {exits}")
 
 
 def _refusal(value: object, pointer: str) -> Refusal | None:
@@ -473,6 +1012,7 @@ def _alternatives(value: object) -> tuple[Alternative, ...]:
             node=_text(item.get("node")),
             active=_flag(item.get("active")),
             available=_flag(item.get("available")),
+            settled_by=_text(item.get("settled_by")),
             caveats=tuple(
                 each for each in _list(item, "caveats") if isinstance(each, str)
             ),

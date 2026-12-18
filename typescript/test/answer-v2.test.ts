@@ -18,7 +18,12 @@ import Ajv2020 from "ajv/dist/2020.js";
 
 import { clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
-import { InvalidRequestError, RateLimitError } from "../src/core/errors.ts";
+import {
+  DeclinedError,
+  IncompleteAnswerError,
+  InvalidRequestError,
+  RateLimitError,
+} from "../src/core/errors.ts";
 import { isKnownPart, partSentence, partText } from "../src/core/parts.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import type { AnswerContext } from "../src/search/answer.ts";
@@ -40,7 +45,7 @@ const V2_DATA = new URL("python/tests/data-v2/", ROOT);
 type WirePart = {
   status: string;
   dataset: { id: string };
-  alternatives?: { relation: string }[];
+  alternatives?: { relation: string; settled_by?: string }[];
   candidates: { dataset: { id: string }; reason?: string }[];
   refusal: { code: string };
 };
@@ -101,10 +106,9 @@ function sortedJson(value: unknown): string {
 
 /** The v1 and v2 answers of one manifest row, read as a search by codes when every v1 part
  *  names a code, else as a question in words. */
-async function pairOf(row: Row): Promise<[Answer, Answer]> {
+async function pairOf(row: Row, context: AnswerContext = offline()): Promise<[Answer, Answer]> {
   const v1 = await v1Of(row);
   const v2 = await v2Of(row.v2!);
-  const context = offline();
   const plain = answerFromBody(v1, context, "q");
   const codes = plain.parts.map(askedCode);
   const asked = plain.parts.length > 0 && codes.every(Boolean) ? codes : undefined;
@@ -125,7 +129,7 @@ describe("the generated fixtures", () => {
       assert.equal(digest, row.v1_sha256, row.source);
     }
     const files = (await readdir(V2_DATA)).filter(
-      (name) => name.endsWith(".json") && name !== "manifest.json",
+      (name) => name.endsWith(".json") && name !== "manifest.json" && name !== "equality.json",
     );
     assert.deepEqual(new Set(files), new Set(ROWS.map((row) => row.v2)));
   });
@@ -151,6 +155,10 @@ describe("the generated fixtures", () => {
         assert.deepEqual(
           facts.alternatives.map((each) => each.relation),
           (sent.alternatives ?? []).map((each) => each.relation),
+        );
+        assert.deepEqual(
+          facts.alternatives.map((each) => each.settledBy),
+          (sent.alternatives ?? []).map((each) => each.settled_by ?? null),
         );
         switch (part.status) {
           case "definite":
@@ -202,7 +210,6 @@ describe("the generated fixtures", () => {
       refusal.next.map((each) => [each.method, each.href]),
       [["GET", "/v2"]],
     );
-    assert.throws(() => answer.toJSON(), InvalidRequestError);
   });
 
   test("loose_match keeps its params", async () => {
@@ -229,7 +236,7 @@ describe("the generated fixtures", () => {
     assert.deepEqual(kept[0], params);
   });
 
-  test("a code part whose code tokens name another code is a gap", async () => {
+  test("a code part whose code name names another code is a gap", async () => {
     const body = await v2Of("search-codes.json");
     const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
     const answer = answerFromV2Body(body, offline(), null, null, codes);
@@ -242,77 +249,345 @@ describe("the generated fixtures", () => {
     );
     const parts = body["parts"] as { dataset: { id: string } }[];
     assert.deepEqual(answer.datasets, [parts[0]!.dataset.id]);
-    await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
-      assert.ok(error instanceof InvalidRequestError);
-      assert.match(error.message, /client\.fetch\(answer\.datasets\[0\]\)/);
-      return true;
+  });
+
+  // The same code text with `exact` false or missing leaves the gap a v1 answer leaves for an
+  // inexact series, so `fetch` asks the reader to confirm it.
+  for (const [name, change] of [
+    ["inexact", (code: Record<string, unknown>) => (code["exact"] = false)],
+    ["exactness unknown", (code: Record<string, unknown>) => delete code["exact"]],
+    ["another code", (code: Record<string, unknown>) => (code["text"] = "DT.TDS.BLAT.CD")],
+  ] as const) {
+    test(`a code part is confirmed only by an exact code name: ${name}`, async () => {
+      const body = await v2Of("search-codes.json");
+      const codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"];
+      const exact = answerFromV2Body(body, offline(), null, null, codes);
+      assert.deepEqual(
+        exact.gaps.map((gap) => gap.partIndex),
+        [2],
+      );
+      const parts = body["parts"] as {
+        names: Record<string, unknown>[];
+        dataset: { id: string };
+      }[];
+      change(parts[0]!.names.find((each) => each["kind"] === "code")!);
+      const answer = answerFromV2Body(body, offline(), null, null, codes);
+      assert.deepEqual(
+        answer.gaps.map((gap) => [gap.partIndex, gap.kind]),
+        [
+          [0, "no_data"],
+          [2, "no_data"],
+        ],
+      );
+      assert.deepEqual(answer.datasets, [parts[1]!.dataset.id]);
     });
+  }
+
+  test("a code part reads its names and not its tokens", async () => {
+    const body = await v2Of("search-codes.json");
+    const part = (body["parts"] as Record<string, unknown>[])[0]!;
+    part["tokens"] = [
+      ...((part["tokens"] as unknown[] | undefined) ?? []),
+      { kind: "code", text: "DT.TDS.MLAT.CD", segment: "byline" },
+    ];
+    part["names"] = (part["names"] as Record<string, unknown>[]).filter(
+      (each) => each["kind"] !== "code",
+    );
+    const codes = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"];
+    const answer = answerFromV2Body(body, offline(), null, null, codes);
+    assert.deepEqual(
+      answer.gaps.map((gap) => gap.partIndex),
+      [0, 2],
+    );
   });
 });
 
-/** Each fact an `Answer` shows, by kind, read the same way from the v1 and the v2 answer. */
+/** The keys one surface may offer on one side only, each with the entry that licenses it. */
+type Sides = { v1_only: Record<string, string>; v2_only: Record<string, string> };
+
+/** `equality.json` holds the register rows the SDK reads; per v2 file, the differences dfo-apis
+ *  records between the pair, each approved by an entry; and per v2 file and part, the keys each
+ *  SDK surface may offer on one side only. */
+const EQUALITY = JSON.parse(await readFile(new URL("equality.json", V2_DATA), "utf8")) as {
+  format: number;
+  rows: { member: string; map: string }[];
+  differences: Record<string, { name: string; part: number | null; entry: string }[]>;
+  may_differ: Record<string, Record<string, Sides>[]>;
+};
+assert.equal(EQUALITY.format, 3);
+const REGISTER = new Map(EQUALITY.rows.map((row) => [row.member, row]));
+
+/** A `map` row's table: each v1 value and the v2 values it may become. */
+function mapOf(member: string): Map<string, Set<string>> {
+  return new Map(
+    REGISTER.get(member)!
+      .map.split(/\s+/)
+      .filter(Boolean)
+      .map((pair) => {
+        const [key = "", values = ""] = pair.split("=");
+        return [key, new Set(values.split("/"))] as const;
+      }),
+  );
+}
+
+const KIND = mapOf("Resolution.kind");
+
+const isSame = (left: unknown, right: unknown): boolean => {
+  try {
+    assert.deepEqual(left, right);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Whether every item of `left` is deeply equal to an item of `right`. */
+const among = (left: unknown[], right: unknown[]): boolean =>
+  left.every((item) => right.some((other) => isSame(item, other)));
+
+/** Each fact an `Answer` shows: how it reads one answer, the register rows it shows, and the
+ *  rows' comparator, deep equality where it is equality. */
+type Fact = {
+  read: (answer: Answer) => unknown;
+  rows: string[];
+  same?: (v1: unknown, v2: unknown) => boolean;
+};
+
 const parts = (answer: Answer, read: (index: number) => unknown): unknown[] =>
   answer.parts.map((_, index) => read(index));
 
-const FACTS: Record<string, (answer: Answer) => unknown> = {
-  kind: (a) => [a.kind, a.reason],
-  status: (a) => [a.status, a.parts.map((p) => p.status)],
-  sentence: (a) => a.sentence,
-  "part sentence": (a) => a.parts.map(partSentence),
-  "variable text": (a) => a.parts.map(partText),
-  dataset: (a) => a.datasets,
-  candidates: (a) =>
-    a.gaps.map((gap) =>
-      gap.kind === "choice"
-        ? gap.options.map((o) => (o.kind === "candidate" ? o.spec.spec_id : o.label))
-        : null,
-    ),
-  refusal: (a) =>
-    a.parts.map((p) =>
-      isKnownPart(p) && p.status === "no_data"
-        ? [p.no_data.reason, p.no_data["message"] ?? null]
-        : isKnownPart(p) && p.status === "unsupported"
-          ? [p.unsupported.code, p.unsupported["detail"] ?? null]
+const FACTS: Record<string, Fact> = {
+  // `Resolution.kind` by its `map` comparator: the v1 kind becomes the v2 answer's status;
+  // `DeclinedAnswer.reason` by `value`, a v1 answer with no reason showing nothing to compare.
+  kind: {
+    read: (a) => [a.kind, a.reason, a.status],
+    rows: ["Resolution.kind", "DeclinedAnswer.reason"],
+    same: (v1, v2) => {
+      const [kind, reason] = v1 as [string, string | null];
+      const [, v2Reason, v2Status] = v2 as [string, string | null, string];
+      return (KIND.get(kind)?.has(v2Status) ?? false) && (reason === null || reason === v2Reason);
+    },
+  },
+  // `Resolution.status` and `Part.status` by `value`. A v1 answer that is not a resolution
+  // states its kind as its status, which `Resolution.kind` maps.
+  status: {
+    read: (a) => [a.status, a.parts.map((p) => p.status)],
+    rows: ["Resolution.status", "Part.status"],
+    same: (v1, v2) => {
+      const [status, statuses] = v1 as [string, string[]];
+      const [v2Status, v2Statuses] = v2 as [string, string[]];
+      return isSame(statuses, v2Statuses) && (KIND.get(status) ?? new Set([status])).has(v2Status);
+    },
+  },
+  sentence: {
+    read: (a) => a.sentence,
+    rows: ["Resolution.rendered_sentence", "Resolution.sentence_plan"],
+  },
+  "part sentence": {
+    read: (a) => a.parts.map(partSentence),
+    rows: ["Part.rendered_sentence", "ResolvedSpec.rendered_sentence"],
+  },
+  "variable text": { read: (a) => a.parts.map(partText), rows: ["Part.variable_text"] },
+  dataset: { read: (a) => a.datasets, rows: ["Part.spec", "Spec.spec_id"] },
+  candidates: {
+    read: (a) =>
+      a.gaps.map((gap) =>
+        gap.kind === "choice"
+          ? gap.options.map((o) => (o.kind === "candidate" ? o.spec.spec_id : o.label))
           : null,
-    ),
-  gaps: (a) => a.gaps.map((gap) => [gap.partIndex, gap.kind]),
-  assumptions: (a) =>
-    parts(a, (i) => (a.facts[i]!.assumptions ?? []).map((x) => [x.kind, x.binding_ref, x.text])),
-  departures: (a) =>
-    parts(a, (i) =>
-      a.facts[i]!.departures.map((d) => [d.code, d.text, d.asked ?? null, d.shown ?? null]),
-    ),
-  operations: (a) =>
-    parts(a, (i) => a.facts[i]!.operations.map((o) => [o.verb, o.phrase, o.over ?? null])),
-  warnings: (a) => [
-    a.warnings.map((n) => [n.code, n.severity]),
-    parts(a, (i) => a.facts[i]!.warnings.map((n) => [n.code, n.severity])),
-  ],
-  printed: (a) => String(a),
+      ),
+    rows: ["Part.candidates", "CandidateSet.specs"],
+  },
+  refusal: {
+    read: (a) =>
+      a.parts.map((p) =>
+        isKnownPart(p) && p.status === "no_data"
+          ? [p.no_data.reason, p.no_data["message"] ?? null]
+          : isKnownPart(p) && p.status === "unsupported"
+            ? [p.unsupported.code, p.unsupported["detail"] ?? null]
+            : null,
+      ),
+    rows: ["NoData.reason", "NoData.message", "Unsupported.code", "Unsupported.detail"],
+  },
+  gaps: {
+    read: (a) => a.gaps.map((gap) => [gap.partIndex, gap.kind]),
+    rows: ["Part.entry", "Part.status"],
+  },
+  assumptions: {
+    read: (a) =>
+      parts(a, (i) => (a.facts[i]!.assumptions ?? []).map((x) => [x.kind, x.binding_ref, x.text])),
+    rows: ["Assumption.kind", "Assumption.binding_ref", "Assumption.text"],
+  },
+  departures: {
+    read: (a) =>
+      parts(a, (i) =>
+        a.facts[i]!.departures.map((d) => [d.code, d.text, d.asked ?? null, d.shown ?? null]),
+      ),
+    rows: ["Departure.code", "Departure.text", "Departure.asked", "Departure.shown"],
+  },
+  operations: {
+    read: (a) =>
+      parts(a, (i) => a.facts[i]!.operations.map((o) => [o.verb, o.phrase, o.over ?? null])),
+    rows: ["Operation.verb", "Operation.phrase", "Operation.over"],
+  },
+  // `Warning.code` and `Warning.severity` by `value`, answer-wide and per part: the v1
+  // warnings are among the v2 warnings.
+  warnings: {
+    read: (a) => [
+      a.warnings.map((n) => [n.code, n.severity]),
+      parts(a, (i) => a.facts[i]!.warnings.map((n) => [n.code, n.severity])),
+    ],
+    rows: ["Warning.code", "Warning.severity", "Diagnostics.warnings"],
+    same: (v1, v2) => {
+      const [answer, byPart] = v1 as [unknown[], unknown[][]];
+      const [v2Answer, v2ByPart] = v2 as [unknown[], unknown[][]];
+      return (
+        among(answer, v2Answer) &&
+        byPart.length === v2ByPart.length &&
+        byPart.every((left, index) => among(left, v2ByPart[index]!))
+      );
+    },
+  },
+  // The printout is a line the SDK derives, and derived lines are not compared.
 };
 
 const PAIRS = await Promise.all(ROWS.map(async (row) => [row.v2!, await pairOf(row)] as const));
 
+/** The v2 files whose recorded differences hold one of `rows`. */
+const recorded = (rows: string[]): string[] =>
+  Object.entries(EQUALITY.differences)
+    .filter(
+      ([name, items]) =>
+        PAIRS.some(([file]) => file === name) && items.some((item) => rows.includes(item.name)),
+    )
+    .map(([name]) => name)
+    .sort();
+
 describe("the v2 answer shows the v1 answer's facts", () => {
-  for (const [fact, read] of Object.entries(FACTS)) {
-    const differing = PAIRS.filter(([, [v1, v2]]) => {
-      try {
-        assert.deepEqual(read(v2), read(v1));
-        return false;
-      } catch {
-        return true;
-      }
-    }).map(([name]) => name);
-    // A kind that differs on some pairs is expected to fail until apis's equality register
-    // states each member's comparator.
-    const todo =
-      differing.length > 0
-        ? `${fact}: differs on ${differing.length} of ${PAIRS.length} fixtures (${differing.join(", ")})`
-        : undefined;
-    test(fact, todo === undefined ? {} : { todo }, () => {
-      assert.deepEqual(differing, []);
+  test("the facts show only register rows", () => {
+    for (const fact of Object.values(FACTS)) {
+      for (const row of fact.rows) assert.ok(REGISTER.has(row), row);
+    }
+  });
+
+  // The pairs that differ by the rows' comparator are those whose differences
+  // `equality.json` records on the fact's rows.
+  for (const [fact, { read, rows, same = isSame }] of Object.entries(FACTS)) {
+    test(fact, () => {
+      const differing = PAIRS.filter(([, [v1, v2]]) => !same(read(v1), read(v2)))
+        .map(([name]) => name)
+        .sort();
+      assert.deepEqual(differing, recorded(rows));
     });
   }
+});
+
+/** A context whose transport records that a request was attempted, and fails it. */
+function fetching(): { context: AnswerContext; reached: () => boolean } {
+  let reached = false;
+  return {
+    context: {
+      transport: transportOf(() => {
+        reached = true;
+        throw new Error("a confirmation test sends no request");
+      }),
+    },
+    reached: () => reached,
+  };
+}
+
+/**
+ * The confirmations `fetch` asks before any request, per part, as surface keys: the gaps its
+ * `IncompleteAnswerError` carries, a definite part's as `code:<the series code it was asked by>`,
+ * a choice's as `candidate:<dataset id>` for each candidate, and a refusal's as `refusal:<code>`.
+ * A fetch that reaches the transport, or of a declined answer, asks none.
+ */
+async function confirmations(
+  answer: Answer,
+  codes: readonly (string | null)[] | undefined,
+  reached: () => boolean,
+): Promise<Set<string>[]> {
+  const keys = answer.parts.map(() => new Set<string>());
+  try {
+    await answer.fetch();
+  } catch (error) {
+    if (error instanceof IncompleteAnswerError) {
+      for (const gap of error.gaps) {
+        const at = keys[gap.partIndex]!;
+        const part = gap.part as Record<string, unknown>;
+        if (part["status"] === "definite") {
+          at.add(`code:${codes?.[gap.partIndex] ?? askedCode(gap.part)}`);
+        } else if (gap.kind === "choice") {
+          for (const option of gap.options) {
+            if (option.kind === "candidate") at.add(`candidate:${option.spec.spec_id}`);
+          }
+        } else {
+          const refused = (part["no_data"] ?? part["unsupported"]) as Record<string, unknown>;
+          at.add(`refusal:${String(refused["reason"] ?? refused["code"])}`);
+        }
+      }
+      return keys;
+    }
+    if (error instanceof DeclinedError) return keys;
+    assert.ok(reached(), `fetch refused before any request: ${String(error)}`);
+    return keys;
+  }
+  assert.fail("a fetch with no confirmation returned");
+}
+
+/** The codes a row's pair is read against, as `pairOf` reads them. */
+async function codesOf(row: Row): Promise<(string | null)[] | undefined> {
+  const plain = answerFromBody(await v1Of(row), offline(), "q");
+  const codes = plain.parts.map(askedCode);
+  return plain.parts.length > 0 && codes.every(Boolean) ? codes : undefined;
+}
+
+describe("the v2 answer asks the v1 answer's confirmations", () => {
+  // The confirmations surface, computed by `fetch` on both answers of a pair, differs only by the
+  // keys `may_differ` licenses on each side.
+  for (const row of ROWS) {
+    test(row.v2, async () => {
+      const { context, reached } = fetching();
+      const [v1, v2] = await pairOf(row, context);
+      const codes = await codesOf(row);
+      const left = await confirmations(v1, codes, reached);
+      const right = await confirmations(v2, codes, reached);
+      const licensed = EQUALITY.may_differ[row.v2!] ?? [];
+      left.forEach((a, index) => {
+        const b = right[index]!;
+        const sides = licensed[index]?.["confirmations"] ?? { v1_only: {}, v2_only: {} };
+        for (const key of a) if (!b.has(key)) assert.ok(key in sides.v1_only, `${index} ${key}`);
+        for (const key of b) if (!a.has(key)) assert.ok(key in sides.v2_only, `${index} ${key}`);
+      });
+    });
+  }
+
+  test("an inexact series is a confirmation v2 shares with v1", async () => {
+    // The review's probe: one code text, `exact` false on both sides.
+    const row = ROWS.find((each) => each.v2 === "search-codes.json")!;
+    const v1Body = await v1Of(row);
+    const v1Parts = v1Body["parts"] as {
+      spec: { resolved: { stat_vars: { source_codes: { exact: boolean }[] } } };
+    }[];
+    v1Parts[0]!.spec.resolved.stat_vars.source_codes[0]!.exact = false;
+    const v2Body = await v2Of(row.v2!);
+    const v2Parts = v2Body["parts"] as { names: Record<string, unknown>[] }[];
+    v2Parts[0]!.names.find((each) => each["kind"] === "code")!["exact"] = false;
+    const codes = await codesOf(row);
+    const { context, reached } = fetching();
+    const left = await confirmations(
+      answerFromBody(v1Body, context, null, null, codes),
+      codes,
+      reached,
+    );
+    const right = await confirmations(
+      answerFromV2Body(v2Body, context, null, null, codes),
+      codes,
+      reached,
+    );
+    assert.ok(left[0]!.has(`code:${codes![0]!}`));
+    assert.deepEqual(right, left);
+  });
 });
 
 describe("searchApi", () => {

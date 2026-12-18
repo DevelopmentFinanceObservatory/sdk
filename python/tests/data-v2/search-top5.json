@@ -21,11 +21,68 @@
      "relation": "measure",
      "rows": 111,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_7778beed72f8433bb7fde4293acfd175",
+      "set": {
+       "unit": {
+        "currency": "ETB",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Ethiopian birr",
+     "params": {
+      "unit": {
+       "currency": "ETB",
+       "noun": "Ethiopian birr",
+       "prices": "current"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_7778beed72f8433bb7fde4293acfd175",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "ETB",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Ethiopian birr",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "ETB",
+       "noun": "Ethiopian birr",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
    "coverage": {
     "from": 2022,
+    "kind": "exact",
     "places": 110,
     "rows": 110,
     "rows_exact": true,
@@ -43,6 +100,12 @@
      "detail": "You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings."
     }
    ],
+   "entity_axes": [
+    {
+     "members": 137,
+     "role": "provider"
+    }
+   ],
    "index": 0,
    "licence": {
     "label": "OECD Terms and Conditions",
@@ -51,10 +114,58 @@
    "members": {
     "count": 1,
     "digest": "1a36e1a7292b1bfff95a5415de0be74cac7bb033217ed50e79faa8ce51a224c0",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
+   "names": [
+    {
+     "kind": "measure",
+     "label": "Gross disbursements",
+     "node": "amount",
+     "role": "assumed"
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Ethiopia",
+     "node": "country/ETH",
+     "role": "asked"
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "137 providers",
+     "role": "asked"
+    },
+    {
+     "about": "how:dac2aAidType",
+     "kind": "slot",
+     "label": "official development assistance",
+     "node": "DAC2aAidType206",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "in 2022",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC2a",
+     "node": "provenance/OECDDAC2A",
+     "role": "provider_reported"
+    }
+   ],
    "question": "aid",
-   "sentence": "Gross disbursements to Ethiopia from 137 providers for official development assistance in 2022. Current US dollars · OECD DAC2a.",
+   "sentence": "Gross disbursements to Ethiopia from 137 providers for official development assistance in 2022. Current US dollars · OECD DAC2a. You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings.",
    "status": "definite",
    "steps": [
     {
@@ -66,7 +177,8 @@
    "tokens": [
     {
      "kind": "measure",
-     "origin": "asked",
+     "node": "amount",
+     "origin": "assumed",
      "segment": "heading",
      "text": "Gross disbursements"
     },
@@ -86,11 +198,24 @@
     {
      "kind": "text",
      "segment": "heading",
-     "text": " from 137 providers for "
+     "text": " from "
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "137 providers"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": " for "
     },
     {
      "about": "how:dac2aAidType",
      "kind": "slot",
+     "node": "DAC2aAidType206",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -120,6 +245,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -131,6 +257,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC2A",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC2a"
@@ -139,6 +266,11 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
+    },
+    {
+     "kind": "text",
+     "segment": "departure",
+     "text": " You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings."
     }
    ],
    "warnings": [

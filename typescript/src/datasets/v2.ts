@@ -64,6 +64,7 @@ import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../
 import type { VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
+import type { Gap } from "../search/answer.ts";
 import { Dataset, type FetchedMember } from "./dataset.ts";
 import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
 
@@ -477,14 +478,23 @@ export function memberFromFacts(
 export async function datasetFromFacts(
   facts: Readonly<Record<string, unknown>>,
   data: Uint8Array,
-  { digest, fetchedAt }: { digest: string; fetchedAt: Date },
+  { digest, fetchedAt, missing, question }: { digest: string; fetchedAt: Date } & Answered,
 ): Promise<Dataset> {
-  return Dataset.create([memberFromFacts(facts, data, digest)], { layout: LAYOUT, fetchedAt });
+  return Dataset.create([memberFromFacts(facts, data, digest)], {
+    layout: LAYOUT,
+    fetchedAt,
+    missing: missing ?? [],
+    question: question ?? null,
+  });
 }
+
+/** What a dataset fetched for an answer holds of it: the parts it left out and the question. */
+type Answered = { missing?: readonly Gap[] | undefined; question?: string | null | undefined };
 
 /**
  * Fetches a dataset's latest version, or the exact `version`, through the `/v2` data path, as a
- * Dataset of one member in the frame layout.
+ * Dataset of one member in the frame layout. `missing` and `question` are the gaps and question
+ * of the answer it is fetched for, which the dataset holds.
  *
  * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, `version` is not a
  *   `cv_` id, or the transport has no v2 base URL (`invalid_argument`); no request is sent. A
@@ -500,9 +510,18 @@ export async function datasetFromFacts(
 export function fetchVersion(
   transport: Transport,
   datasetId: string,
-  { version, ...options }: { version?: string | undefined } & FetchVersionsOptions = {},
+  {
+    version,
+    missing,
+    question,
+    ...options
+  }: { version?: string | undefined } & FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
-  return fetchVersions(transport, [{ dataset: datasetId, version }], options);
+  return fetchVersions(transport, [{ dataset: datasetId, version }], {
+    ...options,
+    missing,
+    question,
+  });
 }
 
 /** The options of `fetchVersion` and `fetchVersions`. */
@@ -528,7 +547,7 @@ export type FetchVersionsOptions = {
 export async function fetchVersions(
   transport: Transport,
   versions: readonly { dataset: string; version?: string | undefined }[],
-  { strict = false, timeout, signal }: FetchVersionsOptions = {},
+  { strict = false, timeout, signal, missing, question }: FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
   if (versions.length === 0) {
     throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
@@ -573,7 +592,12 @@ export async function fetchVersions(
   }
   return Dataset.create(
     [...members.values()].map(({ member }) => member),
-    { layout: LAYOUT, ...(fetchedAt ? { fetchedAt } : {}) },
+    {
+      layout: LAYOUT,
+      ...(fetchedAt ? { fetchedAt } : {}),
+      missing: missing ?? [],
+      question: question ?? null,
+    },
   );
 }
 

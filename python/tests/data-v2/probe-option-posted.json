@@ -14,11 +14,128 @@
      "relation": "measure",
      "rows": 65,
      "rows_exact": true
+    },
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "CDF",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Congolese francs",
+     "params": {
+      "unit": {
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1991,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "CDF",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Congolese francs",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "CDF",
+       "noun": "Congolese francs",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "currency": "EUR",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current euros",
+     "params": {
+      "unit": {
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1973,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_53b1ed52ebddd28ce274d419b53037c3",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "EUR",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 euros",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "EUR",
+       "noun": "euros",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope"
     }
    ],
    "alternatives_truncated": false,
    "coverage": {
     "from": 1960,
+    "kind": "exact",
     "places": 1,
     "rows": 65,
     "rows_exact": true,
@@ -37,20 +154,78 @@
    "members": {
     "count": 1,
     "digest": "1a36e1a7292b1bfff95a5415de0be74cac7bb033217ed50e79faa8ce51a224c0",
-    "exact": true
+    "exact": true,
+    "served": 1
    },
+   "names": [
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "Germany",
+     "node": "country/DEU",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "gross disbursements",
+     "node": "amount",
+     "role": "assumed"
+    },
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Democratic Republic of the Congo",
+     "node": "country/COD",
+     "role": "asked"
+    },
+    {
+     "about": "how:dac2aAidType",
+     "kind": "slot",
+     "label": "official development assistance",
+     "node": "DAC2aAidType206",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "1960 to 2024",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "OECD DAC2a",
+     "node": "provenance/OECDDAC2A",
+     "role": "provider_reported"
+    }
+   ],
    "question": "ODA disbursements",
    "sentence": "Germany's gross disbursements to Democratic Republic of the Congo for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.",
    "status": "definite",
    "tokens": [
     {
+     "about": "origin:",
+     "kind": "provider",
+     "node": "country/DEU",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "Germany"
+    },
+    {
      "kind": "text",
      "segment": "heading",
-     "text": "Germany's "
+     "text": "'s "
     },
     {
      "kind": "measure",
-     "origin": "asked",
+     "node": "amount",
+     "origin": "assumed",
      "segment": "heading",
      "text": "gross disbursements"
     },
@@ -75,6 +250,7 @@
     {
      "about": "how:dac2aAidType",
      "kind": "slot",
+     "node": "DAC2aAidType206",
      "origin": "asked",
      "segment": "heading",
      "text": "official development assistance"
@@ -104,6 +280,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -115,6 +292,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/OECDDAC2A",
      "origin": "provider_reported",
      "segment": "byline",
      "text": "OECD DAC2a"

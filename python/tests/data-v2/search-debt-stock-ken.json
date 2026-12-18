@@ -11,6 +11,7 @@
    ],
    "coverage": {
     "from": 2015,
+    "kind": "exact",
     "places": 1,
     "rows": 8,
     "rows_exact": true,
@@ -29,10 +30,56 @@
    "members": {
     "count": 1,
     "digest": "828d307245f321b0ee7633320ace59c51864d5d68d721cdbe8336751f05377c8",
-    "exact": false
+    "exact": false,
+    "served": 1
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Kenya",
+     "node": "country/KEN",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "outstanding external debt",
+     "node": "amount",
+     "role": "asked"
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "all creditors",
+     "role": "assumed"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "2015 to 2022",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "World Bank International Debt Statistics (IDS)",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
+     "role": "served"
+    },
+    {
+     "exact": true,
+     "kind": "code",
+     "text": "DT.DOD.DECT.CD"
+    }
+   ],
    "question": "external debt stocks",
-   "sentence": "Kenya's outstanding external debt owed to all creditors, 2015 to 2022. Current US dollars · World Bank International Debt Statistics (IDS).",
+   "sentence": "Kenya's outstanding external debt owed to all creditors, 2015 to 2022. Current US dollars · World Bank International Debt Statistics (IDS). Assumed: every creditor.",
    "status": "definite",
    "tokens": [
     {
@@ -50,6 +97,7 @@
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "outstanding external debt"
@@ -57,7 +105,19 @@
     {
      "kind": "text",
      "segment": "heading",
-     "text": " owed to all creditors, "
+     "text": " owed to "
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "origin": "assumed",
+     "segment": "heading",
+     "text": "all creditors"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
     },
     {
      "about": "when:",
@@ -79,6 +139,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -90,6 +151,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
      "origin": "asked",
      "segment": "byline",
      "text": "World Bank International Debt Statistics (IDS)"
@@ -100,8 +162,9 @@
      "text": "."
     },
     {
-     "kind": "code",
-     "text": "DT.DOD.DECT.CD"
+     "kind": "text",
+     "segment": "assumption",
+     "text": " Assumed: every creditor."
     }
    ],
    "warnings": [

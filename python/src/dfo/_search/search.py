@@ -39,6 +39,8 @@ async def search(
     On a client built with `search_api="v2"`, a question posts
     `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
     `parts` body stating the same parts (`dfo._search.answer_v2.parts_body`).
+    The answer keeps the `/api/v1` input of the same search, which its `fetch`
+    posts to narrow, convert or stack its datasets.
 
     Args:
         session_source: Returns the session to post through, read when each

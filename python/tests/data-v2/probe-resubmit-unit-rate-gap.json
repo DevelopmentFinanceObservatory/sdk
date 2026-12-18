@@ -10,11 +10,15 @@
     }
    ],
    "index": 0,
+   "names": [],
    "question": "bilateral ODA",
    "refusal": {
     "action": "stop",
     "code": "rate_coverage_gap",
-    "detail": "DFO elected 1 reading. No data is available for this query. No other dataset serves this."
+    "detail": "DFO elected 1 reading. No data is available for this query. No other dataset serves this.",
+    "params": {
+     "elected_count": 1
+    }
    },
    "sentence": "No data is available for this query. Constant prices leave out Germany, which the price deflators do not cover.",
    "status": "no_data",

@@ -2,8 +2,80 @@
  "as_of": "2026-12-14",
  "parts": [
   {
+   "alternatives": [
+    {
+     "active": true,
+     "available": true,
+     "axis": "unit",
+     "label": "US Dollar",
+     "relation": "scope",
+     "settled_by": "assumed"
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_78d04fefc3b3f1ef71acd622957e4995",
+      "set": {
+       "unit": {
+        "currency": "KES",
+        "prices": "current"
+       }
+      }
+     },
+     "label": "Current Kenyan shillings",
+     "params": {
+      "unit": {
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "current"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1980,
+       2024
+      ]
+     ]
+    },
+    {
+     "active": false,
+     "available": true,
+     "axis": "unit",
+     "edit": {
+      "base": "spec_78d04fefc3b3f1ef71acd622957e4995",
+      "set": {
+       "unit": {
+        "base_year": 2024,
+        "currency": "KES",
+        "prices": "constant"
+       }
+      }
+     },
+     "label": "Constant 2024 Kenyan shillings",
+     "params": {
+      "unit": {
+       "base_year": 2024,
+       "currency": "KES",
+       "noun": "Kenyan shillings",
+       "prices": "constant"
+      }
+     },
+     "relation": "scope",
+     "years": [
+      [
+       1980,
+       2024
+      ]
+     ]
+    }
+   ],
+   "alternatives_truncated": false,
    "coverage": {
     "from": 1970,
+    "kind": "exact",
     "places": 1,
     "rows": 55,
     "rows_exact": true,
@@ -22,8 +94,54 @@
    "members": {
     "count": 1,
     "digest": "b66541c53125ee32113e51b4f52a3a428043b5506e15f96277f37b89547fc1c4",
-    "exact": false
+    "exact": false,
+    "served": 1
    },
+   "names": [
+    {
+     "about": "where:",
+     "kind": "recipient",
+     "label": "Kenya",
+     "node": "country/KEN",
+     "role": "asked"
+    },
+    {
+     "kind": "measure",
+     "label": "external debt service",
+     "node": "amount",
+     "role": "asked"
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "label": "all creditors",
+     "role": "asked"
+    },
+    {
+     "about": "when:",
+     "kind": "period",
+     "label": "1970 to 2024",
+     "role": "asked"
+    },
+    {
+     "about": "unit:",
+     "kind": "unit",
+     "label": "Current US dollars",
+     "node": "CurrencyUSD",
+     "role": "asked"
+    },
+    {
+     "kind": "source",
+     "label": "World Bank International Debt Statistics (IDS)",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
+     "role": "served"
+    },
+    {
+     "exact": false,
+     "kind": "code",
+     "text": "DT.TDS.DECT.CD"
+    }
+   ],
    "question": "debt service",
    "sentence": "Kenya's external debt service owed to all creditors, 1970 to 2024. Current US dollars · World Bank International Debt Statistics (IDS).",
    "status": "definite",
@@ -43,6 +161,7 @@
     },
     {
      "kind": "measure",
+     "node": "amount",
      "origin": "asked",
      "segment": "heading",
      "text": "external debt service"
@@ -50,7 +169,19 @@
     {
      "kind": "text",
      "segment": "heading",
-     "text": " owed to all creditors, "
+     "text": " owed to "
+    },
+    {
+     "about": "origin:",
+     "kind": "provider",
+     "origin": "asked",
+     "segment": "heading",
+     "text": "all creditors"
+    },
+    {
+     "kind": "text",
+     "segment": "heading",
+     "text": ", "
     },
     {
      "about": "when:",
@@ -72,6 +203,7 @@
     {
      "about": "unit:",
      "kind": "unit",
+     "node": "CurrencyUSD",
      "origin": "asked",
      "segment": "byline",
      "text": "Current US dollars"
@@ -83,6 +215,7 @@
     },
     {
      "kind": "source",
+     "node": "provenance/WorldBankInternationalDebtStatistics",
      "origin": "asked",
      "segment": "byline",
      "text": "World Bank International Debt Statistics (IDS)"
@@ -91,18 +224,15 @@
      "kind": "text",
      "segment": "byline",
      "text": "."
-    },
-    {
-     "kind": "code",
-     "text": "DT.TDS.DECT.CD"
     }
    ]
   },
   {
    "index": 1,
+   "names": [],
    "question": "price of tea",
    "refusal": {
-    "action": "stop",
+    "action": "fix",
     "code": "variable_not_resolved",
     "detail": "Could not match \"price of tea\" to a supported indicator. Try a different wording or a related indicator. No other dataset serves this."
    },

@@ -1553,6 +1553,13 @@ class ScopeSource(TypedDict):
     kind: Literal["provenance", "dataset", "source"]
 
 
+class SearchAnswerPart(TypedDict):
+    part_index: int
+    dataset: str
+    question: NotRequired[str | None]
+    version: NotRequired[str | None]
+
+
 class SearchCapabilityCaps(TypedDict):
     max_query_chars: int
     max_candidates: int
@@ -2435,15 +2442,6 @@ class CoverageDimension(TypedDict):
     noun: NotRequired[DimensionNoun | None]
 
 
-class CreateShareBody(TypedDict):
-    cards: NotRequired[list[ShareCardBody]]
-    latest: bool
-    title: NotRequired[str | None]
-    kind: NotRequired[Literal["card", "canvas", "search", "conversation"] | None]
-    payload: NotRequired[JsonValue]
-    write_token: NotRequired[str | None]
-
-
 class DatasetEntry(TypedDict):
     ref: str
     label: str
@@ -3107,6 +3105,11 @@ class ScopeChoice(TypedDict):
     options: list[Option]
 
 
+class SearchAnswerBody(TypedDict):
+    query: str
+    parts: list[SearchAnswerPart]
+
+
 class SearchCapabilities(TypedDict):
     capability_version: str
     build: str
@@ -3738,6 +3741,16 @@ class CreateReplyResponse(TypedDict):
     write_token: str
     composition_write_token: NotRequired[str | None]
     retention: NotRequired[RetentionModel | None]
+
+
+class CreateShareBody(TypedDict):
+    cards: NotRequired[list[ShareCardBody]]
+    latest: bool
+    title: NotRequired[str | None]
+    kind: NotRequired[Literal["card", "canvas", "search", "conversation"] | None]
+    payload: NotRequired[JsonValue]
+    answer: NotRequired[SearchAnswerBody | None]
+    write_token: NotRequired[str | None]
 
 
 class DeclinedAnswer(TypedDict):

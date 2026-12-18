@@ -3,9 +3,10 @@
  "parts": [
   {
    "index": 0,
+   "names": [],
    "question": "GDP",
    "refusal": {
-    "action": "stop",
+    "action": "fix",
     "code": "entity_ambiguous",
     "detail": "An entity named in this query matches more than one entity in the graph. Be more specific. No other dataset serves this."
    },
@@ -28,9 +29,10 @@
   },
   {
    "index": 1,
+   "names": [],
    "question": "ODA disbursements",
    "refusal": {
-    "action": "stop",
+    "action": "fix",
     "code": "entity_ambiguous",
     "detail": "An entity named in this query matches more than one entity in the graph. Be more specific. No other dataset serves this."
    },

@@ -1,12 +1,1067 @@
 {
+ "apis_commit": "4045a8036872d580d0eb5a95bf1862823e274036",
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
+ "contract_sha256": "d1d859b918fbe209f3b1b90a6e9131bae1f6ced11a6b33426237eb4f082ae8d5",
  "counts": {
   "not_projected": 3,
   "valid": 18
  },
- "format": 1,
+ "equality": {
+  "Alternative.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Alternative.ref": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "AmbiguousEntityGroup.candidates": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "AmbiguousEntityGroup.text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Assumption.binding_ref": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Assumption.kind": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Assumption.refs": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Assumption.text": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "BaseIdentity.entities": {
+   "v1_present": 0
+  },
+  "BaseIdentity.facets": {
+   "v1_present": 0
+  },
+  "BaseIdentity.open_roles": {
+   "v1_present": 0
+  },
+  "BaseIdentity.requested_window": {
+   "v1_present": 0
+  },
+  "BindingSet.refs": {
+   "v1_present": 0
+  },
+  "BindingSet.values": {
+   "v1_present": 0
+  },
+  "BindingValue.kind": {
+   "v1_present": 0
+  },
+  "BindingValue.ref": {
+   "v1_present": 0
+  },
+  "BindingValue.value": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "BreadthDim.label": {
+   "different": 11,
+   "different_pairs": [
+    "probe-option-posted.json",
+    "probe-resubmit-candidate-chosen.json",
+    "probe-resubmit-code-part.json",
+    "probe-resubmit-identity.json",
+    "probe-resubmit-option-chosen.json",
+    "search-1.json",
+    "search-4.json",
+    "search-codes.json",
+    "search-debt-stock-ken.json",
+    "search-top5.json",
+    "search-two-parts-candidates.json"
+   ],
+   "equal": 0,
+   "not_evidenced": 7
+  },
+  "CandidateSet.display": {
+   "different": 0,
+   "equal": 2,
+   "not_evidenced": 16
+  },
+  "CandidateSet.ordering": {
+   "different": 2,
+   "different_pairs": [
+    "search-2.json",
+    "search-two-parts-candidates.json"
+   ],
+   "equal": 0,
+   "not_evidenced": 16
+  },
+  "CandidateSet.specs": {
+   "different": 0,
+   "equal": 2,
+   "not_evidenced": 16
+  },
+  "CandidateSet.truncated": {
+   "v1_present": 2
+  },
+  "CatalogueAnswer.scope": {
+   "v1_present": 1
+  },
+  "ConversionCurrency.base_year_max": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ConversionCurrency.base_year_min": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ConversionCurrency.code": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ConversionCurrency.constant_years": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ConversionCurrency.current_years": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ConversionCurrency.noun": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Coverage.kind": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "Coverage.window": {
+   "different": 0,
+   "equal": 9,
+   "not_evidenced": 9
+  },
+  "DataCommonsRef.label": {
+   "v1_present": 13
+  },
+  "DeclinedAnswer.reason": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Departure.asked": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Departure.binding_ref": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Departure.code": {
+   "different": 0,
+   "equal": 2,
+   "not_evidenced": 16
+  },
+  "Departure.shown": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Departure.text": {
+   "different": 0,
+   "equal": 2,
+   "not_evidenced": 16
+  },
+  "Diagnostics.timed_out": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Diagnostics.trace_id": {
+   "v1_present": 18
+  },
+  "Diagnostics.warnings": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "DownloadFacts.licence": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "DownloadFacts.rows": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "DownloadFacts.series": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "DownloadFacts.window": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "DownloadLicence.label": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "EntityGroup.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "EntityGroup.left_out": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "EntityGroup.ref": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "EntityOptions.options": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "EntityOptions.role": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "EntityOptions.truncated": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "FacetOptions.axis": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "FacetOptions.options": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "FacetOptions.truncated": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "GraphRef.label": {
+   "different": 1,
+   "different_pairs": [
+    "search-declined.json"
+   ],
+   "equal": 0,
+   "not_evidenced": 17
+  },
+  "GraphRef.ref": {
+   "different": 1,
+   "different_pairs": [
+    "search-declined.json"
+   ],
+   "equal": 0,
+   "not_evidenced": 17
+  },
+  "Headline.series": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "IdentityCurrencyRole.role": {
+   "v1_present": 0
+  },
+  "IdentityFacetValueRequest.request": {
+   "v1_present": 0
+  },
+  "IdentityShapeDenominatorRef.ref": {
+   "v1_present": 0
+  },
+  "IdentityShapeSchema.kind": {
+   "v1_present": 0
+  },
+  "IdentityUnitRequest.base_year": {
+   "v1_present": 0
+  },
+  "IdentityUnitRequest.currency": {
+   "v1_present": 0
+  },
+  "IdentityUnitRequest.prices": {
+   "v1_present": 0
+  },
+  "IdentityWindowAll.kind": {
+   "v1_present": 0
+  },
+  "IdentityWindowRange.end_year": {
+   "v1_present": 0
+  },
+  "IdentityWindowRange.start_year": {
+   "v1_present": 0
+  },
+  "MeasureAxisValue.axis": {
+   "v1_present": 9
+  },
+  "MeasureAxisValue.value": {
+   "v1_present": 9
+  },
+  "MissingYear.end_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "MissingYear.series": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "MissingYear.start_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoData.message": {
+   "different": 4,
+   "different_pairs": [
+    "probe-resubmit-placeholders.json",
+    "probe-resubmit-unit-rate-gap.json",
+    "search-4.json",
+    "search-codes.json"
+   ],
+   "equal": 0,
+   "not_evidenced": 14
+  },
+  "NoData.options": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoData.reason": {
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
+  },
+  "NoDataDenominator.asked": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoDataDenominator.found": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoDataOption.data_query": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoDataOption.entity_choice": {
+   "v1_present": 0
+  },
+  "NoDataOption.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "NoDataOption.mentions": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ObservationPoint.value": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ObservationSeries.entities": {
+   "v1_present": 0
+  },
+  "ObservationSeries.stat_var": {
+   "v1_present": 0
+  },
+  "ObservationsOmission.reason": {
+   "v1_present": 0
+  },
+  "OpenAxisValueCount.value": {
+   "different": 2,
+   "different_pairs": [
+    "probe-resubmit-identity.json",
+    "probe-resubmit-option-chosen.json"
+   ],
+   "equal": 2,
+   "not_evidenced": 14
+  },
+  "OpenConstraintAxisFact.values": {
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
+  },
+  "Operation.over": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Operation.phrase": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Operation.target_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Operation.verb": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "ParsedEntity.role_text": {
+   "v1_present": 0
+  },
+  "ParsedEntity.text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedInput.parts": {
+   "v1_present": 0
+  },
+  "ParsedPart.entities": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedPart.open_roles": {
+   "v1_present": 0
+  },
+  "ParsedPart.operations": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedPart.source_code": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedPart.sources": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedPart.time_text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ParsedPart.variable_text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.asked": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.assumptions": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "Part.candidates": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.departures": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.entry": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.no_data": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.operations": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.origin": {
+   "v1_present": 0
+  },
+  "Part.reading_assumptions": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.reading_entries": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.rendered_sentence": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.restatement": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.sentence_plan": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.separate": {
+   "v1_present": 0
+  },
+  "Part.sources": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.spec": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.status": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "Part.unsupported": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.variable_text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Part.warnings": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "PartSource.caveats": {
+   "v1_present": 0
+  },
+  "PartSource.current": {
+   "v1_present": 0
+  },
+  "PartSource.key": {
+   "v1_present": 0
+  },
+  "PartSource.kind": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "PartSource.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "PartSource.measure_differs": {
+   "v1_present": 0
+  },
+  "PartSource.measure_label": {
+   "v1_present": 0
+  },
+  "PartSource.reason": {
+   "v1_present": 0
+  },
+  "PartSource.request": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "PartSource.series": {
+   "v1_present": 0
+  },
+  "PartSource.status": {
+   "v1_present": 0
+  },
+  "ProvenanceRef.label": {
+   "different": 2,
+   "different_pairs": [
+    "probe-resubmit-unit-constant.json",
+    "search-oda-deu-ken.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 5
+  },
+  "ProvenanceRef.ref": {
+   "different": 2,
+   "different_pairs": [
+    "probe-resubmit-unit-constant.json",
+    "search-oda-deu-ken.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 5
+  },
+  "ProvenanceRef.source": {
+   "v1_present": 13
+  },
+  "RelatedMeasure.definition": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "RelatedMeasure.stat_var": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Relaxation.axis": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Resolution.diagnostics": {
+   "v1_present": 18
+  },
+  "Resolution.kind": {
+   "different": 0,
+   "equal": 18,
+   "not_evidenced": 0
+  },
+  "Resolution.parts": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "Resolution.rendered_sentence": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "Resolution.sentence_plan": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "Resolution.status": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "ResolutionTrace.requested_window": {
+   "v1_present": 9
+  },
+  "ResolvedEntity.label": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedEntity.ref": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedEntity.role": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedFacet.currency": {
+   "v1_present": 13
+  },
+  "ResolvedFacet.label": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5,
+   "text_differs": 13
+  },
+  "ResolvedFacet.ref": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedFacet.source": {
+   "v1_present": 13
+  },
+  "ResolvedQualifier.text": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ResolvedSpec.coverage": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.entities": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.entity_groups": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ResolvedSpec.facets": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.measure_label": {
+   "v1_present": 9
+  },
+  "ResolvedSpec.rendered_sentence": {
+   "different": 2,
+   "different_pairs": [
+    "search-debt-stock-ken.json",
+    "search-top5.json"
+   ],
+   "equal": 11,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.sentence_plan": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.stat_vars": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "ResolvedSpec.trace": {
+   "v1_present": 13
+  },
+  "ResolvedSpec.unit_conversion": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "ResolvedStatVars.source_codes": {
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
+  },
+  "ResubmitIdentityEntry.assumptions": {
+   "v1_present": 0
+  },
+  "ResubmitIdentityEntry.entity_groups": {
+   "v1_present": 0
+  },
+  "ResubmitIdentityEntry.identity": {
+   "v1_present": 0
+  },
+  "ResubmitIdentityEntry.operations": {
+   "v1_present": 0
+  },
+  "ResubmitIdentityEntry.variable_text": {
+   "v1_present": 0
+  },
+  "ScopeChoice.axis": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "ScopeChoice.options": {
+   "different": 0,
+   "equal": 1,
+   "not_evidenced": 17
+  },
+  "SentenceToken.axis": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "SentenceToken.binding_ref": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "SentenceToken.entity_choice": {
+   "v1_present": 0
+  },
+  "SentenceToken.kind": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "SentenceToken.part_index": {
+   "different": 0,
+   "equal": 15,
+   "not_evidenced": 3
+  },
+  "SentenceToken.role": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "SentenceToken.segment": {
+   "different": 0,
+   "equal": 16,
+   "not_evidenced": 2
+  },
+  "SentenceToken.text": {
+   "different": 7,
+   "different_pairs": [
+    "probe-resubmit-candidate-chosen.json",
+    "probe-resubmit-code-part.json",
+    "probe-resubmit-option-chosen.json",
+    "probe-resubmit-placeholders.json",
+    "search-4.json",
+    "search-codes.json",
+    "search-two-parts-candidates.json"
+   ],
+   "equal": 9,
+   "not_evidenced": 2
+  },
+  "SeriesAxisRef.label": {
+   "v1_present": 0
+  },
+  "SeriesAxisRef.ref": {
+   "v1_present": 0
+  },
+  "SeriesEntityRef.label": {
+   "v1_present": 0
+  },
+  "SeriesEntityRef.ref": {
+   "v1_present": 0
+  },
+  "SeriesEntityRef.role": {
+   "v1_present": 0
+  },
+  "SeriesFacetRef.label": {
+   "v1_present": 0
+  },
+  "SeriesFacetRef.ref": {
+   "v1_present": 0
+  },
+  "SeriesStatVarRef.label": {
+   "v1_present": 0
+  },
+  "SeriesStatVarRef.ref": {
+   "v1_present": 0
+  },
+  "Shape.label": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5,
+   "text_differs": 13
+  },
+  "Slot.key": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SlotKey.axis": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SlotKey.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SlotOption.coverage": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SlotOption.value": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SlotValue.ref": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "SourceCode.code": {
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
+  },
+  "SourceCode.exact": {
+   "different": 0,
+   "equal": 4,
+   "not_evidenced": 14
+  },
+  "SourceRef.label": {
+   "v1_present": 13
+  },
+  "Spec.definition": {
+   "v1_present": 13
+  },
+  "Spec.resolved": {
+   "v1_present": 13
+  },
+  "Spec.spec_id": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "SpecAlternativeMeasure.axis": {
+   "different": 0,
+   "equal": 8,
+   "not_evidenced": 10
+  },
+  "SpecAlternativeMeasure.definition": {
+   "different": 0,
+   "equal": 8,
+   "not_evidenced": 10
+  },
+  "SpecAlternativeMeasure.label": {
+   "different": 0,
+   "equal": 8,
+   "not_evidenced": 10
+  },
+  "SpecDefinition.identity": {
+   "v1_present": 13
+  },
+  "SpecDefinition.spec_id": {
+   "different": 0,
+   "equal": 13,
+   "not_evidenced": 5
+  },
+  "SpecObservations.series": {
+   "v1_present": 0
+  },
+  "TimeWindow.end_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "TimeWindow.start_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "UnitAlternative.currency": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "UnitAlternative.label": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "UnitConversion.currencies": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "UnitConversion.default_base_year": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Unsupported.cause": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Unsupported.code": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Unsupported.detail": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  },
+  "Warning.code": {
+   "different": 0,
+   "equal": 10,
+   "not_evidenced": 8
+  },
+  "Warning.message": {
+   "different": 0,
+   "equal": 10,
+   "not_evidenced": 8
+  },
+  "Warning.params": {
+   "different": 0,
+   "equal": 3,
+   "not_evidenced": 15
+  },
+  "Warning.severity": {
+   "different": 0,
+   "equal": 10,
+   "not_evidenced": 8
+  },
+  "Warning.spec_id": {
+   "different": 0,
+   "equal": 0,
+   "not_evidenced": 18
+  }
+ },
+ "format": 3,
+ "outputs": {
+  "equality.json": "831d204d5e0f78b88d3635fe5c2ebf90d198e13dccba08c8c37b160dcacef0fa",
+  "probe-option-posted.json": "7691eec1a6495122dc9bf7183fb568a719cfe9c87edb9e2cb32d50c0f55e76ac",
+  "probe-resubmit-candidate-chosen.json": "a323f776b8c55c2a660ae010d98a15de09db6f1cbe1012e15fd5c51a712a9000",
+  "probe-resubmit-code-part.json": "3029c1c7d4f01dbb8e0223abe572f357f80c96bcaebddde30858bed9fb6aa567",
+  "probe-resubmit-identity.json": "97653e3232bc79efed36e0d7142d2f829bd6c60761e29ddab870a71b5bd15fb4",
+  "probe-resubmit-option-chosen.json": "61b1e849de0fc230053072e9abcb295085ebb203fd953fdffce78dcc133a44bb",
+  "probe-resubmit-placeholders.json": "88d0458a4867f25cedfef4a5965ae6f5c3f2fd2c0719356e9840da59541906f5",
+  "probe-resubmit-unit-constant.json": "32afa378ab721983db736de0207bd50ff7b454815dfe2581680bb1aaee5eddc1",
+  "probe-resubmit-unit-rate-gap.json": "d41e19de7f31c99e8a9daa1a8b2afb617677991abe3d5724645d6e9146fda51c",
+  "search-1.json": "5ed16004311f49afec2d7911f247e2b953964520a1d6712edd1da535be3c8d3b",
+  "search-2.json": "c205aa59c7af2796dd37eaf69ae918a255ec5aad68d475116700b5f5a1b6e994",
+  "search-4.json": "8c2a82a16d2762d2dd6987cb1ed366c09515498a9967094f5becc3f83b9ac40b",
+  "search-catalogue.json": "54357d15627535d4b90310d05c11141c750bb310be280da64d60308015fe9ff3",
+  "search-codes.json": "36e1298430ccea4bfff9545a3334dd834e281da272f64059557e48f7d55203b2",
+  "search-debt-stock-ken.json": "dcf94ec770c517fabf33212d847c34523a7c4458a84929127af55a5bba7d7140",
+  "search-declined.json": "10bf4785ad72edb8cd70c605187f0b7b4b8ebf308c3819bf87b845fa23c83ce9",
+  "search-oda-deu-ken.json": "df697e45d6863d69dac538d0b6264d96577ba4a9524d6c3ee5b1c74fa6d6bcb1",
+  "search-top5.json": "eeb83d83605ae1409a10399b3f154f2f213e6598c206029d61d96e5177a61fea",
+  "search-two-parts-candidates.json": "bc94072b9b6de1b131e5c2e84f7a269d0c95aaa7ec0952bb8e9382ac97d69146"
+ },
  "release": "5d3c1f0e9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d",
  "route_auto": 0.6,
  "route_offer": 0.3,
@@ -182,5 +1237,6 @@
    "status": "not_projected",
    "v1_sha256": "6da264642ce9b46ab0c7eaf55933a03bf1b9ee2fe9e326710c6a42830acd67f8"
   }
- ]
+ ],
+ "unrecorded": 0
 }

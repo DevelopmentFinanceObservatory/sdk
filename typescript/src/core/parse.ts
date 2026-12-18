@@ -98,6 +98,10 @@ export type PartFacts = {
   readonly refusal: Refusal | null;
 };
 
+/** Who fixed the value an alternative offers: the question (`asked`), dfo-apis (`assumed`) or
+ *  a described dataset (`held`); another string from a newer server. */
+export type SettledBy = "asked" | "assumed" | "held" | (string & {});
+
 /**
  * Another reading an answer from `/v2/search/resolve` offers beside a part, by its relation to
  * the part. The members a relation does not carry are null, `caveats` empty.
@@ -127,6 +131,10 @@ export type Alternative = {
   readonly active: boolean | null;
   /** For a `scope` alternative, whether it can be read. */
   readonly available: boolean | null;
+  /** Who fixed the value, on a `scope` alternative of the unit axis and any other alternative
+   *  that carries it: `asked` (the question fixed it), `assumed` (dfo-apis chose it) or `held`
+   *  (a described dataset holds it). Null where the server leaves it out. */
+  readonly settledBy: SettledBy | null;
   /** Codes for how the alternative's figures differ. */
   readonly caveats: readonly string[];
   /** The rows the reading holds, when the server counts them. */
@@ -392,6 +400,7 @@ export function alternativesOf(value: unknown): readonly Alternative[] {
         node: text(item["node"]),
         active: flag(item["active"]),
         available: flag(item["available"]),
+        settledBy: text(item["settled_by"]),
         caveats: Object.freeze(strings(item["caveats"])),
         rows: typeof rows === "number" && Number.isInteger(rows) ? rows : null,
         rowsExact: flag(item["rows_exact"]),
