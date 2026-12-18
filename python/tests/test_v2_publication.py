@@ -103,6 +103,47 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             assert methods == ["GET", "GET"]
 
 
+async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
+    replacement = "comp_" + "0" * 25 + "3"
+    drafted = iter((CARD, replacement))
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if request.method == "POST":
+            body = json.loads(request.read())
+            if body["kind"] == "page":
+                assert body["items"] == [CARD]
+                return httpx2.Response(201, json=page(items=[CARD]))
+            return httpx2.Response(201, json={**card(), "id": next(drafted)})
+        if request.method == "PATCH":
+            assert request.headers["if-match"] == TAG
+            assert json.loads(request.read()) == {"items": [replacement]}
+            return httpx2.Response(200, json=page(2, [replacement]))
+        if path.endswith(PAGE):
+            return httpx2.Response(200, json=page(items=[CARD]), headers={"ETag": TAG})
+        return httpx2.Response(
+            200,
+            json={
+                **card(),
+                "id": path.rsplit("/", 1)[-1],
+                "source": {"dataset": DATASET},
+            },
+        )
+
+    async with client(reply, component_api="v2") as api:
+        first = await api.cards.line(dataset())
+        second = await api.cards.line(dataset())
+        live = await api.share(first, latest=True)
+        changed = await api.share(second, latest=True, replace=live)
+
+    assert (
+        live.data_urls
+        == changed.data_urls
+        == (f"https://developmentfinance.org/s/{PAGE}/data.csv?slot=1",)
+    )
+    assert changed.revision == 2
+
+
 async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
     calls = []
 

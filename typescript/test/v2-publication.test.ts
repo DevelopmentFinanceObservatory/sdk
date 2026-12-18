@@ -85,6 +85,54 @@ for (const validator of [tag, "", 'W/"weak"']) {
   });
 }
 
+test("a live CSV link stays with the page slot when the card changes", async () => {
+  const replacement = `comp_${"0".repeat(25)}3`;
+  const drafted = [card, replacement].values();
+  const sdk = gateway(
+    async (request) => {
+      const path = new URL(request.url).pathname;
+      if (request.method === "POST") {
+        const body = (await request.json()) as { kind: string; items?: string[] };
+        if (body.kind === "page") {
+          assert.deepEqual(body.items, [card]);
+          return Response.json(
+            { id: page, kind: "page", revision: 1, items: [card] },
+            { status: 201 },
+          );
+        }
+        return Response.json(
+          { id: drafted.next().value, kind: "line", revision: 1 },
+          { status: 201 },
+        );
+      }
+      if (request.method === "PATCH") {
+        assert.equal(request.headers.get("if-match"), tag);
+        assert.deepEqual(await request.json(), { items: [replacement] });
+        return Response.json({ id: page, kind: "page", revision: 2, items: [replacement] });
+      }
+      if (path.endsWith(page))
+        return Response.json(
+          { id: page, kind: "page", revision: 1, items: [card] },
+          { headers: { etag: tag } },
+        );
+      return Response.json({
+        id: path.split("/").at(-1),
+        kind: "line",
+        revision: 1,
+        source: { dataset },
+      });
+    },
+    { componentApi: "v2" },
+  );
+  const reading = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
+  const ref = DatasetRef.fromJSON(reading.ref);
+  const live = await sdk.share(await sdk.cards.line(ref), { latest: true });
+  const changed = await sdk.share(await sdk.cards.line(ref), { latest: true, replace: live });
+  assert.deepEqual(changed.dataUrls, live.dataUrls);
+  assert.deepEqual(live.dataUrls, [`${base}/s/${page}/data.csv?slot=1`]);
+  assert.equal(changed.revision, 2);
+});
+
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];
   const sdk = gateway(

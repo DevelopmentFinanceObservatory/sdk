@@ -193,7 +193,7 @@ def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> 
         if latest:
             item_id = item.get("id") if isinstance(item, Mapping) else item
             if isinstance(item_id, str) and _ID.fullmatch(item_id):
-                data_urls.append(f"{_base(transport)}/components/{item_id}?format=csv")
+                data_urls.append(f"{site}/s/{component_id}/data.csv?slot={slot}")
             continue
         saved = require_members(
             item, "SavedComponent", (("id", "string"), ("revision", "integer"))

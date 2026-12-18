@@ -173,7 +173,7 @@ function shareValue(transport: Transport, page: Component, latest: boolean): Sha
     if (latest) {
       const id = isRecord(one) ? one.id : one;
       return typeof id === "string" && ID.test(id)
-        ? [`${base(transport)}/components/${id}?format=csv`]
+        ? [`${site}/s/${page.id}/data.csv?slot=${index + 1}`]
         : [];
     }
     const saved = component(one);

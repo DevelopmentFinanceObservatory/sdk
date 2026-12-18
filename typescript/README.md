@@ -408,6 +408,9 @@ The client reads the whole list as one Parquet file of about 5 MB in one request
 
 Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. In this mode `pin` and `fileUrl` also create a citation. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
+
+V1 cards have `cmp_` IDs, and a share's `dataUrls` point to JSON. V2 cards and pages have `comp_` IDs, and `dataUrls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing.
+
 ## Errors
 
 A refusal, a failed connection, a passed deadline, or a response the client cannot read raises a `DfoError`. Its message ends with the code, and with the trace id when there is one, `[code trace=id]`. Quote both when you report a fault:

@@ -64,7 +64,7 @@ type CardFields = {
  *  the first share that includes it pins the version it draws, which `heldUntil` and `pinned`
  *  do not follow. */
 export class Card {
-  /** The card's id, `cmp_<...>`. */
+  /** The card's id, `cmp_<...>` in v1 and `comp_<...>` in v2. */
   readonly id: string;
   /** The card revision this value names, 1 for a new card. */
   readonly revision: number;
@@ -139,15 +139,15 @@ type ShareFields = {
 
 /** Cards published under one link, each in a numbered slot. */
 export class Share {
-  /** The share's id, 8 letters and digits. */
+  /** An eight-character v1 share id or a v2 `comp_<...>` page id. */
   readonly id: string;
   /** The share's page, `/s/<id>`. */
   readonly url: ShareUrl;
   /** The share's embeddable page, `/embed/<id>`. */
   readonly embedUrl: ShareUrl;
-  /** One JSON data URL per slot, in slot order. A slot keeps its URL when the share's cards are
-   *  replaced, so `dataUrls[0]` always reads the first slot. A slot a replacement left without
-   *  a card keeps its URL, which answers not found. Any page may read them, with no key. */
+  /** Public JSON URLs in v1 and CSV URLs in v2, in slot order. A live URL follows its slot
+   *  through replacement. It answers not found when the slot is empty and stops serving when
+   *  the page is withdrawn. A v2 snapshot URL names the saved drawing and omits note-only slots. */
   readonly dataUrls: readonly string[];
   /** The share revision this value names, 1 for a new share. */
   readonly revision: number;
