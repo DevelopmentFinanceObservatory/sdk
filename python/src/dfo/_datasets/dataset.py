@@ -41,6 +41,7 @@ from dfo._core.errors import ContractError, client_error, message_of
 from dfo._core.json_text import jcs_text
 from dfo._core.parse import parse_citation, parse_notices, parse_part
 from dfo._core.refs import (
+    AnyRefMember,
     DatasetRef,
     DerivedMember,
     DerivedRefMember,
@@ -48,12 +49,15 @@ from dfo._core.refs import (
     RefMember,
     ResolvedPeriod,
     Root,
+    VersionRefMember,
     derived_member,
     load_ref,
+    member_version,
     ref_object,
 )
 from dfo._core.text import single_line
 from dfo._core.types import (
+    DIGEST,
     Assumption,
     Candidate,
     CandidatesPart,
@@ -76,6 +80,7 @@ from dfo._core.types import (
     decode_value,
     is_gap_kind,
     is_integer,
+    matches,
     object_at,
 )
 from dfo._datasets.build import (
@@ -126,9 +131,16 @@ REQUIRED_COLUMNS = ("time_period", "value")
 # `dfo.steps`, so a client that reads format 1 alone refuses it as a later format.
 # A derived dataset with a partitioned ranking saves format 3, which lets a step
 # carry `per`. Format 2 steps are the closed `{verb, by, limit}`.
+# A dataset of versions fetched through `/v2` saves format 4, whose `dfo.ref` is a
+# format 3 ref and which adds `dfo.version_files`, each member's digest and
+# sentence, which the ref does not name.
 SAVED_FORMAT_VERSION = 1
 SAVED_DERIVED_FORMAT_VERSION = 2
 SAVED_PER_FORMAT_VERSION = 3
+SAVED_VERSION_FORMAT_VERSION = 4
+# The rendering of a version fetched through `/v2`: the canonical Parquet frame,
+# every party total kept.
+V2_RENDERING = rendering_for("frame", party_totals=True)
 # The format of the record `Provenance.to_json` writes.
 PROVENANCE_FORMAT_VERSION = 1
 
@@ -229,6 +241,9 @@ class FetchedMember:
         fetched_at: When `data` left the server, in UTC to the second; None
             when the cache recorded no time for it.
         from_cache: Whether `data` was read from the cache.
+        v2: Whether the version came through the `/v2` data path.
+        moved_from: The exact versions a `/v2` fetch asked for that the server
+            moved to this one.
     """
 
     parts: tuple[str, ...]
@@ -242,6 +257,8 @@ class FetchedMember:
     rendering: Rendering | None = None
     fetched_at: datetime | None = None
     from_cache: bool = False
+    v2: bool = False
+    moved_from: tuple[VersionRefMember, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -701,19 +718,25 @@ _PROVENANCE_MEMBER_KEYS = (
 
 
 def _provenance_member(
-    value: object, stored: RefMember | DerivedRefMember, pointer: str
+    value: object, stored: AnyRefMember, pointer: str
 ) -> Member | DerivedMember:
     """A provenance member, which names the ref member at its position, with its
-    citation and retention."""
+    citation and retention. A version member's digest and sentence, which its
+    ref member does not name, come from the entry."""
     entry = object_at(value, pointer)
     _require(entry, pointer, _PROVENANCE_MEMBER_KEYS)
-    named = {
-        "spec_id": stored.spec.spec_id,
-        "content_version": stored.content_version,
-        "digest": stored.digest,
-        "parts": list(stored.parts),
-        "sentence": stored.sentence,
-    }
+    spec_id, content_version = member_version(stored)
+    named: dict[str, object] = {"spec_id": spec_id, "content_version": content_version}
+    if isinstance(stored, VersionRefMember):
+        named["parts"] = []
+        version_file = _load_version_file(entry, pointer)
+    else:
+        named |= {
+            "digest": stored.digest,
+            "parts": list(stored.parts),
+            "sentence": stored.sentence,
+        }
+        version_file = None
     for key, expected in named.items():
         if entry[key] != expected:
             raise FormatError(
@@ -725,7 +748,17 @@ def _provenance_member(
         stored,
         _load_citation(entry["citation"], f"{pointer}/citation", closed=False),
         _load_retention(entry, pointer),
+        version_file,
     )
+
+
+def _load_version_file(entry: Mapping[str, Any], pointer: str) -> tuple[str, str]:
+    """A version member's stored `digest` and `sentence`."""
+    _require(entry, pointer, ("digest", "sentence"))
+    digest = entry["digest"]
+    if not matches(DIGEST, digest):
+        raise FormatError("format_invalid", f"{pointer}/digest", "not a digest")
+    return digest, _string(entry["sentence"], f"{pointer}/sentence")
 
 
 def _load_retention(entry: Mapping[str, Any], pointer: str) -> _Retention:
@@ -1240,7 +1273,10 @@ class Dataset:
         and the record agree."""
         record = provenance_object(self.provenance)
         derived = any(isinstance(member, DerivedMember) for member in self.members)
-        if not derived:
+        v2 = [m for m in self.members if isinstance(m, Member) and m._v2]
+        if v2:
+            version = SAVED_VERSION_FORMAT_VERSION
+        elif not derived:
             version = SAVED_FORMAT_VERSION
         elif any(step.per for step in self._steps):
             version = SAVED_PER_FORMAT_VERSION
@@ -1277,6 +1313,10 @@ class Dataset:
             metadata["dfo.ref"] = _dumps(record["ref"])
             metadata["dfo.retention"] = _dumps(
                 [_retention_object(member) for member in self.members]
+            )
+        if v2:
+            metadata["dfo.version_files"] = _dumps(
+                [{"digest": m.digest, "sentence": m.sentence} for m in v2]
             )
         # Keys of their own, as for the party totals below.
         if record["question"] is not None:
@@ -1561,7 +1601,8 @@ def build_dataset(
         freshness: How new a `latest="stored"` fetch's versions are, or None.
 
     Raises:
-        ValueError: No members, or several members in the frame layout.
+        ValueError: No members, or several members in the frame layout that
+            are not all `/v2` versions.
         ContractError: A member's artifact is not Parquet
             (`unexpected_response`); an artifact breaks the rules above, a
             member's manifest does not list its artifact and the member names
@@ -1572,8 +1613,9 @@ def build_dataset(
 
     if not members:
         raise ValueError("a dataset needs at least one member")
-    if layout == "frame" and len(members) > 1:
-        raise ValueError("the frame layout holds one member")
+    # An `/api/v1` frame holds one reading; `/v2` versions, each a frame, stack.
+    if layout == "frame" and len(members) > 1 and not all(m.v2 for m in members):
+        raise ValueError("the frame layout holds one member, or several /v2 versions")
     # A member with no rendering of its own reads as the plain rendering. Fetches,
     # mints and resolves always pass one, so only hand-built members reach this.
     plain = rendering_for(layout, party_totals=True)
@@ -1600,6 +1642,8 @@ def build_dataset(
                 rendering=fetched.rendering or plain,
                 pinned=pinned,
                 held_until=held_until,
+                _v2=fetched.v2,
+                _moved_from=fetched.moved_from,
             )
         )
         warnings.extend(parse_notices(fetched.manifest.get("warnings")))
@@ -1991,7 +2035,7 @@ def _party_totals_object(entry: PartyTotalsLeftOut) -> dict[str, Any]:
 
 
 def _load_party_totals(
-    text: str, members: Sequence[RefMember | DerivedRefMember]
+    text: str, members: Sequence[AnyRefMember]
 ) -> tuple[PartyTotalsLeftOut, ...]:
     """A saved file's `dfo.party_totals_left_out`, whose entries name a dataset
     member of the ref or a root of a derived member (a derived member's own id
@@ -2005,7 +2049,7 @@ def _load_party_totals(
         for spec_id in (
             [root.spec_id for root in member.roots]
             if isinstance(member, DerivedRefMember)
-            else [member.spec.spec_id]
+            else [member_version(member)[0]]
         )
     ]
     loaded: list[PartyTotalsLeftOut] = []
@@ -2210,6 +2254,7 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
             SAVED_FORMAT_VERSION,
             SAVED_DERIVED_FORMAT_VERSION,
             SAVED_PER_FORMAT_VERSION,
+            SAVED_VERSION_FORMAT_VERSION,
         )
     )
     if values.get("dfo.format_version") not in versions:
@@ -2217,8 +2262,7 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
             "format_invalid",
             "/dfo.format_version",
             "the file carries no dataset saved by this client's format versions "
-            f"{SAVED_FORMAT_VERSION}, {SAVED_DERIVED_FORMAT_VERSION} and "
-            f"{SAVED_PER_FORMAT_VERSION}; a later client reads it",
+            f"{', '.join(versions[:-1])} and {versions[-1]}; a later client reads it",
         )
     rest = decode(_saved_value(values, "dfo.dataset"), "/dfo.dataset")
     check_keys(rest, "/dfo.dataset", required=_SAVED_DATASET_KEYS)
@@ -2240,14 +2284,16 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
         pinned=pinned,
         held_until=held_until,
     )
+    version_files = _load_version_files(values.get("dfo.version_files"), ref_members)
     members = tuple(
         _saved_member(
             stored,
             _load_citation(citation, f"/dfo.dataset/member_citations/{index}"),
             retention,
+            version_file,
         )
-        for index, (stored, citation, retention) in enumerate(
-            zip(ref_members, citations, retentions, strict=True)
+        for index, (stored, citation, retention, version_file) in enumerate(
+            zip(ref_members, citations, retentions, version_files, strict=True)
         )
     )
     check_retention(pinned, held_until, members, "/dfo.dataset")
@@ -2256,18 +2302,20 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     )
     # Only a derived dataset carries left-out series and steps.
     derived = any(isinstance(member, DerivedMember) for member in members)
+    v2 = any(isinstance(member, VersionRefMember) for member in ref_members)
     version = values["dfo.format_version"]
-    allowed = (
-        (str(SAVED_DERIVED_FORMAT_VERSION), str(SAVED_PER_FORMAT_VERSION))
-        if derived
-        else (str(SAVED_FORMAT_VERSION),)
-    )
+    if v2:
+        allowed, holds = (str(SAVED_VERSION_FORMAT_VERSION),), "holds /v2 versions"
+    elif derived:
+        allowed = (str(SAVED_DERIVED_FORMAT_VERSION), str(SAVED_PER_FORMAT_VERSION))
+        holds = "holds a derived member"
+    else:
+        allowed, holds = (str(SAVED_FORMAT_VERSION),), "holds dataset members"
     if version not in allowed:
         raise FormatError(
             "format_invalid",
             "/dfo.format_version",
-            f"is {version} for a file whose dfo.ref "
-            f"{'holds' if derived else 'holds no'} derived member; it is "
+            f"is {version} for a file whose dfo.ref {holds}; it is "
             f"{' or '.join(allowed)}",
         )
     complete = _flag(rest, "complete")
@@ -2334,6 +2382,35 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     )
 
 
+def _load_version_files(
+    text: str | None, members: Sequence[AnyRefMember]
+) -> list[tuple[str, str] | None]:
+    """A saved file's `dfo.version_files`, the digest and sentence of each
+    version member, None for every other member. A file whose ref holds no
+    version member carries none."""
+    pointer = "/dfo.version_files"
+    count = sum(isinstance(member, VersionRefMember) for member in members)
+    if text is None:
+        if count:
+            raise FormatError("format_invalid", pointer, "missing")
+        return [None] * len(members)
+    entries = _array(decode_value(text, pointer), pointer)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid",
+            pointer,
+            f"holds {len(entries)} entries for the {count} /v2 versions dfo.ref names",
+        )
+    files = iter(
+        _load_version_file(object_at(entry, f"{pointer}/{index}"), f"{pointer}/{index}")
+        for index, entry in enumerate(entries)
+    )
+    return [
+        next(files) if isinstance(member, VersionRefMember) else None
+        for member in members
+    ]
+
+
 def _load_saved_retention(
     text: str | None, members: int, *, pinned: bool, held_until: date | None
 ) -> list[_Retention]:
@@ -2382,13 +2459,33 @@ def _load_time(stored: object, pointer: str) -> datetime:
 
 
 def _saved_member(
-    stored: RefMember | DerivedRefMember,
+    stored: AnyRefMember,
     citation: Citation,
     retention: _Retention = (None, None),
+    version_file: tuple[str, str] | None = None,
 ) -> Member | DerivedMember:
     """A saved ref's member as the dataset holds it, with its citation and
-    retention."""
+    retention, and for a version member the digest and sentence in
+    `version_file`."""
     pinned, held_until = retention
+    if isinstance(stored, VersionRefMember):
+        if version_file is None:
+            raise FormatError(
+                "format_invalid", "/dfo.version_files", "missing for a /v2 version"
+            )
+        digest, sentence = version_file
+        return Member(
+            parts=(),
+            spec=Spec(stored.dataset, {}, sentence or None),
+            content_version=stored.version,
+            sentence=sentence,
+            citation=citation,
+            digest=digest,
+            rendering=V2_RENDERING,
+            pinned=pinned,
+            held_until=held_until,
+            _v2=True,
+        )
     if isinstance(stored, RefMember):
         return Member(
             parts=stored.parts,

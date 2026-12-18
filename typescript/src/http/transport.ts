@@ -37,6 +37,12 @@ import {
 export const DEFAULT_BASE_URL = "https://developmentfinance.org/api/v1";
 /** The environment variable that sets the base URL when the caller passes none. */
 const BASE_URL_VARIABLE = "DFO_BASE_URL";
+/** The variables a client's `dataApi` and `v2BaseUrl` left out read. */
+const DATA_API_VARIABLE = "DFO_DATA_API";
+const V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL";
+
+/** The data path a client fetches a dataset id through. */
+export type DataApi = "v1" | "v2";
 
 /** Where a transport's base URL came from: the `baseUrl` option, `DFO_BASE_URL`, or the public
  *  API's by default. */
@@ -144,6 +150,12 @@ export type TransportOptions = {
   readCredentialsFile?: CredentialsFileReader;
   /** Observes each long build as its polling starts. The contract replay reads its record. */
   onLongBuild?: (build: LongBuild) => void;
+  /** `v2` sends a dataset fetch by id through the `/v2` data path, and `v1` keeps it on
+   *  `/api/v1`. Unset, `DFO_DATA_API` from `env`, else `v1`. */
+  dataApi?: DataApi | undefined;
+  /** The URL `/v2` paths resolve under when `dataApi` is `v2`, on the base URL's origin. Unset,
+   *  `DFO_V2_BASE_URL` from `env`, else the base URL's origin followed by `/v2`. */
+  v2BaseUrl?: string | undefined;
 };
 
 /** A request target: a `path` under the base URL, or a `url` the server returned, which
@@ -264,6 +276,44 @@ const AUTHORITY = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/;
  *   a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535, or
  *   writes an IPv4 host other than as four decimal octets (`base_url_invalid`).
  */
+/**
+ * The URL `/v2` paths resolve under, or null for the `/api/v1` data path. `dataApi` left out
+ * reads `DFO_DATA_API`, else takes `v1`. Under `v2` the URL is `v2BaseUrl`, else
+ * `DFO_V2_BASE_URL`, else the base URL's origin followed by `/v2`. It must be on the base URL's
+ * origin, so the key goes only where `baseUrl` sends it.
+ *
+ * @throws {InvalidRequestError} `dataApi` or `DFO_DATA_API` is neither `v1` nor `v2`
+ *   (`invalid_argument`), or the v2 base URL is invalid as a base URL is, or is on another
+ *   origin (`base_url_invalid`).
+ */
+function resolveV2BaseUrl(
+  { dataApi, v2BaseUrl }: Pick<TransportOptions, "dataApi" | "v2BaseUrl">,
+  baseUrl: URL,
+  env: EnvReader,
+): URL | null {
+  const chosen: unknown = dataApi ?? env(DATA_API_VARIABLE);
+  if (chosen === undefined || chosen === "v1") return null;
+  if (chosen !== "v2") {
+    const name = dataApi === undefined ? DATA_API_VARIABLE : "dataApi";
+    throw clientError("invalid_argument", {
+      detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
+    });
+  }
+  const url = resolveBaseUrl(
+    v2BaseUrl ?? env(V2_BASE_URL_VARIABLE) ?? `${baseUrl.origin}/v2`,
+    "argument",
+  );
+  if (url.origin !== baseUrl.origin) {
+    throw clientError("base_url_invalid", {
+      detail:
+        `The v2 base URL is on ${url.origin}, not on the API at ${baseUrl.origin}; pass a ` +
+        "v2BaseUrl on the base URL's origin.",
+    });
+  }
+  url.pathname = trimTrailingSlashes(url.pathname);
+  return url;
+}
+
 function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   const fromEnv = source === BASE_URL_VARIABLE;
   const refuse = (problem: string, cause?: unknown) =>
@@ -494,11 +544,25 @@ export class RawResponse {
   readonly headers: Headers;
   /** The body's bytes. */
   readonly body: Uint8Array;
+  /** Whether the response is a redirect a browser hid, whose `Location` no code can read. */
+  readonly opaqueRedirect: boolean;
+  /** The URL a followed redirect ended on, or null when the request followed none. */
+  readonly endedUrl: URL | null;
 
-  constructor(status: number, headers: Headers, body: Uint8Array) {
+  constructor(
+    status: number,
+    headers: Headers,
+    body: Uint8Array,
+    {
+      opaqueRedirect = false,
+      endedUrl = null,
+    }: { opaqueRedirect?: boolean; endedUrl?: URL | null } = {},
+  ) {
     this.status = status;
     this.headers = headers;
     this.body = body;
+    this.opaqueRedirect = opaqueRedirect;
+    this.endedUrl = endedUrl;
   }
 
   /** The body decoded as UTF-8. */
@@ -836,6 +900,9 @@ export class Transport {
   readonly baseUrl: URL;
   /** Where `baseUrl` came from. */
   readonly baseUrlSource: BaseUrlSource;
+  /** The URL `/v2` paths resolve under, without a trailing slash, or null when dataset fetches
+   *  take the `/api/v1` path. */
+  readonly v2BaseUrl: URL | null;
   /** The client's default bound on a whole call, in milliseconds; undefined leaves each call
    *  its own default. */
   readonly timeout: number | undefined;
@@ -852,7 +919,12 @@ export class Transport {
   /** The base URL and key `withOptions` hands the copy it builds, which reads and resolves
    *  none of its own. */
   static #sharing:
-    | { baseUrl: URL; baseUrlSource: BaseUrlSource; key: { promise: Promise<ResolvedKey> } }
+    | {
+        baseUrl: URL;
+        baseUrlSource: BaseUrlSource;
+        v2BaseUrl: URL | null;
+        key: { promise: Promise<ResolvedKey> };
+      }
     | undefined;
 
   /**
@@ -886,9 +958,11 @@ export class Transport {
         options.baseUrl ?? fromEnv ?? DEFAULT_BASE_URL,
         this.baseUrlSource,
       );
+      this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, options.env ?? readProcessEnv);
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
       this.baseUrl = sharing.baseUrl;
+      this.v2BaseUrl = sharing.v2BaseUrl;
     }
     setHeaders(new Headers(), Object.entries(options.defaultHeaders ?? {}), "the headers option");
     // A copy `withOptions` builds reads no variable: it passes every limit, undefined for none.
@@ -973,6 +1047,7 @@ export class Transport {
     Transport.#sharing = {
       baseUrl: this.baseUrl,
       baseUrlSource: this.baseUrlSource,
+      v2BaseUrl: this.v2BaseUrl,
       key: this.#key,
     };
     try {
@@ -1122,14 +1197,28 @@ export class Transport {
   }
 
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
-   *  redirect is returned to the caller, and so is a 304 with `notModified`. With `bodyStall`,
-   *  a 200's body reads as `locate` reads one. `cache: "reload"` asks the network and skips the
-   *  browser's HTTP cache, for bytes that cache may have served stale. */
+   *  redirect is returned to the caller, a browser's opaque one included, and so is a 304 with
+   *  `notModified`. With `follow`, the runtime follows a redirect, which must end on the
+   *  request's origin, as a browser follows one whose `Location` it hides. Such a request carries
+   *  the key, `accept`, `content-type` and a `prefer` the call names, and no other header. With `bodyStall`, a 200's body
+   *  reads as `locate` reads one. `cache: "reload"` asks the network and skips the browser's
+   *  HTTP cache, for bytes that cache may have served stale.
+   *
+   *  @throws {ContractError} With `follow`, the redirect ended off the request's origin
+   *    (`contract_violation`). */
   async requestRaw(
-    options: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
+    options: RequestOptions & {
+      bodyStall?: number;
+      notModified?: boolean;
+      cache?: "reload";
+      follow?: boolean;
+    },
   ): Promise<RawResponse> {
     const { response, body } = await this.#send(options);
-    return new RawResponse(response.status, response.headers, body);
+    return new RawResponse(response.status, response.headers, body, {
+      opaqueRedirect: response.type === "opaqueredirect",
+      endedUrl: options.follow === true && response.url ? new URL(response.url) : null,
+    });
   }
 
   /**
@@ -1170,27 +1259,45 @@ export class Transport {
         traceId,
       });
     }
-    let signed: URL;
+    const signed = this.fileTarget(location, new URL(response.url || target), { key, traceId });
+    return { signed, follow: false };
+  }
+
+  /**
+   * The URL a files route's redirect sends a download to: `location` resolved against `from`,
+   * which must be on the API's origin or the storage host. `locate` reads a 302's `Location`
+   * through it, and `fetchSigned` checks its own URL through it before any request, so no
+   * download reaches another host.
+   *
+   * @throws {ContractError} The URL is on neither the API's origin nor the storage host
+   *   (`contract_violation`).
+   * @throws {ContractError} `location` is not a URL, such as one with a malformed IPv6 host or
+   *   port (`unexpected_response`).
+   */
+  fileTarget(
+    location: string,
+    from: URL,
+    { key, traceId = null }: { key?: string | undefined; traceId?: string | null } = {},
+  ): URL {
+    let target: URL;
     try {
-      signed = new URL(location, response.url || target);
+      target = new URL(location, from);
     } catch (error) {
       throw clientError("unexpected_response", {
-        status: response.status,
-        detail: `The redirect from ${target.pathname} has a Location that is not a URL.`,
+        detail: `The redirect from ${from.pathname} has a Location that is not a URL.`,
         traceId,
         cause: error,
       });
     }
-    if (signed.origin !== this.baseUrl.origin && signed.origin !== STORAGE_ORIGIN) {
+    if (target.origin !== this.baseUrl.origin && target.origin !== STORAGE_ORIGIN) {
       throw clientError("contract_violation", {
         traceId,
         detail:
-          `The redirect from ${target.pathname} is on ${quotedOrigin(signed.origin, key)}, which is ` +
-          `neither the ` +
-          `API's origin nor ${STORAGE_ORIGIN}.`,
+          `The redirect from ${from.pathname} is on ${quotedOrigin(target.origin, key)}, which ` +
+          `is neither the API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
-    return { signed, follow: false };
+    return target;
   }
 
   /**
@@ -1206,7 +1313,8 @@ export class Transport {
    * issue no warning, since they come from wherever the redirect led. The followed response must
    * end on the API's origin or the storage host.
    *
-   * @throws {ContractError} A followed redirect ended on another host (`contract_violation`).
+   * @throws {ContractError} The URL is on neither the API's origin nor the storage host, and no
+   *   request is sent; a followed redirect ended on another host (`contract_violation`).
    * @throws {ServerError} The host answered other than 200 (`download_failed`), or a 2xx body
    *   past `maxBytes`, `DEFAULT_MAX_BYTES` by default, or a redirect's past `JSON_BODY_MAX_BYTES`
    *   (`response_too_large`).
@@ -1222,6 +1330,8 @@ export class Transport {
     const { headers, key } = follow
       ? await this.#keyHeader(url, options)
       : await this.#headers("GET", url, options);
+    // The URL is checked before any request, whoever named it.
+    this.fileTarget(url.href, url, { key });
     const outcome = await this.#attempt(
       url,
       { ...options, maxBytes: options.maxBytes ?? DEFAULT_MAX_BYTES },
@@ -1254,8 +1364,8 @@ export class Transport {
 
   /**
    * Sends one request with retries, returning a 2xx response, a redirect, or with `notModified`
-   * a 304, with its body, the key it carried and the URL it went to. A redirect is never
-   * followed. A 2xx body is read no further than `maxBytes`, any other no further than
+   * a 304, with its body, the key it carried and the URL it went to. A redirect is followed
+   * only with `follow`, and must then end on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further than
    * `JSON_BODY_MAX_BYTES`.
    *
    * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
@@ -1264,7 +1374,12 @@ export class Transport {
    * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
    */
   async #send(
-    request: RequestOptions & { bodyStall?: number; notModified?: boolean; cache?: "reload" },
+    request: RequestOptions & {
+      bodyStall?: number;
+      notModified?: boolean;
+      cache?: "reload";
+      follow?: boolean;
+    },
   ): Promise<Received & { key: string | undefined; url: URL }> {
     request.signal?.throwIfAborted();
     const options = { ...request, deadline: request.deadline ?? this.callDeadline() };
@@ -1284,11 +1399,14 @@ export class Transport {
     let failure: unknown;
 
     for (let attempt = 0; ; attempt += 1) {
-      const { headers, key } = await this.#headers(method, url, options);
+      const { headers, key } =
+        options.follow === true
+          ? await this.#followedHeaders(url, options)
+          : await this.#headers(method, url, options);
       const outcome = await this.#attempt(url, options, {
         method,
         headers,
-        redirect: "manual",
+        redirect: options.follow === true ? "follow" : "manual",
         ...(body === undefined ? {} : { body }),
         ...(options.cache === undefined ? {} : { cache: options.cache }),
       });
@@ -1298,6 +1416,15 @@ export class Transport {
         error = outcome;
       } else {
         const { response, body } = outcome;
+        const ended = options.follow === true && response.url ? new URL(response.url) : url;
+        if (ended.origin !== url.origin) {
+          throw clientError("contract_violation", {
+            status: response.status,
+            detail:
+              `The redirect from ${url.pathname} ended on ${quotedOrigin(ended.origin, key)}, ` +
+              "which is not the origin it was sent to.",
+          });
+        }
         this.#warnFromHeaders(response.headers, url, key);
         // Only a refusal's body is null, so a 2xx or redirect always has one.
         if (
@@ -1409,6 +1536,27 @@ export class Transport {
     if (options.json !== undefined) headers.set("content-type", "application/json");
     setHeaders(headers, Object.entries(options.headers ?? {}), "the call's headers");
     headers.set(CLIENT_HEADER, ownIdentity());
+    return this.#keyHeader(url, options, headers);
+  }
+
+  /**
+   * The headers of a request whose redirect the runtime follows to a destination the client
+   * cannot see before it is sent: the key and the headers the client sets itself, `accept`,
+   * `content-type` for a JSON body, and a `prefer` the call names. The `headers` option, the
+   * `headerProvider` and the client's identity header are left out, so nothing the caller
+   * supplied reaches the redirect's target. The browser drops the key across origins.
+   */
+  async #followedHeaders(
+    url: URL,
+    options: CallOptions & Pick<RequestOptions, "json" | "headers">,
+  ): Promise<{ headers: Headers; key: string | undefined }> {
+    const headers = new Headers();
+    if (url.origin !== this.baseUrl.origin) return { headers, key: undefined };
+    this.#limit(url, options);
+    headers.set("accept", "application/json");
+    if (options.json !== undefined) headers.set("content-type", "application/json");
+    const prefer = new Headers(options.headers ?? {}).get("prefer");
+    if (prefer !== null) headers.set("prefer", prefer);
     return this.#keyHeader(url, options, headers);
   }
 

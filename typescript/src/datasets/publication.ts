@@ -17,6 +17,7 @@ import { dayText, heldUntilOf } from "./dataset.ts";
 import { clientError } from "../core/errors.ts";
 import type { ContractError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
+import { memberVersion } from "../core/ref.ts";
 import type { DatasetRef } from "../core/ref.ts";
 import { inline, quoted, trimTrailingSlashes } from "../core/text.ts";
 
@@ -111,11 +112,11 @@ export class Card {
   /** The card as `Card(line cmp_…, "title", 3 series, draws spec_… at cv_…)`. */
   toString(): string {
     const [member] = this.ref.members;
+    const [specId, contentVersion] = member === undefined ? ["?", "?"] : memberVersion(member);
     const title = this.title ? `, "${clipped(this.title)}"` : "";
     const drawn = this.kind === "source" ? "" : `, ${this.series.toLocaleString("en-GB")} series`;
     return inline(
-      `Card(${this.kind} ${this.id}${title}${drawn}, draws ${member?.spec.spec_id ?? "?"} at ` +
-        `${member?.contentVersion ?? "?"})`,
+      `Card(${this.kind} ${this.id}${title}${drawn}, draws ${specId} at ${contentVersion})`,
     );
   }
 

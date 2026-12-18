@@ -996,3 +996,7 @@ type GraphNode = (
     | OtherNode
 )
 """One graph node as the server sends it, told apart by its `kind`."""
+
+
+# The data path a client fetches a dataset id through.
+type DataApi = Literal["v1", "v2"]

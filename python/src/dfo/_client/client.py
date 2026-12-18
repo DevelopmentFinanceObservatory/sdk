@@ -34,7 +34,13 @@ from dfo._core.timeouts import (
     ClientTimeoutArgument,
     MaxRetriesArgument,
 )
-from dfo._core.types import Layout, PriceBasis, Spec, Window
+from dfo._core.types import (
+    DataApi,
+    Layout,
+    PriceBasis,
+    Spec,
+    Window,
+)
 from dfo._datasets.analysis import AsyncAnalysis
 from dfo._datasets.build import Entities, response_json
 from dfo._datasets.cache import Cache
@@ -94,6 +100,8 @@ class AsyncClient:
         cache: bool = True,
         headers: Mapping[str, str] | None = None,
         header_provider: AsyncHeaderProvider | None = None,
+        data_api: DataApi | None = None,
+        v2_base_url: str | None = None,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -125,6 +133,16 @@ class AsyncClient:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
+            data_api: `"v2"` makes `fetch` of a dataset id, a `spec_` or
+                `ops_` string, go through the `/v2` data path and return the
+                same `Dataset` a `/api/v1` fetch with `layout="frame"` returns.
+                Every other target keeps the `/api/v1` path.
+                None reads a non-empty `DFO_DATA_API`, else takes `"v1"`.
+            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
+                `"v2"`, on the base URL's origin, such as
+                `https://developmentfinance.org/v2`. None reads a non-empty
+                `DFO_V2_BASE_URL`, else takes the base URL's origin followed
+                by `/v2`.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -152,6 +170,8 @@ class AsyncClient:
             headers=headers,
             header_provider=header_provider,
             caller=self._caller,
+            data_api=data_api,
+            v2_base_url=v2_base_url,
         )
         self._attach(Session(transport, local))
 
@@ -420,6 +440,15 @@ class AsyncClient:
         with its code, such as `rate_coverage_gap`. Each warning Search gives
         the conversion, such as `deflator_missing_omitted`, arrives as a
         `SearchWarning`.
+
+        A client built with `data_api="v2"` fetches a dataset id, a `spec_` id
+        of either identity version or an `ops_` id, through the `/v2` data
+        path: the version request with `Prefer: wait`, the job it hands back
+        when the build outlasts the wait, and the version's canonical Parquet.
+        It returns a Dataset of one member in the frame layout, made from the
+        version's facts and the Parquet, and takes `strict` and `timeout`
+        alone. A
+        `/api/v1` client refuses a dataset id.
 
         A cancelled or interrupted fetch leaves its build running on the server,
         and the same fetch joins it. Ctrl-C in the synchronous client adds a
@@ -714,7 +743,8 @@ class AsyncClient:
         `check.changed_since(StoredVersions.from_json(saved))` names. The
         check is read-only, and DFO learns of newer source data from stored
         reads and imports, never from the check. Edge caches may answer a
-        repeated check for up to five minutes.
+        repeated check for up to five minutes. The check reads the v1 heads
+        route (`GET /datasets/heads`) whatever `data_api` is set to.
 
         Args:
             targets: The Specs, DatasetRefs, Datasets and Recipes to check. A

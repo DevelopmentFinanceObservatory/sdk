@@ -35,6 +35,7 @@ import { Client, DatasetRef, recipe } from "../../src/index.ts";
 import type { Dataset, Spec } from "../../src/index.ts";
 import { isDerived } from "../../src/types.ts";
 import type { Card, ResolvedSpec, Row, Share } from "../../src/types.ts";
+import { specMember } from "../support.ts";
 
 const baseUrl = process.env["DFO_BASE_URL"];
 if (baseUrl === undefined || baseUrl === "") {
@@ -126,8 +127,7 @@ const rowsOf = async (data: Dataset): Promise<Row[]> =>
   );
 
 const derivedOf = (data: Dataset): [string, string] => {
-  const [member] = data.ref.members;
-  assert.ok(member);
+  const member = specMember(data.ref.members[0]);
   return [member.spec.spec_id, member.contentVersion];
 };
 
@@ -310,7 +310,7 @@ describe(`the local-stack journey against ${baseUrl}`, { concurrency: false }, (
 
     await client.pin(data);
     const url = await client.fileUrl(member);
-    assert.equal(url, await client.fileUrl(data.ref.members[0]!));
+    assert.equal(url, await client.fileUrl(specMember(data.ref.members[0])));
     assert.ok(
       url.startsWith(`${client.baseUrl}/datasets/${GNI.specId}/${GNI.contentVersion}/file?`),
     );

@@ -115,6 +115,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
     passed,
 )
+from dfo._core.types import DataApi
 from dfo._http.hooks import (
     Clock,
     HeaderProvider,
@@ -286,6 +287,48 @@ def resolve_base_url(
         )
     url, origin = _split_base_url(base_url, source)
     return BaseUrl(url, origin, source, _sends_in_clear(base_url))
+
+
+# The variables a client's `data_api` and `v2_base_url` left out read.
+DATA_API_VARIABLE = "DFO_DATA_API"
+V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL"
+
+
+def resolve_v2_base_url(
+    data_api: DataApi | None,
+    v2_base_url: str | None,
+    *,
+    base: BaseUrl,
+    env: Mapping[str, str] | None = None,
+) -> str | None:
+    """The URL `/v2` paths resolve under, or None for the `/api/v1` data path.
+
+    `data_api` left out reads a non-empty `DFO_DATA_API`, else takes `v1`. Under
+    `v2` the URL is `v2_base_url`, else a non-empty `DFO_V2_BASE_URL`, else the
+    origin of `base` followed by `/v2`. The URL must be on the origin of `base`,
+    so the key goes only where `base_url` sends it.
+
+    Raises:
+        InvalidRequestError: `data_api` or `DFO_DATA_API` is neither `v1` nor
+            `v2` (`invalid_argument`), or the v2 base URL is invalid as a
+            `base_url` is, or is on another origin (`base_url_invalid`).
+    """
+    variables = os.environ if env is None else env
+    chosen = data_api if data_api is not None else variables.get(DATA_API_VARIABLE)
+    if chosen in (None, "", "v1"):
+        return None
+    if chosen != "v2":
+        name = "data_api" if data_api is not None else DATA_API_VARIABLE
+        raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
+    url = v2_base_url or variables.get(V2_BASE_URL_VARIABLE) or f"{base.origin}/v2"
+    checked, origin = _split_base_url(url, "argument")
+    if origin != base.origin:
+        raise client_error(
+            BASE_URL_INVALID,
+            f"The v2 base URL is on {origin}, not on the API at {base.origin}; "
+            "pass a v2_base_url on the base URL's origin",
+        )
+    return checked
 
 
 def _setting(source: BaseUrlSource) -> str:
@@ -982,6 +1025,8 @@ class Transport:
         sleep: Sleep = sync_sleep,
         clock: Clock = monotonic,
         caller: str = "client",
+        data_api: DataApi | None = None,
+        v2_base_url: str | None = None,
     ) -> None:
         """Build the transport and resolve its key.
 
@@ -1007,6 +1052,13 @@ class Transport:
             caller: What a hint names the owner of a call it suggests: `client`
                 for a client the user builds, as in `client.fetch(spec)`, and
                 `dfo` for the default client behind `dfo.fetch`.
+            data_api: `v2` sends a dataset fetch by id through the `/v2` data
+                path, and `v1` keeps it on `/api/v1`. Left out reads
+                `DFO_DATA_API`, then takes `v1`.
+            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
+                `v2`, on the base URL's origin. Left out reads
+                `DFO_V2_BASE_URL`, then takes the base URL's origin followed
+                by `/v2`.
 
         Raises:
             InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
@@ -1026,6 +1078,7 @@ class Transport:
         self._base_url, self._origin = resolved.url, resolved.origin
         self._base_url_source = resolved.source
         self._in_clear = resolved.in_clear
+        self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout
@@ -1047,6 +1100,12 @@ class Transport:
     def base_url(self) -> str:
         """The base URL, without a trailing slash."""
         return self._base_url
+
+    @property
+    def v2_base_url(self) -> str | None:
+        """The URL `/v2` paths resolve under, without a trailing slash, or None
+        when dataset fetches take the `/api/v1` path."""
+        return self._v2_base_url
 
     @property
     def base_url_source(self) -> BaseUrlSource:

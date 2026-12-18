@@ -46,7 +46,13 @@ from dfo._core.timeouts import (
     ClientTimeoutArgument,
     MaxRetriesArgument,
 )
-from dfo._core.types import Layout, PriceBasis, Spec, Window
+from dfo._core.types import (
+    DataApi,
+    Layout,
+    PriceBasis,
+    Spec,
+    Window,
+)
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.publication import Card, Moment, Served, Share, ShareTarget
@@ -113,6 +119,8 @@ def configure(
     cache: bool = True,
     headers: Mapping[str, str] | None = None,
     header_provider: HeaderProvider | None = None,
+    data_api: DataApi | None = None,
+    v2_base_url: str | None = None,
 ) -> None:
     """Replace the client `dfo.search` and `dfo.fetch` use.
 
@@ -148,6 +156,8 @@ def configure(
         cache=cache,
         headers=headers,
         header_provider=header_provider,
+        data_api=data_api,
+        v2_base_url=v2_base_url,
     )
     with _lock:
         _install(client)

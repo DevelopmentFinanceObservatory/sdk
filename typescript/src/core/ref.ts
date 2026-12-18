@@ -3,7 +3,8 @@
  * `contract/dataset-ref.schema.json`, so a ref saved by one language loads in another. Format 1
  * holds dataset members, each a version of a built spec. Format 2 holds derived members, each the
  * frame an analysis recipe computed, which DFO describes in full: the client copies every field
- * from the server's answer and computes none.
+ * from the server's answer and computes none. Format 3 holds version members, each a dataset version
+ * fetched through the `/v2` data path and named by its dataset and version ids alone.
  */
 
 import { clientError, DfoError } from "./errors.ts";
@@ -109,22 +110,54 @@ export type DerivedRefMember = {
   readonly rendering: Rendering;
 };
 
+/** One member of a ref fetched through the `/v2` data path: a dataset version, named by its ids
+ *  alone. `client.fetch(ref)` reads the version again at `GET /v2/datasets/{dataset}/versions/
+ *  {version}`, and `client.fetch(ref, { latest: true })` the dataset's latest version, on a
+ *  client built with `dataApi: "v2"`. */
+export type VersionRefMember = {
+  /** The dataset's id, `spec_…`. */
+  readonly dataset: string;
+  /** The version's id, `cv_…`. */
+  readonly version: string;
+  /** The exact versions a fetch asked for that the server moved to this one, which holds the
+   *  same rows. `sameData` counts a ref naming any of them as the same data. The stored format
+   *  writes the served ids alone, so a ref read from JSON has none. */
+  readonly movedFrom?: readonly VersionRefMember[];
+};
+
+/** A member of a ref, of any of its kinds. Public signatures spell the union out, so the type
+ *  stays internal. */
+export type AnyRefMember = RefMember | DerivedRefMember | VersionRefMember;
+
 /** Whether a member of a ref or a dataset is a derived member, whose `spec` is a
  *  `DerivedSpec`: `isDerived(data.members[0])` narrows to `DerivedMember`, and a ref's member
  *  to `DerivedRefMember`. */
-export const isDerived = <TMember extends RefMember | DerivedRefMember>(
+export const isDerived = <TMember extends RefMember | DerivedRefMember | VersionRefMember>(
   member: TMember,
 ): member is Extract<TMember, DerivedRefMember> => "outputDigest" in member;
+
+/** Whether a ref's member is a version member, which names a `/v2` version by its ids and has no
+ *  `spec`. */
+export const isVersionMember = <TMember extends RefMember | DerivedRefMember | VersionRefMember>(
+  member: TMember,
+): member is Extract<TMember, VersionRefMember> => !("spec" in member);
 
 /** Whether a member of a ref or a dataset is a dataset member, whose `spec` is a `Spec` that
  *  `client.fetch` takes: `isDatasetMember(data.members[0])` narrows to `Member`, and a ref's
  *  member to `RefMember`. */
-export const isDatasetMember = <TMember extends RefMember | DerivedRefMember>(
+export const isDatasetMember = <TMember extends RefMember | DerivedRefMember | VersionRefMember>(
   member: TMember,
-): member is Exclude<TMember, DerivedRefMember> => !isDerived(member);
+): member is Exclude<TMember, DerivedRefMember | VersionRefMember> =>
+  !isDerived(member) && !isVersionMember(member);
 
-/** A ref as JSON, in the stored format: format 1 of dataset members, or format 2 of derived
- *  members. */
+/** The spec or dataset id and the version id a ref's member names. */
+export const memberVersion = (member: AnyRefMember): readonly [string, string] =>
+  isVersionMember(member)
+    ? [member.dataset, member.version]
+    : [member.spec.spec_id, member.contentVersion];
+
+/** A ref as JSON, in the stored format: format 1 of dataset members, format 2 of derived
+ *  members, or format 3 of version members. */
 export type DatasetRefJson =
   | {
       format_version: 1;
@@ -175,7 +208,8 @@ export type DatasetRefJson =
           };
         };
       }[];
-    };
+    }
+  | { format_version: 3; members: { dataset: string; version: string }[] };
 
 /** Why stored JSON is not a ref: it breaks the format's shape, a member's definition names
  *  another spec, or two members hold one spec. */
@@ -201,9 +235,10 @@ Object.defineProperty(FormatError.prototype, "name", { value: "FormatError", con
 export const invalid = (pointer: string, detail: string): FormatError =>
   new FormatError("format_invalid", pointer, detail);
 
-/** The ref format of dataset members, and the one of derived members. */
+/** The ref format of dataset members, of derived members, and of version members. */
 const DATASET_FORMAT = 1;
 const DERIVED_FORMAT = 2;
+const VERSION_FORMAT = 3;
 /** A dataset spec's id, and the id of a recipe's frame DFO computed. */
 export const SPEC_ID = /^spec_[0-9a-f]{32}$/;
 export const OPS_ID = /^ops_[0-9a-f]{32}$/;
@@ -215,7 +250,7 @@ const EXECUTION_IDENTITY = /^[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+$/
 const PERIOD = /^[0-9]{4}$/;
 /** A version's id, as the ref format and the server write it. */
 export const CONTENT_VERSION = /^cv_[0-9a-f]{32}$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
+export const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const FORMATS: readonly string[] = ["csv", "xlsx", "parquet"];
 const isFormat = (value: unknown): value is Rendering["format"] =>
   typeof value === "string" && FORMATS.includes(value);
@@ -383,8 +418,13 @@ function normalGroupby({ by, levels = {} }: Groupby): Groupby {
 }
 
 /** Whether two members are one identity: the same spec at the same version in the same
- *  rendering, and for derived members the same recipe. */
-function sameIdentity(a: RefMember | DerivedRefMember, b: RefMember | DerivedRefMember): boolean {
+ *  rendering, for derived members the same recipe, and for version members the same ids. */
+function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
+  if (isVersionMember(a) || isVersionMember(b)) {
+    return (
+      isVersionMember(a) && isVersionMember(b) && a.dataset === b.dataset && a.version === b.version
+    );
+  }
   if (
     a.spec.spec_id !== b.spec.spec_id ||
     a.contentVersion !== b.contentVersion ||
@@ -400,9 +440,19 @@ function sameIdentity(a: RefMember | DerivedRefMember, b: RefMember | DerivedRef
   );
 }
 
-/** Whether two members hold the same output: derived members with one output digest, or dataset
- *  members at one version with the same party-totals cut. */
-function sameOutput(a: RefMember | DerivedRefMember, b: RefMember | DerivedRefMember): boolean {
+/** Whether version member `from` is `to`, or one the server moved to `to`. */
+const movedTo = (from: VersionRefMember, to: VersionRefMember): boolean =>
+  from.version === to.version ||
+  (to.movedFrom ?? []).some(
+    ({ dataset, version }) => dataset === from.dataset && version === from.version,
+  );
+
+/** Whether two members hold the same output: derived members with one output digest, dataset
+ *  members at one version with the same party-totals cut, or version members of one version. */
+function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
+  if (isVersionMember(a) || isVersionMember(b)) {
+    return isVersionMember(a) && isVersionMember(b) && (movedTo(a, b) || movedTo(b, a));
+  }
   if (isDerived(a) && isDerived(b)) return a.outputDigest === b.outputDigest;
   if (isDerived(a) || isDerived(b)) return false;
   return (
@@ -414,19 +464,22 @@ function sameOutput(a: RefMember | DerivedRefMember, b: RefMember | DerivedRefMe
 /** The exact versions a dataset holds. `JSON.stringify(ref)` writes the stored format,
  *  `DatasetRef.fromJSON` reads one written by any DFO client, `client.fetch(ref)` fetches those
  *  versions, and `client.fetch(ref, { latest: true })` the newest versions of its specs. A ref
- *  holds dataset members or derived members, one kind per ref. `client.fetch` reads a ref of one
- *  derived member as the exact frame it names. When DFO no longer stores that frame, it computes
- *  the recipe again on the root versions the ref names. `client.fetch(ref, { latest: true })`
- *  computes the recipe on its datasets' newest versions. */
+ *  holds dataset members, derived members or version members, one kind per ref. `client.fetch`
+ *  reads a ref of one derived member as the exact frame it names. When DFO no longer stores that
+ *  frame, it computes the recipe again on the root versions the ref names.
+ *  `client.fetch(ref, { latest: true })` computes the recipe on its datasets' newest versions. A
+ *  ref of version members names one or more `/v2` dataset versions; a client built with
+ *  `dataApi: "v2"` fetches each through the `/v2` data path, into one Dataset of a member each in
+ *  the ref's order. */
 export class DatasetRef {
-  readonly members: readonly (RefMember | DerivedRefMember)[];
+  readonly members: readonly (RefMember | DerivedRefMember | VersionRefMember)[];
 
-  /** @throws {InvalidRequestError} The members mix dataset members and derived members
+  /** @throws {InvalidRequestError} The members mix dataset, derived and version members
    *  (`invalid_argument`). */
-  constructor(members: readonly (RefMember | DerivedRefMember)[]) {
-    if (new Set(members.map(isDerived)).size > 1) {
+  constructor(members: readonly (RefMember | DerivedRefMember | VersionRefMember)[]) {
+    if (new Set(members.map(memberKind)).size > 1) {
       throw clientError("invalid_argument", {
-        detail: "A DatasetRef holds dataset members or derived members, not both.",
+        detail: "A DatasetRef holds dataset, derived or version members, one kind per ref.",
       });
     }
     this.members = Object.freeze([...members]);
@@ -434,7 +487,8 @@ export class DatasetRef {
 
   /**
    * Whether `other` is a ref to the same specs at the same versions in the same renderings, in
-   * order, and for derived members the same recipes. Digests, sentences and part labels are left
+   * order, for derived members the same recipes, and for version members the same dataset
+   * versions. Digests, sentences and part labels are left
    * out, since a version rendered again holds the same data under another digest.
    */
   equals(other: unknown): boolean {
@@ -446,8 +500,9 @@ export class DatasetRef {
 
   /**
    * Whether `other` holds the same output: as many members, and at each position derived members
-   * with the same output digest, or dataset members at the same version with the same
-   * party-totals cut. Recipes, roots, execution identities, layouts and file formats are left
+   * with the same output digest, dataset members at the same version with the same party-totals
+   * cut, or version members of the same version, or of a version the server moved to the other,
+   * as `movedFrom` records it. Recipes, roots, execution identities, layouts and file formats are left
    * out, so an engine release or an upstream rebuild that moves no number keeps it true.
    *
    * @throws {InvalidRequestError} `other` is not a `DatasetRef` (`invalid_argument`).
@@ -470,9 +525,7 @@ export class DatasetRef {
    *  exact)`, on one line through `inline`. */
   toString(): string {
     const count = this.members.length;
-    const versions = this.members.map(
-      (member) => `${member.spec.spec_id} at ${member.contentVersion}`,
-    );
+    const versions = this.members.map((member) => memberVersion(member).join(" at "));
     return inline(
       `DatasetRef(${count} member${count === 1 ? "" : "s"}: ${versions.join(", ")}, exact)`,
     );
@@ -483,8 +536,16 @@ export class DatasetRef {
     return this.toString();
   }
 
-  /** The ref in the stored format: format 1 for dataset members, format 2 for derived ones. */
+  /** The ref in the stored format: format 1 for dataset members, format 2 for derived ones, and
+   *  format 3 for version members. */
   toJSON(): DatasetRefJson {
+    const versions = this.members.filter(isVersionMember);
+    if (versions.length > 0) {
+      return {
+        format_version: VERSION_FORMAT,
+        members: versions.map(({ dataset, version }) => ({ dataset, version })),
+      };
+    }
     const derived = this.members.filter(isDerived);
     if (derived.length > 0) {
       return { format_version: DERIVED_FORMAT, members: derived.map(derivedJson) };
@@ -520,6 +581,10 @@ export class DatasetRef {
   }
 }
 
+/** A ref member's kind, which one ref holds one of. */
+const memberKind = (member: AnyRefMember): "dataset" | "derived" | "version" =>
+  isVersionMember(member) ? "version" : isDerived(member) ? "derived" : "dataset";
+
 /**
  * A ref stored as a parsed JSON object at `pointer` in a larger document.
  *
@@ -529,27 +594,32 @@ export function loadRef(value: unknown, pointer: string): DatasetRef {
   const ref = objectAt(value, pointer);
   checkKeys(ref, pointer, ["format_version", "members"]);
   const version = ref["format_version"];
-  if (version !== DATASET_FORMAT && version !== DERIVED_FORMAT) {
-    throw invalid(`${pointer}/format_version`, `not ${DATASET_FORMAT} or ${DERIVED_FORMAT}`);
+  if (version !== DATASET_FORMAT && version !== DERIVED_FORMAT && version !== VERSION_FORMAT) {
+    throw invalid(
+      `${pointer}/format_version`,
+      `not ${DATASET_FORMAT}, ${DERIVED_FORMAT} or ${VERSION_FORMAT}`,
+    );
   }
   const members = ref["members"];
   if (!Array.isArray(members) || members.length === 0) {
     throw invalid(`${pointer}/members`, "not a non-empty array");
   }
-  const load = version === DATASET_FORMAT ? loadMember : loadDerivedMember;
+  const load = MEMBER_LOADERS[version];
   const loaded = members.map((member: unknown, index) =>
     load(member, `${pointer}/members/${index}`),
   );
   const seen = new Set<string>();
   for (const [index, member] of loaded.entries()) {
-    if (seen.has(member.spec.spec_id)) {
+    const [specId] = memberVersion(member);
+    if (seen.has(specId)) {
+      const at = isVersionMember(member) ? "dataset" : "spec/spec_id";
       throw new FormatError(
         "repeated_spec_id",
-        `${pointer}/members/${index}/spec/spec_id`,
-        `${member.spec.spec_id} is already a member`,
+        `${pointer}/members/${index}/${at}`,
+        `${specId} is already a member`,
       );
     }
-    seen.add(member.spec.spec_id);
+    seen.add(specId);
   }
   return new DatasetRef(loaded);
 }
@@ -733,6 +803,29 @@ function loadDerivedMember(value: unknown, pointer: string): DerivedRefMember {
     ...loadArtifact(member["artifact"], `${pointer}/artifact`),
   });
 }
+
+function loadVersionMember(value: unknown, pointer: string): VersionRefMember {
+  const member = objectAt(value, pointer);
+  checkKeys(member, pointer, ["dataset", "version"]);
+  return Object.freeze({
+    dataset: matching(SPEC_ID, member["dataset"], `${pointer}/dataset`, "a spec id"),
+    version: matching(
+      CONTENT_VERSION,
+      member["version"],
+      `${pointer}/version`,
+      "a content version",
+    ),
+  });
+}
+
+/** The loader of one member, by the ref's format version. */
+const MEMBER_LOADERS: Readonly<
+  Record<1 | 2 | 3, (value: unknown, pointer: string) => AnyRefMember>
+> = {
+  [DATASET_FORMAT]: loadMember,
+  [DERIVED_FORMAT]: loadDerivedMember,
+  [VERSION_FORMAT]: loadVersionMember,
+};
 
 /** The items of a stored array, each loaded, frozen, and none repeated. Items compare by their
  *  JSON, which holds the same keys in the same order for every item one loader returns. */

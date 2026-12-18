@@ -18,6 +18,7 @@ import { StatVar, StatVars } from "../src/search/stat-vars.ts";
 import type { GraphNode } from "../src/search/lookup-results.ts";
 import type { CatalogueResponse, EntityRef, ResolveResult } from "../src/wire.ts";
 import { NO_EXCHANGES, replay, scenarioBytes, scenarios } from "./replay.ts";
+import { specMember } from "./support.ts";
 
 const SPEC_ID = `spec_${"3f1a".repeat(8)}`;
 const VERSION = `cv_${"b92d".repeat(8)}`;
@@ -610,5 +611,5 @@ test("an answer and a dataset keep the server text their display cleans", () => 
   assert.ok(answerOf("answer-definite-fetch")(TAINT).sentence?.endsWith(TAINT));
   const data = DATASETS.get(TAINT)!;
   assert.ok(data.sentence.endsWith(TAINT));
-  assert.ok(data.ref.members[0]!.contentVersion.endsWith(TAINT));
+  assert.ok(specMember(data.ref.members[0]).contentVersion.endsWith(TAINT));
 });

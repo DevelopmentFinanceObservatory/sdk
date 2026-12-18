@@ -1,4 +1,8 @@
+import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+
+import { isVersionMember } from "../src/core/ref.ts";
+import type { AnyRefMember, VersionRefMember } from "../src/core/ref.ts";
 
 /** Reads a file under the repository's contract/ directory. */
 export const contractText = (name: string): Promise<string> =>
@@ -130,3 +134,12 @@ export const recordedJson = async <T = Record<string, unknown>>(name: string): P
 
 export const recordedBytes = async (name: string): Promise<Uint8Array<ArrayBuffer>> =>
   new Uint8Array(await readFile(recordedUrl(name)));
+
+/** `member`, asserted present and a member with a spec: a dataset or derived member, not a
+ *  `/v2` version member. */
+export function specMember<TMember extends AnyRefMember>(
+  member: TMember | undefined,
+): Exclude<TMember, VersionRefMember> {
+  assert.ok(member !== undefined && !isVersionMember(member));
+  return member as Exclude<TMember, VersionRefMember>;
+}

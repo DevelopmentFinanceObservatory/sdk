@@ -192,7 +192,10 @@ const savedMetadata = async (dataset: Dataset): Promise<Record<string, string>> 
 /** The facts a saved file holds of a dataset, in the provenance record's shape. */
 function provenanceOfFile(metadata: Record<string, string>): ProvenanceJson {
   const saved = JSON.parse(metadata["dfo.dataset"]!) as Record<string, unknown>;
-  const ref = JSON.parse(metadata["dfo.ref"]!) as ProvenanceJson["ref"] & {};
+  const ref = JSON.parse(metadata["dfo.ref"]!) as Extract<
+    ProvenanceJson["ref"],
+    { format_version: 1 }
+  >;
   const citations = saved["member_citations"] as ProvenanceJson["members"][number]["citation"][];
   const retention = JSON.parse(metadata["dfo.retention"]!) as Pick<
     ProvenanceJson["members"][number],
