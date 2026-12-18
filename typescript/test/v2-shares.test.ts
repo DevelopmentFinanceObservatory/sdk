@@ -15,6 +15,7 @@ import {
   DfoError,
   DfoTimeoutError,
   InvalidRequestError,
+  VersionUnavailableError,
 } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
@@ -41,6 +42,7 @@ type Body = {
   items?: string[];
   published?: boolean;
   snapshot?: unknown;
+  source?: { dataset: string; version?: string };
   fix?: boolean;
   revisions?: unknown[];
 };
@@ -50,10 +52,11 @@ const problem = (status: number, code: string): Response =>
   Response.json({ status, code }, { status });
 
 /**
- * The `/v2` component routes over components held in memory.
+ * The `/v2` component routes over components held in memory, and what each path in `versions`
+ * answers.
  *
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
- * `PATCH page`, `DELETE page`) to what happens to the next ones: `lost` does the work and drops
+ * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `lost` does the work and drops
  * the reply, `busy` answers 503 and `inactive` 410, and both do no work. Each request takes `delay`
  * milliseconds.
  */
@@ -61,6 +64,7 @@ class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
+  readonly versions = new Map<string, () => Response>();
   readonly created = new Map<string, { sent: string; id: string }>();
   keys: [call: string, key: string][] = [];
   readonly faults: Record<string, Fault[]> = {};
@@ -94,6 +98,13 @@ class PageServer {
       .map(({ id }) => id);
   }
 
+  /** The published cards that follow new data. */
+  get liveCards(): string[] {
+    return [...this.bodies.values()]
+      .filter(({ id, source }) => source && !source.version && !this.withdrawn.has(id))
+      .map(({ id }) => id);
+  }
+
   get writes(): string[] {
     return this.calls.filter((call) => !call.startsWith("GET"));
   }
@@ -101,6 +112,10 @@ class PageServer {
   async reply(request: Request): Promise<Response> {
     this.now += this.delay;
     const url = new URL(request.url);
+    if (url.pathname.startsWith("/v2/datasets/")) {
+      this.calls.push(`${request.method} version`);
+      return this.versions.get(url.pathname)!();
+    }
     const id = url.pathname.split("/").at(-1)!;
     const text = await request.text();
     const sent = (text === "" ? {} : JSON.parse(text)) as Body;
@@ -158,7 +173,9 @@ class PageServer {
     const shown = { created_at: since, ...body };
     if (body.kind === "page")
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
-    return { ...shown, drawn_on: { version: latest }, links: { version: `/v/${latest}` } };
+    const { dataset, version = latest } = body.source!;
+    const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
+    return { ...shown, drawn_on: { version: latest }, links };
   }
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
@@ -393,6 +410,90 @@ for (const lost of [false, true]) {
   });
 }
 
+for (const held of ["first", "last", "snapshot"] as const) {
+  test(`unshare withdraws the live copies made for the page (${held} Share)`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const line = await client.cards.line(stored);
+    const bar = await client.cards.bar(stored);
+    const other = await client.share(line, { latest: true });
+    const kept = server.liveCards;
+    const first = await client.share([line, bar], { latest: true });
+    const last = await client.share(bar, { latest: true, replace: first });
+    assert.equal(server.liveCards.length, 4);
+    const target = { first, last, snapshot: await client.snapshot(last) }[held];
+    server.faults["DELETE card"] = ["inactive"];
+    await assert.rejects(client.unshare(target), /unshare again/);
+    await client.unshare(target);
+    assert.deepEqual(server.pages, [other.id]);
+    assert.deepEqual(server.liveCards, kept);
+    assert(!server.withdrawn.has(line.id) && !server.withdrawn.has(bar.id));
+  });
+}
+
+test("unshare by URL withdraws the page alone", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const share = await client.share(await client.cards.line(stored), { latest: true });
+  await client.unshare(share.url);
+  assert.deepEqual(server.pages, []);
+  assert(!server.writes.includes("DELETE card"));
+});
+
+const member = stored.members[0]!;
+assert(isDatasetMember(member));
+const versionsPath = `/v2/datasets/${member.spec.spec_id}/versions`;
+const memberPath = `${versionsPath}/${member.contentVersion}`;
+const moves = (location: string) => () =>
+  new Response(null, { status: 308, headers: { location } });
+
+for (const format of ["parquet", "csv"] as const) {
+  for (const moved of [false, true]) {
+    test(`fileUrl links the ${format} file of a ${moved ? "moved" : "held"} version and writes nothing`, async () => {
+      const server = new PageServer();
+      const dataset = moved ? `spec_${"9".repeat(32)}` : member.spec.spec_id;
+      const id = moved ? latest : member.contentVersion;
+      const path = `/v2/datasets/${dataset}/versions/${id}`;
+      server.versions.set(memberPath, moves(path));
+      server.versions.set(path, () => Response.json({ id, dataset }));
+      const reading = { ...member, rendering: { ...member.rendering, format } };
+      const url = await server.client().fileUrl(reading);
+      assert.equal(url, `${site}${path}/data?format=${format}`);
+      assert.deepEqual(server.writes, []);
+      assert.equal(server.bodies.size, 0);
+    });
+  }
+}
+
+test("fileUrl of an expired version throws and rebuilds nothing", async () => {
+  const server = new PageServer();
+  const next = [{ method: "POST", href: `${versionsPath}?rebuild=${member.contentVersion}` }];
+  server.versions.set(memberPath, () =>
+    Response.json({ status: 410, code: "version_expired", action: "fix", next }, { status: 410 }),
+  );
+  await assert.rejects(server.client().fileUrl(member), VersionUnavailableError);
+  assert.deepEqual(server.calls, ["GET version"]);
+});
+
+test("a citation opens with the dataset's sentence", async () => {
+  const server = new PageServer();
+  server.versions.set(memberPath, () =>
+    Response.json({
+      id: member.contentVersion,
+      dataset: member.spec.spec_id,
+      sentence: "Population of Kenya, 2018 to 2023, from WDI.",
+      citation: [{ source: "World Bank" }],
+    }),
+  );
+  const citation = await server.client().cite(stored);
+  assert.equal(citation.url, `${site}${memberPath}`);
+  assert.equal(
+    citation.text,
+    `Population of Kenya, 2018 to 2023, from WDI (${member.contentVersion}). ` +
+      `Development Finance Observatory. World Bank. ${citation.url}`,
+  );
+});
+
 const calls: [
   string,
   number,
@@ -404,20 +505,12 @@ const calls: [
   ["snapshot", 6, 2, (client, _card, live) => client.snapshot(live)],
   ["unshare", 11, 1, (client, _card, live) => client.unshare(live)],
   ["cite", 11, 1, (client) => client.cite(stored)],
-  [
-    "fileUrl",
-    11,
-    1,
-    (client) => {
-      const member = stored.members[0]!;
-      assert(isDatasetMember(member));
-      return client.fileUrl(member);
-    },
-  ],
+  ["fileUrl", 11, 1, (client) => client.fileUrl(member)],
 ];
 for (const [name, seconds, sent, call] of calls) {
   test(`one timeout bounds every request of ${name}`, async () => {
     const server = new PageServer();
+    server.versions.set(memberPath, moves(memberPath));
     const client = server.client({ timeout: 10_000 });
     const card = await client.cards.line(stored);
     const live = await client.share(card, { latest: true });

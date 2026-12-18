@@ -21,6 +21,7 @@ import { latestYear } from "../src/core/periods.ts";
 import { DatasetRef, isDatasetMember, isDerived, isVersionMember } from "../src/core/ref.ts";
 import type { DerivedRefMember, Rendering, Spec } from "../src/core/ref.ts";
 import { Transport } from "../src/http/transport.ts";
+import type { TransportOptions } from "../src/http/transport.ts";
 import { SeriesLeftOutWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { scenario, scenarioBytes } from "./replay.ts";
@@ -35,6 +36,10 @@ type Handler = Parameters<typeof mockFetch>[number];
 
 /** A transport over `handlers` whose clock moves only by its sleeps, which it records. */
 function make(...handlers: Handler[]) {
+  return makeWith({}, ...handlers);
+}
+
+function makeWith(options: Partial<TransportOptions>, ...handlers: Handler[]) {
   const { fetch, seen } = mockFetch(...handlers);
   const warnings: DfoWarning[] = [];
   const sleeps: number[] = [];
@@ -52,6 +57,7 @@ function make(...handlers: Handler[]) {
       now += ms;
       return Promise.resolve();
     },
+    ...options,
   });
   return { transport, seen, warnings, sleeps };
 }
@@ -583,6 +589,32 @@ describe("pin", () => {
     assert.deepEqual(error.pinned, [first!.contentVersion]);
     assert.ok(error.message.includes(`${first!.spec.spec_id} at ${first!.contentVersion}`));
     assert.ok(!error.message.includes(second!.contentVersion), error.message);
+  });
+
+  test("that fails part-way through v2 citations names the versions it cited", async () => {
+    const data = await versions(3);
+    const [first] = data.members;
+    const source = { dataset: first!.spec.spec_id, version: first!.contentVersion };
+    const { transport, seen } = makeWith(
+      { componentApi: "v2" },
+      json({
+        id: `comp_${"0".repeat(26)}`,
+        kind: "source",
+        revision: 1,
+        source,
+        links: { version: `/v2/datasets/${source.dataset}/versions/${source.version}` },
+      }),
+      json({ id: source.version, dataset: source.dataset }),
+      problem({ status: 429, code: "allowance_exhausted" }),
+    );
+    await assert.rejects(pin(transport, data), {
+      name: "QuotaExceededError",
+      pinned: [source.version],
+    });
+    assert.deepEqual(
+      seen.map(({ method }) => method),
+      ["POST", "GET", "POST"],
+    );
   });
 });
 

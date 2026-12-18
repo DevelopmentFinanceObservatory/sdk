@@ -264,7 +264,20 @@ function drawnVersion(item: Component): unknown {
   return drawn ?? source;
 }
 
-function shareValue(transport: Transport, page: Component, latest: boolean): Share {
+/** The live copies of cards `shareV2` made for each page. Every Share of the page those calls
+ *  return holds the same list, and `withdrawV2` reads it. */
+const copiesMade = new WeakMap<Share, string[]>();
+
+/** The ids of the live copies made for the page of `target`, which only a `Share` knows. */
+const copiesOf = (target: unknown): string[] =>
+  (target instanceof Share ? copiesMade.get(target) : undefined) ?? [];
+
+function shareValue(
+  transport: Transport,
+  page: Component,
+  latest: boolean,
+  copies: string[],
+): Share {
   if (!latest && isLive(page)) return invalid("The page DFO saved as a snapshot is still live.");
   const site = transport.baseUrl.origin;
   const dataUrls = items(page).flatMap((one, index) => {
@@ -290,7 +303,7 @@ function shareValue(transport: Transport, page: Component, latest: boolean): Sha
     });
     return [`${site}/s/${page.id}/data.csv?${query}`];
   });
-  return new Share({
+  const share = new Share({
     id: page.id,
     url: pageUrl(transport, page.id),
     embedUrl: `${site}/embed/${page.id}` as ShareUrl,
@@ -299,6 +312,8 @@ function shareValue(transport: Transport, page: Component, latest: boolean): Sha
     latest,
     writeToken: null,
   });
+  copiesMade.set(share, copies);
+  return share;
 }
 
 /** The current page `target` names and the strong ETag an edit of it sends. */
@@ -307,12 +322,22 @@ async function editable(
   target: unknown,
   deadline: number,
 ): Promise<{ page: Component; tag: string }> {
-  const { body, response } = await get(transport, targetId(target), { deadline });
+  const { body, tag } = await validated(transport, targetId(target), deadline);
   items(body);
+  return { page: body, tag };
+}
+
+/** The current component and its strong ETag. */
+async function validated(
+  transport: Transport,
+  id: string,
+  deadline: number,
+): Promise<{ body: Component; tag: string }> {
+  const { body, response } = await get(transport, id, { deadline });
   const tag = response.headers.get("etag");
   if (tag === null || !/^"[^"\r\n]+"$/.test(tag))
     return invalid("The editable component read has no strong ETag.");
-  return { page: body, tag };
+  return { body, tag };
 }
 
 async function change(
@@ -404,6 +429,7 @@ export async function shareV2(
     }
     chosen.push({ item, copied, dataset: source.dataset });
   }
+  const copies = copiesOf(replace);
   const selected: string[] = [];
   for (const { item, copied, dataset } of chosen) {
     const placed = copied
@@ -413,6 +439,7 @@ export async function shareV2(
           deadline,
         )
       : item;
+    if (copied) copies.push(placed.id);
     selected.push(placed.id);
   }
   if (edit !== undefined)
@@ -420,10 +447,18 @@ export async function shareV2(
       transport,
       await change(transport, edit, { items: selected }, deadline),
       true,
+      copies,
     );
   const page = await createPage(transport, selected, latest ? undefined : drawings, deadline);
   try {
-    return await createdShare(transport, page, selected, latest ? undefined : drawings, deadline);
+    return await createdShare(
+      transport,
+      page,
+      selected,
+      latest ? undefined : drawings,
+      copies,
+      deadline,
+    );
   } catch (error) {
     if (!(error instanceof DfoError)) throw error;
     const url = pageUrl(transport, page.id);
@@ -479,10 +514,11 @@ async function createdShare(
   page: Component,
   selected: readonly string[],
   drawings: readonly SnapshotDrawing[] | undefined,
+  copies: string[],
   deadline: number,
 ): Promise<Share> {
   checkPage(page, selected);
-  if (drawings === undefined) return shareValue(transport, page, true);
+  if (drawings === undefined) return shareValue(transport, page, true, copies);
   const expanded = await readRevision(transport, page, deadline);
   checkPage(expanded, selected);
   for (const [index, item] of items(expanded).entries()) {
@@ -491,7 +527,7 @@ async function createdShare(
     if (saved.revision !== expected?.revision || drawnVersion(saved) !== expected.version)
       return invalid("The snapshot drew another card revision or version.");
   }
-  return shareValue(transport, expanded, false);
+  return shareValue(transport, expanded, false, copies);
 }
 
 /** The page revision `page` names, with its items expanded. */
@@ -519,19 +555,51 @@ export async function snapshotV2(
   const page = await change(transport, edit, { fix: true, require_snapshot: true }, deadline);
   const expanded = await readRevision(transport, page, deadline);
   checkPage(expanded, items(page));
-  return shareValue(transport, expanded, false);
+  return shareValue(transport, expanded, false, copiesOf(target));
 }
 
-/** Withdraws the page. One already withdrawn counts as done. */
+/** Withdraws the page, then the live copies `target` says were made for it. A component already
+ *  withdrawn counts as done. */
 export async function withdrawV2(
   transport: Transport,
   target: unknown,
   deadline: number,
 ): Promise<void> {
+  await withdrawOnce(
+    transport,
+    async () => {
+      const { page, tag } = await editable(transport, target, deadline);
+      return { id: page.id, tag };
+    },
+    deadline,
+  );
+  for (const id of copiesOf(target)) {
+    try {
+      await withdrawOnce(
+        transport,
+        async () => ({ id, tag: (await validated(transport, id, deadline)).tag }),
+        deadline,
+      );
+    } catch (error) {
+      if (!(error instanceof DfoError)) throw error;
+      throw withHint(
+        error,
+        `The page is withdrawn, and ${id}, a live copy of a card made for it, may still be ` +
+          "published. Call unshare again with the same Share to withdraw the rest.",
+      );
+    }
+  }
+}
+
+async function withdrawOnce(
+  transport: Transport,
+  read: () => Promise<{ id: string; tag: string }>,
+  deadline: number,
+): Promise<void> {
   try {
-    const { page, tag } = await editable(transport, target, deadline);
+    const { id, tag } = await read();
     await transport.requestRaw({
-      url: `${base(transport)}/components/${page.id}`,
+      url: `${base(transport)}/components/${id}`,
       method: "DELETE",
       headers: { "if-match": tag },
       deadline,
@@ -793,12 +861,7 @@ export async function citeVersion(
   const facts = (await transport.request({ url, deadline })).body;
   if (!isRecord(facts) || !isRecord(citation.source) || facts.id !== citation.source.version)
     return invalid("The citation link named another version.");
-  const name =
-    typeof facts.title === "string"
-      ? facts.title
-      : typeof facts.label === "string"
-        ? facts.label
-        : dataset;
+  const name = typeof facts.sentence === "string" ? facts.sentence.replace(/\.$/, "") : dataset;
   const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
   const publishers = sources
     .flatMap((source) =>

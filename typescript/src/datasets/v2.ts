@@ -658,12 +658,8 @@ async function versionFacts(
   { dataset, version }: RequestedVersion,
   call: V2Call,
 ): Promise<ServedFacts> {
-  const read = (sent: Sent): ServedFacts => {
-    const facts = objectOf(sent);
-    return { facts, sent, served: servedIdentity(sent, facts) };
-  };
   if (version === undefined) {
-    return read(
+    return servedFacts(
       await versionRequest(
         transport,
         new URL(`${base.href}/datasets/${dataset}/versions`),
@@ -672,25 +668,53 @@ async function versionFacts(
       ),
     );
   }
-  let sent: Sent;
   try {
-    sent = await send(
-      transport,
-      "GET",
-      new URL(`${base.href}/datasets/${dataset}/versions/${version}`),
-      call,
-    );
+    return await storedFacts(transport, base, { dataset, version }, call);
   } catch (failure) {
     const rebuild = expiredRebuild(transport, base, failure, version);
     if (rebuild === null) throw failure;
-    const rebuilt = read(await versionRequest(transport, rebuild.url, rebuild.body, call));
+    const rebuilt = servedFacts(await versionRequest(transport, rebuild.url, rebuild.body, call));
     if (rebuilt.served.version !== version) {
       throw rebuiltElsewhere(rebuild.expired, { dataset, version }, rebuilt.served.version);
     }
     return rebuilt;
   }
+}
+
+function servedFacts(sent: Sent): ServedFacts {
+  const facts = objectOf(sent);
+  return { facts, sent, served: servedIdentity(sent, facts) };
+}
+
+/** The facts of a stored version. It builds nothing. */
+async function storedFacts(
+  transport: Transport,
+  base: URL,
+  { dataset, version }: VersionRefMember,
+  call: V2Call,
+): Promise<ServedFacts> {
+  const url = new URL(`${base.href}/datasets/${dataset}/versions/${version}`);
+  const sent = await send(transport, "GET", url, call);
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
-  return read(sent);
+  return servedFacts(sent);
+}
+
+/**
+ * The URL of a stored version's file in `format`, under the v2 URL `base`. One read of the
+ * version's facts finds the ids the server holds it under, and nothing is built or kept.
+ *
+ * @throws {NotFoundError} DFO holds no such version.
+ * @throws {VersionUnavailableError} The version expired or was withdrawn.
+ */
+export async function versionFileUrl(
+  transport: Transport,
+  base: URL,
+  requested: VersionRefMember,
+  format: string,
+  call: V2Call,
+): Promise<string> {
+  const { served } = await storedFacts(transport, base, requested, call);
+  return `${base.href}/datasets/${served.dataset}/versions/${served.version}/data?format=${format}`;
 }
 
 /** Sends the version request at `url` with `body` and returns the response that holds the

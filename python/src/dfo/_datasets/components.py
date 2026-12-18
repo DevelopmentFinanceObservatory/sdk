@@ -11,7 +11,8 @@ sends new keys and makes new components."""
 
 import re
 import secrets
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -282,7 +283,18 @@ def _drawn_version(item: Mapping[str, Any]) -> object:
     return source.get("version") if isinstance(source, Mapping) else None
 
 
-def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> Share:
+def _copies_of(target: object) -> list[str]:
+    """The ids of the live copies made for the page of `target`, which only a
+    `Share` knows."""
+    return target._copies if isinstance(target, Share) else []
+
+
+def _share(
+    transport: AsyncTransport,
+    body: Mapping[str, Any],
+    latest: bool,
+    copies: list[str],
+) -> Share:
     if not latest and _live(body):
         raise client_error(
             CONTRACT_VIOLATION, "The page DFO saved as a snapshot is still live"
@@ -331,6 +343,7 @@ def _share(transport: AsyncTransport, body: Mapping[str, Any], latest: bool) -> 
         tuple(data_urls),
         body["revision"],
         latest,
+        _copies=copies,
     )
 
 
@@ -338,10 +351,18 @@ async def _editable(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> tuple[Mapping[str, Any], str]:
     """The current page `target` names and the strong ETag an edit of it sends."""
-    body, result = await _get(
+    body, tag = await _validated(
         transport, _target_id(transport, target), deadline=deadline
     )
     _page(body)
+    return body, tag
+
+
+async def _validated(
+    transport: AsyncTransport, component_id: str, *, deadline: float | None
+) -> tuple[Mapping[str, Any], str]:
+    """The current component and its strong ETag."""
+    body, result = await _get(transport, component_id, deadline=deadline)
     tag = result.headers.get("etag", "")
     if not _ETAG.fullmatch(tag):
         raise client_error(
@@ -455,22 +476,30 @@ async def share_v2(
                 )
             drawings.append({"revision": item["revision"], "version": version})
         chosen.append(item)
-    items = [
-        (await _live_copy(transport, item, deadline=deadline))["id"]
-        if latest and "version" in _source(item)
-        else item["id"]
-        for item in chosen
-    ]
+    copies = _copies_of(replace)
+    items: list[str] = []
+    for item in chosen:
+        shown = item
+        if latest and "version" in _source(item):
+            shown = await _live_copy(transport, item, deadline=deadline)
+            copies.append(shown["id"])
+        items.append(shown["id"])
     if edited is not None:
         page_id, tag = edited
         body = await _change(
             transport, page_id, tag, {"items": items}, deadline=deadline
         )
-        return _share(transport, body, True)
+        return _share(transport, body, True, copies)
     body = await _create_page(transport, items, drawings, deadline=deadline)
     try:
         return await _created_share(
-            transport, body, items, drawings, latest=latest, deadline=deadline
+            transport,
+            body,
+            items,
+            drawings,
+            copies,
+            latest=latest,
+            deadline=deadline,
         )
     except DfoError as error:
         url = _page_url(transport, body["id"])
@@ -546,6 +575,7 @@ async def _created_share(
     body: Mapping[str, Any],
     items: Sequence[str],
     drawings: Sequence[Mapping[str, int | str]],
+    copies: list[str],
     *,
     latest: bool,
     deadline: float | None,
@@ -553,7 +583,7 @@ async def _created_share(
     """The share a create answered, once the page holds what was asked for."""
     _check_page(body, items)
     if latest:
-        return _share(transport, body, True)
+        return _share(transport, body, True, copies)
     expanded = await _read_revision(transport, body, deadline=deadline)
     _check_page(expanded, items)
     for item, expected in zip(_page(expanded), drawings, strict=True):
@@ -565,7 +595,7 @@ async def _created_share(
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
             )
-    return _share(transport, expanded, False)
+    return _share(transport, expanded, False, copies)
 
 
 async def _read_revision(
@@ -599,21 +629,46 @@ async def snapshot_v2(
     )
     expanded = await _read_revision(transport, body, deadline=deadline)
     _check_page(expanded, _page(body))
-    return _share(transport, expanded, False)
+    return _share(transport, expanded, False, _copies_of(target))
 
 
 async def withdraw_v2(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> None:
-    """Withdraw the page. One already withdrawn counts as done."""
-    try:
+    """Withdraw the page, then the live copies `target` says were made for it.
+    A component already withdrawn counts as done."""
+    with _withdrawn_is_done():
         page, tag = await _editable(transport, target, deadline=deadline)
-        await transport.request(
-            "DELETE",
-            f"{_base(transport)}/components/{page['id']}",
-            headers={"If-Match": tag},
-            deadline=deadline,
-        )
+        await _delete(transport, page["id"], tag, deadline=deadline)
+    for copy in _copies_of(target):
+        try:
+            with _withdrawn_is_done():
+                _, tag = await _validated(transport, copy, deadline=deadline)
+                await _delete(transport, copy, tag, deadline=deadline)
+        except DfoError as error:
+            raise with_hint(
+                error,
+                f"The page is withdrawn, and {copy}, a live copy of a card made "
+                "for it, may still be published. Call unshare again with the same "
+                "Share to withdraw the rest.",
+            ) from error
+
+
+async def _delete(
+    transport: AsyncTransport, component_id: str, tag: str, *, deadline: float | None
+) -> None:
+    await transport.request(
+        "DELETE",
+        f"{_base(transport)}/components/{component_id}",
+        headers={"If-Match": tag},
+        deadline=deadline,
+    )
+
+
+@contextmanager
+def _withdrawn_is_done() -> Generator[None]:
+    try:
+        yield
     except DfoError as error:
         if error.code != "component_withdrawn":
             raise
@@ -903,7 +958,8 @@ async def cite_version(
         raise client_error(
             CONTRACT_VIOLATION, "The citation link named another version"
         )
-    name = facts.get("title") or facts.get("label") or dataset
+    sentence = facts.get("sentence")
+    name = sentence.removesuffix(".") if isinstance(sentence, str) else dataset
     sources = "; ".join(
         source["source"]
         for source in facts.get("citation", [])

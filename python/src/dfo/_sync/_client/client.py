@@ -647,13 +647,22 @@ class Client:
         built in, so it serves the same table. It reads the version's manifest
         once to check the version is pinned.
 
+        With `component_api="v2"` the URL is the version's file under `/v2`, in
+        the member's format. The call reads the version once and keeps nothing.
+        The link works for as long as DFO holds the version, and answers 410
+        once the version expires. `client.pin(data)` or `client.cite(data)`
+        makes the version permanent, and the link with it.
+
         Args:
             member: One of `data.members` or `data.ref.members`.
 
         Raises:
             VersionNotPinnedError: The version is not pinned
                 (`version_not_pinned`), and `held_until` says when DFO stops
-                guaranteeing it. Run `client.pin(data)` first.
+                guaranteeing it. Run `client.pin(data)` first. Not raised with
+                `component_api="v2"`.
+            VersionUnavailableError: With `component_api="v2"`, the version
+                expired or was withdrawn.
             InvalidRequestError: `member` is not a Member or RefMember, or names
                 a frame DFO computed (`invalid_argument`), and no request is
                 sent.
@@ -741,6 +750,11 @@ class Client:
     def unshare(self, share: ShareTarget, /, *, write_token: str | None = None) -> None:
         """Take a share's link down. Taking it down again with its token
         succeeds, so a retry after a lost reply is safe.
+
+        With `component_api="v2"`, a live page shows published copies of its
+        cards. A `Share` that `share` or `snapshot` returned names them, and they
+        are withdrawn with the page. A URL names the page alone, so its copies
+        stay published.
 
         Args:
             share: The share, or its URL.

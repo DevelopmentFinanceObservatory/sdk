@@ -396,8 +396,16 @@ export class Client {
    * rendering the member was built in, so it serves the same table. The call reads the version's
    * manifest once to check the version is pinned.
    *
+   * With `componentApi: "v2"` the URL is the version's file under `/v2`, in the member's format. The
+   * call reads the version once and keeps nothing. The link works for as long as DFO holds the
+   * version, and answers 410 once the version expires. `client.pin(data)` or `client.cite(data)`
+   * makes the version permanent, and the link with it.
+   *
    * @throws {VersionNotPinnedError} The version is not pinned (`version_not_pinned`), and
-   *   `heldUntil` says when DFO stops guaranteeing it. Run `client.pin(data)` first.
+   *   `heldUntil` says when DFO stops guaranteeing it. Run `client.pin(data)` first. Not thrown
+   *   with `componentApi: "v2"`.
+   * @throws {VersionUnavailableError} With `componentApi: "v2"`, the version expired or was
+   *   withdrawn.
    * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
    *   frame DFO computed (`invalid_argument`), and no request is sent.
    * @throws {NotFoundError} DFO never stored the version.
@@ -447,6 +455,10 @@ export class Client {
   /**
    * Takes a share down. It sends the `writeToken` given, else the `Share`'s own. Taking it down
    * again with its token succeeds, so a retry after a lost reply is safe.
+   *
+   * With `componentApi: "v2"`, a live page shows published copies of its cards. A `Share` that
+   * `share` or `snapshot` returned names them, and they are withdrawn with the page. A URL names the
+   * page alone, so its copies stay published.
    *
    * @throws {InvalidRequestError} `target` is neither a Share nor a share's URL
    *   (`invalid_argument`), and no request is sent; or no token was sent

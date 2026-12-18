@@ -450,12 +450,13 @@ def file_url(member: Member | RefMember | DerivedMember | DerivedRefMember, /) -
     pipeline can commit and read with any HTTP client, with no key.
 
     Takes `Client.file_url`'s argument, one of `data.members` or
-    `data.ref.members`.
+    `data.ref.members`. With `component_api="v2"` the link works for as long as
+    DFO holds the version, and `dfo.pin(data)` makes it last.
 
     Raises:
         VersionNotPinnedError: The version is not pinned (`version_not_pinned`),
             and `held_until` says when DFO stops guaranteeing it. Run
-            `dfo.pin(data)` first.
+            `dfo.pin(data)` first. Not raised with `component_api="v2"`.
         InvalidRequestError: `member` is not a Member or RefMember, or names a
             frame DFO computed (`invalid_argument`), and no request is sent.
         NotFoundError: DFO never stored the version.
@@ -509,6 +510,8 @@ def unshare(share: ShareTarget, /, *, write_token: str | None = None) -> None:
 
     Takes `Client.unshare`'s arguments: a share given as a URL needs
     `write_token=share.write_token`, from the `Share` that `dfo.share` returned.
+    With `component_api="v2"`, only a `Share` withdraws the live copies of its
+    cards with the page.
 
     Raises:
         InvalidRequestError: `share` is not a Share or a share URL

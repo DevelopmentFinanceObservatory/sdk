@@ -17,6 +17,11 @@
  * base URL, with the query of the rendering the member was built in, so it serves the same table.
  * It reads the version's manifest first and refuses a version that is not pinned, since DFO holds
  * an unpinned version for 30 days and a committed link to it breaks after that.
+ *
+ * With `componentApi: "v2"`, `pin` cites each version, which makes it permanent, and `fileUrl`
+ * links to `GET /v2/datasets/{id}/versions/{cv}/data`. It reads the version's facts once and
+ * changes nothing. The facts do not say how long DFO holds the version, so the link is given
+ * whether or not the version is permanent.
  */
 
 import { citeVersion } from "./components.ts";
@@ -24,6 +29,7 @@ import { Dataset, dayText, heldUntilOf, pinnedDataset } from "./dataset.ts";
 import type { DerivedMember, Member } from "./dataset.ts";
 import { invalid } from "./fetch.ts";
 import { storedManifest } from "./resolve.ts";
+import { versionFileUrl } from "./v2.ts";
 import { clientError, DfoError, withHint } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { CONTENT_VERSION, isDerived, isRendering, selectorPath, SPEC_ID } from "../core/ref.ts";
@@ -113,10 +119,14 @@ async function pinMember(transport: Transport, member: Member, deadline: number)
 }
 
 /**
- * The URL of a pinned member's file, in the rendering it was built in.
+ * The URL of a pinned member's file, in the rendering it was built in. With
+ * `componentApi: "v2"`, the URL of the version's file in the member's format, for as long as DFO
+ * holds the version.
  *
  * @throws {VersionNotPinnedError} The version is not pinned (`version_not_pinned`), with
- *   `heldUntil` naming when DFO stops guaranteeing it.
+ *   `heldUntil` naming when DFO stops guaranteeing it. Not thrown with `componentApi: "v2"`.
+ * @throws {VersionUnavailableError} With `componentApi: "v2"`, the version expired or was
+ *   withdrawn.
  * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
  *   frame DFO computed (`invalid_argument`), and no request is sent.
  * @throws {DfoError} Whatever reading the version's manifest threw, such as `NotFoundError` for a
@@ -129,13 +139,14 @@ export async function fileUrl(
   const reading = readingOf(member);
   const { spec_id: specId } = reading.spec;
   if (transport.componentBaseUrl !== null) {
-    const citation = await citeVersion(
+    const { bundle, format } = reading.rendering;
+    return versionFileUrl(
       transport,
-      specId,
-      reading.contentVersion,
-      transport.callDeadline(),
+      transport.componentBaseUrl,
+      { dataset: specId, version: reading.contentVersion },
+      bundle ? "bundle" : format,
+      { deadline: transport.callDeadline() },
     );
-    return `${citation.url}/data?format=parquet`;
   }
   const { manifest, traceId } = await storedManifest(transport, specId, reading.contentVersion, {
     deadline: transport.callDeadline(),

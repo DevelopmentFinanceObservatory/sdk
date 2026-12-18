@@ -174,6 +174,9 @@ class Share:
     revision: int
     latest: bool
     write_token: str | None = field(default=None, repr=False)
+    # The live copies of cards v2 share calls made for this page. Every Share of
+    # the page those calls return holds the same list, and `unshare` reads it.
+    _copies: list[str] = field(default_factory=list, repr=False, compare=False)
 
     @override
     def __repr__(self) -> str:

@@ -1,6 +1,7 @@
 """What a share leaves behind on a server that keeps its pages, answers a repeated
 `Idempotency-Key` with the component it made, and drops or refuses a request on cue."""
 
+import dataclasses
 import json
 import re
 import warnings
@@ -17,8 +18,12 @@ from dfo._core.errors import (
     DfoError,
     DfoTimeoutError,
     InvalidRequestError,
+    QuotaExceededError,
+    VersionUnavailableError,
 )
+from dfo._datasets.dataset import build_dataset
 from tests._async.datasets.test_publication import dataset, derived
+from tests._datasets import other_member, recorded_member
 from tests.test_v2_publication import LATEST, OLD, client
 
 pytestmark = pytest.mark.anyio
@@ -28,17 +33,20 @@ SINCE = "2026-03-01T00:00:00Z"
 
 
 class PageServer:
-    """The `/v2` component routes over components held in memory.
+    """The `/v2` component routes over components held in memory, and the facts of
+    the dataset versions in `versions`, by path, or the redirect or problem there.
 
     `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
-    `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`) to what
-    happens to the next ones: `lost` does the work and drops the reply, `busy`
-    answers 503 and `inactive` 410, and both do no work. Each request takes `delay` seconds.
+    `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`,
+    `DELETE card`) to what happens to the next ones: `lost` does the work and
+    drops the reply, `busy` answers 503, `spent` 429 and `inactive` 410, and
+    these do no work. Each request takes `delay` seconds.
     """
 
     def __init__(self) -> None:
         self.bodies: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
+        self.versions: dict[str, httpx2.Response] = {}
         self.created: dict[str, tuple[dict[str, Any], str]] = {}
         self.keys: list[tuple[str, str]] = []
         self.faults: dict[str, list[str]] = {}
@@ -74,12 +82,25 @@ class PageServer:
         ]
 
     @property
+    def live_cards(self) -> list[str]:
+        """The published cards that follow new data."""
+        return [
+            key
+            for key, body in self.bodies.items()
+            if "version" not in body.get("source", {"version": None})
+            and key not in self.withdrawn
+        ]
+
+    @property
     def writes(self) -> list[str]:
         return [call for call in self.calls if not call.startswith("GET")]
 
     def reply(self, request: httpx2.Request) -> httpx2.Response:
         self.starts.append(self.now)
         self.now += self.delay
+        if request.url.path.startswith("/v2/datasets/"):
+            self.calls.append(f"{request.method} version")
+            return self.versions[request.url.path]
         name = request.url.path.removeprefix("/v2/components").lstrip("/")
         sent = json.loads(request.read() or b"null")
         kind = (sent if request.method == "POST" else self.bodies[name])["kind"]
@@ -93,6 +114,10 @@ class PageServer:
         if fault == "busy":
             return httpx2.Response(
                 503, json={"status": 503, "code": "service_unavailable"}
+            )
+        if fault == "spent":
+            return httpx2.Response(
+                429, json={"status": 429, "code": "allowance_exhausted"}
             )
         if fault == "inactive":
             return httpx2.Response(
@@ -160,7 +185,11 @@ class PageServer:
             shown["live"] = bool(body["items"]) and not body["fixed"]
         else:
             shown["drawn_on"] = {"version": LATEST}
-            shown["links"] = {"version": f"/v/{LATEST}"}
+            source = body["source"]
+            version = source.get("version", LATEST)
+            shown["links"] = {
+                "version": f"/v2/datasets/{source['dataset']}/versions/{version}"
+            }
         return shown
 
     def _drawn(self, name: str, *, fixed: bool) -> object:
@@ -384,6 +413,103 @@ async def test_a_repeated_unshare_succeeds(lost: bool) -> None:
     assert server.pages == []
 
 
+@pytest.mark.parametrize("held", ["first", "last", "snapshot"])
+async def test_unshare_withdraws_the_live_copies_made_for_the_page(held: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        bar = await api.cards.bar(dataset())
+        other = await api.share(line, latest=True)
+        kept = server.live_cards
+        share = await api.share([line, bar], latest=True)
+        last = await api.share(bar, latest=True, replace=share)
+        assert len(server.live_cards) == 4
+        fixed = await api.snapshot(last)
+        server.faults["DELETE card"] = ["inactive"]
+        target = {"first": share, "last": last, "snapshot": fixed}[held]
+        with pytest.raises(DfoError, match="unshare again"):
+            await api.unshare(target)
+        await api.unshare(target)
+    assert server.pages == [other.id] and server.live_cards == kept
+    assert server.withdrawn.isdisjoint({line.id, bar.id})
+
+
+async def test_unshare_by_url_withdraws_the_page_alone() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        share = await api.share(await api.cards.line(dataset()), latest=True)
+        await api.unshare(share.url)
+    assert server.pages == [] and server.writes.count("DELETE card") == 0
+
+
+def facts(dataset_id: str, version: str) -> httpx2.Response:
+    return httpx2.Response(200, json={"id": version, "dataset": dataset_id})
+
+
+@pytest.mark.parametrize("file_format", ["parquet", "csv"])
+@pytest.mark.parametrize("moved", [False, True])
+async def test_file_url_links_the_version_and_writes_nothing(
+    file_format: str, moved: bool
+) -> None:
+    (member,) = dataset().members
+    rendering = dataclasses.replace(member.rendering, format=file_format)
+    member = dataclasses.replace(member, rendering=rendering)
+    asked = f"/v2/datasets/{member.spec.spec_id}/versions/{member.content_version}"
+    kept = f"spec_{'9' * 32}"
+    path = f"/v2/datasets/{kept}/versions/{LATEST}" if moved else asked
+    server = PageServer()
+    server.versions[asked] = httpx2.Response(308, headers={"Location": path})
+    server.versions[path] = (
+        facts(kept, LATEST)
+        if moved
+        else facts(member.spec.spec_id, member.content_version)
+    )
+    async with server.client() as api:
+        url = await api.file_url(member)
+    assert url == f"{SITE}{path}/data?format={file_format}"
+    assert server.writes == [] and server.bodies == {}
+
+
+async def test_file_url_of_an_expired_version_raises_and_rebuilds_nothing() -> None:
+    (member,) = dataset().members
+    path = f"/v2/datasets/{member.spec.spec_id}/versions"
+    rebuild = {"method": "POST", "href": f"{path}?rebuild={member.content_version}"}
+    server = PageServer()
+    server.versions[f"{path}/{member.content_version}"] = httpx2.Response(
+        410,
+        json={
+            "status": 410,
+            "code": "version_expired",
+            "action": "fix",
+            "next": [rebuild],
+        },
+    )
+    async with server.client() as api:
+        with pytest.raises(VersionUnavailableError):
+            await api.file_url(member)
+    assert server.calls == ["GET version"]
+
+
+async def test_a_pin_that_fails_part_way_names_the_versions_it_cited() -> None:
+    member = recorded_member()
+    data = build_dataset(
+        [member, other_member()],
+        layout="long",
+        complete=True,
+        missing=(),
+        stale=False,
+    )
+    server = PageServer()
+    ids = (member.spec.spec_id, member.content_version)
+    server.versions["/v2/datasets/{}/versions/{}".format(*ids)] = facts(*ids)
+    server.faults["POST card"] = ["none", "spent"]
+    async with server.client() as api:
+        with pytest.raises(QuotaExceededError) as spent:
+            await api.pin(data)
+    assert spent.value.pinned == (member.content_version,)
+    assert [body["cite"] for body in server.bodies.values()] == [True]
+
+
 @pytest.mark.parametrize(
     ("call", "delay", "sent"),
     [
@@ -410,22 +536,25 @@ async def test_one_timeout_bounds_every_request_of_a_share_call(
 
 
 @pytest.mark.parametrize(
-    "call",
+    ("call", "sent"),
     [
-        lambda api: api.cite(dataset()),
-        lambda api: api.file_url(dataset().members[0]),
+        (lambda api: api.cite(dataset()), "POST card"),
+        (lambda api: api.file_url(dataset().members[0]), "GET version"),
     ],
     ids=["cite", "file_url"],
 )
-async def test_one_timeout_bounds_both_requests_of_a_citation(
-    call: Callable[..., Any],
+async def test_one_timeout_bounds_every_request_of_a_version_call(
+    call: Callable[..., Any], sent: str
 ) -> None:
+    (member,) = dataset().members
+    path = f"/v2/datasets/{member.spec.spec_id}/versions/{member.content_version}"
     server = PageServer()
+    server.versions[path] = httpx2.Response(308, headers={"Location": path})
     server.delay = 11.0
     async with server.client(timeout=10.0) as api:
         with pytest.raises(DfoTimeoutError) as late:
             await call(api)
-    assert late.value.code == "deadline_exceeded" and server.calls == ["POST card"]
+    assert late.value.code == "deadline_exceeded" and server.calls == [sent]
 
 
 @pytest.mark.parametrize(

@@ -552,7 +552,8 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
                 200,
                 json={
                     "id": version.content_version,
-                    "title": "Kenya",
+                    "dataset": version.spec.spec_id,
+                    "sentence": "Population of Kenya, 2018 to 2023, from WDI.",
                     "citation": [{"source": "World Bank"}],
                 },
             )
@@ -565,9 +566,10 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         private = await api.keep(data)
         citation = await api.cite(data)
     assert private.id == CARD
-    assert (
-        citation.url == f"https://developmentfinance.org{path}"
-        and "World Bank" in citation.text
+    assert citation.url == f"https://developmentfinance.org{path}"
+    assert citation.text == (
+        f"Population of Kenya, 2018 to 2023, from WDI ({version.content_version}). "
+        f"Development Finance Observatory. World Bank. {citation.url}"
     )
     assert [body["published"] for body in bodies] == [False, True]
     assert [body.get("cite") for body in bodies] == [None, True]
