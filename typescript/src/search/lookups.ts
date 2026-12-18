@@ -207,6 +207,37 @@ export class Lookup {
       ...(codeSystem === undefined ? {} : { code_system: codeSystem }),
       ...(expandMembers ? { expand: ["members"] } : {}),
     };
+    const graph = this.#transport.graphBaseUrl;
+    if (graph !== null) {
+      const url = new URL(`${graph.href.replace(/\/$/, "")}/graph/node`);
+      url.searchParams.set("view", "typed");
+      for (const name of body.texts) url.searchParams.append("name", name);
+      for (const kind of kinds ?? []) url.searchParams.append("kinds", kind);
+      if (codeSystem !== undefined) url.searchParams.set("code_system", codeSystem);
+      if (expandMembers) url.searchParams.set("expand_members", "true");
+      const response = await this.#transport.request({
+        url: url.href,
+        ...callOptions(this.#transport, call),
+      });
+      const reply = lookupBody(response, "NameLookup", { items: "array" });
+      if (!Array.isArray(reply.items) || reply.items.length !== body.texts.length)
+        throw clientError("contract_violation", {
+          detail: "The node lookup did not answer every name.",
+        });
+      const results: unknown[] = reply.items.map((row: unknown) =>
+        isRecord(row) ? row.resolution : null,
+      );
+      checkResults({ results });
+      return Object.freeze(
+        (results as ResolveResponse["results"]).map((result, index) => {
+          if (result.input !== body.texts[index])
+            throw clientError("contract_violation", {
+              detail: "Node lookup results arrived in the wrong order.",
+            });
+          return new Match(result);
+        }),
+      );
+    }
     const response = await this.#transport.request({
       path: "/graph/resolve",
       json: body,
@@ -231,6 +262,25 @@ export class Lookup {
   async node(dcid: string, options: NodeOptions = {}): Promise<Node> {
     const call = checkOptions(NODE_OPTIONS, options);
     checkDcid(dcid);
+    const graph = this.#transport.graphBaseUrl;
+    if (graph !== null) {
+      const response = await this.#transport.request({
+        url: `${graph.href.replace(/\/$/, "")}/graph/node/detail`,
+        query: { id: dcid, view: "typed", as_of: call.asOf },
+        ...callOptions(this.#transport, call),
+      });
+      const { detail } = lookupBody(response, "NodeDetail", { detail: "object" });
+      if (
+        !isRecord(detail) ||
+        detail.ref !== dcid ||
+        typeof detail.kind !== "string" ||
+        !Array.isArray(detail.types)
+      )
+        throw clientError("contract_violation", {
+          detail: "Node detail returned an invalid node.",
+        });
+      return new Node(detail as GraphNode);
+    }
     const path = `/graph/node/${dcid.split("/").map(encodeURIComponent).join("/")}`;
     const response = await this.#transport.request({
       path,

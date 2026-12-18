@@ -348,6 +348,8 @@ An answer that carries series codes holds them, one per part. An answer to a sea
 
 ## Look up names and codes
 
+Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. Name filters, expanded members and dated node reads use those routes. Indicator tables download from a signed location, using the SDK key only on the gateway.
+
 `client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
 ```text

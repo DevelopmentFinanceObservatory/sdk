@@ -327,6 +327,22 @@ export class StatVarTableReader {
    * their digest send it once more past the browser's HTTP cache, which may hold them stale.
    */
   async #load(transport: Transport, wait: Wait): Promise<StatVarTable> {
+    const graph = transport.graphBaseUrl;
+    if (graph !== null) {
+      const url = `${graph.href.replace(/\/$/, "")}/graph/node?kind=indicator&format=parquet`;
+      const file = await transport.locate({ url, ...wait, maxBytes: TABLE_MAX_BYTES });
+      if (!("signed" in file))
+        throw clientError("unexpected_response", {
+          detail: "The indicator table did not return a signed download.",
+        });
+      const data = await transport.fetchSigned(file.signed, {
+        ...wait,
+        follow: file.follow ?? false,
+        maxBytes: TABLE_MAX_BYTES,
+      });
+      const digest = await sha256Hex(data);
+      return this.#held?.digest === digest ? this.#held : decodeStatVarTable(data, digest);
+    }
     const held = this.#held;
     let ask = held !== undefined && !inBrowser() ? held.digest : undefined;
     let mismatched = 0;

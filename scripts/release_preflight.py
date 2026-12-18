@@ -376,7 +376,11 @@ def main() -> int:
     # api_key=False skips DFO_API_KEY and the credentials file, so the run is
     # anonymous on every machine.
     with Client(
-        api_key=False, cache=False, base_url=arguments.base_url, headers=headers
+        api_key=False,
+        cache=False,
+        base_url=arguments.base_url,
+        headers=headers,
+        graph_api="v2",
     ) as client:
         try:
             if arguments.apis:

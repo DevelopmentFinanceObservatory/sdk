@@ -203,6 +203,8 @@ Answer JSON that comes back from a browser can carry any reading, and its build 
 
 ## Look up a place code
 
+Set `graph_api="v2"` on `Client` or `dfo.configure`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. Name filters, expanded members and dated node reads use those routes. Indicator tables download from a signed location, using the SDK key only on the gateway.
+
 `dfo.lookup.resolve` turns names into the codes `entities` takes, and `entities` takes its matches too, as in `entities={"destination": dfo.lookup.resolve("Nigeria")}`. A match that did not resolve raises `InvalidRequestError` before any request. It returns one `Match` per name, which prints what the name resolved to. A name that matches several places lists them, and a misspelt name names the nearest:
 
 ```python
