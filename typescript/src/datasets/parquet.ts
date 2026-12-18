@@ -11,6 +11,7 @@
  * struct group as objects keyed by its fields.
  */
 
+import { decompress } from "fzstd";
 import { parquetMetadata, parquetRead } from "hyparquet";
 import type { FileMetaData, KeyValue, ParquetParsers, SchemaElement } from "hyparquet";
 
@@ -18,6 +19,9 @@ import { readingOrder } from "./reading-order.ts";
 import type { ReadingOrder } from "./reading-order.ts";
 import { capped, clientError } from "../core/errors.ts";
 import type { ContractError } from "../core/errors.ts";
+
+// The API writes Zstandard pages. Hyparquet checks the decoded length against each page header.
+export const PARQUET_COMPRESSORS = { ZSTD: (bytes: Uint8Array) => decompress(bytes) };
 
 /**
  * One cell of `toRows()`. INT64 columns arrive as numbers, so `JSON.stringify` works on the
@@ -531,6 +535,7 @@ async function storedRows(
   let rows: unknown[][] = [];
   try {
     await parquetRead({
+      compressors: PARQUET_COMPRESSORS,
       file: file.buffer,
       metadata: physicalDecimals(file.metadata),
       columns: columns.map((column) => column.name),

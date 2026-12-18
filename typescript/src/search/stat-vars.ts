@@ -21,7 +21,7 @@ import { nearest } from "../core/nearest.ts";
 import { inline } from "../core/text.ts";
 import { DIGEST_MISMATCH, DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
 import type { Wait } from "../datasets/operation.ts";
-import { readParquet } from "../datasets/parquet.ts";
+import { PARQUET_COMPRESSORS, readParquet } from "../datasets/parquet.ts";
 import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
 import type { Transport } from "../http/transport.ts";
 import type { StatVarsOptions } from "./lookups.ts";
@@ -520,6 +520,7 @@ export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Pro
   );
   try {
     await parquetRead({
+      compressors: PARQUET_COMPRESSORS,
       file: file.buffer,
       columns: Object.keys(COLUMNS),
       onChunk: ({ columnName, columnData, rowStart }) => {

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import { parquetWriteBuffer } from "hyparquet-writer";
@@ -433,6 +433,27 @@ describe("the data path option", () => {
 });
 
 describe("client.fetch of a dataset id", () => {
+  test("reads Zstandard pages from the API's canonical Parquet writer", async () => {
+    const data = new Uint8Array(
+      await readFile(new URL("data/v2-dataset-zstd.parquet", import.meta.url)),
+    );
+    assert.equal(sha256(data), "01a4355d9d4eafebb9aaff4ca718a0dcb7d60a0284fd15170a629acd6f453bfa");
+    const version = facts({ data });
+    version["coverage"] = { places: 3, from: 2018, to: 2023, series: 3, rows: 18 };
+    const { fetch } = mockFetch(json(version), signedRedirect, file(data));
+    const result = await clientOver(transportOf(fetch)).fetch(DATASET);
+    const rows = await result.toRows();
+    assert.equal(rows.length, 18);
+    assert.ok(
+      rows.some(
+        (row) =>
+          row["financingRecipient"] === "country/GHA" &&
+          row["time_period"] === "2018" &&
+          row["value"] === 109300000,
+      ),
+    );
+  });
+
   test("goes through /v2 on a v2 client", async () => {
     const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
     const data = await clientOver(transportOf(fetch)).fetch(DATASET);
