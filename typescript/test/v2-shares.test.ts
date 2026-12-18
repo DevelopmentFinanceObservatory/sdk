@@ -1,6 +1,6 @@
 /**
- * What a share leaves behind on a server that keeps its pages, answers an identical create with
- * the page it made, and drops or refuses a request on cue.
+ * What a share leaves behind on a server that keeps its pages, answers a repeated
+ * `Idempotency-Key` with the component it made, and drops or refuses a request on cue.
  */
 
 import { strict as assert } from "node:assert";
@@ -60,7 +60,8 @@ class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
-  readonly created = new Map<string, string>();
+  readonly created = new Map<string, { sent: string; id: string }>();
+  keys: [call: string, key: string][] = [];
   readonly faults: Record<string, Fault[]> = {};
   calls: string[] = [];
   now = 0;
@@ -80,7 +81,7 @@ class PageServer {
           this.now += ms;
           return Promise.resolve();
         },
-        fetch: async (target, init) => this.#reply(new Request(target, init)),
+        fetch: async (target, init) => this.reply(new Request(target, init)),
         ...options,
       }),
     );
@@ -96,7 +97,7 @@ class PageServer {
     return this.calls.filter((call) => !call.startsWith("GET"));
   }
 
-  async #reply(request: Request): Promise<Response> {
+  async reply(request: Request): Promise<Response> {
     this.now += this.delay;
     const url = new URL(request.url);
     const id = url.pathname.split("/").at(-1)!;
@@ -106,20 +107,25 @@ class PageServer {
     const expand = url.searchParams.has("expand");
     const call = `${request.method} ${expand ? "expand" : kind === "page" ? "page" : "card"}`;
     this.calls.push(call);
+    const key = request.headers.get("idempotency-key") ?? "";
+    if (request.method === "POST") this.keys.push([call, key]);
     const fault = this.faults[call]?.shift();
     if (fault === "busy") return problem(503, "service_unavailable");
     const answer =
-      request.method === "POST" ? this.#create(sent) : this.#answer(request, id, sent, expand);
+      request.method === "POST" ? this.#create(key, sent) : this.#answer(request, id, sent, expand);
     if (fault === "lost") throw new TypeError("the connection closed");
     return answer;
   }
 
-  #create(sent: Body): Response {
-    const key = JSON.stringify(sent);
+  #create(key: string, sent: Body): Response {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) return problem(400, "request_invalid");
     const held = this.created.get(key);
-    if (held !== undefined && !this.withdrawn.has(held)) return Response.json(this.#plain(held));
+    if (held !== undefined && !this.withdrawn.has(held.id))
+      return held.sent === JSON.stringify(sent)
+        ? Response.json(this.#plain(held.id))
+        : problem(422, "idempotency_key_reused");
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
-    this.created.set(key, id);
+    this.created.set(key, { sent: JSON.stringify(sent), id });
     this.bodies.set(id, { ...sent, id, revision: 1 });
     if (sent.snapshot !== undefined) this.fixed.add(id);
     return Response.json(this.#plain(id), { status: 201 });
@@ -148,7 +154,8 @@ class PageServer {
   #plain(id: string): Record<string, unknown> {
     const body = this.bodies.get(id)!;
     const shown = { created_at: since, ...body };
-    if (body.kind === "page") return shown;
+    if (body.kind === "page")
+      return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     return { ...shown, drawn_on: { version: latest }, links: { version: `/v/${latest}` } };
   }
 
@@ -169,30 +176,38 @@ const refused =
     return true;
   };
 
-test("a lost reply and an identical share leave one page", async () => {
+test("a lost reply leaves one page and a second share makes another", async () => {
   const server = new PageServer();
   server.faults["POST page"] = ["lost", "busy"];
   const client = server.client();
   const card = await client.cards.line(stored);
   const first = await client.share(card, { latest: true });
-  const second = await client.share(card, { latest: true });
-  assert.equal(second.id, first.id);
   assert.deepEqual(server.pages, [first.id]);
+  const second = await client.share(card, { latest: true });
+  assert.deepEqual(server.pages, [first.id, second.id]);
 });
 
-test("a share after unshare makes a new page", async () => {
+test("each component keeps its own key across retries", async () => {
   const server = new PageServer();
   const client = server.client();
-  const card = await client.cards.line(stored);
-  const first = await client.share(card, { latest: true });
-  await client.unshare(first);
-  const second = await client.share(card, { latest: true });
-  assert.notEqual(second.id, first.id);
-  assert.deepEqual(server.pages, [second.id]);
+  const line = await client.cards.line(stored);
+  const bar = await client.cards.bar(stored);
+  server.keys = [];
+  server.faults["POST card"] = ["lost", "busy"];
+  server.faults["POST page"] = ["busy", "lost"];
+  await client.share([line, bar, bar], { latest: true });
+  assert.deepEqual(
+    server.keys.map(([call]) => call),
+    [...Array<string>(5).fill("POST card"), ...Array<string>(3).fill("POST page")],
+  );
+  const keys = server.keys.map(([, key]) => key);
+  assert.equal(new Set(keys.slice(0, 3)).size, 1);
+  assert.equal(new Set(keys.slice(5)).size, 1);
+  assert.equal(new Set(keys).size, 4);
 });
 
 for (const change of ["replaced", "fixed"] as const) {
-  test(`a share answered with a page since ${change} names that page`, async () => {
+  test(`a share of the cards of a page since ${change} makes a new page`, async () => {
     const server = new PageServer();
     const client = server.client();
     const card = await client.cards.line(stored);
@@ -200,10 +215,32 @@ for (const change of ["replaced", "fixed"] as const) {
     const first = await client.share(card, { latest: true });
     if (change === "replaced") await client.share(other, { latest: true, replace: first });
     else await client.snapshot(first);
-    await assert.rejects(
-      client.share(card, { latest: true }),
-      refused("edit_conflict", first.id, first.url),
+    const second = await client.share(card, { latest: true });
+    assert.deepEqual(server.pages, [first.id, second.id]);
+    assert.equal(second.revision, 1);
+  });
+}
+
+for (const [name, status, code] of [
+  ["missing", 400, "request_invalid"],
+  ["reused", 422, "idempotency_key_reused"],
+] as const) {
+  test(`the page server refuses a ${name} key`, async () => {
+    const server = new PageServer();
+    await server.client().cards.line(stored);
+    const [, key] = server.keys[0]!;
+    const answer = await server.reply(
+      new Request(`${site}/v2/components`, {
+        method: "POST",
+        headers: name === "reused" ? { "idempotency-key": key } : {},
+        body: JSON.stringify({ kind: "page", items: [] }),
+      }),
     );
+    assert.deepEqual(
+      [answer.status, ((await answer.json()) as Body & { code: string }).code],
+      [status, code],
+    );
+    assert.deepEqual(server.pages, []);
   });
 }
 
@@ -225,18 +262,38 @@ for (const made of ["share", "snapshot"] as const) {
   }
 }
 
-test("a page that draws nothing is replaced only by its Share", async () => {
+for (const given of ["value", "url"] as const) {
+  test(`a live page that draws nothing is replaced by its ${given}`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const card = await client.cards.line(stored);
+    const live = await client.share(card, { latest: true });
+    server.bodies.get(server.bodies.get(live.id)!.items![0]!)!.published = false;
+    const replace = given === "value" ? live : live.url;
+    const changed = await client.share(card, { latest: true, replace });
+    assert.deepEqual([changed.id, changed.revision], [live.id, 2]);
+  });
+}
+
+test("a page reply without live is refused before the edit", async () => {
   const server = new PageServer();
-  const client = server.client();
-  const card = await client.cards.line(stored);
-  const live = await client.share(card, { latest: true });
-  server.bodies.get(server.bodies.get(live.id)!.items![0]!)!.published = false;
-  await assert.rejects(
-    client.share(card, { latest: true, replace: live.url }),
-    refused("share_not_replaceable"),
-  );
-  const changed = await client.share(card, { latest: true, replace: live });
-  assert.deepEqual([changed.id, changed.revision], [live.id, 2]);
+  const card = await server.client().cards.line(stored);
+  const page = await server.client().share(card, { latest: true });
+  server.calls = [];
+  const client = server.client({
+    fetch: async (target, init) => {
+      const answer = await server.reply(new Request(target, init));
+      const body = (await answer.json()) as Record<string, unknown>;
+      delete body.live;
+      return Response.json(body, answer);
+    },
+  });
+  await assert.rejects(client.share(card, { latest: true, replace: page.url }), (error) => {
+    assert(error instanceof DfoError);
+    assert.equal(error.code, "contract_violation");
+    return true;
+  });
+  assert.deepEqual(server.writes, []);
 });
 
 test("a live page is replaced by its URL", async () => {
@@ -298,8 +355,9 @@ test("a create whose replies are all lost says a page may exist", async () => {
   const client = server.client();
   const card = await client.cards.line(stored);
   await assert.rejects(client.share(card, { latest: true }), /may have published the page/);
+  const [lost] = server.pages;
   const again = await client.share(card, { latest: true });
-  assert.deepEqual(server.pages, [again.id]);
+  assert.deepEqual(server.pages, [lost, again.id]);
 });
 
 for (const lost of [false, true]) {

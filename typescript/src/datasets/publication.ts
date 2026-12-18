@@ -19,7 +19,7 @@ import type { ContractError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { memberVersion } from "../core/ref.ts";
 import type { DatasetRef } from "../core/ref.ts";
-import { inline, quoted, trimTrailingSlashes } from "../core/text.ts";
+import { inline, quoted, trimEnd, trimTrailingSlashes } from "../core/text.ts";
 
 /** What a card draws: a line chart, a bar chart, a table, a headline number, or the source and
  *  citation of its data. */
@@ -743,3 +743,11 @@ const violation = (route: string, pointer: string, fault = "is missing"): Contra
     detail: `${route} answered a body whose ${pointer} ${fault}.`,
     ...(pointer.startsWith("/") ? { pointer } : {}),
   });
+
+/** A write token as DFO mints one, or an `Idempotency-Key`: `prefix` and 16 random bytes in
+ *  unpadded URL-safe base64, as Python's `prefix + secrets.token_urlsafe(16)`. */
+export function mintToken(prefix: string): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const base64 = btoa(String.fromCharCode(...bytes));
+  return prefix + trimEnd(base64.replace(/\+/g, "-").replace(/\//g, "_"), "=");
+}

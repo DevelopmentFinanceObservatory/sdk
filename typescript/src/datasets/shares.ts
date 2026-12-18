@@ -52,7 +52,6 @@ import {
   snapshotV2,
   withdrawV2,
 } from "./components.ts";
-import { mintToken } from "./cards.ts";
 import {
   asOfMoment,
   Card,
@@ -60,6 +59,7 @@ import {
   checkCursor,
   checkSlot,
   chosenSlot,
+  mintToken,
   readHistory,
   readShare,
   readShownCard,

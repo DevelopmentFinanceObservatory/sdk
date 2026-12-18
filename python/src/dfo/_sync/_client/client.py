@@ -681,8 +681,9 @@ class Client:
         and pass both to `unshare` or `snapshot` later. The client mints that
         token, so a create retried after a lost reply answers the first share
         and spends no allowance. With `component_api="v2"` the account key
-        authorises a change, no token is made or taken, and DFO answers an
-        identical create within 24 hours with the first page.
+        authorises a change, no token is made or taken, and the client's own
+        retries of a lost reply leave one page. Each call without `replace`
+        makes a new page, whether or not its cards were shared before.
 
         Args:
             cards: A card from `cards`, or a list of them in slot order.
@@ -704,8 +705,7 @@ class Client:
                 replace without a token (`write_token_required`) or of a
                 snapshot (`share_not_replaceable`). With `component_api="v2"`,
                 a `write_token` is given or a card is unpublished
-                (`invalid_argument`), or the page an identical create made has
-                changed since (`edit_conflict`).
+                (`invalid_argument`).
             PermissionDeniedError: The token is not the share's
                 (`write_token_invalid`).
             QuotaExceededError: The daily share allowance is spent

@@ -4,9 +4,10 @@
  * Each operation takes one `deadline`, the clock reading the client's `timeout` sets for the whole
  * call, and passes it to every request, whose retry waits it bounds.
  *
- * The server keys a create by its owner and body for 24 hours, so a second `share` of the same
- * cards in that time answers the page the first one made. A withdrawn page is not answered again.
- * `shareV2` refuses a page that has changed since (`edit_conflict`), naming its id and URL.
+ * Each create sends its own random `Idempotency-Key`, which every retry of that create repeats.
+ * The server keeps a key for 24 hours and answers a repeat with the component the first request
+ * made, so a reply lost in transit leaves one component. A later call sends new keys and makes new
+ * components.
  */
 
 import {
@@ -30,6 +31,7 @@ import {
   cardTitle,
   checkSlot,
   chosenSlot,
+  mintToken,
   shareIdOf,
   today,
 } from "./publication.ts";
@@ -39,8 +41,6 @@ const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const VERSION = /^cv_[0-9a-f]{32}$/;
 const SAVED_VERSION = /^(?:cv|ocv)_[a-z0-9]{1,128}$/;
 const EDITABLE = { "accept-encoding": "identity" };
-/** The code of a share the server answered with an earlier page, since edited. */
-const EDITED = "edit_conflict";
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
@@ -132,14 +132,19 @@ async function get(
   return { body: component(response.body), response };
 }
 
+/** Creates one component. The transport's retries all repeat the one key made here. */
 export async function makeComponent(
   transport: Transport,
   state: Record<string, unknown>,
   deadline: number,
 ): Promise<Component> {
-  return component(
-    (await transport.request({ url: `${base(transport)}/components`, json: state, deadline })).body,
-  );
+  const { body } = await transport.request({
+    url: `${base(transport)}/components`,
+    headers: { "idempotency-key": mintToken("") },
+    json: state,
+    deadline,
+  });
+  return component(body);
 }
 
 /**
@@ -221,28 +226,23 @@ function items(page: Component): unknown[] {
 
 type SnapshotDrawing = { revision: number; version: string };
 
-function holds(page: Component, expected: readonly unknown[]): boolean {
-  const actual = items(page);
-  return (
-    actual.length === expected.length &&
-    actual.every((item, index) => (isRecord(item) ? item.id : item) === expected[index])
-  );
-}
-
 function checkPage(page: Component, expected: readonly unknown[]): void {
-  if (!holds(page, expected)) invalid("The page no longer matches the requested share.");
+  const actual = items(page);
+  if (
+    actual.length !== expected.length ||
+    actual.some((item, index) => (isRecord(item) ? item.id : item) !== expected[index])
+  )
+    invalid("The page no longer matches the requested share.");
 }
 
 const pageUrl = (transport: Transport, id: string): ShareUrl =>
   `${transport.baseUrl.origin}/s/${id}` as ShareUrl;
 
-/** Whether an expanded page item keeps one drawing (true) or follows new data (false). Null when
- *  it says neither, as a note or an unavailable card does. */
-function isFixed(item: unknown): boolean | null {
-  if (!isRecord(item)) return null;
-  if (isRecord(item.drawn_on)) return !("since" in item.drawn_on);
-  const version = isRecord(item.source) ? item.source.version : undefined;
-  return version === undefined || version === null ? null : true;
+/** Whether the page follows new data. False for a snapshot and an empty page. */
+function isLive(page: Component): boolean {
+  return typeof page.live === "boolean"
+    ? page.live
+    : invalid("The page reply does not say whether it is live.");
 }
 
 function drawnVersion(item: Component): unknown {
@@ -252,13 +252,10 @@ function drawnVersion(item: Component): unknown {
 }
 
 function shareValue(transport: Transport, page: Component, latest: boolean): Share {
+  if (!latest && isLive(page)) return invalid("The page DFO saved as a snapshot is still live.");
   const site = transport.baseUrl.origin;
   const dataUrls = items(page).flatMap((one, index) => {
-    if (isRecord(one)) {
-      if (!latest && isRecord(one.drawn_on) && "since" in one.drawn_on)
-        return invalid("The snapshot contains an unfrozen slot.");
-      if (one.kind === "note") return [];
-    }
+    if (isRecord(one) && one.kind === "note") return [];
     if (latest) {
       const id = isRecord(one) ? one.id : one;
       return typeof id === "string" && ID.test(id)
@@ -325,33 +322,25 @@ async function change(
  * The live page `target` names and its ETag. The edit sends the ETag of the revision checked here,
  * so the server refuses it when the page was fixed in between.
  *
- * @throws {InvalidRequestError} The page is a snapshot, or its URL or id was given and no slot
- *   shows whether it is live (`share_not_replaceable`).
+ * @throws {InvalidRequestError} The page is not live (`share_not_replaceable`).
  */
 async function replaceable(
   transport: Transport,
   target: unknown,
   deadline: number,
 ): Promise<{ page: Component; tag: string }> {
-  if (target instanceof Share && !target.latest)
-    throw notReplaceable(target.id, "is a snapshot, which keeps its cards");
+  if (target instanceof Share && !target.latest) throw notReplaceable(target.id);
   const edit = await editable(transport, target, deadline);
-  const states = items(await readRevision(transport, edit.page, deadline)).map(isFixed);
-  if (states.includes(true))
-    throw notReplaceable(edit.page.id, "is a snapshot, which keeps its cards");
-  if (states.length > 0 && !states.includes(false) && !(target instanceof Share))
-    throw notReplaceable(
-      edit.page.id,
-      "draws no card now, so its URL does not say whether it is live. Pass the live Share that " +
-        "share returned as replace",
-    );
+  if (!isLive(edit.page)) throw notReplaceable(edit.page.id);
   return edit;
 }
 
-const notReplaceable = (id: string, reason: string): InvalidRequestError =>
+const notReplaceable = (id: string): InvalidRequestError =>
   new InvalidRequestError({
     code: serverCode("share_not_replaceable"),
-    detail: `Share ${id} ${reason}; share the cards without replace for a new page.`,
+    detail:
+      `Share ${id} is not live, so it keeps its cards; share the cards without replace for a ` +
+      "new page.",
   });
 
 /**
@@ -359,9 +348,8 @@ const notReplaceable = (id: string, reason: string): InvalidRequestError =>
  * before the first write.
  *
  * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished or has a newer
- *   revision (`invalid_argument`); `replace` names a snapshot (`share_not_replaceable`); or the
- *   server answered with the page of an earlier, identical share that has changed since
- *   (`edit_conflict`).
+ *   revision (`invalid_argument`); or `replace` names a page that is not live
+ *   (`share_not_replaceable`).
  */
 export async function shareV2(
   transport: Transport,
@@ -424,7 +412,7 @@ export async function shareV2(
   try {
     return await createdShare(transport, page, selected, latest ? undefined : drawings, deadline);
   } catch (error) {
-    if (!(error instanceof DfoError) || error.code === EDITED) throw error;
+    if (!(error instanceof DfoError)) throw error;
     const url = pageUrl(transport, page.id);
     throw withHint(
       error,
@@ -466,14 +454,12 @@ async function createPage(
     if (!unsettled || error.code === "offline") throw error;
     throw withHint(
       error,
-      "DFO may have published the page before this error. The same share call within 24 hours " +
-        "answers that page and makes no second one.",
+      "DFO may have published the page before this error. Another share call makes a new page.",
     );
   }
 }
 
-/** The share a create answered, once the page holds what was asked for. A page past revision 1 is
- *  one an earlier, identical create made. */
+/** The share a create answered, once the page holds what was asked for. */
 async function createdShare(
   transport: Transport,
   page: Component,
@@ -481,39 +467,17 @@ async function createdShare(
   drawings: readonly SnapshotDrawing[] | undefined,
   deadline: number,
 ): Promise<Share> {
-  const earlier = page.revision > 1;
-  if (!holds(page, selected)) throw editedPage(transport, page);
-  if (drawings === undefined) {
-    if (earlier && items(await readRevision(transport, page, deadline)).some(isFixed))
-      throw editedPage(transport, page);
-    return shareValue(transport, page, true);
-  }
+  checkPage(page, selected);
+  if (drawings === undefined) return shareValue(transport, page, true);
   const expanded = await readRevision(transport, page, deadline);
   checkPage(expanded, selected);
   for (const [index, item] of items(expanded).entries()) {
     const saved = component(item);
     const expected = drawings[index];
-    if (
-      saved.revision !== expected?.revision ||
-      drawnVersion(saved) !== expected.version ||
-      !isFixed(saved)
-    ) {
-      if (earlier) throw editedPage(transport, page);
+    if (saved.revision !== expected?.revision || drawnVersion(saved) !== expected.version)
       return invalid("The snapshot drew another card revision or version.");
-    }
   }
   return shareValue(transport, expanded, false);
-}
-
-function editedPage(transport: Transport, page: Component): InvalidRequestError {
-  const url = pageUrl(transport, page.id);
-  return new InvalidRequestError({
-    code: serverCode(EDITED),
-    detail:
-      `DFO answered with the page an earlier, identical share made, ${page.id} at ${url}, and that ` +
-      `page has changed since. client.unshare("${url}") takes it down, and the same share call ` +
-      "then makes a new page.",
-  });
 }
 
 /** The page revision `page` names, with its items expanded. */
@@ -751,7 +715,7 @@ export async function shownFrameV2(
     deadline,
   });
   // A live page can draw another frame later, whichever revision `asOf` reads.
-  const live = items(page).some((item) => isFixed(item) === false);
+  const live = asked !== null && isLive(page);
   if (asked !== null) {
     const revisions: unknown[] = Array.isArray(page.revisions) ? page.revisions : [];
     const eligible = revisions.flatMap((revision) =>
@@ -793,7 +757,7 @@ export async function shownFrameV2(
         : drawn.specId,
     contentVersion: drawn.contentVersion,
     on: asked?.day ?? today(),
-    newerNow: asked !== null && live,
+    newerNow: live,
   };
 }
 

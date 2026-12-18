@@ -413,15 +413,16 @@ export class Client {
    * page, embed and data URLs and the `shw_` write token that changes it. DFO returns the token
    * only here and the client saves it nowhere else, so keep `share.writeToken` on your server
    * beside `share.url`, and pass both to `unshare` or `snapshot` later. With `replace`, the live share it names shows these cards under its URLs instead.
-   * Each new share counts against a daily allowance.
+   * Each new share counts against a daily allowance. The client's own retries of a lost reply leave
+   * one page, and each call without `replace` makes a new page, whether or not its cards were
+   * shared before.
    *
    * @throws {InvalidRequestError} `cards` is not a Card or a non-empty list of them, `latest`
    *   is not a boolean, `replace` goes with `latest: false`, `writeToken` goes without
    *   `replace`, or `replace` is neither a Share nor a share's URL (`invalid_argument`), and no
    *   request is sent; or the change carried no token (`write_token_required`) or `replace`
    *   names a snapshot (`share_not_replaceable`). With `componentApi: "v2"`, a `writeToken` is
-   *   given or a card is unpublished (`invalid_argument`), or the page an identical create made
-   *   within 24 hours has changed since (`edit_conflict`).
+   *   given or a card is unpublished (`invalid_argument`).
    * @throws {PermissionDeniedError} The token is not the share's (`write_token_invalid`).
    * @throws {QuotaExceededError} The daily share allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.

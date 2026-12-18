@@ -46,7 +46,13 @@ for (const validator of [tag, "", 'W/"weak"']) {
           assert.equal(request.headers.get("if-match"), tag);
           assert.equal(request.headers.get("content-type"), "application/merge-patch+json");
           assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
-          return Response.json({ id: page, kind: "page", revision: 2, items: [note, card] });
+          return Response.json({
+            id: page,
+            kind: "page",
+            revision: 2,
+            items: [note, card],
+            live: false,
+          });
         }
         if (!url.searchParams.has("expand"))
           assert.equal(request.headers.get("accept-encoding"), "identity");
@@ -55,6 +61,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
             id: page,
             kind: "page",
             revision: url.searchParams.has("expand") ? 2 : 1,
+            live: !url.searchParams.has("expand"),
             items: url.searchParams.has("expand")
               ? [
                   { id: note, kind: "note", revision: 1 },
@@ -99,7 +106,7 @@ test("a live CSV link stays with the page slot when the card changes", async () 
         if (body.kind === "page") {
           assert.deepEqual(body.items, [card]);
           return Response.json(
-            { id: page, kind: "page", revision: 1, items: [card] },
+            { id: page, kind: "page", revision: 1, items: [card], live: true },
             { status: 201 },
           );
         }
@@ -111,11 +118,17 @@ test("a live CSV link stays with the page slot when the card changes", async () 
       if (request.method === "PATCH") {
         assert.equal(request.headers.get("if-match"), tag);
         assert.deepEqual(await request.json(), { items: [replacement] });
-        return Response.json({ id: page, kind: "page", revision: 2, items: [replacement] });
+        return Response.json({
+          id: page,
+          kind: "page",
+          revision: 2,
+          items: [replacement],
+          live: true,
+        });
       }
       if (path.endsWith(page))
         return Response.json(
-          { id: page, kind: "page", revision: 1, items: [card] },
+          { id: page, kind: "page", revision: 1, items: [card], live: true },
           { headers: { etag: tag } },
         );
       return Response.json({
@@ -138,7 +151,7 @@ test("a live CSV link stays with the page slot when the card changes", async () 
 
 for (const phase of [
   "missing_version",
-  "replay",
+  "reordered",
   "page_revision",
   "item_revision",
   "version",
@@ -154,6 +167,7 @@ for (const phase of [
       kind: "page",
       revision,
       items,
+      live: phase === "unfrozen",
     });
     const firstItem = { id: card, kind: "line", revision: 1 };
     const secondItem = {
@@ -178,9 +192,12 @@ for (const phase of [
               { revision: 1, version: earlier },
             ],
           });
-          return Response.json(pageBody(1, phase === "replay" ? [second, card] : [card, second]), {
-            status: 201,
-          });
+          return Response.json(
+            pageBody(1, phase === "reordered" ? [second, card] : [card, second]),
+            {
+              status: 201,
+            },
+          );
         }
         assert.equal(request.method, "GET");
         if (!url.pathname.endsWith(page)) {
@@ -226,14 +243,14 @@ for (const phase of [
         () => sdk.share([first, latter], { latest: false }),
         (error) => {
           assert(error instanceof DfoError);
-          assert.equal(error.code, phase === "replay" ? "edit_conflict" : "contract_violation");
+          assert.equal(error.code, "contract_violation");
           if (calls.length > 0) assert(error.message.includes(`${base}/s/${page}`));
           return true;
         },
       );
     assert.deepEqual(
       calls,
-      phase === "missing_version" ? [] : phase === "replay" ? ["POST"] : ["POST", "GET"],
+      phase === "missing_version" ? [] : phase === "reordered" ? ["POST"] : ["POST", "GET"],
     );
   });
 }
@@ -246,7 +263,13 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
       async (request) => {
         methods.push(request.method);
         const url = new URL(request.url);
-        const saved = { id: page, kind: "page", revision: 2, items: [missing, card] };
+        const saved = {
+          id: page,
+          kind: "page",
+          revision: 2,
+          items: [missing, card],
+          live: projection === "live",
+        };
         if (request.method === "PATCH") {
           assert.equal(request.headers.get("if-match"), tag);
           assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
@@ -301,7 +324,7 @@ test("explicit snapshot surfaces a rejected fix without readback", async () => {
       if (request.method === "GET") {
         assert.equal(new URL(request.url).search, "");
         return Response.json(
-          { id: page, kind: "page", revision: 1, items: [card] },
+          { id: page, kind: "page", revision: 1, items: [card], live: true },
           { headers: { etag: tag } },
         );
       }
@@ -431,6 +454,7 @@ test("shownFrame uses the draw history as of the selected date", async () => {
         id: page,
         kind: "page",
         revision: 1,
+        live: true,
         revisions: [{ revision: 1, created_at: "2026-01-01T00:00:00Z" }],
         items: [
           {

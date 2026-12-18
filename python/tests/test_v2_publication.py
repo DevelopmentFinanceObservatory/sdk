@@ -36,13 +36,14 @@ def client(handler, **options) -> AsyncClient:
     return AsyncClient._over(Session(transport, None))
 
 
-def page(revision: int = 1, items=()) -> dict:
+def page(revision: int = 1, items=(), live: bool = True) -> dict:
     return {
         "id": PAGE,
         "kind": "page",
         "revision": revision,
         "created_at": "2026-01-01T00:00:00Z",
         "items": list(items),
+        "live": live,
     }
 
 
@@ -76,7 +77,9 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
         ]
         return httpx2.Response(
             200,
-            json=page(2, expanded) if request.url.params else page(1, [note, CARD]),
+            json=page(2, expanded, live=False)
+            if request.url.params
+            else page(1, [note, CARD]),
             headers={"ETag": tag},
         )
 
@@ -149,7 +152,7 @@ async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
     "phase",
     [
         "missing_version",
-        "replay",
+        "reordered",
         "page_revision",
         "item_revision",
         "version",
@@ -180,7 +183,9 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
             return httpx2.Response(
                 201,
                 json=page(
-                    items=[second_id, CARD] if phase == "replay" else [CARD, second_id]
+                    items=[second_id, CARD]
+                    if phase == "reordered"
+                    else [CARD, second_id]
                 ),
             )
         assert request.method == "GET"
@@ -226,6 +231,7 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                         "id": second_id,
                     },
                 ],
+                live=phase == "unfrozen",
             ),
         )
 
@@ -241,16 +247,14 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
         else:
             with pytest.raises(DfoError) as error:
                 await api.share([first, second], latest=False)
-            assert error.value.code == (
-                "edit_conflict" if phase == "replay" else "contract_violation"
-            )
+            assert error.value.code == ("contract_violation")
             if page_calls:
                 assert f"/s/{PAGE}" in str(error.value)
     assert page_calls == (
         []
         if phase == "missing_version"
         else ["POST"]
-        if phase == "replay"
+        if phase == "reordered"
         else ["POST", "GET"]
     )
 
@@ -283,6 +287,7 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
                         other if projection == "wrong_id" else missing,
                         card(drawn_on=drawn_on),
                     ],
+                    live=projection == "live",
                 ),
             )
         return httpx2.Response(200, json=page(1, slots), headers={"ETag": TAG})

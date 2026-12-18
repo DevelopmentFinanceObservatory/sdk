@@ -4,12 +4,13 @@
 Each operation takes one `deadline`, the clock reading the client's `timeout` sets
 for the whole call, and passes it to every request, whose retry waits it bounds.
 
-The server keys a create by its owner and body for 24 hours, so a second `share`
-of the same cards in that time answers the page the first one made. A withdrawn
-page is not answered again. `share_v2` refuses a page that has changed since
-(`edit_conflict`), naming its id and URL."""
+Each create sends its own random `Idempotency-Key`, which every retry of that
+create repeats. The server keeps a key for 24 hours and answers a repeat with the
+component the first request made, so a reply lost in transit leaves one component.
+A later call sends new keys and makes new components."""
 
 import re
+import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -135,11 +136,12 @@ def _get(
 def create_component(
     transport: Transport, state: Mapping[str, Any], *, deadline: float | None
 ) -> Mapping[str, Any]:
-    """Create a durable component, using its canonical body as the server's deduplication key."""
+    """Create one component. The transport's retries all repeat the one key made here."""
     return _body(
         transport.request(
             "POST",
             f"{_base(transport)}/components",
+            headers={"Idempotency-Key": secrets.token_urlsafe(16)},
             json=dict(state),
             deadline=deadline,
         )
@@ -245,15 +247,14 @@ def _check_page(body: Mapping[str, Any], items: Sequence[str]) -> None:
         )
 
 
-def _fixed(item: object) -> bool | None:
-    """Whether an expanded page item keeps one drawing (True) or follows new data
-    (False). None when it says neither, as a note or an unavailable card does."""
-    if not isinstance(item, Mapping):
-        return None
-    drawn = item.get("drawn_on")
-    if isinstance(drawn, Mapping):
-        return "since" not in drawn
-    return True if _drawn_version(item) is not None else None
+def _live(page: Mapping[str, Any]) -> bool:
+    """Whether the page follows new data. False for a snapshot and an empty page."""
+    live = page.get("live")
+    if not isinstance(live, bool):
+        raise client_error(
+            CONTRACT_VIOLATION, "The page reply does not say whether it is live"
+        )
+    return live
 
 
 def _drawn_version(item: Mapping[str, Any]) -> object:
@@ -265,16 +266,14 @@ def _drawn_version(item: Mapping[str, Any]) -> object:
 
 
 def _share(transport: Transport, body: Mapping[str, Any], latest: bool) -> Share:
+    if not latest and _live(body):
+        raise client_error(
+            CONTRACT_VIOLATION, "The page DFO saved as a snapshot is still live"
+        )
     component_id = body["id"]
     site = _site(transport)
     data_urls = []
     for slot, item in enumerate(_page(body), 1):
-        if not latest and isinstance(item, Mapping):
-            drawn = item.get("drawn_on")
-            if isinstance(drawn, Mapping) and "since" in drawn:
-                raise client_error(
-                    CONTRACT_VIOLATION, "The snapshot contains an unfrozen slot"
-                )
         if isinstance(item, Mapping) and item.get("kind") == "note":
             continue
         if latest:
@@ -362,30 +361,20 @@ def _replaceable(
     fixed in between.
 
     Raises:
-        InvalidRequestError: The page is a snapshot, or its URL or id was given
-            and no slot shows whether it is live (`share_not_replaceable`).
+        InvalidRequestError: The page is not live (`share_not_replaceable`).
     """
     if isinstance(target, Share) and not target.latest:
-        raise _not_replaceable(target.id, "is a snapshot, which keeps its cards")
+        raise _not_replaceable(target.id)
     body, tag = _editable(transport, target, deadline=deadline)
-    shown, _ = _get(
-        transport, body["id"], expand=True, revision=body["revision"], deadline=deadline
-    )
-    states = {_fixed(item) for item in _page(shown)}
-    if True in states:
-        raise _not_replaceable(body["id"], "is a snapshot, which keeps its cards")
-    if states == {None} and not isinstance(target, Share):
-        raise _not_replaceable(
-            body["id"],
-            "draws no card now, so its URL does not say whether it is live. Pass "
-            "the live Share that share returned as replace",
-        )
+    if not _live(body):
+        raise _not_replaceable(body["id"])
     return body["id"], tag
 
 
-def _not_replaceable(share_id: str, reason: str) -> InvalidRequestError:
+def _not_replaceable(share_id: str) -> InvalidRequestError:
     return InvalidRequestError(
-        f"Share {share_id} {reason}; share the cards without replace for a new page",
+        f"Share {share_id} is not live, so it keeps its cards; share the cards "
+        "without replace for a new page",
         code="share_not_replaceable",
     )
 
@@ -404,10 +393,8 @@ def share_v2(
 
     Raises:
         InvalidRequestError: An argument is malformed, or a card is unpublished
-            or has a newer revision (`invalid_argument`); `replace` names a
-            snapshot (`share_not_replaceable`); or the server answered with the
-            page of an earlier, identical share that has changed since
-            (`edit_conflict`).
+            or has a newer revision (`invalid_argument`); or `replace` names a
+            page that is not live (`share_not_replaceable`).
     """
     if isinstance(cards, Card):
         cards = [cards]
@@ -463,8 +450,6 @@ def share_v2(
             transport, body, items, drawings, latest=latest, deadline=deadline
         )
     except DfoError as error:
-        if error.code == "edit_conflict":
-            raise
         url = _page_url(transport, body["id"])
         raise with_hint(
             error,
@@ -527,8 +512,8 @@ def _create_page(
             raise
         raise with_hint(
             error,
-            "DFO may have published the page before this error. The same share call "
-            "within 24 hours answers that page and makes no second one.",
+            "DFO may have published the page before this error. Another share call "
+            "makes a new page.",
         ) from error
 
 
@@ -541,16 +526,9 @@ def _created_share(
     latest: bool,
     deadline: float | None,
 ) -> Share:
-    """The share a create answered, once the page holds what was asked for. A
-    page past revision 1 is one an earlier, identical create made."""
-    earlier = body["revision"] > 1
-    if _item_ids(body) != list(items):
-        raise _edited_page(transport, body)
+    """The share a create answered, once the page holds what was asked for."""
+    _check_page(body, items)
     if latest:
-        if earlier:
-            shown = _read_revision(transport, body, deadline=deadline)
-            if any(_fixed(item) for item in _page(shown)):
-                raise _edited_page(transport, body)
         return _share(transport, body, True)
     expanded = _read_revision(transport, body, deadline=deadline)
     _check_page(expanded, items)
@@ -559,25 +537,11 @@ def _created_share(
         if (
             saved["revision"] != expected["revision"]
             or _drawn_version(saved) != expected["version"]
-            or not _fixed(saved)
         ):
-            if earlier:
-                raise _edited_page(transport, body)
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
             )
     return _share(transport, expanded, False)
-
-
-def _edited_page(transport: Transport, body: Mapping[str, Any]) -> InvalidRequestError:
-    url = _page_url(transport, body["id"])
-    return InvalidRequestError(
-        "DFO answered with the page an earlier, identical share made, "
-        f"{body['id']} at {url}, and that page has changed since. "
-        f"{transport.caller}.unshare({url!r}) takes it down, and the same share "
-        "call then makes a new page",
-        code="edit_conflict",
-    )
 
 
 def _read_revision(
@@ -826,7 +790,7 @@ def shown_frame_v2(
         deadline=deadline,
     )
     # A live page can draw another frame later, whichever revision `as_of` reads.
-    live = any(_fixed(item) is False for item in _page(page))
+    live = asked is not None and _live(page)
     if asked is not None:
         candidates = [
             rev
@@ -881,7 +845,7 @@ def shown_frame_v2(
         dataset,
         selected.content_version,
         asked[1] if asked else datetime.now(UTC).date(),
-        asked is not None and live,
+        live,
     )
 
 

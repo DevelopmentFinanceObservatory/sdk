@@ -25,7 +25,7 @@ import { citeVersion, createCardV2, storedVersion } from "./components.ts";
 import type { ComponentCitation } from "./components.ts";
 import { Dataset, datasetTable } from "./dataset.ts";
 import { columnValues } from "./parquet.ts";
-import { CARD_TYPES, readCard } from "./publication.ts";
+import { CARD_TYPES, mintToken, readCard } from "./publication.ts";
 import type { Card, CardKind } from "./publication.ts";
 import { Recipe } from "./recipe.ts";
 import type { Year } from "./recipe.ts";
@@ -34,7 +34,7 @@ import type { InvalidRequestError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { periodObject } from "../core/periods.ts";
-import { quoted, trimEnd } from "../core/text.ts";
+import { quoted } from "../core/text.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
 import { describing } from "../core/trace.ts";
 import { warnV1 } from "../core/warnings.ts";
@@ -156,14 +156,6 @@ function selected(select: CardSelection | undefined): Record<string, unknown> {
       detail: "select maps frame columns to non-empty values.",
     });
   return Object.keys(select).length > 0 ? { select } : {};
-}
-
-/** A write token as DFO mints one: `prefix` and 16 random bytes in unpadded URL-safe base64,
- *  as Python's `prefix + secrets.token_urlsafe(16)`. */
-export function mintToken(prefix: string): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const base64 = btoa(String.fromCharCode(...bytes));
-  return prefix + trimEnd(base64.replace(/\+/g, "-").replace(/\//g, "_"), "=");
 }
 
 /** The ref of the one version `data` holds. */

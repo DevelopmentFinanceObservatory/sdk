@@ -1,7 +1,8 @@
-"""What a share leaves behind on a server that keeps its pages, answers an
-identical create with the page it made, and drops or refuses a request on cue."""
+"""What a share leaves behind on a server that keeps its pages, answers a repeated
+`Idempotency-Key` with the component it made, and drops or refuses a request on cue."""
 
 import json
+import re
 import warnings
 from collections.abc import Callable
 from datetime import date
@@ -38,7 +39,8 @@ class PageServer:
     def __init__(self) -> None:
         self.bodies: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
-        self.created: dict[str, str] = {}
+        self.created: dict[str, tuple[dict[str, Any], str]] = {}
+        self.keys: list[tuple[str, str]] = []
         self.faults: dict[str, list[str]] = {}
         self.calls: list[str] = []
         self.starts: list[float] = []
@@ -82,6 +84,8 @@ class PageServer:
         sent = json.loads(request.read() or b"null")
         kind = (sent if request.method == "POST" else self.bodies[name])["kind"]
         call = f"{request.method} {'page' if kind == 'page' else 'card'}"
+        if request.method == "POST":
+            self.keys.append((call, request.headers.get("idempotency-key", "")))
         if request.url.params.get("expand"):
             call = "GET expand"
         self.calls.append(call)
@@ -95,13 +99,18 @@ class PageServer:
             raise httpx2.ReadError("the connection closed", request=request)
         return answer
 
-    def _create(self, sent: dict[str, Any]) -> httpx2.Response:
-        key = json.dumps(sent, sort_keys=True)
-        held = self.created.get(key)
-        if held is not None and held not in self.withdrawn:
+    def _create(self, key: str, sent: dict[str, Any]) -> httpx2.Response:
+        if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
+            return httpx2.Response(400, json={"status": 400, "code": "request_invalid"})
+        body, held = self.created.get(key, (None, ""))
+        if body is not None and held not in self.withdrawn:
+            if body != sent:
+                return httpx2.Response(
+                    422, json={"status": 422, "code": "idempotency_key_reused"}
+                )
             return httpx2.Response(200, json=self._plain(held))
         name = f"comp_{len(self.bodies) + 1:026d}"
-        self.created[key] = name
+        self.created[key] = (sent, name)
         self.bodies[name] = {
             **sent,
             "id": name,
@@ -115,7 +124,7 @@ class PageServer:
         self, request: httpx2.Request, name: str, sent: dict[str, Any]
     ) -> httpx2.Response:
         if request.method == "POST":
-            return self._create(sent)
+            return self._create(request.headers.get("idempotency-key", ""), sent)
         if name in self.withdrawn:
             return httpx2.Response(
                 410, json={"status": 410, "code": "component_withdrawn"}
@@ -143,7 +152,9 @@ class PageServer:
     def _plain(self, name: str) -> dict[str, Any]:
         body = self.bodies[name]
         shown = {key: value for key, value in body.items() if key != "fixed"}
-        if body["kind"] != "page":
+        if body["kind"] == "page":
+            shown["live"] = bool(body["items"]) and not body["fixed"]
+        else:
             shown["drawn_on"] = {"version": LATEST}
             shown["links"] = {"version": f"/v/{LATEST}"}
         return shown
@@ -156,28 +167,35 @@ class PageServer:
         return {**self._plain(name), "drawn_on": drawn}
 
 
-async def test_a_lost_reply_and_an_identical_share_leave_one_page() -> None:
+async def test_a_lost_reply_leaves_one_page_and_a_second_share_makes_another() -> None:
     server = PageServer()
     server.faults["POST page"] = ["lost", "busy"]
     async with server.client() as api:
         card = await api.cards.line(dataset())
         first = await api.share(card, latest=True)
+        assert server.pages == [first.id]
         second = await api.share(card, latest=True)
-    assert first.id == second.id and server.pages == [first.id]
+    assert server.pages == [first.id, second.id]
 
 
-async def test_a_share_after_unshare_makes_a_new_page() -> None:
+async def test_each_component_keeps_its_own_key_across_retries() -> None:
     server = PageServer()
     async with server.client() as api:
-        card = await api.cards.line(dataset())
-        first = await api.share(card, latest=True)
-        await api.unshare(first)
-        second = await api.share(card, latest=True)
-    assert second.id != first.id and server.pages == [second.id]
+        line = await api.cards.line(dataset())
+        bar = await api.cards.bar(dataset())
+        server.keys.clear()
+        server.faults["POST card"] = ["lost", "busy"]
+        server.faults["POST page"] = ["busy", "lost"]
+        await api.share([line, bar, bar], latest=True)
+    assert [call for call, _ in server.keys] == ["POST card"] * 5 + ["POST page"] * 3
+    first, *others = [key for _, key in server.keys]
+    assert others[:2] == [first] * 2
+    assert others[4:] == [others[4]] * 3
+    assert len(set(others)) == 4
 
 
 @pytest.mark.parametrize("change", ["replaced", "fixed"])
-async def test_a_share_answered_with_a_page_since_changed_names_that_page(
+async def test_a_share_of_the_cards_of_a_page_since_changed_makes_a_new_page(
     change: str,
 ) -> None:
     server = PageServer()
@@ -189,10 +207,32 @@ async def test_a_share_answered_with_a_page_since_changed_names_that_page(
             await api.share(other, latest=True, replace=first)
         else:
             await api.snapshot(first)
-        with pytest.raises(InvalidRequestError) as refused:
-            await api.share(card, latest=True)
-    assert refused.value.code == "edit_conflict"
-    assert first.id in str(refused.value) and first.url in str(refused.value)
+        second = await api.share(card, latest=True)
+    assert server.pages == [first.id, second.id] and second.revision == 1
+
+
+@pytest.mark.parametrize(
+    ("headers", "refusal"),
+    [({}, (400, "request_invalid")), (None, (422, "idempotency_key_reused"))],
+    ids=["missing", "reused"],
+)
+async def test_the_page_server_refuses_a_missing_or_reused_key(
+    headers: dict[str, str] | None, refusal: tuple[int, str]
+) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        await api.cards.line(dataset())
+    ((_, key),) = server.keys
+    answer = server.reply(
+        httpx2.Request(
+            "POST",
+            "https://developmentfinance.org/v2/components",
+            headers={"Idempotency-Key": key} if headers is None else headers,
+            json={"kind": "page", "items": []},
+        )
+    )
+    assert (answer.status_code, answer.json()["code"]) == refusal
+    assert server.pages == []
 
 
 @pytest.mark.parametrize("made", ["share", "snapshot"])
@@ -215,18 +255,32 @@ async def test_replacing_a_snapshot_is_refused_before_any_write(
     assert server.writes == []
 
 
-async def test_a_page_that_draws_nothing_is_replaced_only_by_its_share() -> None:
+@pytest.mark.parametrize("given", ["value", "url", "id"])
+async def test_a_live_page_that_draws_nothing_is_replaced(given: str) -> None:
     server = PageServer()
     async with server.client() as api:
         card = await api.cards.line(dataset())
         live = await api.share(card, latest=True)
         (drawn,) = server.bodies[live.id]["items"]
         server.bodies[drawn]["published"] = False
-        with pytest.raises(InvalidRequestError) as refused:
-            await api.share(card, latest=True, replace=live.url)
-        assert refused.value.code == "share_not_replaceable"
-        changed = await api.share(card, latest=True, replace=live)
+        target = {"value": live, "url": live.url, "id": live.id}[given]
+        changed = await api.share(card, latest=True, replace=target)
     assert (changed.id, changed.revision) == (live.id, 2)
+
+
+async def test_a_page_reply_without_live_is_refused_before_the_edit() -> None:
+    server = PageServer()
+    plain = server._plain
+    async with server.client() as api:
+        card = await api.cards.line(dataset())
+        page = await api.share(card, latest=True)
+        server._plain = lambda name: {  # type: ignore[method-assign]
+            key: value for key, value in plain(name).items() if key != "live"
+        }
+        server.calls.clear()
+        with pytest.raises(DfoError) as refused:
+            await api.share(card, latest=True, replace=page.url)
+    assert refused.value.code == "contract_violation" and server.writes == []
 
 
 async def test_a_live_page_is_replaced_by_its_url() -> None:
@@ -292,8 +346,9 @@ async def test_a_create_whose_replies_are_all_lost_says_a_page_may_exist() -> No
         card = await api.cards.line(dataset())
         with pytest.raises(DfoError, match="may have published the page"):
             await api.share(card, latest=True)
+        (lost,) = server.pages
         again = await api.share(card, latest=True)
-    assert server.pages == [again.id]
+    assert server.pages == [lost, again.id]
 
 
 @pytest.mark.parametrize("lost", [False, True])
