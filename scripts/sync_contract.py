@@ -2,7 +2,9 @@
 """Sync client data and the served schema from the apis commit in contract/SOURCE.
 
 Use --from PATH_TO_APIS to record a clean local revision. The scenario source
-identifies the recording, which can predate the served schema.
+identifies the recording, which can predate the served schema. The copy also holds
+the strict `/v2` contract document, which the test suites validate served replies
+against.
 """
 
 import argparse
@@ -97,11 +99,17 @@ REQUIRED = (
     "served/openapi.json",
     "stored-versions.schema.json",
     "strict-fields.json",
+    "v2/openapi.strict.json",
     "warning-codes.json",
 )
 ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.tar.gz"
 PACKAGE_DATA = PurePosixPath("contract/client")
 PACKAGE_README = PurePosixPath("contract/client/README.md")
+# The apis files outside the package directory, by their name in the copy.
+DOCUMENTS = {
+    "served/openapi.json": PurePosixPath("contract/openapi.json"),
+    "v2/openapi.strict.json": PurePosixPath("contract/v2/openapi.strict.json"),
+}
 OWN_FILES = frozenset({"README.md", "SOURCE", MARKER})
 CODE_SUFFIXES = frozenset({".py", ".pyc", ".typed"})
 IGNORED_NAMES = frozenset({".DS_Store"})
@@ -135,10 +143,16 @@ def is_contract_file(path: PurePosixPath) -> bool:
     )
 
 
+def apis_path(name: str) -> PurePosixPath:
+    """The path in apis of the file the copy holds as `name`."""
+    return DOCUMENTS.get(name) or PACKAGE_DATA / name
+
+
 def destination(path: PurePosixPath) -> PurePosixPath | None:
     """Where an apis file lands in the copy, or None when it stays out."""
-    if path == PurePosixPath("contract/openapi.json"):
-        return PurePosixPath("served/openapi.json")
+    for name, source in DOCUMENTS.items():
+        if path == source:
+            return PurePosixPath(name)
     if path == PACKAGE_README:
         return PurePosixPath("README.md")
     if not path.is_relative_to(PACKAGE_DATA):
@@ -282,10 +296,9 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
 
     def fill(target: Path) -> int:
         if not dirty:
-            if not (apis / "contract/openapi.json").is_file():
-                raise FetchError(
-                    f"The apis contract at {rev} lacks served/openapi.json"
-                )
+            for name, source in DOCUMENTS.items():
+                if not (apis / source).is_file():
+                    raise FetchError(f"The apis contract at {rev} lacks {name}")
             data = subprocess.run(
                 [
                     "git",
@@ -295,7 +308,7 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
                     "--prefix=apis/",
                     rev,
                     "--",
-                    "contract/openapi.json",
+                    *map(str, DOCUMENTS.values()),
                     str(PACKAGE_DATA),
                 ],
                 check=True,
@@ -306,7 +319,7 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
 
         count = 0
         for path in [
-            apis / "contract/openapi.json",
+            *(apis / source for source in DOCUMENTS.values()),
             *sorted((apis / PACKAGE_DATA).rglob("*")),
         ]:
             landing = destination(PurePosixPath(path.relative_to(apis).as_posix()))
@@ -355,12 +368,11 @@ def main(argv: list[str] | None = None) -> int:
     apis = args.checkout
     if not (apis / PACKAGE_DATA).is_dir():
         parser.error(f"{apis / PACKAGE_DATA} is not a directory")
-    dirty = git(
-        apis, "status", "--porcelain", "--", str(PACKAGE_DATA), "contract/openapi.json"
-    )
+    documents = [str(source) for source in DOCUMENTS.values()]
+    dirty = git(apis, "status", "--porcelain", "--", str(PACKAGE_DATA), *documents)
     if dirty and not args.allow_dirty:
         parser.error(
-            f"{PACKAGE_DATA} or contract/openapi.json has uncommitted changes, so "
+            f"{PACKAGE_DATA}, {' or '.join(documents)} has uncommitted changes, so "
             "SOURCE would name a revision that does not hold them; commit first or "
             "pass --allow-dirty"
         )

@@ -279,9 +279,7 @@ class _CutOffResponse:
 
 
 def _source_file(checkout: Path, name: str) -> Path:
-    if name == "served/openapi.json":
-        return checkout / "contract/openapi.json"
-    return checkout / sync_contract.PACKAGE_DATA / name
+    return checkout / sync_contract.apis_path(name)
 
 
 def _commit(checkout: Path) -> str:
@@ -496,7 +494,10 @@ def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
     assert fixture in str(error.value)
 
 
-@pytest.mark.parametrize("name", ["served/openapi.json", "dataset-ref.schema.json"])
+@pytest.mark.parametrize(
+    "name",
+    ["served/openapi.json", "v2/openapi.strict.json", "dataset-ref.schema.json"],
+)
 def test_pin_rejects_a_reverted_core_contract(tmp_path, monkeypatch, name):
     _apis_archive(tmp_path, _REV)
     checkout = tmp_path / f"apis-{_REV}"

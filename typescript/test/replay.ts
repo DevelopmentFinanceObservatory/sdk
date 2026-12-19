@@ -9,6 +9,7 @@ import type { Layout, Spec } from "../src/core/ref.ts";
 import { CLIENT_HEADER, ownIdentity } from "../src/http/client-identity.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
+import { served } from "./served.ts";
 
 /** The route an analysis step posts to, whose 202s ask for a pending wait. */
 const ANALYSIS_PATH = "/datasets/analysis";
@@ -283,16 +284,16 @@ export function replay(
   const retryWaits: number[] = [];
   const pendingWaits: number[] = [];
   const urls: string[] = [];
-  let served: Exchange | undefined;
+  let answered: Exchange | undefined;
   const longBuilds: LongBuild[] = [];
   let pollWaitsSeen = 0;
   let clock = 0;
-  const fetch: typeof globalThis.fetch = async (input, init = {}) => {
+  const fetch = served(async (input, init = {}) => {
     const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
     urls.push(url);
     const exchange = queue.shift();
     assert.ok(exchange, `${record.name}: unexpected request ${init.method ?? "GET"} ${url}`);
-    served = exchange;
+    answered = exchange;
     const { request, response } = exchange;
     assert.equal(init.method ?? "GET", request.method, `${record.name}: method of ${url}`);
     assert.equal(url, expectedUrl(base, request), `${record.name}: request URL`);
@@ -342,7 +343,7 @@ export function replay(
       ),
     );
     return new Response(body, { status: response.status, headers });
-  };
+  });
   const transport = new Transport({
     baseUrl: base.href,
     apiKey: REPLAY_KEY,
@@ -353,7 +354,7 @@ export function replay(
     sleep: (ms) => {
       waits.push(ms);
       const pollWaits = longBuilds.reduce((sum, build) => sum + build.pollWaits.length, 0);
-      const pending = served?.request.path === ANALYSIS_PATH && served.response.status === 202;
+      const pending = answered?.request.path === ANALYSIS_PATH && answered.response.status === 202;
       if (pollWaits === pollWaitsSeen) (pending ? pendingWaits : retryWaits).push(ms);
       pollWaitsSeen = pollWaits;
       clock += ms;
@@ -371,7 +372,7 @@ export function replay(
     waits,
     retryWaits,
     pendingWaits,
-    lastJson: () => served?.response.json,
+    lastJson: () => answered?.response.json,
     remaining: () => [...queue],
     urls,
   };
