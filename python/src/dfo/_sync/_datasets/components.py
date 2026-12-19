@@ -386,12 +386,16 @@ def _change(
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    """Change one page, and add to `left` that DFO may have changed it when the
-    request raises and may have landed."""
+    """Change one page and return it, and add to `left` that DFO may have changed
+    it when the request raises and may have landed.
+
+    A 204 stores the change and sends no representation, so the page is read
+    after it, and an error from that read says the change is stored.
+    """
+    url = _page_url(transport, component_id)
     told = (
-        f"DFO may have changed the page {component_id} at "
-        f"{_page_url(transport, component_id)}. Read it before you withdraw a copy or "
-        "try again."
+        f"DFO may have changed the page {component_id} at {url}. Read it before you "
+        "withdraw a copy or try again."
     )
     with _noting(left, told):
         response = transport.request(
@@ -405,7 +409,13 @@ def _change(
             json=dict(patch),
             deadline=deadline,
         )
-        return _written(response)
+        if response.status_code != 204:
+            return _written(response)
+    stored = f"DFO stored the change to the page {component_id} at {url}."
+    left.append(stored)
+    body, _ = _get(transport, component_id, deadline=deadline)
+    left.remove(stored)
+    return body
 
 
 def _replaceable(

@@ -358,8 +358,11 @@ function datasetIdOf(source: unknown): string | undefined {
   return typeof source.dataset.id === "string" ? source.dataset.id : undefined;
 }
 
-/** Changes one page, and adds to `left` that DFO may have changed it when the request throws and may
- *  have landed. */
+/**
+ * Changes one page and returns it, and adds to `left` that DFO may have changed it when the request
+ * throws and may have landed. A 204 stores the change and sends no representation, so the page is
+ * read after it, and an error from that read says the change is stored.
+ */
 async function change(
   transport: Transport,
   { page, tag }: { page: Component; tag: string },
@@ -367,23 +370,31 @@ async function change(
   left: string[],
   deadline: number,
 ): Promise<Component> {
+  const url = pageUrl(transport, page.id);
+  let response: JsonResponse;
   try {
-    const { body } = await transport.request({
+    response = await transport.request({
       url: `${base(transport)}/components/${page.id}`,
       method: "PATCH",
       headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
       json: patch,
       deadline,
+      noContent: true,
     });
-    return written(body);
+    if (response.status !== 204) return written(response.body);
   } catch (error) {
     if (mayHaveLanded(error))
       left.push(
-        `DFO may have changed the page ${page.id} at ${pageUrl(transport, page.id)}. Read it ` +
-          "before you withdraw a copy or try again.",
+        `DFO may have changed the page ${page.id} at ${url}. Read it before you withdraw a copy ` +
+          "or try again.",
       );
     throw error;
   }
+  const stored = `DFO stored the change to the page ${page.id} at ${url}.`;
+  left.push(stored);
+  const { body } = await get(transport, page.id, { deadline });
+  left.splice(left.indexOf(stored), 1);
+  return body;
 }
 
 /**
