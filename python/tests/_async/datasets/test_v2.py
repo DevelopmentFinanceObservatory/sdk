@@ -302,7 +302,11 @@ async def test_retention_is_pinned_for_permanent_only_and_held_until_for_tempora
     async with make(server) as transport:
         got = await fetch_version(transport, DATASET)
     (member,) = got.members
-    assert (member.pinned, member.held_until) == (pinned, held_until)
+    assert (member.retention, member.pinned, member.held_until) == (
+        retention,
+        pinned,
+        held_until,
+    )
 
 
 @pytest.mark.parametrize(

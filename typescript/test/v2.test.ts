@@ -205,6 +205,12 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
   assert.equal((await data.toRows()).length, 4);
 }
 
+/** The members as a saved file keeps them: the retention value is not saved. */
+const unkept = (members: Dataset["members"]) =>
+  members.map((member) =>
+    Object.fromEntries(Object.entries(member).filter(([key]) => key !== "retention")),
+  );
+
 describe("a /v2 fetch", () => {
   for (const status of [200, 201]) {
     test(`follows ${status} facts to the canonical Parquet`, async () => {
@@ -265,7 +271,10 @@ describe("a /v2 fetch", () => {
       const data = await fetchVersion(transportOf(fetch), DATASET);
       const [member] = data.members;
       assert.ok(member !== undefined && "spec" in member);
-      assert.deepEqual([member.pinned, member.heldUntil], [pinned, heldUntil]);
+      assert.deepEqual(
+        ["retention" in member ? member.retention : undefined, member.pinned, member.heldUntil],
+        [retention, pinned, heldUntil],
+      );
     });
   }
 
@@ -903,11 +912,11 @@ describe("a ref of a /v2 version", () => {
     const data = await v2Dataset();
     const loaded = await Dataset.fromBytes(await data.toBytes());
     assert.ok(loaded.ref.equals(data.ref));
-    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(loaded.members, unkept(data.members));
     assert.deepEqual(await loaded.toRows(), await data.toRows());
     const provenance = Provenance.fromJSON(JSON.stringify(data.provenance));
     assert.ok(provenance.equals(data.provenance));
-    assert.deepEqual(provenance.members, data.members);
+    assert.deepEqual(provenance.members, unkept(data.members));
   });
 });
 
@@ -1084,7 +1093,7 @@ describe("a ref of several /v2 versions", () => {
     );
     const loaded = await Dataset.fromBytes(await data.toBytes());
     assert.ok(loaded.ref.equals(TWO));
-    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(loaded.members, unkept(data.members));
     assert.deepEqual(await loaded.toRows(), rows);
   });
 

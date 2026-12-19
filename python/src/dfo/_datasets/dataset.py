@@ -1653,6 +1653,7 @@ def build_dataset(
                 rendering=fetched.rendering or plain,
                 pinned=pinned,
                 held_until=held_until,
+                retention=served_retention_state(fetched.manifest),
                 _v2=fetched.v2,
                 _moved_from=fetched.moved_from,
             )
@@ -2840,6 +2841,13 @@ def _with_part(table: pa.Table, label: str) -> pa.Table:
 
     column = pa.repeat(pa.scalar(label, pa.string()), table.num_rows)
     return table.add_column(0, PART_COLUMN, column)
+
+
+def served_retention_state(manifest: Mapping[str, Any]) -> str | None:
+    """The retention value a manifest serves, as given, or None."""
+    retention = manifest.get("retention")
+    state = retention.get("state") if isinstance(retention, Mapping) else None
+    return state if isinstance(state, str) else None
 
 
 def served_retention(manifest: Mapping[str, Any]) -> _Retention:
