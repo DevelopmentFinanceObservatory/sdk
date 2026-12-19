@@ -64,6 +64,11 @@ for (const [method, option, invoke] of methods) {
     warnings.length = 0;
     paths.length = 0;
     await assert.rejects(invoke(new Client({ ...common, [option]: "v2" })));
+    if (method === "lookup.resolve" || method === "lookup.node") {
+      // The v2 graph routes serve no typed lookups, so the call refuses unsent.
+      assert.deepEqual(paths, []);
+      return;
+    }
     const family = option === "componentApi" ? "components" : "graph";
     assert.equal(paths.length, 1);
     assert(paths[0]?.startsWith(`/v2/${family}`));

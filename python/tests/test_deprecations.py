@@ -116,5 +116,9 @@ async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
             warnings.simplefilter("error", DfoDeprecationWarning)
             with pytest.raises(DfoError):
                 await invoke(client, None)
+    if name in {"lookup.resolve", "lookup.node"}:
+        # The v2 graph routes serve no typed lookups, so the call refuses unsent.
+        assert seen == []
+        return
     family = "components" if option == "component_api" else "graph"
     assert len(seen) == 1 and seen[0].url.path.startswith(f"/v2/{family}")
