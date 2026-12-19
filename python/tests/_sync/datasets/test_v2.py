@@ -25,6 +25,7 @@ import dfo._sync._datasets.resolve as resolve_module
 from dfo._core.errors import (
     DataWarning,
     DfoError,
+    DfoTimeoutError,
     InvalidRequestError,
     NotFoundError,
     PermissionDeniedError,
@@ -350,6 +351,24 @@ def test_a_job_in_an_unknown_status_is_read_by_done(
     assert len(server.requests) == 2
 
 
+def test_a_final_job_in_an_unknown_status_with_a_result_names_its_version() -> None:
+    server = Server(
+        json_response(202, job("running")),
+        json_response(
+            200,
+            job(
+                "cancelled", done=True, result={"version": VERSION, "href": VERSION_URL}
+            ),
+        ),
+        json_response(200, facts(stored=True)),
+        redirect(),
+        parquet(FILE),
+    )
+    with make(server) as transport:
+        fetch_version(transport, DATASET)
+    assert len(server.requests) == 5
+
+
 def test_a_poll_delay_is_capped_at_the_time_the_call_has_left() -> None:
     timeline = Timeline()
     server = Server(
@@ -365,7 +384,7 @@ def test_a_poll_delay_is_capped_at_the_time_the_call_has_left() -> None:
 
 
 def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
-    failure = {"code": "population_empty", "action": "stop", "status": 422}
+    failure = {"code": "job_stopped", "action": "stop", "status": 422}
     server = Server(
         json_response(202, job("running")),
         json_response(200, job("failed", problem=failure)),
@@ -374,7 +393,7 @@ def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
         with pytest.raises(PermissionDeniedError) as caught:
             fetch_version(transport, DATASET)
     assert (caught.value.code, caught.value.status, caught.value.retryable) == (
-        "population_empty",
+        "job_stopped",
         422,
         False,
     )
@@ -388,6 +407,9 @@ def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
         (404, "dataset_unknown", "fix", NotFoundError),
         (403, "forbidden", "stop", PermissionDeniedError),
         (410, "version_withdrawn", "stop", VersionUnavailableError),
+        (504, "deadline_exceeded", "stop", DfoTimeoutError),
+        (410, "dataset_not_carried_over", "stop", NotFoundError),
+        (403, "placement_error", "stop", InvalidRequestError),
     ],
 )
 def test_a_problem_maps_by_its_action_and_is_not_retried(

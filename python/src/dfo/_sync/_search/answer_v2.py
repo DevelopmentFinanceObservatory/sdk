@@ -111,7 +111,8 @@ RESOLVE_V2_PATH = "/search/resolve"
 # Route 5, which stores a definition or applies an edit.
 DATASETS_PATH = "/datasets"
 _DECLINED = "declined"
-# The statuses `Answer.status` takes in the `/v2` contract.
+# The statuses `Answer.status` takes in the `/v2` contract. Another string reads as
+# `mixed`.
 _STATUSES = frozenset(
     ("definite", "candidates", "no_data", "unsupported", "mixed", _DECLINED)
 )
@@ -658,8 +659,7 @@ def answer_from_v2_body(
     in words is checked against no code.
 
     Raises:
-        ContractError: The body is not an object, its status is not one the
-            contract gives, a declined answer has no refusal, any other answer
+        ContractError: The body is not an object, it names no status, a declined answer has no refusal, any other answer
             has no parts, a part names no status or lacks a member the client
             acts on, or, for a search by codes, the parts do not match the
             codes one to one (`contract_violation`).
@@ -670,11 +670,7 @@ def answer_from_v2_body(
     if not isinstance(status, str):
         raise client_error(CONTRACT_VIOLATION, "The Search answer names no status")
     if status not in _STATUSES:
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"The Search answer's status {cited(status)} is not one the /v2 "
-            "contract gives",
-        )
+        status = "mixed"  # the contract reads a status it does not list as mixed
     warnings = _notices(body.get("warnings"))
     if status == _DECLINED:
         refusal = _refusal(body.get("refusal"), "/refusal")

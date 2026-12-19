@@ -14,6 +14,7 @@ import { PARQUET_COMPRESSORS, ZSTD_PAGE_MAX_BYTES } from "../src/datasets/parque
 import { envFrom } from "../src/config/env.ts";
 import {
   DfoError,
+  DfoTimeoutError,
   InvalidRequestError,
   NotFoundError,
   PermissionDeniedError,
@@ -309,6 +310,25 @@ describe("a /v2 fetch", () => {
     });
   }
 
+  test("reads the result of a final job in an unknown status", async () => {
+    const { fetch, seen } = mockFetch(
+      json(job("running"), 202),
+      json(
+        job("running", {
+          status: "cancelled",
+          done: true,
+          result: { version: VERSION, href: VERSION_URL },
+        }),
+        200,
+      ),
+      json(facts({ stored: true })),
+      signedRedirect,
+      file(),
+    );
+    await fetchVersion(transportOf(fetch), DATASET);
+    assert.equal(seen.length, 5);
+  });
+
   test("caps a poll delay at the time the call has left", async () => {
     const { sleep, waits } = recordingSleep();
     const { fetch } = mockFetch(
@@ -324,14 +344,14 @@ describe("a /v2 fetch", () => {
   });
 
   test("raises a failed job's problem and asks nothing more", async () => {
-    const failure = { code: "population_empty", action: "stop", status: 422 };
+    const failure = { code: "job_stopped", action: "stop", status: 422 };
     const { fetch, seen } = mockFetch(
       json(job("running"), 202),
       json(job("failed", { problem: failure })),
     );
     const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
     assert.ok(error instanceof PermissionDeniedError);
-    assert.deepEqual([error.code, error.status, error.retryable], ["population_empty", 422, false]);
+    assert.deepEqual([error.code, error.status, error.retryable], ["job_stopped", 422, false]);
     assert.equal(seen.length, 2);
   });
 
@@ -340,6 +360,9 @@ describe("a /v2 fetch", () => {
     [404, "dataset_unknown", "fix", NotFoundError],
     [403, "forbidden", "stop", PermissionDeniedError],
     [410, "version_withdrawn", "stop", VersionUnavailableError],
+    [504, "deadline_exceeded", "stop", DfoTimeoutError],
+    [410, "dataset_not_carried_over", "stop", NotFoundError],
+    [403, "placement_error", "stop", InvalidRequestError],
   ];
   for (const [status, code, action, ErrorClass] of mapped) {
     test(`maps ${status} ${code} by its action ${action} and does not retry it`, async () => {

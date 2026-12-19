@@ -47,8 +47,10 @@
 
 import {
   AuthenticationError,
+  actionFor,
   clientError,
   DfoError,
+  errorClassFor,
   InvalidRequestError,
   messageOf,
   NotFoundError,
@@ -105,11 +107,14 @@ export function v2Error(error: DfoError): DfoError {
     return error;
   }
   const status = error.status;
+  // The contract's row for the code decides the class whatever the status.
   const ErrorClass =
-    action === "retry"
-      ? statusClass(status)
-      : (STATUS_OVERRIDES[status] ??
-        (action === "fix" ? InvalidRequestError : PermissionDeniedError));
+    error.code !== null && actionFor(error.code) !== undefined
+      ? errorClassFor(error.code, status)
+      : action === "retry"
+        ? statusClass(status)
+        : (STATUS_OVERRIDES[status] ??
+          (action === "fix" ? InvalidRequestError : PermissionDeniedError));
   const seconds = error.problem?.["retry_after"];
   const retryAfterMs =
     error.retryAfterMs ?? (Number.isSafeInteger(seconds) ? (seconds as number) * 1000 : null);
@@ -348,10 +353,14 @@ async function finishedJob(
     if (status === "failed") throw jobProblem(transport, job, sent);
     const jobId = job["id"];
     if (status !== "queued" && status !== "running") {
-      // A status outside the four is read by `done`: a final job holds a problem, and an
-      // unfinished one is read again.
+      // A status outside the four is read by `done`: a final job holds a result or a problem,
+      // and an unfinished one is read again.
       const done = job["done"];
-      if (done === true && isRecord(job["problem"])) throw jobProblem(transport, job, sent);
+      if (done === true) {
+        const href = objectAt(job["result"])["href"];
+        if (typeof href === "string") return href;
+        if (isRecord(job["problem"])) throw jobProblem(transport, job, sent);
+      }
       if (typeof done !== "boolean" || done) {
         throw clientError("contract_violation", {
           detail:

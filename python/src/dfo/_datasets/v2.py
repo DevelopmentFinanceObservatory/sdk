@@ -69,7 +69,7 @@ from dfo._core.errors import (
     status_class,
 )
 from dfo._core.refs import OPS_ID, VersionRefMember
-from dfo._core.refusals import problem_error, trace_id_of
+from dfo._core.refusals import error_class, problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
 from dfo._datasets.build import check_strict, response_json
@@ -82,6 +82,7 @@ from dfo._datasets.version_facts import (
     facts_manifest,
     member_from_facts,
 )
+from dfo._generated.error_map import ACTIONS
 from dfo._http.hooks import async_offload
 from dfo._http.transport import AsyncTransport
 
@@ -104,7 +105,9 @@ _STATUS_OVERRIDES: dict[int, type[DfoError]] = {
 }
 
 
-def _problem_class(action: str, status: int) -> type[DfoError]:
+def _problem_class(action: str, status: int, code: str | None) -> type[DfoError]:
+    if code in ACTIONS:  # the contract's row for the code, whatever the status
+        return error_class(code, status)
     if action == "retry":
         return status_class(status)
     fallback = InvalidRequestError if action == "fix" else PermissionDeniedError
@@ -112,8 +115,8 @@ def _problem_class(action: str, status: int) -> type[DfoError]:
 
 
 def v2_error(error: DfoError) -> DfoError:
-    """`error` as the class its problem's `action` maps to, retryable only for
-    `retry`. An error whose problem carries no action stays as it is."""
+    """`error` as the class its code's row in the contract maps to, else the class
+    its problem's `action` and status map to, retryable only for `retry`. An error whose problem carries no action stays as it is."""
     problem = error.problem
     action = problem.get("action") if isinstance(problem, Mapping) else None
     if action not in _ACTIONS or error.status is None:
@@ -124,7 +127,7 @@ def v2_error(error: DfoError) -> DfoError:
         retry_after = float(seconds)
     return recast(
         error,
-        _problem_class(action, error.status),
+        _problem_class(action, error.status, error.code),
         retryable=action == "retry",
         retry_after=retry_after,
     )
@@ -332,7 +335,7 @@ async def _finished_job(
     Raises:
         DfoError: The job failed, with its problem mapped by `v2_error`.
         ContractError: A job read answered no job id, an unknown status that is final
-            or has no `done` and holds no problem, or a
+            with no result and no problem, or has no `done`, or a
             succeeded job with no `result.href` (`contract_violation`).
     """
     base = transport.v2_base_url
@@ -354,10 +357,15 @@ async def _finished_job(
             raise _job_problem(job, response, transport.origin)
         if status not in ("queued", "running"):
             # A status outside the four is read by `done`: a final job holds a
-            # problem, and an unfinished one is read again.
+            # result or a problem, and an unfinished one is read again.
             done = job.get("done")
-            if done is True and isinstance(job.get("problem"), Mapping):
-                raise _job_problem(job, response, transport.origin)
+            if done is True:
+                result = job.get("result")
+                href = result.get("href") if isinstance(result, Mapping) else None
+                if isinstance(href, str):
+                    return href
+                if isinstance(job.get("problem"), Mapping):
+                    raise _job_problem(job, response, transport.origin)
             if not isinstance(done, bool) or done:
                 raise client_error(
                     CONTRACT_VIOLATION,

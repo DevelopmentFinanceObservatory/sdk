@@ -728,16 +728,22 @@ async def test_a_partial_fetch_saves_gaps_that_load() -> None:
     [
         {"parts": []},
         {"parts": None},
-        {"status": "maybe"},
+        {"status": 7},
         {"parts": [{"question": "aid"}]},
     ],
-    ids=["no parts", "parts null", "unknown status", "part without status"],
+    ids=["no parts", "parts null", "status not a string", "part without status"],
 )
 def test_a_malformed_answer_is_a_contract_violation(change: dict[str, Any]) -> None:
     body = {**fixture("search-oda-deu-ken.json"), **change}
     with pytest.raises(ContractError) as caught:
         answer_from_v2_body(body, question=None, source=client(Server())._current)
     assert caught.value.code == "contract_violation"
+
+
+def test_an_unlisted_answer_status_reads_as_mixed() -> None:
+    body = {**fixture("search-oda-deu-ken.json"), "status": "partial"}
+    answer = answer_from_v2_body(body, question=None, source=client(Server())._current)
+    assert answer.status == "mixed"
 
 
 def test_format_4_keeps_the_trace_id() -> None:

@@ -27,7 +27,6 @@ import {
   Share,
   Served,
   asOfMoment,
-  cardTitle,
   checkSlot,
   chosenSlot,
   mintToken,
@@ -214,27 +213,29 @@ export async function createCardV2(
       ...(kind === "source" ? {} : { select: { intent: editor } }),
     },
     deadline,
-  );
-  const payload = isRecord(saved.payload) ? saved.payload : {};
-  const chart = isRecord(payload.chart) ? payload.chart : {};
-  const summary = isRecord(chart.fact_summary) ? chart.fact_summary : {};
-  const seriesCut =
-    typeof summary.series_cut === "number" &&
-    Number.isSafeInteger(summary.series_cut) &&
-    summary.series_cut >= 0
-      ? summary.series_cut
-      : 0;
+  ).catch((error: unknown) => {
+    if (error instanceof DfoError && error.problem?.["current"] !== undefined) {
+      // DFO stored the card, then could not draw it.
+      throw withHint(
+        error,
+        "DFO stored the card but could not draw it, under an id this client does not know. " +
+          `Read ${base(transport)}/components?owner=me before you create it again, since ` +
+          "another call makes a second card.",
+      );
+    }
+    throw error;
+  });
   return new Card({
     id: saved.id,
     revision: saved.revision,
     kind,
     ref,
-    title: typeof saved.title === "string" ? saved.title : cardTitle(chart),
+    title: typeof saved.title === "string" ? saved.title : null,
     writeToken: "",
     heldUntil: null,
     pinned: false,
-    series: (Array.isArray(summary.series) ? summary.series.length : 0) + seriesCut,
-    seriesCut,
+    series: undefined,
+    seriesCut: undefined,
   });
 }
 

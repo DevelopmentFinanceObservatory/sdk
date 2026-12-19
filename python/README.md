@@ -203,7 +203,7 @@ Answer JSON that comes back from a browser can carry any reading, and its build 
 
 ## Look up a place code
 
-Set `graph_api="v2"` on `Client` or `dfo.configure`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. `lookup.stat_vars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they raise `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graph_api`; their notice says the SDK has no v2 form of them yet.
+Set `graph_api="v2"` on `Client` or `dfo.configure`, or set `DFO_GRAPH_API=v2`, when the gateway serves the v2 Graph routes. `lookup.stat_vars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they raise `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graph_api`; their notice says the SDK has no v2 form of them yet.
 
 `dfo.lookup.resolve` turns names into the codes `entities` takes, and `entities` takes its matches too, as in `entities={"destination": dfo.lookup.resolve("Nigeria")}`. A match that did not resolve raises `InvalidRequestError` before any request. It returns one `Match` per name, which prints what the name resolved to. A name that matches several places lists them, and a misspelt name names the nearest:
 

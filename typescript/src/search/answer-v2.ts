@@ -84,7 +84,7 @@ import type { ParsedInput, ParsedPart } from "../wire.ts";
 export const RESOLVE_V2_PATH = "/search/resolve";
 /** The path under the client's `v2BaseUrl` an edit posts to: route 5, which stores it. */
 export const DATASETS_V2_PATH = "/datasets";
-/** The statuses `Answer.status` takes in the `/v2` contract. */
+/** The statuses `Answer.status` takes in the `/v2` contract. Another string reads as `mixed`. */
 const STATUSES: ReadonlySet<string> = new Set([
   "definite",
   "candidates",
@@ -653,16 +653,12 @@ export function answerFromV2Body(
     throw clientError("contract_violation", { detail: "The Search answer is not an object." });
   }
   const body = frozenJson(value);
-  const status = body["status"];
-  if (typeof status !== "string") {
+  const stated = body["status"];
+  if (typeof stated !== "string") {
     throw violation("The Search answer names no status", "/status");
   }
-  if (!STATUSES.has(status)) {
-    throw violation(
-      `The Search answer's status ${JSON.stringify(status)} is not one the /v2 contract gives`,
-      "/status",
-    );
-  }
+  // The contract reads a status it does not list as mixed.
+  const status = STATUSES.has(stated) ? stated : "mixed";
   const warnings = warningsOf(objects(body["warnings"]).map(warningOf));
   if (status === "declined") {
     const refusal = refusalOf(body["refusal"]);

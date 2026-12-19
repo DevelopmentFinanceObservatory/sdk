@@ -1007,8 +1007,14 @@ describe("format 4 and the reader", () => {
     assert.deepEqual(read.toJSON(), answer.toJSON());
   });
 
-  test("an unknown answer status is a contract violation", async () => {
-    const body = { ...(await v2Of("search-1.json")), status: "maybe" };
+  test("an unlisted answer status reads as mixed", async () => {
+    const body = { ...(await v2Of("search-1.json")), status: "partial" };
+    const answer = answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q");
+    assert.equal(answer.status, "mixed");
+  });
+
+  test("an answer status that is not a string is a contract violation", async () => {
+    const body = { ...(await v2Of("search-1.json")), status: 7 };
     assert.throws(
       () => answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q"),
       (error: unknown) => error instanceof ContractError && error.code === "contract_violation",

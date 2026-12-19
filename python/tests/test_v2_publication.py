@@ -583,7 +583,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
     assert "cite" not in bodies[1]
 
 
-async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary():
+async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_unknown():
     seen = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
@@ -594,14 +594,7 @@ async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary()
             json={
                 **card(),
                 **sent,
-                "payload": {
-                    "chart": {
-                        "resolved_payload": {
-                            "component": {"title": {"text": "A baked title"}}
-                        },
-                        "fact_summary": {"series": [{}], "series_cut": 2},
-                    }
-                },
+                "payload": {"rows": []},
             },
         )
 
@@ -613,7 +606,8 @@ async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary()
             select={"recipient": ["country/KEN"]},
         )
         await api.cards.stat(data, year=2020, compare_to=2010, change="percent")
-    assert (line.title, line.series, line.series_cut) == ("A baked title", 3, 2)
+    assert (line.title, line.series, line.series_cut) == (None, None, None)
+    assert "series" not in repr(line)
     assert seen[0]["select"]["intent"] == {
         "window": {
             "start": {"anchor": "latest", "offset": -9},
@@ -626,3 +620,23 @@ async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary()
         "window": {"start": "2010", "end": "2020"},
         "change": {"basis": ["2010", "2020"], "derivation": "percent_change"},
     }
+
+
+async def test_a_card_create_refused_with_current_says_dfo_stored_it():
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(
+            410,
+            json={
+                "status": 410,
+                "code": "version_withdrawn",
+                "action": "stop",
+                "current": '"abc"',
+            },
+            headers={"content-type": "application/problem+json"},
+        )
+
+    async with client(reply, component_api="v2") as api:
+        with pytest.raises(DfoError) as caught:
+            await api.cards.line(dataset())
+    assert "DFO stored the card" in str(caught.value)
+    assert "/components?owner=me" in str(caught.value)

@@ -579,7 +579,7 @@ test("history lists only draws active while the page slot held the card", async 
   assert.equal(draws[0].fetchable, false);
 });
 
-test("card windows, filters and comparisons use the baked intent", async () => {
+test("card windows, filters and comparisons use the baked intent, and the series count is unknown", async () => {
   const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
   const sent: Record<string, unknown>[] = [];
@@ -592,12 +592,7 @@ test("card windows, filters and comparisons use the baked intent", async () => {
           id: card,
           revision: 1,
           ...body,
-          payload: {
-            chart: {
-              resolved_payload: { component: { title: { text: "A baked title" } } },
-              fact_summary: { series: [{}], series_cut: 2 },
-            },
-          },
+          payload: { rows: [] },
         },
         { status: 201 },
       );
@@ -609,7 +604,8 @@ test("card windows, filters and comparisons use the baked intent", async () => {
     select: { recipient: ["country/KEN"] },
   });
   await sdk.cards.stat(ref, { year: 2020, compareTo: 2010, change: "percent" });
-  assert.deepEqual([line.title, line.series, line.seriesCut], ["A baked title", 3, 2]);
+  assert.deepEqual([line.title, line.series, line.seriesCut], [null, undefined, undefined]);
+  assert(!String(line).includes("series"));
   assert.deepEqual(sent[0]?.select, {
     intent: {
       window: { start: { anchor: "latest", offset: -9 }, end: { anchor: "latest", offset: 0 } },
@@ -624,5 +620,24 @@ test("card windows, filters and comparisons use the baked intent", async () => {
       window: { start: "2010", end: "2020" },
       change: { basis: ["2010", "2020"], derivation: "percent_change" },
     },
+  });
+});
+
+test("a card create refused with current says DFO stored it", async () => {
+  const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
+  const ref = DatasetRef.fromJSON(reading.ref);
+  const sdk = gateway(
+    () =>
+      Response.json(
+        { status: 410, code: "version_withdrawn", action: "stop", current: '"abc"' },
+        { status: 410, headers: { "content-type": "application/problem+json" } },
+      ),
+    { componentApi: "v2" },
+  );
+  await assert.rejects(sdk.cards.line(ref), (error: unknown) => {
+    assert(error instanceof DfoError);
+    assert(error.message.includes("DFO stored the card"), error.message);
+    assert(error.message.includes("/components?owner=me"), error.message);
+    return true;
   });
 });

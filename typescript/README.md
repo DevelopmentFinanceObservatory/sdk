@@ -261,7 +261,7 @@ Search notes that the question named no donor and no recipient, so the answer co
 
 ## Keep a dataset and refresh it
 
-`data.ref` names the exact versions a dataset holds. Save it as JSON, and `client.fetch(ref)` returns those versions again. `{ latest: true }` builds the newest version of the same reading, and `ref.equals` tells you whether the data changed:
+`data.ref` names the exact versions a dataset holds. Save it as JSON, and `client.fetch(ref)` returns those versions again. `{ latest: true }` builds the newest version of the same reading, and `ref.equals` tells you whether the data changed. A `/v2` member also carries `retention`, the server's value for its version: `temporary` (held until `heldUntil`), `kept` (neither pinned nor dated) or `permanent`, which alone counts as `pinned`. A value the client does not list reads as `temporary` with no date, and a saved file does not keep it:
 
 ```text
 <Dataset Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
@@ -348,7 +348,7 @@ An answer that carries series codes holds them, one per part. An answer to a sea
 
 ## Look up names and codes
 
-Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the typed v2 Graph routes. `lookup.statVars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they reject with `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graphApi`; their notice says the SDK has no v2 form of them yet.
+Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the v2 Graph routes. `lookup.statVars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they reject with `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graphApi`; their notice says the SDK has no v2 form of them yet.
 
 `client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
