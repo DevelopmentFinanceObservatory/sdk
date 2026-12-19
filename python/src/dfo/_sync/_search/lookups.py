@@ -38,7 +38,7 @@ from dfo._core.codes import (
     NAME_DEPRECATED,
     UNEXPECTED_RESPONSE,
 )
-from dfo._core.deprecations import warn_v1
+from dfo._core.deprecations import NO_V2_FORM, warn_v1
 from dfo._core.errors import (
     ContractError,
     DfoError,
@@ -147,6 +147,7 @@ def _refuse_v2_graph(method: str) -> NoReturn:
     Raises:
         InvalidRequestError: Always (`invalid_argument`); no request is sent.
     """
+    assert f"lookup.{method}" in NO_V2_FORM  # the table the v1 notice reads
     raise client_error(
         INVALID_ARGUMENT,
         f'lookup.{method} does not run with graph_api="v2": the v2 graph routes do '

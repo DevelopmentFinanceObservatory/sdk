@@ -14,7 +14,7 @@
 
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
-import { clientWarning, warnOnce, warnV1 } from "../core/warnings.ts";
+import { clientWarning, NO_V2_FORM, warnOnce, warnV1 } from "../core/warnings.ts";
 import { isRecord } from "../core/json.ts";
 import { checkRequired } from "../core/strict.ts";
 import type { JsonType } from "../core/strict.ts";
@@ -172,6 +172,7 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
  *
  *  @throws {InvalidRequestError} Always (`invalid_argument`). */
 function refuseV2Graph(method: "resolve" | "node"): never {
+  if (!NO_V2_FORM.has(`lookup.${method}`)) throw new Error(`lookup.${method} has a v2 form`);
   throw clientError("invalid_argument", {
     detail:
       `lookup.${method} does not run with graphApi: "v2": the v2 graph routes do not serve typed ` +
