@@ -2,7 +2,7 @@ import type { Answer, Gap } from "../search/answer.ts";
 import { CODE_ACTIONS } from "../generated/actions.ts";
 import type { ACTIONS } from "../generated/actions.ts";
 import { CLIENT_CODE_CLASSES, CLIENT_CODE_RETRYABLE } from "../generated/client-codes.ts";
-import { PROXY_CODE_STATUSES } from "../generated/proxy-codes.ts";
+import { PROXY_CODE_CLASSES, PROXY_CODE_STATUSES } from "../generated/proxy-codes.ts";
 import type { Alternative, ProblemIssue } from "../wire.ts";
 import { isRecord, objects } from "./json.ts";
 import { bracketed, printable, trimEnd, WHITESPACE } from "./text.ts";
@@ -292,6 +292,23 @@ const CLASS_BY_ACTION: Record<Action, ErrorClass> = {
   wait_for_reset: QuotaExceededError,
   report: ServerError,
   upgrade: ContractError,
+  extend_deadline: DfoTimeoutError,
+};
+
+/** The class for each class name a `contract/proxy-codes.json` row may give: the classes an
+ *  action raises. */
+const CLASS_BY_NAME: Record<string, ErrorClass> = {
+  InvalidRequestError,
+  NotFoundError,
+  IncompleteAnswerError,
+  VersionUnavailableError,
+  AuthenticationError,
+  PermissionDeniedError,
+  RateLimitError,
+  QuotaExceededError,
+  ServerError,
+  ContractError,
+  DfoTimeoutError,
 };
 
 /** Statuses retried when the body does not say whether the refusal is retryable. */
@@ -326,9 +343,20 @@ export function actionFor(code: string): Action | undefined {
   return lookUp(CODE_ACTIONS, code);
 }
 
+/** The field a problem document names: its `pointer` (a body member), else its `parameter` (a
+ *  query parameter) written `?name`. */
+export function faultField(
+  problem: Readonly<Record<string, unknown>> | null | undefined,
+): string | undefined {
+  const pointer = problem?.["pointer"];
+  if (typeof pointer === "string" && pointer !== "") return pointer;
+  const parameter = problem?.["parameter"];
+  return typeof parameter === "string" && parameter !== "" ? `?${parameter}` : undefined;
+}
+
 /** A server refusal's message: its detail, cut to `MESSAGE_TEXT_MAX` characters after the
- *  client's own `lead`, if any, naming the field its problem document's `pointer` names unless
- *  the pointer is empty or the detail names it already, as in
+ *  client's own `lead`, if any, naming the field its problem document names (see `faultField`)
+ *  unless the field is empty or the detail names it already, as in
  *  `Field required at /input/definition`. With `unmatched`, the request of a 404 with no
  *  refusal code, which matched no route, the message names that request, as in
  *  `Not found. GET https://… matched no route; check baseUrl`. The error's constructor adds the
@@ -372,18 +400,22 @@ export function problemAt200(body: unknown, traceId: string | null): DfoError | 
     code: serverCode(code),
     status: 200,
     detail,
-    message: refusalMessage(detail, body["pointer"]),
+    message: refusalMessage(detail, faultField(body)),
     traceId,
     retryable: isRetryable(200, body),
     problem: body,
   });
 }
 
-/** The class for a refusal: by its code through the contract's actions, else by the status the
- *  website proxy answers its code with, else by HTTP status. */
+/** The class for a refusal: by its code through the contract's actions, else by the class its
+ *  `contract/proxy-codes.json` row names, else by the status that row gives, else by HTTP
+ *  status. */
 export function errorClassFor(code: string, status: number): ErrorClass {
   const action = actionFor(code);
   if (action !== undefined) return CLASS_BY_ACTION[action];
+  const proxyClass = lookUp(PROXY_CODE_CLASSES, code);
+  const named = proxyClass === undefined ? undefined : lookUp(CLASS_BY_NAME, proxyClass);
+  if (named !== undefined) return named;
   return classForStatus(proxyStatusFor(code) ?? status);
 }
 

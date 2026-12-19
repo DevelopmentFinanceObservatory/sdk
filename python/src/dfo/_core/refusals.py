@@ -3,8 +3,9 @@
 A refusal's body is read as a problem document when it parses as a JSON object,
 whatever its media type, as a success body is. A code maps through
 `dfo._generated.error_map.ACTIONS`, generated from the contract's `actions.json`.
-A code the website proxy answers itself maps on the status `proxy-codes.json`
-gives it, and any other code maps on its HTTP status. A refusal whose body
+A code the website proxy answers itself and `actions.json` has no row for maps
+on the class its `proxy-codes.json` row names, else on the status the row gives
+it, and any other code maps on its HTTP status. A refusal whose body
 carries no code, or a code that is not lower-case snake case of at most
 `CODE_MAX_LENGTH` characters, takes `refusal_without_code`, with the class of its
 status. Its message and detail read `HTTP <status> with no refusal code: <text>`,
@@ -41,6 +42,7 @@ from dfo._core.errors import (
     AuthenticationError,
     ContractError,
     DfoError,
+    DfoTimeoutError,
     IncompleteAnswerError,
     InvalidRequestError,
     NotFoundError,
@@ -62,6 +64,7 @@ from dfo._core.text import (
 )
 from dfo._generated.error_map import (
     ACTIONS,
+    PROXY_CLASSES,
     PROXY_STATUSES,
     REFUSAL_WITHOUT_CODE,
     Action,
@@ -89,10 +92,12 @@ _METHOD_NOT_ALLOWED = "method_not_allowed"
 
 
 def error_class(code: str | None, status: int | None) -> type[DfoError]:
-    """Return the class for a refusal, from its code's action, else from the status
-    the website proxy answers its code with, else from `status`."""
+    """Return the class for a refusal, from its code's action, else from the class
+    or the status the website proxy's row for its code gives, else from `status`."""
     if code is not None and (action := ACTIONS.get(code)) is not None:
         return _class_for_action(action)
+    if code is not None and (name := PROXY_CLASSES.get(code)) is not None:
+        return _PROXY_CLASSES[name]
     if code is not None and (proxy_status := PROXY_STATUSES.get(code)) is not None:
         return status_class(proxy_status)
     return status_class(status)
@@ -102,6 +107,25 @@ def maps_to_class(code: str) -> bool:
     """Whether the contract maps `code` to a class whatever the status, because it
     has an action or the website proxy answers it with a fixed status."""
     return code in ACTIONS or code in PROXY_STATUSES
+
+
+# The classes a proxy row's `class` may name: the ones an action raises.
+_PROXY_CLASSES: dict[str, type[DfoError]] = {
+    cls.__name__: cls
+    for cls in (
+        InvalidRequestError,
+        NotFoundError,
+        IncompleteAnswerError,
+        VersionUnavailableError,
+        AuthenticationError,
+        PermissionDeniedError,
+        RateLimitError,
+        QuotaExceededError,
+        ServerError,
+        ContractError,
+        DfoTimeoutError,
+    )
+}
 
 
 # One return per action keeps the match exhaustive, so ty fails on a new action.
@@ -127,6 +151,8 @@ def _class_for_action(action: Action) -> type[DfoError]:  # noqa: PLR0911
             return ServerError
         case "upgrade":
             return ContractError
+        case "extend_deadline":
+            return DfoTimeoutError
         case _:
             assert_never(action)
 
@@ -140,12 +166,13 @@ def _token(value: object) -> str | None:
     return value if isinstance(value, str) and is_token(value) else None
 
 
-def _at_pointer(message: str, pointer: str | None) -> str:
-    """`message` naming the field a problem document's `pointer` names, unless
-    the pointer is empty or the message names it already."""
-    if pointer is None or pointer in message:
+def _at_field(message: str, field: str | None) -> str:
+    """`message` naming the field a problem document's `pointer` (a body member) or
+    `parameter` (a query parameter) names, unless the field is empty or the message
+    names it already."""
+    if field is None or field in message:
         return message
-    return f"{message.rstrip('.')} at {pointer}"
+    return f"{message.rstrip('.')} at {field}"
 
 
 def json_body(response: httpx2.Response) -> object:
@@ -250,7 +277,7 @@ def problem_error(
         The error, of the class the code or else the status maps to. A problem
         document's `retryable` outranks the status, except for a code whose
         action is `wait_for_reset`, which is never retryable, and its `pointer`
-        is named in the message. The website proxy answers its own refusals with
+        or `parameter` (as `?name`) is named in the message. The website proxy answers its own refusals with
         problem documents too. The body's text is its string `detail`, else
         `title`, else `error`. A body without a code, or with text that is not
         a code in the code's place, takes `fallback_code`, else
@@ -276,6 +303,8 @@ def problem_error(
             text = text or code
             code = None
         pointer = _text(problem.get("pointer"))
+        if (parameter := _text(problem.get("parameter"))) is not None:
+            pointer = pointer or f"?{parameter}"
         trace_id = _token(problem.get("trace_id")) or trace_id
         if isinstance(flag := problem.get("retryable"), bool):
             retryable = flag
@@ -295,7 +324,7 @@ def problem_error(
         detail = text
         # The key goes before the cut, which could otherwise leave part of it.
         shown = capped(redacted(text or reason or f"HTTP {status}", key))
-    message = _at_pointer(shown, pointer and capped(pointer))
+    message = _at_field(shown, pointer and capped(pointer))
     if route is not None and status == 404 and code in (None, REFUSAL_WITHOUT_CODE):
         message = f"{message.rstrip('.')}. {route} matched no route; check base_url"
     message = redacted(message, key)

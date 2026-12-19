@@ -1356,7 +1356,7 @@ export interface paths {
     put?: never;
     /**
      * Post Share Snapshot
-     * @description Turn a live share into a snapshot under the same URLs. Each slot keeps the frame it serves now, pinned. Needs the share's write token in x-dfo-write-token. A snapshot answers as it is. No route turns a snapshot live. A live share of a v2 answer refuses share_not_convertible. Each new pinned copy spends one unit of the caller's daily pin allowance and of the shared pin budgets.
+     * @description Turn a live share into a snapshot under the same URLs. Each slot keeps the frame it serves now, pinned. Needs the share's write token in x-dfo-write-token. A snapshot answers as it is. No route turns a snapshot live. Each new pinned copy spends one unit of the caller's daily pin allowance and of the shared pin budgets.
      */
     post: operations["presentation_post_share_snapshot"];
     delete?: never;
@@ -2226,7 +2226,7 @@ export interface components {
      *     it answers the measure the warning was raised on.
      */
     AskedWarning: {
-      /** @description retrieval_score_weak, the chosen reading's match to the question's words is weak; slot_defaulted, a declared default fixed a slot the question names; or query_qualifier_dropped, a phrase of the question no part of the response applied, which the response states */
+      /** @description retrieval_score_weak, the chosen reading's match to the question's words is weak; slot_defaulted, a declared default fixed a slot the question names; or query_qualifier_dropped, a phrase of the question the part left unapplied, or one no part of the response applied, which the response states */
       code: components["schemas"]["ReadingWarningCode"];
       /**
        * On
@@ -2644,7 +2644,7 @@ export interface components {
       operations?: components["schemas"]["Operation"][];
       /**
        * Departures
-       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
+       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. Search no longer emits organisation_read_as_source or organisation_read_as_party. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
        */
       departures?: components["schemas"]["Departure"][];
       /**
@@ -2832,7 +2832,7 @@ export interface components {
       query_echo: components["schemas"]["QueryEcho"];
       /** @description run health, warnings, timing, build stamp */
       diagnostics: components["schemas"]["Diagnostics"];
-      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio */
+      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio, and on a parsed request whose `analysis` routes it (`ParsedInput.analysis`) */
       route?: components["schemas"]["StudioRoute"] | null;
       /**
        * @description discriminator for a response to a question about what DFO holds (enum property replaced by openapi-typescript)
@@ -4159,8 +4159,6 @@ export interface components {
       kind?: (("card" | "canvas" | "search" | "conversation") | (string & {})) | null;
       /** @description website-owned JSON stored with the share as given and read back on GET, at most 10485760 bytes as compact UTF-8 */
       payload?: components["schemas"]["JsonValue"];
-      /** @description a v2 answer to share, with kind search and no payload: the door reads each part's dataset definition, keeps the version each part names for a snapshot (latest=false), and writes the payload itself. A live share keeps nothing and opens each dataset at its latest version */
-      answer?: components["schemas"]["SearchAnswerBody"] | null;
       /**
        * Write Token
        * @description a shw_ token this client minted for the new share: "shw_" + secrets.token_urlsafe(16) or an equivalent CSPRNG, 22 url-safe base64 characters after the prefix. It becomes the share's write token and keys the create. A retry with the same write_token and body answers the first share, spending no allowance, and a different body with it is refused as request_invalid. Mint a new one for each create.
@@ -4699,7 +4697,7 @@ export interface components {
       query_echo: components["schemas"]["QueryEcho"];
       /** @description run health, warnings, timing, build stamp */
       diagnostics: components["schemas"]["Diagnostics"];
-      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio */
+      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio, and on a parsed request whose `analysis` routes it (`ParsedInput.analysis`) */
       route?: components["schemas"]["StudioRoute"] | null;
       /**
        * @description discriminator for a response to a question search does not answer (enum property replaced by openapi-typescript)
@@ -4761,7 +4759,7 @@ export interface components {
       operations?: components["schemas"]["Operation"][];
       /**
        * Departures
-       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
+       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. Search no longer emits organisation_read_as_source or organisation_read_as_party. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
        */
       departures?: components["schemas"]["Departure"][];
       /**
@@ -4888,7 +4886,7 @@ export interface components {
     Departure: {
       /**
        * Code
-       * @description what kind of departure this is. 'closest_match': the answer shows the nearest measure the graph holds, not the one asked; a client draws a muted 'Closest match:' lead before the heading, and on a candidates part, whose readings stand in for a measure with no data, once before the first reading. 'measure_not_applied': a named measure qualifier was not applied, or, beside 'dataset_defaulted', the dataset that answers reads another measure than the default datasets read; shown then names the measure shown, and the text names it and the measure the default datasets read. 'codes_summed': a how slot binds a parent code whose figures add its children, and the data holds a child other than the one the parent's name means; shown joins the children the figures add, and the text names each with its code, and, when one child stands alone, the child the parent's name means that the data does not hold (IATI 'disbursements' read from expenditure, transaction type 4, alone). 'operation_not_applied': an operation the request named (a share, a ranking) was not run, so the amounts behind it are shown. 'breakdown_not_applied': a breakdown the request named was not applied, so the total is shown. 'entity_unavailable': an entity the request named holds no values in the series the answer reads, one departure per role; for a role the request named as a group, asked is the request's words for the group and the text counts the members without values; the text names any source holding values there that Search does not read. 'member_unavailable': a variable of the answer holds no values under the source, unit and method a reading reads, so it shows none; asked names those variables and shown the source read, and the text names that source and its unit, so each reading of a candidates part states its own; editing the source or the set binding that names the variables clears it. 'year_unavailable': a named year or range falls outside the years served. 'modelled_values': the served values are modelled or estimated. 'group_read_as_members': a named group was read as its member entities; on a flow role the text names the amounts the group's published total counts that no member holds, and, for a group whose published total is not its members' sum, says the source publishes its own figure for the group. 'whole_total_read': a flow side is read as its whole population, the total its source publishes for every party of that side (official donors (DAC) for 'official donors', 'all donors', or a donor side the request named nothing on or summed over); the text says what the total holds and how to list the side's members: in the question's words ('by donor') on the raw_text door, with open_roles on the others. 'whole_total_unpublished': the request named a whole population ('all donors', 'all recipients') on a side whose dataset publishes no total of it and holds no party outside it, so the side is left unnamed and the answer covers every party the dataset holds there; asked is the request's words, and the text names the dataset. 'official_donors_read': ODA counts official finance, so the donor side of an ODA measure holds the official donors alone where its dataset also lists private donors; asked is the request's words for a population it read as the official donors ('all donors'), or a private donor it named, which has no ODA; the text counts the private donors left out and points to private development finance. 'direction_discarded': a flow direction the request's own words named was not applied. 'organisation_read_as_source': an organisation the request named as a party to a flow, on an answer whose series has flow roles, is read as the source of the data, since the data that best matches the question does not list it as a party to a flow; asked is the request's words for it. 'direction_inferred': a place the request named without a direction is read on one direction, which over names, for one of four reasons: an operation runs over the other direction, a place the request named with a direction stands on the other and data holds the place on this one, only this direction holds data in the years asked, or a dataset lists the place among its providers, which the text names. 'organisation_read_as_party': an organisation the request named is read as a party to the flow, because the request named it as a party where it could also be the source, because another source the request named lists it as a party, because its words name no single source, or because none of the data it publishes measures what the request asked; asked is the request's words for it, and the text says which reason. 'core_contribution_read': the answer names a multilateral organisation as the recipient, so its figures are the donor's core contributions to it, which total ODA counts and a bilateral reading leaves out; shown is the organisation's name. 'dataset_defaulted': the request named no dataset and its years start after the last year the default dataset publishes, so the answer comes from a dataset that publishes those years; shown is that dataset's name, and the text names both datasets and the default's last year. The answering dataset can read the measure on another basis (gross disbursements where the default reads net ODA); the part then also carries 'measure_not_applied' naming the measure shown and the one the default datasets read. 'scope_limited': a no_data answer's check covered only values the engine chose, which the request did not name; its text names only what the check covered ('This check covered only ODA.')
+       * @description what kind of departure this is. 'closest_match': the answer shows the nearest measure the graph holds, not the one asked; a client draws a muted 'Closest match:' lead before the heading, and on a candidates part, whose readings stand in for a measure with no data, once before the first reading. 'measure_not_applied': a named measure qualifier was not applied, or, beside 'dataset_defaulted', the dataset that answers reads another measure than the default datasets read; shown then names the measure shown, and the text names it and the measure the default datasets read. 'codes_summed': a how slot binds a parent code whose figures add its children, and the data holds a child other than the one the parent's name means; shown joins the children the figures add, and the text names each with its code, and, when one child stands alone, the child the parent's name means that the data does not hold (IATI 'disbursements' read from expenditure, transaction type 4, alone). 'operation_not_applied': an operation the request named (a share, a ranking) was not run, so the amounts behind it are shown. 'breakdown_not_applied': a breakdown the request named was not applied, so the total is shown. 'entity_unavailable': an entity the request named holds no values in the series the answer reads, one departure per role; for a role the request named as a group, asked is the request's words for the group and the text counts the members without values; the text names any source holding values there that Search does not read. 'member_unavailable': a variable of the answer holds no values under the source, unit and method a reading reads, so it shows none; asked names those variables and shown the source read, and the text names that source and its unit, so each reading of a candidates part states its own; editing the source or the set binding that names the variables clears it. 'year_unavailable': a named year or range falls outside the years served. 'modelled_values': the served values are modelled or estimated. 'group_read_as_members': a named group was read as its member entities; on a flow role the text names the amounts the group's published total counts that no member holds, and, for a group whose published total is not its members' sum, says the source publishes its own figure for the group. 'whole_total_read': a flow side is read as its whole population, the total its source publishes for every party of that side (official donors (DAC) for 'official donors', 'all donors', or a donor side the request named nothing on or summed over); the text says what the total holds and how to list the side's members: in the question's words ('by donor') on the raw_text door, with open_roles on the others. 'whole_total_unpublished': the request named a whole population ('all donors', 'all recipients') on a side whose dataset publishes no total of it and holds no party outside it, so the side is left unnamed and the answer covers every party the dataset holds there; asked is the request's words, and the text names the dataset. 'official_donors_read': ODA counts official finance, so the donor side of an ODA measure holds the official donors alone where its dataset also lists private donors; asked is the request's words for a population it read as the official donors ('all donors'), or a private donor it named, which has no ODA; the text counts the private donors left out and points to private development finance. 'direction_discarded': a flow direction the request's own words named was not applied. 'organisation_read_as_source': an organisation the request named as a party to a flow, on an answer whose series has flow roles, is read as the source of the data, since the data that best matches the question does not list it as a party to a flow; asked is the request's words for it; search no longer emits it. 'direction_inferred': a place the request named without a direction is read on one direction, which over names, for one of four reasons: an operation runs over the other direction, a place the request named with a direction stands on the other and data holds the place on this one, only this direction holds data in the years asked, or a dataset lists the place among its providers, which the text names. 'organisation_read_as_party': an organisation the request named is read as a party to the flow, because the request named it as a party where it could also be the source, because another source the request named lists it as a party, because its words name no single source, or because none of the data it publishes measures what the request asked; asked is the request's words for it, and the text says which reason; search no longer emits it. 'core_contribution_read': the answer names a multilateral organisation as the recipient, so its figures are the donor's core contributions to it, which total ODA counts and a bilateral reading leaves out; shown is the organisation's name. 'dataset_defaulted': the request named no dataset and its years start after the last year the default dataset publishes, so the answer comes from a dataset that publishes those years; shown is that dataset's name, and the text names both datasets and the default's last year. The answering dataset can read the measure on another basis (gross disbursements where the default reads net ODA); the part then also carries 'measure_not_applied' naming the measure shown and the one the default datasets read. 'scope_limited': a no_data answer's check covered only values the engine chose, which the request did not name; its text names only what the check covered ('This check covered only ODA.')
        */
       code: DepartureCode | (string & {});
       /**
@@ -7980,7 +7978,7 @@ export interface components {
       operations?: components["schemas"]["Operation"][];
       /**
        * Departures
-       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
+       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. Search no longer emits organisation_read_as_source or organisation_read_as_party. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
        */
       departures?: components["schemas"]["Departure"][];
       /**
@@ -8846,6 +8844,33 @@ export interface components {
       groupby: components["schemas"]["GroupbyOptionsModel"];
     };
     /**
+     * ParsedDate
+     * @description One time a part asks for: a year, a span of years open at either end, the latest
+     *     value, or a span counted back from the current year.
+     */
+    ParsedDate: {
+      /**
+       * Kind
+       * @description point: one year (`start`). range: a span of years from `start` to `end`, either of which may be null for an open end ('since 2015', 'before 2015'). latest: the most recent value. recent: the newest `years` years ('the last decade')
+       */
+      kind: ("point" | "range" | "latest" | "recent") | (string & {});
+      /**
+       * Start
+       * @description the year of a point, or the first year of a range; null when open
+       */
+      start?: number | null;
+      /**
+       * End
+       * @description the last year of a range; null when open, and on a point
+       */
+      end?: number | null;
+      /**
+       * Years
+       * @description on recent, the number of newest years asked for; null otherwise
+       */
+      years?: number | null;
+    };
+    /**
      * ParsedEntity
      * @description One entity mentioned in a parsed part, with an optional caller-supplied role hint.
      */
@@ -8872,9 +8897,15 @@ export interface components {
       dcid?: string | null;
       /**
        * Members
-       * @description true asks for the members of the set `text` names, each as its own series: the countries of a continent or UN subregion, or the members of a group. It has no effect on a single place. Text whose wording names members, such as 'EU member states', reads as true without the flag. With a pinned `dcid` it is honoured for a continent or subregion that the membership policy holds or omits, whatever the node's graph type, and refuses request_invalid for a group's own node, whose members a pin cannot supply. One part names a set once on each flow end its `role_text` gives, so one entity can be asked for as its members on one end and whole on the other; the same entity posted with both values on one end, or with both values and a row with no recognised `role_text`, refuses request_invalid
+       * @description true asks for the members of the set `text` names, each as its own series: the countries of a continent or UN subregion, or the members of a group. It has no effect on a single place. False reads the set whole, also where its wording names members, as 'EU member states' read as one total. Left out, text whose wording names members, such as 'EU member states', reads as true. With a pinned `dcid` it is honoured for a continent or subregion that the membership policy holds or omits, whatever the node's graph type, and refuses request_invalid for a group's own node, whose members a pin cannot supply. One part names a set once on each flow end its `role_text` gives, so one entity can be asked for as its members on one end and whole on the other; the same entity posted with both values on one end, or with both values and a row with no recognised `role_text`, refuses request_invalid
        */
       members?: boolean | null;
+      /**
+       * Excluded
+       * @description true when the question leaves this place out, as Nigeria in 'aid to Africa except Nigeria'. The part resolves without it, and its answer carries a query_qualifier_dropped warning naming it, since no answer subtracts a place from a set
+       * @default false
+       */
+      excluded?: boolean;
     };
     /**
      * ParsedInput
@@ -8888,10 +8919,28 @@ export interface components {
        */
       kind: "parsed";
       /**
-       * Parts
-       * @description one entry per variable ask; conjunctions pre-split by the caller. At most 6 parts (caps.max_parts), or 32 (caps.max_code_parts) when every part names a source_code; a longer list refuses request_invalid. Parts that are byte-identical across every field collapse to one before resolution, so the response's own parts list can hold fewer entries than this list.
+       * Target Kind
+       * @description what the question asks for. resolution asks for data and needs at least one part. catalogue (what data exists) may post the topics it names as parts, and out_of_scope and requires_analysis post none. Each answers as the raw-text door answers it after extraction: a catalogue answer or a declined answer, scoped to the one country the posted entities confirm and the sources `raw_query` names beside any topic
+       * @default resolution
        */
-      parts: components["schemas"]["ParsedPart"][];
+      target_kind?:
+        ("resolution" | "catalogue" | "out_of_scope" | "requires_analysis") | (string & {});
+      /**
+       * Analysis
+       * @description whether the answer gains from Studio analysis, as the Studio router reads it: none, offer (it may) or auto (it needs it). A requires_analysis request at offer or auto, and a resolution at auto, move to Studio: the answer is declined with reason 'requires_analysis' and carries route mode auto. A resolution at offer resolves its parts as usual and carries route mode offer, so the data it asks for is answered beside the offer. A catalogue or out_of_scope request carries no route
+       * @default none
+       */
+      analysis?: ("none" | "offer" | "auto") | (string & {});
+      /**
+       * Entities
+       * @description on a catalogue or declined request, the places the question names, which with a catalogue's parts' places set the answer's scope.place; a resolution request posts its places on its parts and refuses this field
+       */
+      entities?: components["schemas"]["ParsedEntity"][] | null;
+      /**
+       * Parts
+       * @description one entry per variable ask; conjunctions pre-split by the caller. A resolution request posts at least one, a catalogue request one per topic or none, and out_of_scope and requires_analysis none. At most 6 parts (caps.max_parts), or 32 (caps.max_code_parts) when every part names a source_code; a longer list refuses request_invalid. Parts that are byte-identical across every field collapse to one before resolution, so the response's own parts list can hold fewer entries than this list.
+       */
+      parts?: components["schemas"]["ParsedPart"][];
       /**
        * Raw Query
        * @description original query text, for echo only; does not affect resolution
@@ -8969,6 +9018,72 @@ export interface components {
        * @default false
        */
       separate?: boolean;
+      /**
+       * Dates
+       * @description this part's times as a list, in place of time_text: points, ranges open at either end, latest, and recent spans. The engine reads them as the raw-text door reads extracted dates (`dates.dates_to_request`): one window from the earliest start to the latest end, latest only when no date has a year, and a lone recent span as a trailing request. Posting both dates and time_text refuses request_invalid
+       */
+      dates?: components["schemas"]["ParsedDate"][] | null;
+      /** @description this part's unit as members, in place of unit_text. Best effort: PPP is read with the measure's words, a currency code the registry lacks is left out with a query_qualifier_dropped warning, and a unit the answer's data cannot be converted to answers unconverted with the same warning, as the raw-text door's typed unit phrase does. Posting both unit and unit_text refuses request_invalid */
+      unit?: components["schemas"]["ParsedUnit"] | null;
+      /** @description the form this part's measure asks for, and the base it divides by; null reads the measure as a plain amount or count, and no form is read from variable_text */
+      quantity?: components["schemas"]["ParsedQuantity"] | null;
+      /**
+       * Qualifiers
+       * @description phrases that act on this part's measure without changing which measure it is ('excluding loans', 'bilateral', 'by donor', 'top 5 donors'), each one line. A phrase the code index reads as codes alone binds as a coded qualifier; a breakdown phrase ('by donor', 'each recipient') opens its flow axis; every other phrase reaches the bind as a dropped phrase. Each phrase the answer leaves unapplied carries a query_qualifier_dropped warning
+       */
+      qualifiers?: string[];
+      /**
+       * Breakdowns
+       * @description the dimensions the question splits this part's measure by, without 'by' ('age group', 'sex', 'donor'), each one line. Each reads as the qualifier 'by <breakdown>': a flow role ('donor') opens its axis, and any other dimension reaches the bind as a dropped phrase. Each the answer leaves unapplied carries a query_qualifier_dropped warning
+       */
+      breakdowns?: string[];
+      /**
+       * Purpose Codes
+       * @description the OECD CRS purpose codes the question names this part's measure for, by number: three digits for a sector ('151'), five for a purpose ('15110'). Each reads as the crsPurpose code with that number and binds as a coded qualifier; two codes on one part read as their union. A code crsPurpose does not hold, or one the answer leaves unapplied, carries a query_qualifier_dropped warning naming it as 'purpose code <number>'
+       */
+      purpose_codes?: string[];
+    };
+    /**
+     * ParsedQuantity
+     * @description The form a part's measure takes when it is not a plain amount or count.
+     */
+    ParsedQuantity: {
+      /**
+       * Form
+       * @description per_person, per_head_base (per a number of people), per_area, rate (one quantity to another) or share (a part of a whole). A part that posts no quantity reads as a plain amount or count
+       */
+      form: ("per_person" | "per_head_base" | "per_area" | "rate" | "share") | (string & {});
+      /**
+       * Base
+       * @description on rate and share, the name of the quantity divided by ('GDP'). It names one of the denominators the part's admissible shapes divide by when it is that denominator's label, case-folded, or the opening words of one label alone; failing both, when it is wholly a declared measure's name ('GDP', 'gross domestic product', 'GNI') and one denominator's label names that measure, as 'GDP' names 'Nominal gross domestic product'. A name none matches reads as a base the menu does not hold. It counts only where its words occur in variable_text
+       */
+      base?: string | null;
+      /**
+       * Scale
+       * @description on per_head_base, the count of people or events the measure is per (1000 for 'per 1,000 live births'); null when unstated. It is echoed and keys the request, and no binding reads it
+       */
+      scale?: number | null;
+    };
+    /**
+     * ParsedUnit
+     * @description The currency and prices a part asks its measure in, each member optional.
+     */
+    ParsedUnit: {
+      /**
+       * Currency
+       * @description an ISO 4217 code, or 'local' for each place's own currency; null leaves it to the deployment's default
+       */
+      currency?: string | null;
+      /**
+       * Prices
+       * @description current or constant prices; null leaves it to the default
+       */
+      prices?: (("current" | "constant") | (string & {})) | null;
+      /**
+       * Base Year
+       * @description the base year of constant prices; implies constant prices when set
+       */
+      base_year?: number | null;
     };
     /**
      * PartAsked
@@ -10344,7 +10459,7 @@ export interface components {
       query_echo: components["schemas"]["QueryEcho"];
       /** @description run health, warnings, timing, build stamp */
       diagnostics: components["schemas"]["Diagnostics"];
-      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio */
+      /** @description where the engine routed the question, present only on a raw_text request that set `studio_routing` and whose question the router sent to Studio, and on a parsed request whose `analysis` routes it (`ParsedInput.analysis`) */
       route?: components["schemas"]["StudioRoute"] | null;
       /**
        * @description discriminator for a response that resolved the question into data (enum property replaced by openapi-typescript)
@@ -10454,7 +10569,7 @@ export interface components {
       include_skills?: boolean | null;
       /**
        * Skip Cache
-       * @description when true (the default is false), the request neither reads nor writes the answer caches: the response cache, its dataset_resubmit part memo, the LLM memo and the extraction store, so it extracts, recalls and binds as a first-time query does. The graph, SDMX, rate-table and options client caches and the Studio router's verdict memo still serve it. Any vouched user: caller (an API-key request to POST /api/search/resolve) may set it; any other caller is refused request_invalid (400) with pointer /response_options/skip_cache.
+       * @description when true (the default is false), the request neither reads nor writes the answer caches: the response cache, its dataset_resubmit part memo and the LLM memo, so it reads, recalls and binds as a first-time query does. The graph, SDMX, rate-table and options client caches still serve it. Any vouched user: caller (an API-key request to POST /api/search/resolve) may set it; any other caller is refused request_invalid (400) with pointer /response_options/skip_cache.
        * @default false
        */
       skip_cache?: boolean;
@@ -12094,49 +12209,6 @@ export interface components {
        * @description the kind of node `ref` names, in the Graph API's node kinds: 'source' for a publishing organisation, 'dataset' for a Dataset, 'provenance' for one import
        */
       kind: ("provenance" | "dataset" | "source") | (string & {});
-    };
-    /**
-     * SearchAnswerBody
-     * @description The v2 answer a search share stores, with its query and its parts. The door reads every
-     *     dataset's definition and latest version and writes the share's payload from them.
-     */
-    SearchAnswerBody: {
-      /**
-       * Query
-       * @description the question asked
-       */
-      query: string;
-      /**
-       * Parts
-       * @description the answer's parts; two parts may name the same dataset
-       */
-      parts: components["schemas"]["SearchAnswerPart"][];
-    };
-    /**
-     * SearchAnswerPart
-     * @description One part of a v2 answer a search share stores.
-     */
-    SearchAnswerPart: {
-      /**
-       * Part Index
-       * @description the part's position in the answer
-       */
-      part_index: number;
-      /**
-       * Dataset
-       * @description the identity version 2 dataset id the part answers with
-       */
-      dataset: string;
-      /**
-       * Question
-       * @description the part's question, stored as its variable_text
-       */
-      question?: string | null;
-      /**
-       * Version
-       * @description the version of the dataset the part was drawn from. A snapshot keeps it and needs one per part; a live share opens each dataset at its latest version and reads none
-       */
-      version?: string | null;
     };
     /**
      * SearchCapabilities
@@ -14573,7 +14645,7 @@ export interface components {
       mode: ("auto" | "offer") | (string & {});
       /**
        * Probability
-       * @description the router's probability that the question belongs in Studio, null when the first parse itself read the question as requiring analysis
+       * @description the router's probability that the question belongs in Studio, present only when one exists; a route read by the parser service or its fallback, offer or auto, carries none
        */
       probability: number | null;
     };
@@ -15137,7 +15209,7 @@ export interface components {
       operations?: components["schemas"]["Operation"][];
       /**
        * Departures
-       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
+       * @description every way this part's answer differs from what its request asked, ordered by how much each changes the number: closest_match, measure_not_applied, codes_summed, operation_not_applied, breakdown_not_applied, entity_unavailable, member_unavailable, year_unavailable, modelled_values, group_read_as_members, whole_total_read, whole_total_unpublished, direction_discarded, organisation_read_as_source, direction_inferred, organisation_read_as_party, core_contribution_read, dataset_defaulted, scope_limited. Search no longer emits organisation_read_as_source or organisation_read_as_party. [] when the answer is what was asked. A client that renders its own sentence reads them here; each one's text also closes the sentence that carries this part (see Departure.text). A warning on the same part reports run health and stays separate
        */
       departures?: components["schemas"]["Departure"][];
       /**
@@ -19952,9 +20024,12 @@ export type OriginPublisher = components["schemas"]["OriginPublisher"];
 export type OriginSplit = components["schemas"]["OriginSplit"];
 export type OtherNode = components["schemas"]["OtherNode"];
 export type OutputOptionsModel = components["schemas"]["OutputOptionsModel"];
+export type ParsedDate = components["schemas"]["ParsedDate"];
 export type ParsedEntity = components["schemas"]["ParsedEntity"];
 export type ParsedInput = components["schemas"]["ParsedInput"];
 export type ParsedPart = components["schemas"]["ParsedPart"];
+export type ParsedQuantity = components["schemas"]["ParsedQuantity"];
+export type ParsedUnit = components["schemas"]["ParsedUnit"];
 export type PartAsked = components["schemas"]["PartAsked"];
 export type PartOrigin = components["schemas"]["PartOrigin"];
 export type PartScope = components["schemas"]["PartScope"];
@@ -20060,8 +20135,6 @@ export type ScopeOutput = components["schemas"]["Scope-Output"];
 export type ScopeAndUnits = components["schemas"]["ScopeAndUnits"];
 export type ScopeChoice = components["schemas"]["ScopeChoice"];
 export type ScopeSource = components["schemas"]["ScopeSource"];
-export type SearchAnswerBody = components["schemas"]["SearchAnswerBody"];
-export type SearchAnswerPart = components["schemas"]["SearchAnswerPart"];
 export type SearchCapabilities = components["schemas"]["SearchCapabilities"];
 export type SearchCapabilityCaps = components["schemas"]["SearchCapabilityCaps"];
 export type SearchCapabilityDoor = components["schemas"]["SearchCapabilityDoor"];

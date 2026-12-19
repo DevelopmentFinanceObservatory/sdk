@@ -70,6 +70,7 @@ ACTION_CLASSES = {
     "wait_for_reset": QuotaExceededError,
     "report": ServerError,
     "upgrade": ContractError,
+    "extend_deadline": DfoTimeoutError,
 }
 
 _ROWS = json.loads((CONTRACT / "actions.json").read_text(encoding="utf-8"))["codes"]
@@ -589,19 +590,71 @@ _PROXY_ROWS = json.loads((CONTRACT / "proxy-codes.json").read_text(encoding="utf
 
 
 @pytest.mark.parametrize("row", _PROXY_ROWS, ids=[row["code"] for row in _PROXY_ROWS])
-def test_a_proxy_refusal_keeps_its_code_and_takes_its_status_class(
+def test_a_proxy_refusal_keeps_its_code_and_takes_its_class(
     row: dict[str, object],
 ) -> None:
     status = row["status"]
     assert isinstance(status, int)
-    assert row["code"] not in ACTIONS
     body = {"code": row["code"], "retryable": True, "detail": "Wait."}
     error = problem_error(status, body, reason="", origin=ORIGIN)
-    assert (type(error), error.code, error.retryable) == (
-        status_class(status),
-        row["code"],
-        True,
-    )
+    code = str(row["code"])
+    if code in ACTIONS:
+        expected = ACTION_CLASSES[ACTIONS[code]]
+    elif "class" in row:
+        expected = {cls.__name__: cls for cls in ACTION_CLASSES.values()}[
+            str(row["class"])
+        ]
+    else:
+        expected = status_class(status)
+    assert (type(error), error.code, error.retryable) == (expected, code, True)
+
+
+def test_a_retired_route_raises_a_contract_error_whatever_its_status() -> None:
+    body = {"code": "route_removed", "detail": "Gone."}
+    error = problem_error(410, body, reason="Gone", origin=ORIGIN)
+    assert type(error) is ContractError
+
+
+def test_a_derive_step_refusal_keeps_its_cause_in_the_problem() -> None:
+    body = {
+        "type": "/v2/problems/derive_step_invalid",
+        "status": 422,
+        "code": "derive_step_invalid",
+        "action": "fix_request",
+        "detail": "Step 2 has no such column.",
+        "cause": "derive_column_unknown",
+    }
+    error = problem_error(422, body, reason="Unprocessable", origin=ORIGIN)
+    assert type(error) is InvalidRequestError
+    assert error.code == "derive_step_invalid"
+    assert error.problem is not None
+    assert error.problem["cause"] == "derive_column_unknown"
+
+
+def test_an_unsupported_media_type_is_the_callers_to_fix() -> None:
+    body = {"code": "unsupported_media_type", "detail": "Send application/json."}
+    error = problem_error(415, body, reason="Unsupported", origin=ORIGIN)
+    assert (type(error), error.status) == (InvalidRequestError, 415)
+
+
+@pytest.mark.parametrize(
+    ("members", "message"),
+    [
+        ({"parameter": "axis"}, "Unknown axis at ?axis [request_invalid]"),
+        (
+            {"parameter": "axis", "pointer": "/a"},
+            "Unknown axis at /a [request_invalid]",
+        ),
+        ({"detail": "Unknown ?axis.", "parameter": "axis"}, None),
+    ],
+    ids=["query-parameter", "pointer-outranks", "already-named"],
+)
+def test_a_refusal_names_the_query_parameter_its_problem_names(
+    members: dict[str, str], message: str | None
+) -> None:
+    body = {"code": "request_invalid", "detail": "Unknown axis", **members}
+    error = problem_error(400, body, reason="Bad Request", origin=ORIGIN)
+    assert str(error) == (message or "Unknown ?axis. [request_invalid]")
 
 
 _ERRORS_DOC = Path(__file__).parents[2] / "docs" / "errors.md"

@@ -11,6 +11,7 @@ import {
   isRetryable,
   markLanded,
   REFUSAL_CODE,
+  faultField,
   refusalMessage,
   serverCode,
 } from "../core/errors.ts";
@@ -1971,7 +1972,7 @@ export class Transport {
         code: serverCode(raised),
         status,
         detail: text ?? code ?? refused.untold,
-        message: refusalMessage(text ?? refused.untold, problem?.["pointer"], { unmatched }),
+        message: refusalMessage(text ?? refused.untold, faultField(problem), { unmatched }),
         traceId,
         retryable,
         retryAfterMs: retryAfter,

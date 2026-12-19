@@ -1131,15 +1131,44 @@ class OtherNode(TypedDict):
     kind: Literal["other"]
 
 
+class ParsedDate(TypedDict):
+    kind: Literal["point", "range", "latest", "recent"]
+    start: NotRequired[int | None]
+    end: NotRequired[int | None]
+    years: NotRequired[int | None]
+
+
 class ParsedEntity(TypedDict):
     text: str
     name: NotRequired[str | None]
     role_text: NotRequired[str | None]
     dcid: NotRequired[str | None]
     members: NotRequired[bool | None]
+    excluded: NotRequired[bool]
 
 
 type OpenRole = str
+
+
+type Qualifier = str
+
+
+type Breakdown = str
+
+
+type PurposeCode = str
+
+
+class ParsedQuantity(TypedDict):
+    form: Literal["per_person", "per_head_base", "per_area", "rate", "share"]
+    base: NotRequired[str | None]
+    scale: NotRequired[int | None]
+
+
+class ParsedUnit(TypedDict):
+    currency: NotRequired[str | None]
+    prices: NotRequired[Literal["current", "constant"] | None]
+    base_year: NotRequired[int | None]
 
 
 type Offer = str
@@ -1551,13 +1580,6 @@ class ScopeSource(TypedDict):
     ref: str
     label: str
     kind: Literal["provenance", "dataset", "source"]
-
-
-class SearchAnswerPart(TypedDict):
-    part_index: int
-    dataset: str
-    question: NotRequired[str | None]
-    version: NotRequired[str | None]
 
 
 class SearchCapabilityCaps(TypedDict):
@@ -2442,6 +2464,15 @@ class CoverageDimension(TypedDict):
     noun: NotRequired[DimensionNoun | None]
 
 
+class CreateShareBody(TypedDict):
+    cards: NotRequired[list[ShareCardBody]]
+    latest: bool
+    title: NotRequired[str | None]
+    kind: NotRequired[Literal["card", "canvas", "search", "conversation"] | None]
+    payload: NotRequired[JsonValue]
+    write_token: NotRequired[str | None]
+
+
 class DatasetEntry(TypedDict):
     ref: str
     label: str
@@ -2865,6 +2896,12 @@ class ParsedPart(TypedDict):
     operations: NotRequired[list[Operation]]
     open_roles: NotRequired[list[OpenRole] | None]
     separate: NotRequired[bool]
+    dates: NotRequired[list[ParsedDate] | None]
+    unit: NotRequired[ParsedUnit | None]
+    quantity: NotRequired[ParsedQuantity | None]
+    qualifiers: NotRequired[list[Qualifier]]
+    breakdowns: NotRequired[list[Breakdown]]
+    purpose_codes: NotRequired[list[PurposeCode]]
 
 
 class PinResponse(TypedDict):
@@ -3103,11 +3140,6 @@ class ScopeChoice(TypedDict):
     provenance: Literal["explicit", "carried", "default"]
     active: str
     options: list[Option]
-
-
-class SearchAnswerBody(TypedDict):
-    query: str
-    parts: list[SearchAnswerPart]
 
 
 class SearchCapabilities(TypedDict):
@@ -3743,16 +3775,6 @@ class CreateReplyResponse(TypedDict):
     retention: NotRequired[RetentionModel | None]
 
 
-class CreateShareBody(TypedDict):
-    cards: NotRequired[list[ShareCardBody]]
-    latest: bool
-    title: NotRequired[str | None]
-    kind: NotRequired[Literal["card", "canvas", "search", "conversation"] | None]
-    payload: NotRequired[JsonValue]
-    answer: NotRequired[SearchAnswerBody | None]
-    write_token: NotRequired[str | None]
-
-
 class DeclinedAnswer(TypedDict):
     schema_version: NotRequired[Literal[1]]
     query_echo: QueryEcho
@@ -3832,7 +3854,12 @@ class OutputOptionsModel(TypedDict):
 
 class ParsedInput(TypedDict):
     kind: NotRequired[Literal["parsed"]]
-    parts: list[ParsedPart]
+    target_kind: NotRequired[
+        Literal["resolution", "catalogue", "out_of_scope", "requires_analysis"]
+    ]
+    analysis: NotRequired[Literal["none", "offer", "auto"]]
+    entities: NotRequired[list[ParsedEntity] | None]
+    parts: NotRequired[list[ParsedPart]]
     raw_query: NotRequired[str | None]
     user_message: NotRequired[str | None]
     carried_entries: NotRequired[list[Entry] | None]
