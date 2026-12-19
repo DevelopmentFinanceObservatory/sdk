@@ -32,7 +32,8 @@ import { askedCode, parsedInput } from "../src/search/structured.ts";
 import type { CodeSearchOptions } from "../src/search/structured.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { json, mockFetch, problem } from "./support.ts";
+import { json, mockFetch } from "./support.ts";
+import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -195,6 +196,19 @@ describe("the generated fixtures", () => {
       ]);
     });
   }
+
+  test("a next request keeps the schema its body is written to", async () => {
+    const body = await v2Of("search-catalogue.json");
+    const refusal = body["refusal"] as { next: unknown[] };
+    refusal.next.push({
+      method: "POST",
+      href: "/v2/datasets",
+      body_schema: "DatasetCreateRequest",
+    });
+    const answer = answerFromV2Body(body, offline(), String(body["question"]));
+    const template = answer.refusal?.next[1];
+    assert.deepEqual([template?.body, template?.bodySchema], [null, "DatasetCreateRequest"]);
+  });
 
   test("a declined answer keeps its refusal and next request", async () => {
     const body = await v2Of("search-catalogue.json");
@@ -643,7 +657,7 @@ describe("client.search with searchApi v2", () => {
   });
 
   test("a /v2 problem raises by its action", async () => {
-    const { fetch } = mockFetch(problem({ code: "rate_limited", action: "retry", status: 429 }));
+    const { fetch } = mockFetch(() => v2Problem("rate_limited"));
     await assert.rejects(
       clientOver(transportOf(fetch)).search("aid to Kenya"),
       (error: unknown) => {

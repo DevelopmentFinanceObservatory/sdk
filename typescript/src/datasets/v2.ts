@@ -28,8 +28,8 @@
  * one version make one member.
  *
  * An exact version that answers `410 version_expired` is rebuilt once: the problem's `next` names
- * the version request with `rebuild=` the expired `cv_`, which the fetch sends as it sends the
- * latest version's. A rebuild that returns the same `cv_` gives its member; one that returns
+ * the version request whose body carries `rebuild`, the expired `cv_`, which the fetch sends as
+ * given. A rebuild that returns the same `cv_` gives its member; one that returns
  * another raises `VersionUnavailableError`, downloading nothing.
  *
  * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
@@ -47,8 +47,10 @@
 
 import {
   AuthenticationError,
+  actionFor,
   clientError,
   DfoError,
+  errorClassFor,
   InvalidRequestError,
   messageOf,
   NotFoundError,
@@ -105,11 +107,14 @@ export function v2Error(error: DfoError): DfoError {
     return error;
   }
   const status = error.status;
+  // The contract's row for the code decides the class whatever the status.
   const ErrorClass =
-    action === "retry"
-      ? statusClass(status)
-      : (STATUS_OVERRIDES[status] ??
-        (action === "fix" ? InvalidRequestError : PermissionDeniedError));
+    error.code !== null && actionFor(error.code) !== undefined
+      ? errorClassFor(error.code, status)
+      : action === "retry"
+        ? statusClass(status)
+        : (STATUS_OVERRIDES[status] ??
+          (action === "fix" ? InvalidRequestError : PermissionDeniedError));
   const seconds = error.problem?.["retry_after"];
   const retryAfterMs =
     error.retryAfterMs ?? (Number.isSafeInteger(seconds) ? (seconds as number) * 1000 : null);
@@ -253,8 +258,13 @@ const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ?
  *  or `.../datasets/{id}/versions` for the version request, which names no version. */
 const FACTS_PATH = /\/datasets\/([^/]+)\/versions(?:\/([^/]+))?$/;
 
+/** The dataset id a version's facts name, at `/dataset/id`; undefined when they name none. */
+function datasetIdOf(facts: Readonly<Record<string, unknown>>): unknown {
+  return objectAt(facts["dataset"])["id"];
+}
+
 /**
- * The dataset version a facts response served: the facts' `dataset` and `id`, which must be the
+ * The dataset version a facts response served: the facts' `dataset.id` and `id`, which must be the
  * ids the path of the URL the response came from names, after every 308 the request followed.
  * The version request's path names the dataset alone. A request the server never moved ends on
  * the URL it named, so its facts must name the version it asked for.
@@ -267,7 +277,7 @@ export function servedIdentity(
   facts: Readonly<Record<string, unknown>>,
 ): VersionRefMember {
   const named = FACTS_PATH.exec(sent.url.pathname);
-  const dataset = facts["dataset"];
+  const dataset = datasetIdOf(facts);
   const version = facts["id"];
   if (
     named === null ||
@@ -342,7 +352,25 @@ async function finishedJob(
     }
     if (status === "failed") throw jobProblem(transport, job, sent);
     const jobId = job["id"];
-    if ((status !== "queued" && status !== "running") || typeof jobId !== "string") {
+    if (status !== "queued" && status !== "running") {
+      // A status outside the four is read by `done`: a final job holds a result or a problem,
+      // and an unfinished one is read again.
+      const done = job["done"];
+      if (done === true) {
+        const href = objectAt(job["result"])["href"];
+        if (typeof href === "string") return href;
+        if (isRecord(job["problem"])) throw jobProblem(transport, job, sent);
+      }
+      if (typeof done !== "boolean" || done) {
+        throw clientError("contract_violation", {
+          detail:
+            `A job read answered status ${JSON.stringify(status)} with done ` +
+            `${JSON.stringify(done)} and no problem, for job ${JSON.stringify(jobId)}.`,
+          traceId: traceIdOf(sent.response.headers),
+        });
+      }
+    }
+    if (typeof jobId !== "string") {
       throw clientError("contract_violation", {
         detail: `A job read answered status ${JSON.stringify(status)} for job ${JSON.stringify(jobId)}.`,
         traceId: traceIdOf(sent.response.headers),
@@ -407,16 +435,19 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
       message: text(warning["detail"]) ?? "",
     };
   });
-  const permanent = facts["permanent"];
+  const retention = facts["retention"];
   return {
     citation: { text: "", sources },
     warnings,
     coverage: { rows: objectAt(facts["coverage"])["rows"] },
-    ...(typeof permanent === "boolean"
+    // `permanent` pins the version, and `expires_at` is present exactly when it is `temporary`.
+    // Any other value, `kept` included, is neither pinned nor timed.
+    ...(typeof retention === "string"
       ? {
           retention: {
-            pinned: permanent,
-            held_until: permanent ? null : (facts["expires_at"] ?? null),
+            state: retention,
+            pinned: retention === "permanent",
+            held_until: retention === "temporary" ? (facts["expires_at"] ?? null) : null,
           },
         }
       : {}),
@@ -433,8 +464,9 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
  * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
  * by its `source`, with its `licence` and `url`, and the citation text is empty. Each warning
- * becomes a notice whose message is its `detail`. `permanent` and `expires_at` become `pinned`
- * and `heldUntil`, both unknown on route 10's facts, which have neither.
+ * becomes a notice whose message is its `detail`. `retention` becomes `state`,
+ * and with `expires_at` the `pinned` flag (true for `permanent` only) and `heldUntil` (the date a
+ * `temporary` version expires).
  *
  * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
  *   (`contract_violation`).
@@ -445,7 +477,7 @@ export function memberFromFacts(
   digest: string,
 ): FetchedMember {
   const version = facts["id"];
-  const dataset = facts["dataset"];
+  const dataset = datasetIdOf(facts);
   if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
     throw clientError("contract_violation", {
       detail: `The version's facts name no cv_ id at /id: ${JSON.stringify(version)}.`,
@@ -453,7 +485,7 @@ export function memberFromFacts(
   }
   if (typeof dataset !== "string" || !SPEC_ID.test(dataset)) {
     throw clientError("contract_violation", {
-      detail: `The version's facts name no spec_ id at /dataset: ${JSON.stringify(dataset)}.`,
+      detail: `The version's facts name no spec_ id at /dataset/id: ${JSON.stringify(dataset)}.`,
     });
   }
   return {
@@ -749,8 +781,8 @@ async function versionRequest(
 }
 
 /** The version request a `410 version_expired` for `version` names in its problem's `next`:
- *  a POST on the API's origin to a dataset's `/versions` under the v2 base URL, whose `rebuild`
- *  is `version`. Null for any other failure, or when `next` names no such request. */
+ *  a POST on the API's origin to a dataset's `/versions` under the v2 base URL, whose body's
+ *  `rebuild` is `version`, which the fetch sends as given. Null for any other failure, or when `next` names no such request. */
 function expiredRebuild(
   transport: Transport,
   base: URL,
@@ -762,22 +794,27 @@ function expiredRebuild(
   for (const entry of list(failure.problem?.["next"])) {
     const next = objectAt(entry);
     const href = next["href"];
-    if (next["method"] !== "POST" || typeof href !== "string") continue;
+    const body = next["body"];
+    if (
+      next["method"] !== "POST" ||
+      typeof href !== "string" ||
+      !isRecord(body) ||
+      body["rebuild"] !== version
+    ) {
+      continue;
+    }
     let url: URL;
     try {
       url = transport.originUrl(href);
     } catch {
       continue;
     }
-    // Exactly one rebuild= value, the version that expired.
-    const rebuilds = url.searchParams.getAll("rebuild");
     if (
       url.pathname.startsWith(`${base.pathname}/datasets/`) &&
       /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(base.pathname.length)) &&
-      rebuilds.length === 1 &&
-      rebuilds[0] === version
+      url.search === ""
     ) {
-      return { url, body: isRecord(next["body"]) ? next["body"] : {}, expired: failure };
+      return { url, body, expired: failure };
     }
   }
   return null;

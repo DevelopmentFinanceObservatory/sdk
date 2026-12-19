@@ -25,21 +25,20 @@ import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Any, cast
+from typing import Any, NoReturn
 from urllib.parse import quote, urljoin
 
 import httpx2
 from typing_extensions import deprecated
 
 from dfo._core.codes import (
-    CONTRACT_VIOLATION,
     DEADLINE_EXCEEDED,
     DIGEST_MISMATCH,
     INVALID_ARGUMENT,
     NAME_DEPRECATED,
     UNEXPECTED_RESPONSE,
 )
-from dfo._core.deprecations import warn_v1
+from dfo._core.deprecations import NO_V2_FORM, warn_v1
 from dfo._core.errors import (
     ContractError,
     DfoError,
@@ -61,7 +60,7 @@ from dfo._core.parse import require_members
 from dfo._core.refusals import CODE, describing, trace_id_of
 from dfo._core.text import control_fault, has_dot_segment
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout, passed
-from dfo._core.types import GraphNode, matches
+from dfo._core.types import matches
 from dfo._datasets.build import Cache, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import fetch_time
@@ -140,32 +139,21 @@ def _check_dcid(dcid: object) -> None:
     )
 
 
-# Graph trims Unicode whitespace, which excludes Python's four information separators.
-_GRAPH_EDGE_SPACE = re.compile(r"^[^\S\x1c-\x1f]+|[^\S\x1c-\x1f]+\Z")
+def _refuse_v2_graph(method: str) -> NoReturn:
+    """Refuse a typed lookup on a client built with `graph_api="v2"`: the v2 graph
+    routes serve thin nodes, not the typed results `lookup.resolve` and
+    `lookup.node` return.
 
-
-def _graph_matches(values: list[object], texts: Sequence[str]) -> list[Match]:
-    if len(values) != len(texts):
-        raise client_error(
-            CONTRACT_VIOLATION, "The node lookup did not answer every name"
-        )
-    results = []
-    for value, text in zip(values, texts, strict=True):
-        item = require_members(
-            value, "NameLookupResult", (("name", "string"), ("resolution", "object"))
-        )
-        if item["name"] != text:
-            raise client_error(
-                CONTRACT_VIOLATION, "The node lookup echoed another name"
-            )
-        results.append(item["resolution"])
-    found = read_matches({"results": results})
-    if any(
-        match.text != _GRAPH_EDGE_SPACE.sub("", text)
-        for match, text in zip(found, texts, strict=True)
-    ):
-        raise client_error(CONTRACT_VIOLATION, "The node lookup resolved another name")
-    return found
+    Raises:
+        InvalidRequestError: Always (`invalid_argument`); no request is sent.
+    """
+    assert f"lookup.{method}" in NO_V2_FORM  # the table the v1 notice reads
+    raise client_error(
+        INVALID_ARGUMENT,
+        f'lookup.{method} does not run with graph_api="v2": the v2 graph routes do '
+        "not serve typed lookups. Use a client built without graph_api, which "
+        'reads them from /graph; lookup.stat_vars keeps graph_api="v2".',
+    )
 
 
 def _v2_stat_var_bytes(transport: Transport, *, deadline: float | None) -> bytes:
@@ -467,22 +455,8 @@ class Lookup:
         Raises:
             InvalidRequestError: The server refused the names or kinds.
         """
-        graph = self._transport.graph_base_url
-        if graph is not None:
-            params: dict[str, object] = {"name": texts, "view": "typed"}
-            if kinds is not None:
-                params["kinds"] = kinds
-            if code_system is not None:
-                params["code_system"] = code_system
-            if expand_members:
-                params["expand_members"] = "true"
-            response = self._transport.request(
-                "GET", f"{graph}/graph/node", params=params
-            )
-            reply = response_json(response)
-            with describing(trace_id_of(response, reply)):
-                body = require_members(reply, "NameLookup", (("items", "array"),))
-                return _graph_matches(body["items"], texts)
+        if self._transport.graph_base_url is not None:
+            _refuse_v2_graph("resolve")
         body: dict[str, Any] = {"texts": list(texts)}
         if kinds is not None:
             body["kinds"] = list(kinds)
@@ -514,27 +488,8 @@ class Lookup:
             NotFoundError: The graph holds no node with that dcid.
         """
         _check_dcid(dcid)
-        graph = self._transport.graph_base_url
-        if graph is not None:
-            params = {"id": dcid, "view": "typed"}
-            if as_of is not None:
-                params["as_of"] = as_of.isoformat()
-            response = self._transport.request(
-                "GET", f"{graph}/graph/node/detail", params=params
-            )
-            reply = response_json(response)
-            with describing(trace_id_of(response, reply)):
-                packed = require_members(reply, "NodeDetail", (("detail", "object"),))
-                body = require_members(
-                    packed["detail"],
-                    "GraphNode",
-                    (("ref", "string"), ("kind", "string"), ("types", "array")),
-                )
-                if body["ref"] != dcid:
-                    raise client_error(
-                        CONTRACT_VIOLATION, "Node detail returned another id"
-                    )
-                return read_node(cast(GraphNode, body))
+        if self._transport.graph_base_url is not None:
+            _refuse_v2_graph("node")
         params = None if as_of is None else {"as_of": as_of.isoformat()}
         warn_v1("lookup.node", "graph")
         response = self._transport.request(

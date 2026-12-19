@@ -29,8 +29,8 @@ the requested ids as `moved_from`. Requests the server moved to one version
 make one member.
 
 An exact version that answers `410 version_expired` is rebuilt once: the
-problem's `next` names the version request with `rebuild=` the expired `cv_`,
-which the fetch sends as it sends the latest version's. A rebuild that returns
+problem's `next` names the version request whose body carries `rebuild`, the
+expired `cv_`, which the fetch sends as given. A rebuild that returns
 the same `cv_` gives its member; one that returns another raises
 `VersionUnavailableError`, downloading nothing.
 
@@ -47,7 +47,7 @@ import dataclasses
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx2
 
@@ -69,7 +69,7 @@ from dfo._core.errors import (
     status_class,
 )
 from dfo._core.refs import OPS_ID, VersionRefMember
-from dfo._core.refusals import problem_error, trace_id_of
+from dfo._core.refusals import error_class, problem_error, trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
 from dfo._datasets.build import check_strict, response_json
@@ -78,9 +78,11 @@ from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
 from dfo._datasets.fetch import note_warnings
 from dfo._datasets.version_facts import (
     dataset_from_versions,
+    dataset_id_of,
     facts_manifest,
     member_from_facts,
 )
+from dfo._generated.error_map import ACTIONS
 from dfo._http.hooks import async_offload
 from dfo._http.transport import AsyncTransport
 
@@ -103,7 +105,9 @@ _STATUS_OVERRIDES: dict[int, type[DfoError]] = {
 }
 
 
-def _problem_class(action: str, status: int) -> type[DfoError]:
+def _problem_class(action: str, status: int, code: str | None) -> type[DfoError]:
+    if code in ACTIONS:  # the contract's row for the code, whatever the status
+        return error_class(code, status)
     if action == "retry":
         return status_class(status)
     fallback = InvalidRequestError if action == "fix" else PermissionDeniedError
@@ -111,8 +115,8 @@ def _problem_class(action: str, status: int) -> type[DfoError]:
 
 
 def v2_error(error: DfoError) -> DfoError:
-    """`error` as the class its problem's `action` maps to, retryable only for
-    `retry`. An error whose problem carries no action stays as it is."""
+    """`error` as the class its code's row in the contract maps to, else the class
+    its problem's `action` and status map to, retryable only for `retry`. An error whose problem carries no action stays as it is."""
     problem = error.problem
     action = problem.get("action") if isinstance(problem, Mapping) else None
     if action not in _ACTIONS or error.status is None:
@@ -123,7 +127,7 @@ def v2_error(error: DfoError) -> DfoError:
         retry_after = float(seconds)
     return recast(
         error,
-        _problem_class(action, error.status),
+        _problem_class(action, error.status, error.code),
         retryable=action == "retry",
         retry_after=retry_after,
     )
@@ -271,7 +275,7 @@ _FACTS_PATH = re.compile(r"/datasets/([^/]+)/versions(?:/([^/]+))?")
 def served_identity(
     response: httpx2.Response, facts: Mapping[str, Any]
 ) -> VersionRefMember:
-    """The dataset version a facts response served: the facts' `dataset` and
+    """The dataset version a facts response served: the facts' `dataset.id` and
     `id`, which must be the ids the path of the URL the response came from
     names, after every 308 the request followed. The version request's path
     names the dataset alone. A request the server never moved ends on the URL
@@ -283,7 +287,7 @@ def served_identity(
     """
     path = response.request.url.path
     named = _FACTS_PATH.search(path)
-    dataset, version = facts.get("dataset"), facts.get("id")
+    dataset, version = dataset_id_of(facts), facts.get("id")
     if (
         named is None
         or named.end() != len(path)
@@ -330,13 +334,15 @@ async def _finished_job(
 
     Raises:
         DfoError: The job failed, with its problem mapped by `v2_error`.
-        ContractError: A job read answered no job id, an unknown status, or a
+        ContractError: A job read answered no job id, an unknown status that is final
+            with no result and no problem, or has no `done`, or a
             succeeded job with no `result.href` (`contract_violation`).
     """
     base = transport.v2_base_url
     reads = 0
     while True:
         status = job.get("status")
+        job_id = job.get("id")
         if status == "succeeded":
             result = job.get("result")
             href = result.get("href") if isinstance(result, Mapping) else None
@@ -349,8 +355,25 @@ async def _finished_job(
             return href
         if status == "failed":
             raise _job_problem(job, response, transport.origin)
-        job_id = job.get("id")
-        if status not in ("queued", "running") or not isinstance(job_id, str):
+        if status not in ("queued", "running"):
+            # A status outside the four is read by `done`: a final job holds a
+            # result or a problem, and an unfinished one is read again.
+            done = job.get("done")
+            if done is True:
+                result = job.get("result")
+                href = result.get("href") if isinstance(result, Mapping) else None
+                if isinstance(href, str):
+                    return href
+                if isinstance(job.get("problem"), Mapping):
+                    raise _job_problem(job, response, transport.origin)
+            if not isinstance(done, bool) or done:
+                raise client_error(
+                    CONTRACT_VIOLATION,
+                    f"A job read answered status {status!r} with done {done!r} and "
+                    f"no problem, for job {job_id!r}",
+                    trace_id=trace_id_of(response),
+                )
+        if not isinstance(job_id, str):
             raise client_error(
                 CONTRACT_VIOLATION,
                 f"A job read answered status {status!r} for job {job_id!r}",
@@ -658,8 +681,9 @@ def _expired_rebuild(
 ) -> tuple[str, Mapping[str, Any]] | None:
     """The version request a `410 version_expired` for `version` names in its
     problem's `next`, as its URL and body: a POST on the API's origin to a
-    dataset's `/versions` under the v2 base URL, whose `rebuild` is `version`.
-    None for any other failure, or when `next` names no such request."""
+    dataset's `/versions` under the v2 base URL, whose body's `rebuild` is
+    `version`. The body is sent as given. None for any other failure, or when
+    `next` names no such request."""
     if failure.status != 410 or failure.code != "version_expired":
         return None
     problem = failure.problem if isinstance(failure.problem, Mapping) else {}
@@ -668,7 +692,12 @@ def _expired_rebuild(
     for entry in entries if isinstance(entries, list) else ():
         next_request = _object_at(entry)
         href = next_request.get("href")
-        if next_request.get("method") != "POST" or not isinstance(href, str):
+        body = _object_at(next_request.get("body"))
+        if (
+            next_request.get("method") != "POST"
+            or not isinstance(href, str)
+            or body.get("rebuild") != version
+        ):
             continue
         try:
             url = transport.origin_url(href)
@@ -678,10 +707,9 @@ def _expired_rebuild(
         if (
             parts.path.startswith(f"{base_path}/datasets/")
             and _REBUILD_PATH.fullmatch(parts.path.removeprefix(base_path))
-            and parse_qs(parts.query, keep_blank_values=True).get("rebuild")
-            == [version]
+            and not parts.query
         ):
-            return url, _object_at(next_request.get("body"))
+            return url, body
     return None
 
 

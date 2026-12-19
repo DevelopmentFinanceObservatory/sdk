@@ -57,6 +57,17 @@ test("a write token that does not fit stops the caller with a PermissionDeniedEr
   assert.equal(errorClassFor("write_token_invalid", 400), PermissionDeniedError);
 });
 
+test("an extend_deadline action raises DfoTimeoutError", () => {
+  assert.equal(actionFor("deadline_exceeded"), "extend_deadline");
+  assert.equal(errorClassFor("deadline_exceeded", 504), DfoTimeoutError);
+});
+
+test("a proxy code takes its row's class, else its action's, else its status's", () => {
+  assert.equal(errorClassFor("route_removed", 410), ContractError);
+  assert.equal(errorClassFor("invalid_api_key", 401), AuthenticationError);
+  assert.equal(errorClassFor("transient_unavailable", 502), ServerError);
+});
+
 for (const [status, expected] of [
   [400, InvalidRequestError],
   [401, AuthenticationError],

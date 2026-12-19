@@ -22,6 +22,7 @@ from dfo._core.errors import (
     DfoTimeoutError,
     InvalidRequestError,
     NotFoundError,
+    PermissionDeniedError,
     QuotaExceededError,
     VersionUnavailableError,
 )
@@ -29,6 +30,7 @@ from dfo._datasets.dataset import build_dataset
 from dfo._datasets.publication import Share
 from tests._async.datasets.test_publication import dataset, derived
 from tests._datasets import other_member, recorded_member
+from tests._v2_bodies import etag, problem, version_facts
 from tests.test_v2_publication import LATEST, OLD, client
 
 pytestmark = pytest.mark.anyio
@@ -53,8 +55,12 @@ STORED = {
 }
 UNSENT = {"unsent": httpx2.ConnectError, "untunnelled": httpx2.ProxyError}
 
+UNREADABLE = pytest.mark.off_contract(
+    "a write answered with a body the client cannot read"
+)
 UNKNOWN = "under an id the client does not know"
 CHANGED = "DFO may have changed the page"
+FIXED = "DFO fixed the page"
 OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
@@ -142,32 +148,30 @@ class PageServer:
         self.calls.append(call)
         fault = self.faults[call].pop(0) if self.faults.get(call) else None
         if fault in REFUSALS:
-            status, code = REFUSALS[fault]
-            return httpx2.Response(status, json={"status": status, "code": code})
+            return problem(REFUSALS[fault][1])
         if fault in UNSENT:
             raise UNSENT[fault]("the connection was refused", request=request)
         answer = self._answer(request, name, sent)
         if fault in STORED:
-            status, code = STORED[fault]
-            refusal = {"status": status, "code": code}
+            code = STORED[fault][1]
             if fault == "undrawn":
-                refusal["current"] = '"withdraw-it"'
-            return httpx2.Response(status, json=refusal)
+                return problem(code, current=etag("withdraw-it"))
+            return problem(code)
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
         if fault in {"garbled", "shapeless"}:
-            return httpx2.Response(201, text="<p>" if fault == "garbled" else "{}")
+            # The write's own status, with a body the client cannot read.
+            text = "<p>" if fault == "garbled" else "{}"
+            return httpx2.Response(answer.status_code, text=text)
         return answer
 
     def _create(self, key: str, sent: dict[str, Any]) -> httpx2.Response:
         if not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key):
-            return httpx2.Response(400, json={"status": 400, "code": "request_invalid"})
+            return problem("request_invalid")
         body, held = self.created.get(key, (None, ""))
         if body is not None and held not in self.withdrawn:
             if body != sent:
-                return httpx2.Response(
-                    422, json={"status": 422, "code": "idempotency_key_reused"}
-                )
+                return problem("idempotency_key_reused")
             return httpx2.Response(200, json=self._plain(held))
         name = f"comp_{len(self.bodies) + 1:026d}"
         self.created[key] = (sent, name)
@@ -186,16 +190,13 @@ class PageServer:
         if request.method == "POST":
             return self._create(request.headers.get("idempotency-key", ""), sent)
         if name in self.withdrawn:
-            return httpx2.Response(
-                410, json={"status": 410, "code": "component_withdrawn"}
-            )
-        tag = f'"{name}-{self.bodies[name]["revision"]}"'
+            return problem("component_withdrawn")
+        tag = etag(name, self.bodies[name]["revision"])
         if name in self.undrawable:
-            tag = f'"withdraw-{name}"'
+            tag = etag("withdraw", name)
         if request.method == "GET":
             if name in self.undrawable:
-                problem = {"status": 410, "code": "version_withdrawn", "current": tag}
-                return httpx2.Response(410, json=problem, headers={"ETag": tag})
+                return problem("version_withdrawn", current=tag, headers={"ETag": tag})
             shown = self._plain(name)
             if request.url.params.get("expand"):
                 shown["items"] = [
@@ -204,7 +205,7 @@ class PageServer:
                 ]
             return httpx2.Response(200, json=shown, headers={"ETag": tag})
         if request.headers["if-match"] != tag:
-            return httpx2.Response(412, json={"status": 412, "code": "edit_conflict"})
+            return problem("edit_conflict")
         return self._change(request.method, name, sent)
 
     def _change(self, method: str, name: str, sent: dict[str, Any]) -> httpx2.Response:
@@ -220,6 +221,10 @@ class PageServer:
     def _plain(self, name: str) -> dict[str, Any]:
         body = self.bodies[name]
         shown = {key: value for key, value in body.items() if key != "fixed"}
+        if isinstance(source := shown.get("source"), dict):
+            # A response names the dataset as a reference, a request by its id.
+            ref = {"id": source["dataset"], "href": f"/v2/datasets/{source['dataset']}"}
+            shown["source"] = {**source, "dataset": ref}
         if body["kind"] == "page":
             shown["live"] = bool(body["items"]) and not body["fixed"]
         else:
@@ -340,6 +345,7 @@ async def test_a_live_page_that_draws_nothing_is_replaced(given: str) -> None:
     assert (changed.id, changed.revision) == (live.id, 2)
 
 
+@pytest.mark.off_contract("a page read without live, which the client refuses")
 async def test_a_page_reply_without_live_is_refused_before_the_edit() -> None:
     server = PageServer()
     plain = server._plain
@@ -437,6 +443,7 @@ async def test_a_create_by_a_moved_guest_says_where_to_look(kind: str) -> None:
                 else api.share(card, latest=True)
             )
     assert refused.value.code == "subject_inactive"
+    assert isinstance(refused.value, PermissionDeniedError)
     assert f"{SITE}/v2/components?owner=me" in str(refused.value)
     assert server.writes.count(f"POST {kind}") == 2
 
@@ -539,8 +546,8 @@ async def test_unshare_returns_when_a_concurrent_call_withdrew_the_rest() -> Non
         ("replace", "POST card", ["none", "lost", "spent"], 1, True),
         ("share", "POST card", ["lost", "forbidden"], 0, True),
         ("share", "POST card", ["broken"] * 3, 0, True),
-        ("share", "POST card", ["garbled"], 0, True),
-        ("share", "POST card", ["shapeless"], 0, True),
+        pytest.param("share", "POST card", ["garbled"], 0, True, marks=UNREADABLE),
+        pytest.param("share", "POST card", ["shapeless"], 0, True, marks=UNREADABLE),
         ("share", "POST page", ["lost", "spent"], 3, True),
         ("share", "POST card", ["lost", "none", "spent"], 1, False),
         ("share", "POST card", ["spent"], 0, False),
@@ -629,8 +636,7 @@ async def test_each_concurrent_share_tells_of_its_own_create() -> None:
             await refused.wait()
             raise httpx2.ReadError("the connection closed", request=request)
         refused.set()
-        status, code = REFUSALS["spent" if name else "forbidden"]
-        return httpx2.Response(status, json={"status": status, "code": code})
+        return problem(REFUSALS["spent" if name else "forbidden"][1])
 
     async def share(name: str) -> str:
         caller.set(name)
@@ -691,7 +697,7 @@ async def test_a_cancelled_share_names_its_copies_in_a_note(sent: bool) -> None:
         ("share", {"POST card": ["none", "none", "spent"]}, 2),
         ("share", {"POST page": ["lost"] * 3}, 3),
         ("replace", {"PATCH page": ["lost"] * 3}, 3),
-        ("replace", {"PATCH page": ["shapeless"]}, 3),
+        pytest.param("replace", {"PATCH page": ["shapeless"]}, 3, marks=UNREADABLE),
         ("replace", {"PATCH page": ["forbidden"]}, 3),
         ("snapshot", {"PATCH page": ["lost"] * 3}, 1),
         ("snapshot", {"GET expand": ["busy"] * 3}, 1),
@@ -724,6 +730,8 @@ async def test_a_failed_call_names_the_copies_it_left(
     assert ("unshare again" in message) is (call == "unshare")
     changed = faults.get("PATCH page", ["forbidden"]) != ["forbidden"]
     assert (f"{CHANGED} {live.id} at {live.url}" in message) is changed
+    fixed = call == "snapshot" and "GET expand" in faults
+    assert (f"{FIXED} {live.id} at {live.url} as a snapshot" in message) is fixed
     deleted = any(write.startswith("DELETE") for write in server.writes)
     assert deleted is (call == "unshare")
 
@@ -772,8 +780,7 @@ async def test_unshare_by_url_withdraws_the_page_alone() -> None:
 
 def facts(dataset_id: str, version: str) -> httpx2.Response:
     files = {"csv": {"href": "c"}, "parquet": {"href": "p"}}
-    body = {"id": version, "dataset": dataset_id, "files": files}
-    return httpx2.Response(200, json=body)
+    return httpx2.Response(200, json=version_facts(dataset_id, version, files=files))
 
 
 @pytest.mark.parametrize("file_format", ["parquet", "csv"])
@@ -815,16 +822,14 @@ async def test_file_url_refuses_a_format_the_version_does_not_hold() -> None:
 async def test_file_url_of_an_expired_version_raises_and_rebuilds_nothing() -> None:
     (member,) = dataset().members
     path = f"/v2/datasets/{member.spec.spec_id}/versions"
-    rebuild = {"method": "POST", "href": f"{path}?rebuild={member.content_version}"}
+    rebuild = {
+        "method": "POST",
+        "href": path,
+        "body": {"rebuild": member.content_version},
+    }
     server = PageServer()
-    server.versions[f"{path}/{member.content_version}"] = httpx2.Response(
-        410,
-        json={
-            "status": 410,
-            "code": "version_expired",
-            "action": "fix",
-            "next": [rebuild],
-        },
+    server.versions[f"{path}/{member.content_version}"] = problem(
+        "version_expired", next=[rebuild]
     )
     async with server.client() as api:
         with pytest.raises(VersionUnavailableError):
@@ -849,7 +854,7 @@ async def test_a_pin_that_fails_part_way_names_the_versions_it_cited() -> None:
         with pytest.raises(QuotaExceededError) as spent:
             await api.pin(data)
     assert spent.value.pinned == (member.content_version,)
-    assert [body["cite"] for body in server.bodies.values()] == [True]
+    assert [body["kind"] for body in server.bodies.values()] == ["citation"]
 
 
 @pytest.mark.parametrize(

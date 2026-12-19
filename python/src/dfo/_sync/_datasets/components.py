@@ -40,7 +40,6 @@ from dfo._datasets.publication import (
     Share,
     ShownFrame,
     as_of_instant,
-    card_title,
     check_slot,
     chosen_slot,
     share_id_of,
@@ -217,18 +216,18 @@ def create_card_v2(
         state["title"] = title
     if kind != "source":
         state["select"] = {"intent": editor}
-    body = create_component(transport, state, deadline=deadline)
-    payload = body.get("payload") or {}
-    chart = payload.get("chart") or {} if isinstance(payload, Mapping) else {}
-    chart = chart if isinstance(chart, Mapping) else {}
-    summary = chart.get("fact_summary") or {}
-    if not isinstance(summary, Mapping):
-        summary = {}
-    series = summary.get("series")
-    cut = summary.get("series_cut", 0)
-    count = len(series) if isinstance(series, list) else 0
-    series_cut = cut if type(cut) is int and cut >= 0 else 0
-    title = body.get("title") or card_title(chart)
+    try:
+        body = create_component(transport, state, deadline=deadline)
+    except DfoError as error:
+        if "current" in (error.problem or {}):  # DFO stored it, then could not draw it
+            raise with_hint(
+                error,
+                "DFO stored the card but could not draw it, under an id this client "
+                f"does not know. Read {_base(transport)}/components?owner=me before "
+                "you create it again, since another call makes a second card.",
+            ) from error
+        raise
+    title = body.get("title")
     return Card(
         body["id"],
         body["revision"],
@@ -236,8 +235,8 @@ def create_card_v2(
         ref,
         title if isinstance(title, str) else None,
         "",
-        series=count + series_cut,
-        series_cut=series_cut,
+        series=None,
+        series_cut=None,
     )
 
 
@@ -387,12 +386,16 @@ def _change(
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    """Change one page, and add to `left` that DFO may have changed it when the
-    request raises and may have landed."""
+    """Change one page and return it, and add to `left` that DFO may have changed
+    it when the request raises and may have landed.
+
+    A 204 stores the change and sends no representation, so the page is read
+    after it, and an error from that read says the change is stored.
+    """
+    url = _page_url(transport, component_id)
     told = (
-        f"DFO may have changed the page {component_id} at "
-        f"{_page_url(transport, component_id)}. Read it before you withdraw a copy or "
-        "try again."
+        f"DFO may have changed the page {component_id} at {url}. Read it before you "
+        "withdraw a copy or try again."
     )
     with _noting(left, told):
         response = transport.request(
@@ -406,7 +409,13 @@ def _change(
             json=dict(patch),
             deadline=deadline,
         )
-        return _written(response)
+        if response.status_code != 204:
+            return _written(response)
+    stored = f"DFO stored the change to the page {component_id} at {url}."
+    left.append(stored)
+    body, _ = _get(transport, component_id, deadline=deadline)
+    left.remove(stored)
+    return body
 
 
 def _replaceable(
@@ -533,7 +542,7 @@ def _publish(
         if latest and "version" in _source(item):
             state = {
                 "kind": item["kind"],
-                "source": {"dataset": _source(item)["dataset"]},
+                "source": {"dataset": _dataset_id(_source(item))},
                 **{key: item[key] for key in ("title", "select") if key in item},
             }
             shown = _create_seen(
@@ -580,8 +589,21 @@ def _current_card(
 
 def _source(item: Mapping[str, Any]) -> Mapping[str, Any]:
     return require_members(
-        item.get("source"), "ComponentSource", (("dataset", "string"),)
+        item.get("source"), "ComponentSource", (("dataset", "object"),)
     )
+
+
+def _object_id(value: object) -> object:
+    """The `id` of a `{id, href}` reference, or None when `value` is no object."""
+    return value.get("id") if isinstance(value, Mapping) else None
+
+
+def _dataset_id(source: Mapping[str, Any]) -> str:
+    """The dataset id a response's component `source` names, at `dataset.id`."""
+    dataset = require_members(
+        source.get("dataset"), "DatasetRef", (("id", "string"),), "/source/dataset"
+    )
+    return dataset["id"]
 
 
 def _create_seen(
@@ -691,6 +713,11 @@ def snapshot_v2(
             {"fix": True, "require_snapshot": True},
             left,
             deadline=deadline,
+        )
+        # The page is fixed for good, so an error from the read-back says so.
+        left.append(
+            f"DFO fixed the page {page['id']} at {_page_url(transport, page['id'])} "
+            "as a snapshot before this error."
         )
         expanded = _read_revision(transport, body, deadline=deadline)
         _check_page(expanded, _page(body))
@@ -833,7 +860,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
             continue
         source = raw.get("source")
         if not isinstance(source, Mapping) or not isinstance(
-            source.get("dataset"), str
+            _object_id(source.get("dataset")), str
         ):
             continue
         history = raw.get("history") or []
@@ -867,7 +894,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
                 slot,
                 raw["id"],
                 entry["revision"],
-                source["dataset"],
+                _dataset_id(source),
                 entry["version"],
                 _stamp(entry["since"]),
                 False,
@@ -923,10 +950,7 @@ def _history_frames(
             revision, _ = _get(
                 transport, row.card_id, revision=row.card_revision, deadline=deadline
             )
-            source = require_members(
-                revision.get("source"), "ComponentSource", (("dataset", "string"),)
-            )
-            datasets[key] = source["dataset"]
+            datasets[key] = _dataset_id(_source(revision))
         frames.append(replace(row, spec_id=datasets[key]))
     return frames
 
@@ -1053,10 +1077,7 @@ def shown_frame_v2(
             transport, item["id"], revision=selected.card_revision, deadline=deadline
         )
         title = saved.get("title")
-        source = require_members(
-            saved.get("source"), "ComponentSource", (("dataset", "string"),)
-        )
-        dataset = source["dataset"]
+        dataset = _dataset_id(_source(saved))
     return ShownFrame(
         page["id"],
         number,
@@ -1075,10 +1096,8 @@ def cite_version(
     component = create_component(
         transport,
         {
-            "kind": "source",
+            "kind": "citation",
             "source": {"dataset": dataset, "version": version},
-            "published": True,
-            "cite": True,
         },
         deadline=deadline,
     )

@@ -111,9 +111,10 @@ class Card:
             was made.
         series: How many series the card draws, which the repr prints, so a
             card that draws 40 donors shows it before it goes on a page. 0 for
-            a source card.
+            a source card, and None on a v2 card, whose create reply does not
+            say; the repr then leaves the count out.
         series_cut: How many of those series the create reply's summary did
-            not list; DFO lists at most 12.
+            not list; DFO lists at most 12. None on a v2 card.
     """
 
     id: str
@@ -124,15 +125,19 @@ class Card:
     write_token: str = field(repr=False)
     held_until: date | None = None
     pinned: bool = False
-    series: int = 0
-    series_cut: int = 0
+    series: int | None = 0
+    series_cut: int | None = 0
 
     @override
     def __repr__(self) -> str:
         (member,) = self.ref.members
         spec_id, content_version = member_version(member)
         title = f', "{clipped(self.title)}"' if self.title else ""
-        drawn = "" if self.kind == "source" else f", {self.series:,} series"
+        drawn = (
+            ""
+            if self.kind == "source" or self.series is None
+            else f", {self.series:,} series"
+        )
         return single_line(
             f"Card({self.kind} {self.id}{title}{drawn}, draws {spec_id} at "
             f"{content_version})"

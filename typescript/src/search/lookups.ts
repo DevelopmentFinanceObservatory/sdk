@@ -14,7 +14,7 @@
 
 import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
-import { clientWarning, warnOnce, warnV1 } from "../core/warnings.ts";
+import { clientWarning, NO_V2_FORM, warnOnce, warnV1 } from "../core/warnings.ts";
 import { isRecord } from "../core/json.ts";
 import { checkRequired } from "../core/strict.ts";
 import type { JsonType } from "../core/strict.ts";
@@ -167,6 +167,20 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
   deadline: transport.callDeadline(timeout),
 });
 
+/** Refuses a typed lookup on a client built with `graphApi: "v2"`: the v2 graph routes serve thin
+ *  nodes, not the typed results `resolve` and `node` return. Sends no request.
+ *
+ *  @throws {InvalidRequestError} Always (`invalid_argument`). */
+function refuseV2Graph(method: "resolve" | "node"): never {
+  if (!NO_V2_FORM.has(`lookup.${method}`)) throw new Error(`lookup.${method} has a v2 form`);
+  throw clientError("invalid_argument", {
+    detail:
+      `lookup.${method} does not run with graphApi: "v2": the v2 graph routes do not serve typed ` +
+      "lookups. Use a client built without graphApi, which reads them from /graph; " +
+      'lookup.statVars keeps graphApi: "v2".',
+  });
+}
+
 /** The lookups: names to graph nodes, a node by its dcid, a code's registry entry, what
  *  Search holds data on, and the StatVars it serves. */
 export class Lookup {
@@ -207,42 +221,7 @@ export class Lookup {
       ...(codeSystem === undefined ? {} : { code_system: codeSystem }),
       ...(expandMembers ? { expand: ["members"] } : {}),
     };
-    const graph = this.#transport.graphBaseUrl;
-    if (graph !== null) {
-      const url = new URL(`${graph.href.replace(/\/$/, "")}/graph/node`);
-      url.searchParams.set("view", "typed");
-      for (const name of body.texts) url.searchParams.append("name", name);
-      for (const kind of kinds ?? []) url.searchParams.append("kinds", kind);
-      if (codeSystem !== undefined) url.searchParams.set("code_system", codeSystem);
-      if (expandMembers) url.searchParams.set("expand_members", "true");
-      const response = await this.#transport.request({
-        url: url.href,
-        ...callOptions(this.#transport, call),
-      });
-      const reply = lookupBody(response, "NameLookup", { items: "array" });
-      if (!Array.isArray(reply.items) || reply.items.length !== body.texts.length)
-        throw clientError("contract_violation", {
-          detail: "The node lookup did not answer every name.",
-        });
-      const results: unknown[] = reply.items.map((row: unknown, index: number) => {
-        if (!isRecord(row) || row.name !== body.texts[index])
-          throw clientError("contract_violation", {
-            detail: "The node lookup echoed another name.",
-          });
-        return row.resolution;
-      });
-      checkResults({ results });
-      return Object.freeze(
-        (results as ResolveResponse["results"]).map((result, index) => {
-          const trimmed = body.texts[index]?.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, "");
-          if (result.input !== trimmed)
-            throw clientError("contract_violation", {
-              detail: "The node lookup resolved another name.",
-            });
-          return new Match(result);
-        }),
-      );
-    }
+    if (this.#transport.graphBaseUrl !== null) refuseV2Graph("resolve");
     warnV1("lookup.resolve", "graph", (warning) => {
       this.#transport.warn(warning);
     });
@@ -270,25 +249,7 @@ export class Lookup {
   async node(dcid: string, options: NodeOptions = {}): Promise<Node> {
     const call = checkOptions(NODE_OPTIONS, options);
     checkDcid(dcid);
-    const graph = this.#transport.graphBaseUrl;
-    if (graph !== null) {
-      const response = await this.#transport.request({
-        url: `${graph.href.replace(/\/$/, "")}/graph/node/detail`,
-        query: { id: dcid, view: "typed", as_of: call.asOf },
-        ...callOptions(this.#transport, call),
-      });
-      const { detail } = lookupBody(response, "NodeDetail", { detail: "object" });
-      if (
-        !isRecord(detail) ||
-        detail.ref !== dcid ||
-        typeof detail.kind !== "string" ||
-        !Array.isArray(detail.types)
-      )
-        throw clientError("contract_violation", {
-          detail: "Node detail returned an invalid node.",
-        });
-      return new Node(detail as GraphNode);
-    }
+    if (this.#transport.graphBaseUrl !== null) refuseV2Graph("node");
     const path = `/graph/node/${dcid.split("/").map(encodeURIComponent).join("/")}`;
     warnV1("lookup.node", "graph", (warning) => {
       this.#transport.warn(warning);

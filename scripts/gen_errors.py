@@ -16,7 +16,7 @@ error class and whether it is retryable, and each row of
 rows. The one `by_status` row becomes a plain string constant, since its class and
 retryable flag follow the refusal's HTTP status. Each row of
 `contract/proxy-codes.json` becomes its code and the HTTP status the website proxy
-answers it with, the status whose class the code raises. The module holds literals
+answers it with, and a row that names a class also becomes the name of that class. The module holds literals
 only and imports nothing from `dfo`.
 """
 
@@ -90,22 +90,31 @@ def _warning_codes(warning_codes: dict) -> tuple[list[str], str]:
     return [row["code"] for row in rows], lines
 
 
-def _proxy_codes(proxy_codes: dict, codes: set[str]) -> str:
-    """The rows pairing each proxy code with its status. A proxy code that also
-    has a row in `actions.json` (the `codes` set) is refused, since it would take
-    that row's class in place of its status's."""
+def _proxy_codes(proxy_codes: dict, codes: set[str]) -> tuple[str, str]:
+    """The rows pairing each proxy code with its status, and the rows of the codes
+    that name an error class. A proxy code that shares its spelling with a row in
+    `actions.json` (the `codes` set) takes that row's class, so it may not name
+    one."""
     rows = _rows(proxy_codes, PROXY_CODES)
     seen: set[str] = set()
     for row in rows:
         if row["code"] in seen:
             raise SystemExit(f"{relative(PROXY_CODES)}: {row['code']} is listed twice")
-        if row["code"] in codes:
+        if "class" in row and row["code"] in codes:
             raise SystemExit(
-                f"{relative(PROXY_CODES)}: {row['code']} has a row in "
-                f"{relative(ACTIONS)}"
+                f"{relative(PROXY_CODES)}: {row['code']} names a class and has a row "
+                f"in {relative(ACTIONS)}"
             )
         seen.add(row["code"])
-    return "".join(f"    {json.dumps(row['code'])}: {row['status']},\n" for row in rows)
+    statuses = "".join(
+        f"    {json.dumps(row['code'])}: {row['status']},\n" for row in rows
+    )
+    classes = "".join(
+        f"    {json.dumps(row['code'])}: {json.dumps(row['class'])},\n"
+        for row in rows
+        if "class" in row
+    )
+    return statuses, classes
 
 
 def render(
@@ -130,7 +139,9 @@ def render(
     )
     by_status, client_names, client_rows = _client_codes(client_codes)
     warning_names, warning_rows = _warning_codes(warning_codes)
-    proxy_rows = _proxy_codes(proxy_codes, {row["code"] for row in rows})
+    proxy_rows, proxy_class_rows = _proxy_codes(
+        proxy_codes, {row["code"] for row in rows}
+    )
     return (
         '"""The caller\'s next step for each refusal code, each no_data reason\'s gap\n'
         "kind, the codes the client raises itself, the codes of the warnings it\n"
@@ -167,10 +178,14 @@ def render(
         "WARNING_CODES: Final[dict[WarningCodeName, str]] = {\n"
         f"{warning_rows}}}\n"
         "\n"
-        "# Each code the website proxy answers itself: the HTTP status it answers with,\n"
-        "# whose class the code raises at any status.\n"
+        "# Each code the website proxy answers itself: the HTTP status it answers with.\n"
         "PROXY_STATUSES: Final[dict[str, int]] = {\n"
         f"{proxy_rows}}}\n"
+        "\n"
+        "# The proxy codes with no row in actions.json whose class is not the one their\n"
+        "# status maps to: the name of the error class they raise.\n"
+        "PROXY_CLASSES: Final[dict[str, str]] = {\n"
+        f"{proxy_class_rows}}}\n"
     )
 
 

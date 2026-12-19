@@ -164,7 +164,9 @@ class AsyncClient:
                 None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
             component_api: `"v2"` uses the component routes for cards and shares.
                 None uses `DFO_COMPONENT_API`, defaulting to `"v1"`.
-            graph_api: `"v2"` uses the node routes for graph lookups.
+            graph_api: `"v2"` reads the StatVar table from the node routes. They
+                serve no typed lookups, so `lookup.resolve` and `lookup.node`
+                refuse a client built with it.
                 None uses `DFO_GRAPH_API`, defaulting to `"v1"`.
 
         Raises:

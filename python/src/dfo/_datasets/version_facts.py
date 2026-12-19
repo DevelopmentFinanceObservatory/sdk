@@ -18,8 +18,8 @@ several versions stack into one Dataset as a `/api/v1` ref's members stack:
 - each `citation` entry becomes a source labelled by its `source`, with its
   `licence` and `url`, and the citation text is empty;
 - each warning becomes a notice whose message is its `detail`;
-- `permanent` and `expires_at` become `pinned` and `held_until`, both unknown on
-  route 10's facts, which have neither;
+- `retention` becomes `state`, and with `expires_at` the `pinned` flag (true for
+  `permanent` only) and `held_until` (the date a `temporary` version expires);
 - `coverage.rows` counts the rows the file must hold.
 """
 
@@ -35,6 +35,13 @@ from dfo._datasets.dataset import Dataset, FetchedMember, build_dataset
 
 # The Dataset's layout: the canonical Parquet is the pipeline frame.
 LAYOUT = "frame"
+
+
+def dataset_id_of(facts: Mapping[str, Any]) -> object:
+    """The dataset id a version's facts name, at `/dataset/id`; None when the
+    facts name none."""
+    dataset = facts.get("dataset")
+    return dataset.get("id") if isinstance(dataset, Mapping) else None
 
 
 def _list(value: object) -> Sequence[Any]:
@@ -74,11 +81,14 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
         "warnings": warnings,
         "coverage": {"rows": _object(facts.get("coverage")).get("rows")},
     }
-    permanent = facts.get("permanent")
-    if isinstance(permanent, bool):
+    retention = facts.get("retention")
+    if isinstance(retention, str):
+        # `permanent` pins the version; `expires_at` is present exactly when it is
+        # `temporary`. Any other value, `kept` included, is neither pinned nor timed.
         manifest["retention"] = {
-            "pinned": permanent,
-            "held_until": None if permanent else facts.get("expires_at"),
+            "state": retention,
+            "pinned": retention == "permanent",
+            "held_until": facts.get("expires_at") if retention == "temporary" else None,
         }
     return manifest
 
@@ -104,7 +114,7 @@ def member_from_facts(
         ContractError: The facts' `id` is not a version id or their `dataset` not
             a spec id (`contract_violation`).
     """
-    version, dataset = facts.get("id"), facts.get("dataset")
+    version, dataset = facts.get("id"), dataset_id_of(facts)
     if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
         raise client_error(
             CONTRACT_VIOLATION,
@@ -113,7 +123,7 @@ def member_from_facts(
     if not isinstance(dataset, str) or not SPEC_ID.fullmatch(dataset):
         raise client_error(
             CONTRACT_VIOLATION,
-            f"The version's facts name no spec_ id at /dataset: {dataset!r}",
+            f"The version's facts name no spec_ id at /dataset/id: {dataset!r}",
         )
     sentence = _text(facts.get("sentence")) or ""
     return FetchedMember(

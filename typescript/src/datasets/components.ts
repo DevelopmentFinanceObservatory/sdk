@@ -27,7 +27,6 @@ import {
   Share,
   Served,
   asOfMoment,
-  cardTitle,
   checkSlot,
   chosenSlot,
   mintToken,
@@ -214,27 +213,29 @@ export async function createCardV2(
       ...(kind === "source" ? {} : { select: { intent: editor } }),
     },
     deadline,
-  );
-  const payload = isRecord(saved.payload) ? saved.payload : {};
-  const chart = isRecord(payload.chart) ? payload.chart : {};
-  const summary = isRecord(chart.fact_summary) ? chart.fact_summary : {};
-  const seriesCut =
-    typeof summary.series_cut === "number" &&
-    Number.isSafeInteger(summary.series_cut) &&
-    summary.series_cut >= 0
-      ? summary.series_cut
-      : 0;
+  ).catch((error: unknown) => {
+    if (error instanceof DfoError && error.problem?.["current"] !== undefined) {
+      // DFO stored the card, then could not draw it.
+      throw withHint(
+        error,
+        "DFO stored the card but could not draw it, under an id this client does not know. " +
+          `Read ${base(transport)}/components?owner=me before you create it again, since ` +
+          "another call makes a second card.",
+      );
+    }
+    throw error;
+  });
   return new Card({
     id: saved.id,
     revision: saved.revision,
     kind,
     ref,
-    title: typeof saved.title === "string" ? saved.title : cardTitle(chart),
+    title: typeof saved.title === "string" ? saved.title : null,
     writeToken: "",
     heldUntil: null,
     pinned: false,
-    series: (Array.isArray(summary.series) ? summary.series.length : 0) + seriesCut,
-    seriesCut,
+    series: undefined,
+    seriesCut: undefined,
   });
 }
 
@@ -351,8 +352,17 @@ async function validated(
   return { body, tag };
 }
 
-/** Changes one page, and adds to `left` that DFO may have changed it when the request throws and may
- *  have landed. */
+/** The dataset id a response's component `source` names, at `dataset.id`, or undefined. */
+function datasetIdOf(source: unknown): string | undefined {
+  if (!isRecord(source) || !isRecord(source.dataset)) return undefined;
+  return typeof source.dataset.id === "string" ? source.dataset.id : undefined;
+}
+
+/**
+ * Changes one page and returns it, and adds to `left` that DFO may have changed it when the request
+ * throws and may have landed. A 204 stores the change and sends no representation, so the page is
+ * read after it, and an error from that read says the change is stored.
+ */
 async function change(
   transport: Transport,
   { page, tag }: { page: Component; tag: string },
@@ -360,23 +370,31 @@ async function change(
   left: string[],
   deadline: number,
 ): Promise<Component> {
+  const url = pageUrl(transport, page.id);
+  let response: JsonResponse;
   try {
-    const { body } = await transport.request({
+    response = await transport.request({
       url: `${base(transport)}/components/${page.id}`,
       method: "PATCH",
       headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
       json: patch,
       deadline,
+      noContent: true,
     });
-    return written(body);
+    if (response.status !== 204) return written(response.body);
   } catch (error) {
     if (mayHaveLanded(error))
       left.push(
-        `DFO may have changed the page ${page.id} at ${pageUrl(transport, page.id)}. Read it ` +
-          "before you withdraw a copy or try again.",
+        `DFO may have changed the page ${page.id} at ${url}. Read it before you withdraw a copy ` +
+          "or try again.",
       );
     throw error;
   }
+  const stored = `DFO stored the change to the page ${page.id} at ${url}.`;
+  left.push(stored);
+  const { body } = await get(transport, page.id, { deadline });
+  left.splice(left.indexOf(stored), 1);
+  return body;
 }
 
 /**
@@ -438,7 +456,8 @@ export async function shareV2(
   for (const card of shown) {
     const item = await currentCard(transport, card, deadline);
     const { source } = item;
-    if (!isRecord(source) || typeof source.dataset !== "string")
+    const sourceDataset = datasetIdOf(source);
+    if (!isRecord(source) || sourceDataset === undefined)
       return invalid("A card needs a source dataset.");
     // A live page shows a published copy of a card that names its version.
     const copied = latest && "version" in source;
@@ -454,7 +473,7 @@ export async function shareV2(
         return invalid("The card names no exact v2 version to freeze.");
       drawings.push({ revision: item.revision, version });
     }
-    chosen.push({ item, copied, dataset: source.dataset });
+    chosen.push({ item, copied, dataset: sourceDataset });
   }
   const copies = copiesOf(replace);
   const made: string[] = [];
@@ -618,6 +637,11 @@ export async function snapshotV2(
   return await telling(transport, copies, left, async () => {
     const patch = { fix: true, require_snapshot: true };
     const page = await change(transport, edit, patch, left, deadline);
+    // The page is fixed for good, so an error from the read-back says so.
+    left.push(
+      `DFO fixed the page ${edit.page.id} at ${pageUrl(transport, edit.page.id)} as a snapshot ` +
+        "before this error.",
+    );
     const expanded = await readRevision(transport, page, deadline);
     checkPage(expanded, items(page));
     return shareValue(transport, expanded, false, copies);
@@ -760,15 +784,17 @@ function timestamp(value: unknown): Date {
 function itemFrames(page: Component): ServedFields[] {
   return items(page)
     .flatMap((item, index) => {
-      if (!isRecord(item) || !isRecord(item.source) || typeof item.source.dataset !== "string")
-        return [];
+      const specId = isRecord(item) ? datasetIdOf(item.source) : undefined;
+      if (!isRecord(item) || specId === undefined) return [];
       const card = component(item);
-      const specId = item.source.dataset;
       const drawn = isRecord(item.drawn_on) ? item.drawn_on : {};
       const revisions: unknown[] = Array.isArray(item.revisions) ? item.revisions : [];
       const entry = revisions.find((one) => isRecord(one) && one.revision === card.revision);
       const revision = isRecord(entry) ? entry : {};
-      const version = drawn.version ?? item.source.version ?? revision.version;
+      const version =
+        drawn.version ??
+        (isRecord(item.source) ? item.source.version : undefined) ??
+        revision.version;
       const history: unknown[] =
         Array.isArray(item.history) && item.history.length > 0
           ? item.history
@@ -838,9 +864,9 @@ async function historyFrames(
         revision: row.cardRevision,
         deadline,
       });
-      if (!isRecord(body.source) || typeof body.source.dataset !== "string")
+      dataset = datasetIdOf(body.source);
+      if (dataset === undefined)
         return invalid("The saved component revision has no source dataset.");
-      dataset = body.source.dataset;
       datasets.set(key, dataset);
     }
     frames.push(new Served({ ...row, specId: dataset }));
@@ -973,10 +999,7 @@ export async function shownFrameV2(
     shareId: page.id,
     slot: number,
     title: typeof drawing.title === "string" ? drawing.title : null,
-    specId:
-      isRecord(drawing.source) && typeof drawing.source.dataset === "string"
-        ? drawing.source.dataset
-        : drawn.specId,
+    specId: datasetIdOf(drawing.source) ?? drawn.specId,
     contentVersion: drawn.contentVersion,
     on: asked?.day ?? today(),
     newerNow: live,
@@ -991,7 +1014,7 @@ export async function citeVersion(
 ): Promise<ComponentCitation> {
   const citation = await makeComponent(
     transport,
-    { kind: "source", source: { dataset, version }, published: true, cite: true },
+    { kind: "citation", source: { dataset, version } },
     deadline,
   );
   const links = citation.links;

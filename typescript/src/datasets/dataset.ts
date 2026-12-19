@@ -104,6 +104,11 @@ export type Member = {
    *  null when it is pinned, the server did not say, or the client does not know. A saved file
    *  and a provenance record keep the day, which reads back as midnight UTC. */
   readonly heldUntil: Date | null;
+  /** The server's retention value for the version: `temporary`, `kept` or `permanent`, or
+   *  another value a newer server states, as given. A value this client does not list is read as
+   *  `temporary` with no known expiry, so the version is not pinned and has no `heldUntil`.
+   *  Absent when the facts state none; a saved file does not keep it. */
+  readonly retention?: string;
   /** Present when the version came through the `/v2` data path, so its ref member is a
    *  `VersionRefMember`. */
   readonly v2?: true;
@@ -391,6 +396,13 @@ export function heldUntilOf(value: unknown): Date | null {
   return exists && inRange ? date : null;
 }
 
+/** The retention value a manifest serves, as given, or undefined. */
+function servedRetentionState(manifest: Readonly<Record<string, unknown>>): string | undefined {
+  const retention = manifest["retention"];
+  const state = isRecord(retention) ? retention["state"] : undefined;
+  return typeof state === "string" ? state : undefined;
+}
+
 /** A version's retention as its manifest serves it: pinned with no day, or not pinned and held
  *  until the day the server gives, null when it gives none. A manifest without `retention`
  *  leaves both unknown, and a `pinned` that is not a boolean leaves it unknown. */
@@ -499,6 +511,9 @@ function stateOf(members: readonly MemberInput[], options: DatasetOptions): Data
       digest: member.digest,
       rendering: member.rendering,
       ...retention,
+      ...(servedRetentionState(member.manifest) === undefined
+        ? {}
+        : { retention: servedRetentionState(member.manifest)! }),
       ...(member.v2 === true ? { v2: true } : {}),
       ...(member.movedFrom === undefined ? {} : { movedFrom: member.movedFrom }),
     };

@@ -6,3 +6,5 @@ export const PROXY_CODE_STATUSES = {
   route_removed: 410,
   transient_unavailable: 502,
 } as const;
+
+export const PROXY_CODE_CLASSES = { route_removed: "ContractError" } as const;

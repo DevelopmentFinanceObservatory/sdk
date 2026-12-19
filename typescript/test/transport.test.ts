@@ -352,7 +352,7 @@ describe("refusals", () => {
       const error = await transport({ fetch, sleep })
         .request({ path: "/x" })
         .catch((e: unknown) => e);
-      assert.ok(error instanceof errorClassFor("code_from_a_newer_server", status));
+      assert.ok(error instanceof errorClassFor(code, status));
       assert.equal(error.code, code);
       assert.equal(error.retryable, true);
       assert.equal(seen.length, 3);
@@ -397,6 +397,49 @@ describe("refusals", () => {
       assert.equal(error.detail, detail ?? "Refused");
     });
   }
+
+  for (const [members, message] of [
+    [{ parameter: "axis" }, "Unknown axis at ?axis [request_invalid trace=trace-1]"],
+    [{ parameter: "axis", pointer: "/a" }, "Unknown axis at /a [request_invalid trace=trace-1]"],
+    [{ parameter: "" }, "Unknown axis [request_invalid trace=trace-1]"],
+  ] as const) {
+    test(`name the query parameter in ${JSON.stringify(members)}`, async () => {
+      const { fetch } = mockFetch(
+        problem({ code: "request_invalid", status: 400, detail: "Unknown axis", ...members }),
+      );
+      const error = await transport({ fetch })
+        .request({ path: "/x" })
+        .catch((e: unknown) => e);
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.message, message);
+    });
+  }
+
+  test("keep a derive step refusal's cause in its problem document", async () => {
+    const { fetch } = mockFetch(
+      problem({
+        code: "derive_step_invalid",
+        status: 422,
+        detail: "Step 2 has no such column.",
+        cause: "derive_column_unknown",
+      }),
+    );
+    const error = await transport({ fetch })
+      .request({ path: "/x" })
+      .catch((e: unknown) => e);
+    assert.ok(error instanceof InvalidRequestError);
+    assert.equal(error.code, "derive_step_invalid");
+    assert.equal((error.problem as Record<string, unknown>)["cause"], "derive_column_unknown");
+  });
+
+  test("map an unsupported media type to InvalidRequestError", async () => {
+    const { fetch } = mockFetch(problem({ code: "unsupported_media_type", status: 415 }));
+    const error = await transport({ fetch })
+      .request({ path: "/x" })
+      .catch((e: unknown) => e);
+    assert.ok(error instanceof InvalidRequestError);
+    assert.equal(error.status, 415);
+  });
 
   // A coded body with no detail shows its title, else its legacy error, else the status.
   for (const [body, message, detail] of [

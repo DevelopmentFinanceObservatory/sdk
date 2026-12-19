@@ -91,39 +91,39 @@
      "kind": "recipient",
      "label": "Kenya",
      "node": "country/KEN",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "measure",
      "label": "external debt service",
      "node": "amount",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "how:idsCreditorType",
      "kind": "slot",
      "label": "multilateral creditors",
      "node": "IDSCreditorTypeMLAT",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "when:",
      "kind": "period",
      "label": "2015 to 2020",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "unit:",
      "kind": "unit",
      "label": "Current US dollars",
      "node": "CurrencyUSD",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "source",
      "label": "World Bank International Debt Statistics (IDS)",
      "node": "provenance/WorldBankInternationalDebtStatistics",
-     "role": "served"
+     "origin": "served"
     },
     {
      "exact": true,
@@ -246,38 +246,38 @@
      "about": "where:",
      "kind": "place",
      "label": "Germany",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "measure",
      "label": "gross national income",
      "node": "primaryIncome",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "when:",
      "kind": "period",
      "label": "2015 to 2022",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "unit:",
      "kind": "unit",
      "label": "Current US dollars",
      "node": "CurrencyUSD",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "source",
      "label": "OECD DAC1",
      "node": "provenance/OECDDAC1",
-     "role": "provider_reported"
+     "origin": "provider_reported"
     },
     {
      "kind": "place",
      "label": "Germany",
      "node": "country/DEU",
-     "role": "asked"
+     "origin": "asked"
     }
    ],
    "question": "gross national income",

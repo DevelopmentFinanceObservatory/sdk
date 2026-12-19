@@ -10,6 +10,7 @@ import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { Transport } from "../src/http/transport.ts";
 import { json, mockFetch, problem, recordingSleep } from "./support.ts";
+import { served } from "./served.ts";
 
 const BASE = "https://api.example.org/api";
 
@@ -431,12 +432,12 @@ describe("request", () => {
     ["arrayBuffer alone", { arrayBuffer: () => Promise.resolve(body.buffer) }],
   ] as const) {
     test(`reads a Response from another fetch implementation, with ${name}`, async () => {
-      const fetch = (() =>
+      const fetch = served((() =>
         Promise.resolve({
           status: 200,
           headers: new ForeignHeaders(),
           ...read,
-        })) as unknown as typeof globalThis.fetch;
+        })) as unknown as typeof globalThis.fetch);
       const response = await client(fetch).request("GET", "/x");
       assert.equal(response.status, 200);
       assert.deepEqual(response.json(), { ok: true });
@@ -445,10 +446,10 @@ describe("request", () => {
 
   test("refuses a fetch option's value that is not a Response, with no retry", async () => {
     let calls = 0;
-    const fetch = (() => {
+    const fetch = served((() => {
       calls += 1;
       return Promise.resolve({ ok: true });
-    }) as unknown as typeof globalThis.fetch;
+    }) as unknown as typeof globalThis.fetch);
     await assert.rejects(client(fetch).request("GET", "/x"), {
       name: "InvalidRequestError",
       code: "invalid_argument",

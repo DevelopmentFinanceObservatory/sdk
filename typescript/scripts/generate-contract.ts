@@ -245,21 +245,33 @@ export function renderWarningCodes(codesText: string): Record<string, unknown> {
   return { CLIENT_WARNING_CODES: Object.fromEntries(classes) };
 }
 
-/** The proxy's codes with their statuses. A proxy code with a row in `actions.json` would take
- *  that row's class in place of its status's, so generation refuses one. */
+/** The proxy's codes with their statuses, and the class name of each row that names one. A row
+ *  that names a class may not share its code with a row in `actions.json`, which would take
+ *  that row's class. */
 export function renderProxyCodes(codesText: string, actionsText: string): Record<string, unknown> {
-  const { codes } = JSON.parse(codesText) as { codes: { code: string; status: number }[] };
+  const { codes } = JSON.parse(codesText) as {
+    codes: { code: string; status: number; class?: string }[];
+  };
   const actions = new Set(
     (JSON.parse(actionsText) as { codes: { code: string }[] }).codes.map((row) => row.code),
   );
   if (codes.length === 0) throw new Error("proxy-codes.json lists no codes");
   const statuses = new Map<string, number>();
+  const classes = new Map<string, string>();
   for (const row of codes) {
     if (statuses.has(row.code)) throw new Error(`proxy-codes.json lists ${row.code} twice`);
-    if (actions.has(row.code)) throw new Error(`proxy code ${row.code} has a row in actions.json`);
+    if (row.class !== undefined) {
+      if (actions.has(row.code)) {
+        throw new Error(`proxy code ${row.code} names a class and has a row in actions.json`);
+      }
+      classes.set(row.code, row.class);
+    }
     statuses.set(row.code, row.status);
   }
-  return { PROXY_CODE_STATUSES: Object.fromEntries(statuses) };
+  return {
+    PROXY_CODE_STATUSES: Object.fromEntries(statuses),
+    PROXY_CODE_CLASSES: Object.fromEntries(classes),
+  };
 }
 
 /** The reading slots of the reading-order rule, each the names that fill it in order. */

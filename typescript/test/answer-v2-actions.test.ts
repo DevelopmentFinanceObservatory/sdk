@@ -41,6 +41,7 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -387,12 +388,7 @@ describe("choose", () => {
   }
 
   test("a problem from Search raises by its action", async () => {
-    const { answer } = await answerOver(
-      "search-2.json",
-      json({ code: "dataset_unknown", action: "fix", status: 404 }, 404, {
-        "content-type": "application/problem+json",
-      }),
-    );
+    const { answer } = await answerOver("search-2.json", () => v2Problem("dataset_unknown"));
     await assert.rejects(answer.choose(0), (error: unknown) => {
       assert.ok(error instanceof Error && "code" in error);
       assert.equal(error.code, "dataset_unknown");
@@ -712,7 +708,7 @@ const FILE = new Uint8Array(
 /** Route 8's facts for the latest version of `dataset`. */
 const factsOf = (dataset: string): Body => ({
   id: VERSION,
-  dataset,
+  dataset: { id: dataset, href: `/v2/datasets/${dataset}` },
   built_at: "2026-12-12T11:30:00Z",
   release: "a".repeat(64),
   sentence: "Kenya's external debt stocks.",
@@ -730,8 +726,7 @@ const factsOf = (dataset: string): Body => ({
       state: "stored",
     },
   },
-  kept: false,
-  permanent: false,
+  retention: "temporary",
   expires_at: "2027-01-11T11:30:00Z",
 });
 
@@ -969,10 +964,10 @@ describe("an answer whose part is described in place", () => {
     const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
     const kept = { code: "kept", severity: "warn", detail: "Of the question." };
     const added = { code: "added", severity: "warn", detail: "Of the dataset." };
-    const derive = { method: "POST", href: "/v2/datasets" };
+    const derive = { method: "POST", href: "/v2/datasets", body_schema: "DatasetCreateRequest" };
     const others = [
       { method: "GET", href: "/v2/datasets" },
-      { ...derive, body: { spec_id: chosen } },
+      { method: "POST", href: "/v2/datasets", body: { spec_id: chosen } },
     ];
     const stepped = structuredClone(fixture);
     partsOf(stepped)[1]!["steps"] = [{ verb: "rank", phrase: "top 5" }];
@@ -1008,8 +1003,14 @@ describe("format 4 and the reader", () => {
     assert.deepEqual(read.toJSON(), answer.toJSON());
   });
 
-  test("an unknown answer status is a contract violation", async () => {
-    const body = { ...(await v2Of("search-1.json")), status: "maybe" };
+  test("an unlisted answer status reads as mixed", async () => {
+    const body = { ...(await v2Of("search-1.json")), status: "partial" };
+    const answer = answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q");
+    assert.equal(answer.status, "mixed");
+  });
+
+  test("an answer status that is not a string is a contract violation", async () => {
+    const body = { ...(await v2Of("search-1.json")), status: 7 };
     assert.throws(
       () => answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q"),
       (error: unknown) => error instanceof ContractError && error.code === "contract_violation",

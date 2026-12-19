@@ -17,12 +17,15 @@ import {
   DfoTimeoutError,
   InvalidRequestError,
   NotFoundError,
+  PermissionDeniedError,
   VersionUnavailableError,
 } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
+import { offContract, served } from "./served.ts";
+import { etag, v2Problem, versionFacts } from "./v2-bodies.ts";
 import { contractJson, recordedJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
@@ -67,8 +70,9 @@ const ownership =
 /** How many times a message states who can withdraw a component. */
 const rules = (message: string): number => [...message.matchAll(ownership)].length;
 
-const problem = (status: number, code: string): Response =>
-  Response.json({ status, code }, { status });
+const problem = (status: number, code: string): Response => v2Problem(code, { status });
+const unreadable = (response: Response): Response =>
+  offContract("a write answered with a body the client cannot read", response);
 
 /**
  * The `/v2` component routes over components held in memory, and what each path in `versions`
@@ -108,7 +112,7 @@ class PageServer {
           this.now += ms;
           return Promise.resolve();
         },
-        fetch: async (target, init) => this.reply(new Request(target, init)),
+        fetch: served(async (target, init) => this.reply(new Request(target, init))),
         ...options,
       }),
     );
@@ -157,12 +161,12 @@ class PageServer {
     if (fault === "lost") throw new TypeError("the connection closed");
     if (fault === "full") return problem(503, "capacity_exhausted");
     if (fault === "undrawn")
-      return Response.json(
-        { status: 410, code: "version_withdrawn", current: '"withdraw-it"' },
-        { status: 410 },
-      );
+      return v2Problem("version_withdrawn", { current: etag("withdraw-it") });
     if (fault === "garbled" || fault === "shapeless")
-      return new Response(fault === "garbled" ? "<p>" : "{}", { status: 201 });
+      // The write's own status, with a body the client cannot read.
+      return unreadable(
+        new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
+      );
     return answer;
   }
 
@@ -185,17 +189,14 @@ class PageServer {
     if (request.method === "PATCH") this.beforePatch?.(id);
     const body = this.bodies.get(id)!;
     const undrawable = this.undrawable.has(id);
-    const etag = undrawable ? `"withdraw-${id}"` : `"${id}-${body.revision}"`;
+    const tag = undrawable ? etag("withdraw", id) : etag(id, body.revision);
     if (undrawable && request.method === "GET")
-      return Response.json(
-        { status: 410, code: "version_withdrawn", current: etag },
-        { status: 410, headers: { etag } },
-      );
+      return v2Problem("version_withdrawn", { current: tag }, { etag: tag });
     if (request.method === "GET") {
       const items = expand ? { items: body.items!.map((item) => this.#drawn(item, id)) } : {};
-      return Response.json({ ...this.#plain(id), ...items }, { headers: { etag } });
+      return Response.json({ ...this.#plain(id), ...items }, { headers: { etag: tag } });
     }
-    if (request.headers.get("if-match") !== etag) return problem(412, "edit_conflict");
+    if (request.headers.get("if-match") !== tag) return problem(412, "edit_conflict");
     if (request.method === "DELETE") {
       this.withdrawn.add(id);
       return new Response(null, { status: 204 });
@@ -213,7 +214,9 @@ class PageServer {
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     const { dataset, version = latest } = body.source!;
     const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
-    return { ...shown, drawn_on: { version: latest }, links };
+    // A response names the dataset as a reference, a request by its id.
+    const source = { ...body.source!, dataset: { id: dataset, href: `/v2/datasets/${dataset}` } };
+    return { ...shown, source, drawn_on: { version: latest }, links };
   }
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
@@ -348,12 +351,15 @@ test("a page reply without live is refused before the edit", async () => {
   const page = await server.client().share(card, { latest: true });
   server.calls = [];
   const client = server.client({
-    fetch: async (target, init) => {
+    fetch: served(async (target, init) => {
       const answer = await server.reply(new Request(target, init));
       const body = (await answer.json()) as Record<string, unknown>;
       delete body.live;
-      return Response.json(body, answer);
-    },
+      return offContract(
+        "a page read without live, which the client refuses",
+        Response.json(body, answer),
+      );
+    }),
   });
   await assert.rejects(client.share(card, { latest: true, replace: page.url }), (error) => {
     assert(error instanceof DfoError);
@@ -439,6 +445,7 @@ for (const kind of ["card", "page"]) {
     await assert.rejects(create, (error) => {
       assert(error instanceof DfoError);
       assert.equal(error.code, "subject_inactive");
+      assert(error instanceof PermissionDeniedError);
       assert(error.message.includes(`${site}/v2/components?owner=me`), error.message);
       return true;
     });
@@ -525,11 +532,11 @@ test("unshare returns when a concurrent call withdrew the rest", async () => {
   const share = await client.share(await client.cards.line(stored), { latest: true });
   server.faults["DELETE card"] = ["forbidden"];
   const late = server.client({
-    fetch: async (target, init) => {
+    fetch: served(async (target, init) => {
       const answer = await server.reply(new Request(target, init));
       if (answer.status === 403) await client.unshare(share);
       return answer;
-    },
+    }),
   });
   await late.unshare(share);
   assert.deepEqual(server.liveCards, []);
@@ -599,7 +606,7 @@ test("each concurrent share tells of its own create", async () => {
       const name = caller.getStore();
       return name ? { authorization: `Bearer ${name}` } : {};
     },
-    fetch: async (target, init) => {
+    fetch: served(async (target, init) => {
       const request = new Request(target, init);
       if (!armed || request.method !== "POST") return server.reply(request);
       const name = request.headers.get("authorization") ?? "";
@@ -612,7 +619,7 @@ test("each concurrent share tells of its own create", async () => {
       refuse();
       const [status, code] = REFUSALS[name === "" ? "forbidden" : "spent"];
       return problem(status, code);
-    },
+    }),
   });
   const line = await client.cards.line(stored);
   armed = true;
@@ -664,6 +671,11 @@ for (const [call, request, faults, left] of failing) {
       message,
     );
     assert.equal(
+      message.includes(`DFO fixed the page ${live.id} at ${live.url} as a snapshot`),
+      call === "snapshot" && request === "GET expand",
+      message,
+    );
+    assert.equal(
       server.writes.some((write) => write.startsWith("DELETE")),
       call === "unshare",
     );
@@ -706,7 +718,7 @@ for (const format of ["parquet", "csv"] as const) {
       const id = moved ? latest : member.contentVersion;
       const path = `/v2/datasets/${dataset}/versions/${id}`;
       server.versions.set(memberPath, moves(path));
-      server.versions.set(path, () => Response.json({ id, dataset, files }));
+      server.versions.set(path, () => Response.json(versionFacts(dataset, id, { files })));
       const reading = { ...member, rendering: { ...member.rendering, format } };
       const url = await server.client().fileUrl(reading);
       assert.equal(url, `${site}${path}/data?format=${format}`);
@@ -718,7 +730,7 @@ for (const format of ["parquet", "csv"] as const) {
 
 test("fileUrl refuses a format the version does not hold", async () => {
   const server = new PageServer();
-  const facts = { id: member.contentVersion, dataset: member.spec.spec_id, files };
+  const facts = versionFacts(member.spec.spec_id, member.contentVersion, { files });
   server.versions.set(memberPath, () => Response.json(facts));
   const reading = { ...member, rendering: { ...member.rendering, bundle: true } };
   const error = await failure(server.client().fileUrl(reading));
@@ -730,10 +742,8 @@ test("fileUrl refuses a format the version does not hold", async () => {
 
 test("fileUrl of an expired version throws and rebuilds nothing", async () => {
   const server = new PageServer();
-  const next = [{ method: "POST", href: `${versionsPath}?rebuild=${member.contentVersion}` }];
-  server.versions.set(memberPath, () =>
-    Response.json({ status: 410, code: "version_expired", action: "fix", next }, { status: 410 }),
-  );
+  const next = [{ method: "POST", href: versionsPath, body: { rebuild: member.contentVersion } }];
+  server.versions.set(memberPath, () => v2Problem("version_expired", { next }));
   await assert.rejects(server.client().fileUrl(member), VersionUnavailableError);
   assert.deepEqual(server.calls, ["GET version"]);
 });
@@ -741,14 +751,18 @@ test("fileUrl of an expired version throws and rebuilds nothing", async () => {
 test("a citation opens with the dataset's sentence", async () => {
   const server = new PageServer();
   server.versions.set(memberPath, () =>
-    Response.json({
-      id: member.contentVersion,
-      dataset: member.spec.spec_id,
-      sentence: "Population of Kenya, 2018 to 2023, from WDI.",
-      citation: [{ source: "World Bank" }],
-    }),
+    Response.json(
+      versionFacts(member.spec.spec_id, member.contentVersion, {
+        sentence: "Population of Kenya, 2018 to 2023, from WDI.",
+        citation: [{ source: "World Bank" }],
+      }),
+    ),
   );
   const citation = await server.client().cite(stored);
+  assert.deepEqual(
+    [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
+    [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
+  );
   assert.equal(citation.url, `${site}${memberPath}`);
   assert.equal(
     citation.text,
