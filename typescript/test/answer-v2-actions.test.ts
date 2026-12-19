@@ -712,7 +712,7 @@ const FILE = new Uint8Array(
 /** Route 8's facts for the latest version of `dataset`. */
 const factsOf = (dataset: string): Body => ({
   id: VERSION,
-  dataset,
+  dataset: { id: dataset, href: `/v2/datasets/${dataset}` },
   built_at: "2026-12-12T11:30:00Z",
   release: "a".repeat(64),
   sentence: "Kenya's external debt stocks.",
@@ -730,8 +730,7 @@ const factsOf = (dataset: string): Body => ({
       state: "stored",
     },
   },
-  kept: false,
-  permanent: false,
+  retention: "temporary",
   expires_at: "2027-01-11T11:30:00Z",
 });
 
@@ -969,10 +968,10 @@ describe("an answer whose part is described in place", () => {
     const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
     const kept = { code: "kept", severity: "warn", detail: "Of the question." };
     const added = { code: "added", severity: "warn", detail: "Of the dataset." };
-    const derive = { method: "POST", href: "/v2/datasets" };
+    const derive = { method: "POST", href: "/v2/datasets", body_schema: "DatasetCreateRequest" };
     const others = [
       { method: "GET", href: "/v2/datasets" },
-      { ...derive, body: { spec_id: chosen } },
+      { method: "POST", href: "/v2/datasets", body: { spec_id: chosen } },
     ];
     const stepped = structuredClone(fixture);
     partsOf(stepped)[1]!["steps"] = [{ verb: "rank", phrase: "top 5" }];

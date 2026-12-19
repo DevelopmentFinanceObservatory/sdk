@@ -52,7 +52,8 @@ const ROLE_TEXT: Readonly<Record<string, string>> = { origin: "from", destinatio
 /** The warning Search gives a `time_text` it cannot read, which then reads every year. */
 const TIME_TEXT_NOT_PARSED = "time_text_not_parsed";
 
-type ParsedPart = ParsedInput["parts"][number];
+// The wire leaves `parts` optional; the input this module builds always holds them.
+type ParsedPart = NonNullable<ParsedInput["parts"]>[number];
 
 /**
  * The parsed Search input for a search by codes: one separate part per code, each with the same

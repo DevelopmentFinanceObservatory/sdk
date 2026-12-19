@@ -479,11 +479,11 @@ _READ_AGAINST = ("release", "as_of")
 
 def _derives(request: Mapping[str, Any]) -> bool:
     """Whether a `next` request of an answer is a derive, whose body the caller
-    writes: a POST to the datasets route without a body."""
+    writes to the `DatasetCreateRequest` schema: a POST to the datasets route."""
     return (
         request.get("method") == "POST"
         and request.get("href") == "/v2/datasets"
-        and request.get("body") is None
+        and request.get("body_schema") == "DatasetCreateRequest"
     )
 
 
@@ -993,6 +993,7 @@ def _refusal(value: object, pointer: str) -> Refusal | None:
                 method=item["method"],
                 href=item["href"],
                 body=body if isinstance(body := item.get("body"), Mapping) else None,
+                body_schema=_text(item.get("body_schema")),
             )
             for item in _objects(value.get("next"))
             if isinstance(item.get("method"), str) and isinstance(item.get("href"), str)

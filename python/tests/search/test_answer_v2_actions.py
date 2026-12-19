@@ -791,10 +791,18 @@ async def test_a_part_in_place_keeps_both_answers_warnings_and_drops_its_next() 
     candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
     kept = {"code": "kept", "severity": "warn", "detail": "Of the question."}
     added = {"code": "added", "severity": "warn", "detail": "Of the dataset."}
-    derive = {"method": "POST", "href": "/v2/datasets"}
+    derive = {
+        "method": "POST",
+        "href": "/v2/datasets",
+        "body_schema": "DatasetCreateRequest",
+    }
     others = [
         {"method": "GET", "href": "/v2/datasets"},
-        {**derive, "body": {"spec_id": candidate}},
+        {
+            "method": "POST",
+            "href": "/v2/datasets",
+            "body": {"spec_id": candidate},
+        },
     ]
     stepped = copy.deepcopy(asked)
     stepped["parts"][1]["steps"] = [{"verb": "rank", "phrase": "top 5"}]

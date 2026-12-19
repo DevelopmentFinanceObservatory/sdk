@@ -482,12 +482,12 @@ export function replacePart(
   return body;
 }
 
-/** Whether a `next` request of an answer is a derive, whose body the caller writes: a POST to
- *  the datasets route without a body. */
+/** Whether a `next` request of an answer is a derive, whose body the caller writes to the
+ *  `DatasetCreateRequest` schema: a POST to the datasets route. */
 const derives = (request: Readonly<Record<string, unknown>>): boolean =>
   request["method"] === "POST" &&
   request["href"] === "/v2/datasets" &&
-  (request["body"] ?? null) === null;
+  request["body_schema"] === "DatasetCreateRequest";
 
 /** The top-level members of a `/v2` answer that name what all its parts were read against. */
 const READ_AGAINST: readonly string[] = ["release", "as_of"];

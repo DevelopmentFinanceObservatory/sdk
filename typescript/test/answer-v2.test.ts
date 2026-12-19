@@ -196,6 +196,19 @@ describe("the generated fixtures", () => {
     });
   }
 
+  test("a next request keeps the schema its body is written to", async () => {
+    const body = await v2Of("search-catalogue.json");
+    const refusal = body["refusal"] as { next: unknown[] };
+    refusal.next.push({
+      method: "POST",
+      href: "/v2/datasets",
+      body_schema: "DatasetCreateRequest",
+    });
+    const answer = answerFromV2Body(body, offline(), String(body["question"]));
+    const template = answer.refusal?.next[1];
+    assert.deepEqual([template?.body, template?.bodySchema], [null, "DatasetCreateRequest"]);
+  });
+
   test("a declined answer keeps its refusal and next request", async () => {
     const body = await v2Of("search-catalogue.json");
     const answer = answerFromV2Body(body, offline(), String(body["question"]));
