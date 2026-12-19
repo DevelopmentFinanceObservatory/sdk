@@ -842,7 +842,7 @@ def _unlisted_reason(part: dict[str, Any]) -> None:
 
 def _proxy_reason(part: dict[str, Any]) -> None:
     # A code the website proxy answers itself, which actions.json does not list.
-    part["no_data"]["reason"] = "rate_limited"
+    part["no_data"]["reason"] = "transient_unavailable"
 
 
 @pytest.mark.parametrize(
@@ -850,7 +850,7 @@ def _proxy_reason(part: dict[str, Any]) -> None:
     [
         (_unsupported, InvalidRequestError, "recipe_not_declared"),
         (_unlisted_reason, DfoError, "rate_table_retired"),
-        (_proxy_reason, DfoError, "rate_limited"),
+        (_proxy_reason, DfoError, "transient_unavailable"),
     ],
     ids=["unsupported", "unlisted-reason", "proxy-code"],
 )

@@ -138,7 +138,7 @@ def facts(
     severity: str = "info",
 ) -> dict[str, Any]:
     """Route 8's facts for `VERSION`, or route 10's when `stored`, which have no
-    retention and no file state. Their warning is at `severity`, and only one
+    file state. Their warning is at `severity`, and only one
     above `info` is issued."""
     parquet_file: dict[str, Any] = {
         "href": f"/v2/datasets/{dataset}/versions/{VERSION}/data?format=parquet",
@@ -147,7 +147,7 @@ def facts(
     }
     body: dict[str, Any] = {
         "id": VERSION,
-        "dataset": dataset,
+        "dataset": {"id": dataset, "href": f"/v2/datasets/{dataset}"},
         "built_at": "2026-12-12T11:30:00Z",
         "release": "a" * 64,
         "sentence": SENTENCE,
@@ -171,19 +171,24 @@ def facts(
             }
         ],
         "files": {"parquet": parquet_file},
+        "retention": "temporary",
+        "expires_at": "2027-01-11T11:30:00Z",
     }
     if not stored:
         parquet_file["state"] = "stored"
-        body |= {
-            "kept": False,
-            "permanent": False,
-            "expires_at": "2027-01-11T11:30:00Z",
-        }
     return body
 
 
 def job(status: str, **members: Any) -> dict[str, Any]:
-    return {"id": JOB, "kind": "build", "dataset": DATASET, "status": status, **members}
+    done = status in ("succeeded", "failed")
+    return {
+        "id": JOB,
+        "kind": "build",
+        "dataset": {"id": DATASET},
+        "status": status,
+        "done": done,
+        **members,
+    }
 
 
 def problem_response(
@@ -273,8 +278,73 @@ async def test_a_job_is_followed_to_its_version_without_a_second_request() -> No
         f"GET {SIGNED}",
     ]
     assert [r.headers.get("prefer") for r in server.requests[1:3]] == ["wait=60"] * 2
-    # Route 10's facts say nothing of retention.
-    assert_version(got, pinned=None)
+    assert_version(got)
+
+
+@pytest.mark.parametrize(
+    ("retention", "expires_at", "pinned", "held_until"),
+    [
+        ("temporary", "2027-01-11T11:30:00Z", False, date(2027, 1, 11)),
+        ("kept", None, False, None),
+        ("permanent", None, True, None),
+        ("held_for_review", None, False, None),
+    ],
+    ids=["temporary", "kept", "permanent", "unknown"],
+)
+async def test_retention_is_pinned_for_permanent_only_and_held_until_for_temporary(
+    retention: str, expires_at: str | None, pinned: bool, held_until: date | None
+) -> None:
+    body = facts() | {"retention": retention}
+    body.pop("expires_at")
+    if expires_at:
+        body["expires_at"] = expires_at
+    server = Server(json_response(200, body), redirect(), parquet(FILE))
+    async with make(server) as transport:
+        got = await fetch_version(transport, DATASET)
+    (member,) = got.members
+    assert (member.pinned, member.held_until) == (pinned, held_until)
+
+
+@pytest.mark.parametrize(
+    ("members", "outcome"),
+    [
+        ({"status": "cancelling", "done": False}, "polls"),
+        (
+            {
+                "status": "cancelled",
+                "done": True,
+                "problem": {"code": "build_cancelled", "action": "retry"},
+            },
+            "raises",
+        ),
+        ({"status": "cancelled", "done": True}, "contract_violation"),
+        ({"status": "cancelled", "done": None}, "contract_violation"),
+    ],
+    ids=["not-done", "done-with-problem", "done-without-problem", "no-done"],
+)
+async def test_a_job_in_an_unknown_status_is_read_by_done(
+    members: dict[str, Any], outcome: str
+) -> None:
+    finished = job("succeeded", result={"version": VERSION, "href": VERSION_URL})
+    server = Server(
+        json_response(202, job("running")),
+        json_response(200, job(**members)),
+        json_response(200, finished),
+        json_response(200, facts(stored=True)),
+        redirect(),
+        parquet(FILE),
+    )
+    async with make(server) as transport:
+        if outcome == "polls":
+            await fetch_version(transport, DATASET)
+            assert len(server.requests) == 6
+            return
+        with pytest.raises(DfoError) as caught:
+            await fetch_version(transport, DATASET)
+    assert caught.value.code == (
+        "build_cancelled" if outcome == "raises" else "contract_violation"
+    )
+    assert len(server.requests) == 2
 
 
 async def test_a_poll_delay_is_capped_at_the_time_the_call_has_left() -> None:
@@ -431,13 +501,14 @@ async def test_facts_without_a_parquet_or_ids_are_refused(
     assert caught.value.code == "contract_violation"
 
 
-REBUILD = f"POST {VERSIONS}?rebuild={VERSION}"
+REBUILD = f"POST {VERSIONS}"
 VERSIONS_PATH = f"/v2/datasets/{DATASET}/versions"
 
 
 def expired(
-    href: str = f"/v2/datasets/{DATASET}/versions?rebuild={VERSION}",
+    href: str = VERSIONS_PATH,
     method: str = "POST",
+    body: dict[str, str] | None = None,
 ) -> httpx2.Response:
     return problem_response(
         410,
@@ -445,7 +516,11 @@ def expired(
         "fix",
         next=[
             {"method": "GET", "href": f"/v2/datasets/{DATASET}"},
-            {"method": method, "href": href},
+            {
+                "method": method,
+                "href": href,
+                "body": {"rebuild": VERSION} if body is None else body,
+            },
         ],
     )
 
@@ -460,7 +535,7 @@ async def test_an_expired_exact_version_rebuilds_through_next() -> None:
         f"GET {ROWS}?format=parquet",
         f"GET {SIGNED}",
     ]
-    assert server.requests[1].content == b"{}"
+    assert json.loads(server.requests[1].content) == {"rebuild": VERSION}
     assert server.requests[1].headers["prefer"] == "wait=60"
     assert_version(got)
 
@@ -508,28 +583,28 @@ async def test_a_rebuild_of_another_version_raises_and_downloads_nothing() -> No
 
 
 @pytest.mark.parametrize(
-    ("href", "method"),
+    ("href", "method", "body"),
     [
-        (f"https://elsewhere.example{VERSIONS_PATH}?rebuild={VERSION}", "POST"),
-        (f"{VERSIONS_PATH}?rebuild=cv_{'6' * 32}", "POST"),
-        (VERSIONS_PATH, "POST"),
-        (f"{VERSIONS_PATH}?rebuild={VERSION}&rebuild={VERSION}", "POST"),
-        (f"{VERSIONS_PATH}/{VERSION}/data?rebuild={VERSION}", "POST"),
-        (f"{VERSIONS_PATH}?rebuild={VERSION}", "GET"),
+        (f"https://elsewhere.example{VERSIONS_PATH}", "POST", None),
+        (VERSIONS_PATH, "POST", {"rebuild": f"cv_{'6' * 32}"}),
+        (VERSIONS_PATH, "POST", {}),
+        (f"{VERSIONS_PATH}?rebuild={VERSION}", "POST", None),
+        (f"{VERSIONS_PATH}/{VERSION}/data", "POST", None),
+        (VERSIONS_PATH, "GET", None),
     ],
     ids=[
         "another-origin",
         "another-cv",
         "no-rebuild",
-        "two-rebuild-values",
+        "rebuild-in-query",
         "rows-path",
         "get",
     ],
 )
 async def test_an_expired_version_without_its_rebuild_in_next_raises(
-    href: str, method: str
+    href: str, method: str, body: dict[str, str] | None
 ) -> None:
-    server = Server(expired(href, method))
+    server = Server(expired(href, method, body))
     async with make(server) as transport:
         with pytest.raises(VersionUnavailableError) as caught:
             await fetch_version(transport, DATASET, version=VERSION)

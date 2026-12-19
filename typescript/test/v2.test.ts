@@ -89,7 +89,7 @@ function facts({
   };
   return {
     id: VERSION,
-    dataset,
+    dataset: { id: dataset, href: `/v2/datasets/${dataset}` },
     built_at: "2026-12-12T11:30:00Z",
     release: "a".repeat(64),
     sentence: SENTENCE,
@@ -113,15 +113,17 @@ function facts({
       },
     ],
     files: { parquet: stored ? parquet : { ...parquet, state: "stored" } },
-    ...(stored ? {} : { kept: false, permanent: false, expires_at: "2027-01-11T11:30:00Z" }),
+    retention: "temporary",
+    expires_at: "2027-01-11T11:30:00Z",
   };
 }
 
 const job = (status: string, members: Record<string, unknown> = {}) => ({
   id: JOB,
   kind: "build",
-  dataset: DATASET,
+  dataset: { id: DATASET },
   status,
+  done: status === "succeeded" || status === "failed",
   ...members,
 });
 
@@ -243,9 +245,60 @@ describe("a /v2 fetch", () => {
       seen.slice(1, 3).map((request) => request.headers.get("prefer")),
       ["wait=60", "wait=60"],
     );
-    // Route 10's facts say nothing of retention.
-    await assertVersion(data, { pinned: null });
+    await assertVersion(data);
   });
+
+  for (const [name, retention, expiresAt, pinned, heldUntil] of [
+    ["temporary", "temporary", "2027-01-11T11:30:00Z", false, new Date("2027-01-11T00:00:00Z")],
+    ["kept", "kept", undefined, false, null],
+    ["permanent", "permanent", undefined, true, null],
+    ["an unknown value", "held_for_review", undefined, false, null],
+  ] as const) {
+    test(`reads ${name} retention as pinned ${pinned}`, async () => {
+      const rest = { ...facts(), expires_at: undefined };
+      const body = {
+        ...rest,
+        retention,
+        ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+      };
+      const { fetch } = mockFetch(json(body), signedRedirect, file());
+      const data = await fetchVersion(transportOf(fetch), DATASET);
+      const [member] = data.members;
+      assert.ok(member !== undefined && "spec" in member);
+      assert.deepEqual([member.pinned, member.heldUntil], [pinned, heldUntil]);
+    });
+  }
+
+  for (const [name, members, outcome] of [
+    ["is not done", { status: "cancelling", done: false }, "polls"],
+    [
+      "is done with a problem",
+      { status: "cancelled", done: true, problem: { code: "build_cancelled", action: "retry" } },
+      "build_cancelled",
+    ],
+    ["is done with no problem", { status: "cancelled", done: true }, "contract_violation"],
+    ["has no done", { status: "cancelled", done: null }, "contract_violation"],
+  ] as const) {
+    test(`reads a job in an unknown status that ${name} by done`, async () => {
+      const finished = job("succeeded", { result: { version: VERSION, href: VERSION_URL } });
+      const { fetch, seen } = mockFetch(
+        json(job("running"), 202),
+        json(job("running", members), 200),
+        json(finished, 200),
+        json(facts({ stored: true })),
+        signedRedirect,
+        file(),
+      );
+      if (outcome === "polls") {
+        await fetchVersion(transportOf(fetch), DATASET);
+        assert.equal(seen.length, 6);
+        return;
+      }
+      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+      assert.equal(error.code, outcome);
+      assert.equal(seen.length, 2);
+    });
+  }
 
   test("caps a poll delay at the time the call has left", async () => {
     const { sleep, waits } = recordingSleep();
@@ -604,20 +657,17 @@ describe("an expired exact version", () => {
     {
       next: [
         { method: "GET", href: `/v2/datasets/${DATASET}` },
-        {
-          method: "POST",
-          href: `/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
-        },
+        { method: "POST", href: `/v2/datasets/${DATASET}/versions`, body: { rebuild: VERSION } },
       ],
     },
   );
-  const rebuild = `POST ${VERSIONS}?rebuild=${VERSION}`;
+  const rebuild = `POST ${VERSIONS}`;
 
   test("an expired exact version rebuilds through next", async () => {
     const { fetch, seen } = mockFetch(expired, json(facts(), 201), signedRedirect, file());
     const data = await fetchVersion(transportOf(fetch), DATASET, { version: VERSION });
     assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild, `GET ${ROWS}`, `GET ${SIGNED}`]);
-    assert.equal(seen[1]!.body, "{}");
+    assert.deepEqual(JSON.parse(seen[1]!.body as string), { rebuild: VERSION });
     assert.equal(seen[1]!.headers.get("prefer"), "wait=60");
     await assertVersion(data);
   });
@@ -660,19 +710,20 @@ describe("an expired exact version", () => {
   });
 
   const versions = `/v2/datasets/${DATASET}/versions`;
+  const rebuilding = { rebuild: VERSION };
   for (const [name, next] of [
     [
       "another origin",
-      { method: "POST", href: `https://elsewhere.example${versions}?rebuild=${VERSION}` },
+      { method: "POST", href: `https://elsewhere.example${versions}`, body: rebuilding },
     ],
-    ["another cv_", { method: "POST", href: `${versions}?rebuild=cv_${"6".repeat(32)}` }],
-    ["no rebuild=", { method: "POST", href: versions }],
+    ["another cv_", { method: "POST", href: versions, body: { rebuild: `cv_${"6".repeat(32)}` } }],
+    ["no rebuild", { method: "POST", href: versions, body: {} }],
     [
-      "two rebuild= values",
-      { method: "POST", href: `${versions}?rebuild=${VERSION}&rebuild=${VERSION}` },
+      "rebuild in the query",
+      { method: "POST", href: `${versions}?rebuild=${VERSION}`, body: rebuilding },
     ],
-    ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data?rebuild=${VERSION}` }],
-    ["a GET", { method: "GET", href: `${versions}?rebuild=${VERSION}` }],
+    ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data`, body: rebuilding }],
+    ["a GET", { method: "GET", href: versions, body: rebuilding }],
   ] as const) {
     test(`raises the 410 when next names ${name}, asking nothing more`, async () => {
       const { fetch, seen } = mockFetch(
