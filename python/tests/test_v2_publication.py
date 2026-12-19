@@ -13,6 +13,7 @@ from dfo._core.errors import ContractError, DfoDeprecationWarning, DfoError
 from dfo._core.periods import latest_year
 from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import dataset
+from tests._v2_bodies import etag, problem, version_facts
 
 pytestmark = pytest.mark.anyio
 
@@ -23,7 +24,10 @@ OLD = "https://developmentfinance.org/s/lBm1RKBw"
 DATASET = "spec_" + "1" * 32
 EARLIER = "cv_" + "2" * 32
 LATEST = "cv_" + "3" * 32
-TAG = '"editable-revision"'
+TAG = etag("editable-revision")
+NOT_STRONG = pytest.mark.off_contract(
+    "an ETag other than the strong validator, which the client refuses"
+)
 
 
 def client(handler, **options) -> AsyncClient:
@@ -54,7 +58,24 @@ def card(revision: int = 1, **fields) -> dict:
     return {"id": CARD, "kind": "line", "revision": revision, **fields}
 
 
-@pytest.mark.parametrize("tag", [TAG, "", 'W/"weak"'])
+def created(sent: dict) -> dict:
+    """A create's body as the component's read shows it: the source's dataset as a
+    reference where the request named it by id."""
+    source = sent.get("source")
+    if not isinstance(source, dict) or not isinstance(source.get("dataset"), str):
+        return sent
+    ref = {"id": source["dataset"], "href": f"/v2/datasets/{source['dataset']}"}
+    return {**sent, "source": {**source, "dataset": ref}}
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [
+        TAG,
+        pytest.param("", marks=NOT_STRONG),
+        pytest.param('W/"weak"', marks=NOT_STRONG),
+    ],
+)
 async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
     methods = []
     note = "comp_" + "0" * 25 + "3"
@@ -264,7 +285,18 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
     )
 
 
-@pytest.mark.parametrize("projection", ["placeholder", "wrong_id", "malformed", "live"])
+@pytest.mark.parametrize(
+    "projection",
+    [
+        "placeholder",
+        "wrong_id",
+        pytest.param(
+            "malformed",
+            marks=pytest.mark.off_contract("a page item that is not a component id"),
+        ),
+        "live",
+    ],
+)
 async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
     methods = []
     missing = (
@@ -316,6 +348,99 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
     assert methods == ["GET", "PATCH", "GET"]
 
 
+# The pinned contract declares no 204 on PATCH /v2/components/{id}; the next pin
+# does. Remove the marker at that pin move.
+PATCH_204 = pytest.mark.off_contract(
+    "a PATCH that stores its change and answers 204 with an ETag and no body"
+)
+
+
+def stored(new_tag: str) -> httpx2.Response:
+    return httpx2.Response(204, headers={"ETag": new_tag})
+
+
+@PATCH_204
+async def test_a_snapshot_answered_204_reads_the_page_it_stored():
+    methods = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        methods.append(request.method)
+        if request.method == "PATCH":
+            return stored(etag("fixed"))
+        if request.url.params.get("expand") == "items":
+            assert request.url.params.get("revision") == "2"
+            return httpx2.Response(
+                200, json=page(2, [card(drawn_on={"version": LATEST})], live=False)
+            )
+        if methods.count("GET") == 1:
+            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+        return httpx2.Response(
+            200, json=page(2, [CARD], live=False), headers={"ETag": etag("fixed")}
+        )
+
+    async with client(reply, component_api="v2") as api:
+        saved = await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
+    assert (saved.revision, saved.latest) == (2, False)
+    assert methods == ["GET", "PATCH", "GET", "GET"]
+
+
+@PATCH_204
+async def test_a_failed_read_after_a_204_says_the_change_is_stored():
+    methods = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        methods.append(request.method)
+        if request.method == "PATCH":
+            return stored(etag("fixed"))
+        if len(methods) == 1:
+            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+        return problem("service_unavailable")
+
+    async with client(reply, component_api="v2") as api:
+        with pytest.raises(DfoError) as exc:
+            await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
+    assert exc.value.code == "service_unavailable"
+    assert f"DFO stored the change to the page {PAGE}" in str(exc.value)
+    assert methods == ["GET", "PATCH", "GET"]
+
+
+@PATCH_204
+async def test_a_replace_answered_204_reads_the_page_it_stored():
+    replacement = "comp_" + "0" * 25 + "3"
+    drafted = iter((CARD, replacement))
+    patched = []
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if request.method == "POST":
+            body = json.loads(request.read())
+            if body["kind"] == "page":
+                return httpx2.Response(201, json=page(items=[CARD]))
+            return httpx2.Response(201, json={**card(), "id": next(drafted)})
+        if request.method == "PATCH":
+            patched.append(json.loads(request.read()))
+            return stored(etag("replaced"))
+        if path.endswith(PAGE):
+            current = page(2, [replacement]) if patched else page(items=[CARD])
+            return httpx2.Response(200, json=current, headers={"ETag": TAG})
+        return httpx2.Response(
+            200,
+            json={
+                **card(),
+                "id": path.rsplit("/", 1)[-1],
+                "source": {"dataset": {"id": DATASET}},
+            },
+        )
+
+    async with client(reply, component_api="v2") as api:
+        first = await api.cards.line(dataset())
+        second = await api.cards.line(dataset())
+        live = await api.share(first, latest=True)
+        changed = await api.share(second, latest=True, replace=live)
+    assert patched == [{"items": [replacement]}]
+    assert changed.revision == 2
+
+
 async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
     methods = []
 
@@ -326,7 +451,7 @@ async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
             return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
         assert request.method == "PATCH" and request.headers["if-match"] == TAG
         assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
-        return httpx2.Response(400, json={"status": 400, "code": "request_invalid"})
+        return problem("request_invalid")
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as exc:
@@ -343,9 +468,7 @@ async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
         if request.method == "GET":
             return httpx2.Response(200, json=page(), headers={"ETag": TAG})
         assert request.method == "DELETE" and request.headers["if-match"] == TAG
-        return httpx2.Response(
-            412, json={"status": 412, "code": "edit_conflict", "action": "fix_request"}
-        )
+        return problem("edit_conflict")
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as exc:
@@ -360,7 +483,7 @@ async def test_unmapped_old_share_reads_fall_back_without_retrying_mutations():
     def reply(request: httpx2.Request) -> httpx2.Response:
         paths.append(request.url.path)
         if request.url.path.startswith("/v2/"):
-            return httpx2.Response(404, json={"status": 404, "code": "not_found"})
+            return problem("not_found")
         if request.url.path.endswith("/history"):
             return httpx2.Response(200, json={"served": []})
         if request.url.path.endswith("/slots/1"):
@@ -408,9 +531,7 @@ async def test_share_reads_preserve_withdrawal_and_missing_canonical_targets(
         paths.append(request.url.path)
         if redirected and request.url.path.endswith("/lBm1RKBw"):
             return httpx2.Response(308, headers={"Location": f"/v2/components/{PAGE}"})
-        code = "not_found" if redirected else "component_withdrawn"
-        status = 404 if redirected else 410
-        return httpx2.Response(status, json={"status": status, "code": code})
+        return problem("not_found" if redirected else "component_withdrawn")
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as error:
@@ -557,17 +678,19 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
             assert request.url.path == path
             return httpx2.Response(
                 200,
-                json={
-                    "id": version.content_version,
-                    "dataset": {"id": version.spec.spec_id},
-                    "sentence": "Population of Kenya, 2018 to 2023, from WDI.",
-                    "citation": [{"source": "World Bank"}],
-                },
+                json=version_facts(
+                    version.spec.spec_id,
+                    version.content_version,
+                    sentence="Population of Kenya, 2018 to 2023, from WDI.",
+                    citation=[{"source": "World Bank"}],
+                ),
             )
         assert request.url.path == "/v2/components"
         sent = json.loads(request.read())
         bodies.append(sent)
-        return httpx2.Response(201, json={**card(), **sent, "links": {"version": path}})
+        return httpx2.Response(
+            201, json={**card(), **created(sent), "links": {"version": path}}
+        )
 
     async with client(reply, component_api="v2") as api:
         private = await api.keep(data)
@@ -593,7 +716,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
             201,
             json={
                 **card(),
-                **sent,
+                **created(sent),
                 "payload": {"rows": []},
             },
         )
@@ -624,16 +747,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
 
 async def test_a_card_create_refused_with_current_says_dfo_stored_it():
     def reply(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(
-            410,
-            json={
-                "status": 410,
-                "code": "version_withdrawn",
-                "action": "stop",
-                "current": '"abc"',
-            },
-            headers={"content-type": "application/problem+json"},
-        )
+        return problem("version_withdrawn", current=etag("abc"))
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as caught:

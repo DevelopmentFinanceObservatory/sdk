@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import { Client } from "../src/client.ts";
 import { InvalidRequestError } from "../src/errors.ts";
+import { served } from "./served.ts";
 
 const base = "https://developmentfinance.org";
 
@@ -12,7 +13,7 @@ function gateway(fetch: (request: Request) => Promise<Response> | Response, opti
     apiKey: "fixture-key",
     maxRetries: 0,
     baseUrl: `${base}/api/v1`,
-    fetch: async (target, init) => fetch(new Request(target, init)),
+    fetch: served(async (target, init) => fetch(new Request(target, init))),
     ...options,
   });
 }

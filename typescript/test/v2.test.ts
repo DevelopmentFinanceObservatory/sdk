@@ -33,6 +33,8 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { offContract, served } from "./served.ts";
+import { problemBody, v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -137,10 +139,15 @@ const problemOf =
     extra = {},
   ) =>
   () =>
-    new Response(JSON.stringify({ code, action, status, ...extra }), {
-      status,
-      headers: { "content-type": "application/problem+json", ...headers },
-    });
+    v2Problem(code, { status, action, ...extra }, headers);
+
+/** A finished build's result: the version, its facts and its files. */
+const jobResult = (version = VERSION) => ({
+  kind: "version",
+  version,
+  href: `${VERSIONS}/${version}`,
+  files: { parquet: { href: `${VERSIONS}/${version}/data?format=parquet` } },
+});
 
 const moved = (location: string, status: number) => () =>
   new Response(null, { status, headers: { location } });
@@ -232,7 +239,7 @@ describe("a /v2 fetch", () => {
     const { fetch, seen } = mockFetch(
       json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
       json(job("running"), 200, { "preference-applied": "wait=60" }),
-      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200, {
+      json(job("succeeded", { result: jobResult() }), 200, {
         "preference-applied": "wait=60",
       }),
       json(facts({ stored: true })),
@@ -268,7 +275,11 @@ describe("a /v2 fetch", () => {
         retention,
         ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
       };
-      const { fetch } = mockFetch(json(body), signedRedirect, file());
+      const reply =
+        retention === "held_for_review"
+          ? () => offContract("a retention value the client does not know", json(body)())
+          : json(body);
+      const { fetch } = mockFetch(reply, signedRedirect, file());
       const data = await fetchVersion(transportOf(fetch), DATASET);
       const [member] = data.members;
       assert.ok(member !== undefined && "spec" in member);
@@ -283,17 +294,23 @@ describe("a /v2 fetch", () => {
     ["is not done", { status: "cancelling", done: false }, "polls"],
     [
       "is done with a problem",
-      { status: "cancelled", done: true, problem: { code: "build_cancelled", action: "retry" } },
+      {
+        status: "cancelled",
+        done: true,
+        problem: problemBody("build_cancelled", { status: 503, action: "retry" }),
+      },
       "build_cancelled",
     ],
     ["is done with no problem", { status: "cancelled", done: true }, "contract_violation"],
     ["has no done", { status: "cancelled", done: null }, "contract_violation"],
   ] as const) {
     test(`reads a job in an unknown status that ${name} by done`, async () => {
-      const finished = job("succeeded", { result: { version: VERSION, href: VERSION_URL } });
+      const finished = job("succeeded", { result: jobResult() });
       const { fetch, seen } = mockFetch(
         json(job("running"), 202),
-        json(job("running", members), 200),
+        members.done === null
+          ? () => offContract("a job whose done is null", json(job("running", members), 200)())
+          : json(job("running", members), 200),
         json(finished, 200),
         json(facts({ stored: true })),
         signedRedirect,
@@ -317,7 +334,7 @@ describe("a /v2 fetch", () => {
         job("running", {
           status: "cancelled",
           done: true,
-          result: { version: VERSION, href: VERSION_URL },
+          result: jobResult(),
         }),
         200,
       ),
@@ -334,7 +351,7 @@ describe("a /v2 fetch", () => {
     const { fetch } = mockFetch(
       json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
       json(job("running"), 200),
-      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200),
+      json(job("succeeded", { result: jobResult() }), 200),
       json(facts({ stored: true })),
       signedRedirect,
       file(),
@@ -344,7 +361,7 @@ describe("a /v2 fetch", () => {
   });
 
   test("raises a failed job's problem and asks nothing more", async () => {
-    const failure = { code: "job_stopped", action: "stop", status: 422 };
+    const failure = problemBody("job_stopped", { status: 422, action: "stop" });
     const { fetch, seen } = mockFetch(
       json(job("running"), 202),
       json(job("failed", { problem: failure })),
@@ -360,9 +377,8 @@ describe("a /v2 fetch", () => {
     [404, "dataset_unknown", "fix", NotFoundError],
     [403, "forbidden", "stop", PermissionDeniedError],
     [410, "version_withdrawn", "stop", VersionUnavailableError],
-    [504, "deadline_exceeded", "stop", DfoTimeoutError],
     [410, "dataset_not_carried_over", "stop", NotFoundError],
-    [403, "placement_error", "stop", InvalidRequestError],
+    [422, "population_empty", "stop", InvalidRequestError],
   ];
   for (const [status, code, action, ErrorClass] of mapped) {
     test(`maps ${status} ${code} by its action ${action} and does not retry it`, async () => {
@@ -377,11 +393,12 @@ describe("a /v2 fetch", () => {
   const retried: [number, string, typeof DfoError][] = [
     [503, "capacity_exhausted", ServerError],
     [429, "rate_limited", RateLimitError],
+    [504, "deadline_exceeded", DfoTimeoutError],
   ];
   for (const [status, code, ErrorClass] of retried) {
     test(`waits a retry problem's Retry-After, then raises ${code}`, async () => {
       const { sleep, waits } = recordingSleep();
-      const refused = problemOf(status, code, "retry", { "retry-after": "4" });
+      const refused = problemOf(status, code, "retry", { "retry-after": "4" }, { retry_after: 4 });
       const { fetch, seen } = mockFetch(refused, refused, refused);
       const error = await rejection(
         fetchVersion(transportOf(fetch, { sleep, maxRetries: 2 }), DATASET),
@@ -455,7 +472,13 @@ describe("a /v2 fetch", () => {
 
   for (const broken of [{ files: {} }, { id: "version-1" }, { dataset: "dataset-1" }]) {
     test(`refuses facts with ${JSON.stringify(broken)}`, async () => {
-      const { fetch } = mockFetch(json({ ...facts(), ...broken }), signedRedirect, file());
+      const reply = () =>
+        offContract("facts the client refuses as malformed", json({ ...facts(), ...broken })());
+      const { fetch } = mockFetch(
+        "files" in broken ? json({ ...facts(), ...broken }) : reply,
+        signedRedirect,
+        file(),
+      );
       const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
       assert.equal(error.code, "contract_violation");
     });
@@ -755,7 +778,7 @@ describe("an expired exact version", () => {
       { method: "POST", href: `${versions}?rebuild=${VERSION}`, body: rebuilding },
     ],
     ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data`, body: rebuilding }],
-    ["a GET", { method: "GET", href: versions, body: rebuilding }],
+    ["a GET", { method: "GET", href: versions }],
   ] as const) {
     test(`raises the 410 when next names ${name}, asking nothing more`, async () => {
       const { fetch, seen } = mockFetch(
@@ -1049,7 +1072,7 @@ const VERSION_PATH = /^\/v2\/datasets\/(spec_\w+)\/versions(?:\/(cv_\w+))?(\/dat
  *  404 problem. */
 function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen: Seen[] } {
   const seen: Seen[] = [];
-  const fetch: typeof globalThis.fetch = (input, init = {}) => {
+  const fetch = served((input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : input);
     seen.push({
       url: url.href,
@@ -1073,7 +1096,7 @@ function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen
     const parquet = (body["files"] as { parquet: Record<string, unknown> }).parquet;
     parquet["href"] = `/v2/datasets/${dataset}/versions/${id}/data?format=parquet`;
     return Promise.resolve(json({ ...body, id, sentence: `The rows of ${dataset}.` })());
-  };
+  });
   return { fetch, seen };
 }
 

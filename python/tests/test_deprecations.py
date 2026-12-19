@@ -21,6 +21,7 @@ from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import SHARE_URL, TOKEN, card, dataset
 from tests._data import CONTRACT
 from tests._fetch_support import BASE
+from tests._v2_bodies import problem
 
 pytestmark = pytest.mark.anyio
 
@@ -87,8 +88,10 @@ async def test_v1_method_warns_at_its_caller_and_keeps_its_request(
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         seen.append(request)
-        if request.url.path.startswith("/v2/components/"):
-            return httpx2.Response(403, json={"status": 403, "code": "forbidden"})
+        if request.url.path.startswith("/v2/"):
+            if request.url.path.startswith("/v2/components/"):
+                return problem("unauthenticated")
+            return problem("not_found")
         return httpx2.Response(404, json={"status": 404, "code": "not_found"})
 
     transport = AsyncTransport(

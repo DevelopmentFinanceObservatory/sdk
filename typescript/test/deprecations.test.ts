@@ -7,6 +7,8 @@ import { forgetEmittedWarnings, NO_V2_FORM, warnV1 } from "../src/core/warnings.
 import { ContractError, DfoDeprecationWarning, InvalidRequestError } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
 import { contractJson } from "./support.ts";
+import { served } from "./served.ts";
+import { v2Problem } from "./v2-bodies.ts";
 
 const share = "https://developmentfinance.org/s/lBm1RKBw";
 const writeToken = "shw_iGYq8-qYahz4BaNQ1NC1Dg";
@@ -38,16 +40,15 @@ for (const [method, option, invoke] of methods) {
       apiKey: false,
       baseUrl: "https://developmentfinance.org/api/v1",
       onWarning: (warning: DfoWarning) => warnings.push(warning),
-      fetch: (target: Parameters<typeof fetch>[0]) => {
+      fetch: served((target: Parameters<typeof fetch>[0]) => {
         const url = target instanceof Request ? target.url : target;
         const path = new URL(url).pathname;
         paths.push(path);
         if (path.startsWith("/v2/components/"))
-          return Promise.resolve(
-            Response.json({ status: 403, code: "forbidden" }, { status: 403 }),
-          );
+          return Promise.resolve(v2Problem("unauthenticated"));
+        if (path.startsWith("/v2/")) return Promise.resolve(v2Problem("not_found"));
         return Promise.resolve(Response.json({ status: 404, code: "not_found" }, { status: 404 }));
-      },
+      }),
     } as const;
     const client = new Client(common);
     await assert.rejects(invoke(client, { writeToken }));
@@ -112,7 +113,7 @@ for (const method of NO_V2_FORM) {
       apiKey: false,
       baseUrl: "https://developmentfinance.org/api/v1",
       graphApi: "v2",
-      fetch: () => Promise.resolve(new Response(null, { status: 500 })),
+      fetch: served(() => Promise.resolve(new Response(null, { status: 500 }))),
     });
     const calls: Record<string, () => Promise<unknown>> = {
       "lookup.resolve": () => client.lookup.resolve(["Kenya"]),
@@ -142,7 +143,7 @@ for (const [path, call] of [
     const client = new Client({
       apiKey: false,
       baseUrl: "https://developmentfinance.org/api/v1",
-      fetch: () =>
+      fetch: served(() =>
         Promise.resolve(
           new Response(
             JSON.stringify({
@@ -154,6 +155,7 @@ for (const [path, call] of [
             { status: 410, headers: { "content-type": "application/problem+json" } },
           ),
         ),
+      ),
     });
     await assert.rejects(call(client), (error: unknown) => {
       assert(error instanceof ContractError);

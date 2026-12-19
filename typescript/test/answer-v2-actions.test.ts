@@ -41,6 +41,7 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -387,12 +388,7 @@ describe("choose", () => {
   }
 
   test("a problem from Search raises by its action", async () => {
-    const { answer } = await answerOver(
-      "search-2.json",
-      json({ code: "dataset_unknown", action: "fix", status: 404 }, 404, {
-        "content-type": "application/problem+json",
-      }),
-    );
+    const { answer } = await answerOver("search-2.json", () => v2Problem("dataset_unknown"));
     await assert.rejects(answer.choose(0), (error: unknown) => {
       assert.ok(error instanceof Error && "code" in error);
       assert.equal(error.code, "dataset_unknown");

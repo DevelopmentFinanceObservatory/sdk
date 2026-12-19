@@ -57,8 +57,10 @@ from tests._fetch_support import (
     posted_spec,
     redirect,
 )
+from tests._v2_bodies import problem_body
 
 pytestmark = pytest.mark.anyio
+MALFORMED = pytest.mark.off_contract("facts the client refuses as malformed")
 
 V2 = f"{ORIGIN}/v2"
 DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa"
@@ -193,14 +195,26 @@ def job(status: str, **members: Any) -> dict[str, Any]:
 
 
 def problem_response(
-    status: int, code: str, action: str, headers: dict[str, str] | None = None, **extra
+    code: str, headers: dict[str, str] | None = None, **extra: Any
 ) -> httpx2.Response:
-    body = {"code": code, "action": action, "status": status, **extra}
+    """The problem for `code` at its registered status and action."""
+    body = problem_body(code, **extra)
     return httpx2.Response(
-        status,
+        body["status"],
         content=json.dumps(body).encode(),
         headers={"content-type": "application/problem+json", **(headers or {})},
     )
+
+
+def job_result(version: str = VERSION) -> dict[str, Any]:
+    """A finished build's result: the version, its facts and its files."""
+    href = f"{VERSIONS}/{version}"
+    return {
+        "kind": "version",
+        "version": version,
+        "href": href,
+        "files": {"parquet": {"href": f"{href}/data?format=parquet"}},
+    }
 
 
 def moved(location: str, status: int) -> httpx2.Response:
@@ -261,7 +275,7 @@ async def test_a_job_is_followed_to_its_version_without_a_second_request() -> No
         json_response(200, job("running"), {"preference-applied": "wait=60"}),
         json_response(
             200,
-            job("succeeded", result={"version": VERSION, "href": VERSION_URL}),
+            job("succeeded", result=job_result()),
             {"preference-applied": "wait=60"},
         ),
         json_response(200, facts(stored=True)),
@@ -288,7 +302,15 @@ async def test_a_job_is_followed_to_its_version_without_a_second_request() -> No
         ("temporary", "2027-01-11T11:30:00Z", False, date(2027, 1, 11)),
         ("kept", None, False, None),
         ("permanent", None, True, None),
-        ("held_for_review", None, False, None),
+        pytest.param(
+            "held_for_review",
+            None,
+            False,
+            None,
+            marks=pytest.mark.off_contract(
+                "a retention value the client does not know"
+            ),
+        ),
     ],
     ids=["temporary", "kept", "permanent", "unknown"],
 )
@@ -318,19 +340,23 @@ async def test_retention_is_pinned_for_permanent_only_and_held_until_for_tempora
             {
                 "status": "cancelled",
                 "done": True,
-                "problem": {"code": "build_cancelled", "action": "retry"},
+                "problem": problem_body("build_cancelled", status=503, action="retry"),
             },
             "raises",
         ),
         ({"status": "cancelled", "done": True}, "contract_violation"),
-        ({"status": "cancelled", "done": None}, "contract_violation"),
+        pytest.param(
+            {"status": "cancelled", "done": None},
+            "contract_violation",
+            marks=pytest.mark.off_contract("a job whose done is null"),
+        ),
     ],
     ids=["not-done", "done-with-problem", "done-without-problem", "no-done"],
 )
 async def test_a_job_in_an_unknown_status_is_read_by_done(
     members: dict[str, Any], outcome: str
 ) -> None:
-    finished = job("succeeded", result={"version": VERSION, "href": VERSION_URL})
+    finished = job("succeeded", result=job_result())
     server = Server(
         json_response(202, job("running")),
         json_response(200, job(**members)),
@@ -359,9 +385,7 @@ async def test_a_final_job_in_an_unknown_status_with_a_result_names_its_version(
         json_response(202, job("running")),
         json_response(
             200,
-            job(
-                "cancelled", done=True, result={"version": VERSION, "href": VERSION_URL}
-            ),
+            job("cancelled", done=True, result=job_result()),
         ),
         json_response(200, facts(stored=True)),
         redirect(),
@@ -387,7 +411,7 @@ async def test_a_poll_delay_is_capped_at_the_time_the_call_has_left() -> None:
 
 
 async def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
-    failure = {"code": "job_stopped", "action": "stop", "status": 422}
+    failure = problem_body("job_stopped", status=422, action="stop")
     server = Server(
         json_response(202, job("running")),
         json_response(200, job("failed", problem=failure)),
@@ -410,15 +434,14 @@ async def test_a_failed_job_raises_its_problem_and_asks_nothing_more() -> None:
         (404, "dataset_unknown", "fix", NotFoundError),
         (403, "forbidden", "stop", PermissionDeniedError),
         (410, "version_withdrawn", "stop", VersionUnavailableError),
-        (504, "deadline_exceeded", "stop", DfoTimeoutError),
         (410, "dataset_not_carried_over", "stop", NotFoundError),
-        (403, "placement_error", "stop", InvalidRequestError),
+        (422, "population_empty", "stop", InvalidRequestError),
     ],
 )
 async def test_a_problem_maps_by_its_action_and_is_not_retried(
     status: int, code: str, action: str, error_class: type[DfoError]
 ) -> None:
-    server = Server(problem_response(status, code, action))
+    server = Server(problem_response(code))
     async with make(server) as transport:
         with pytest.raises(error_class) as caught:
             await fetch_version(transport, DATASET)
@@ -432,15 +455,17 @@ async def test_a_problem_maps_by_its_action_and_is_not_retried(
 
 @pytest.mark.parametrize(
     ("status", "code", "error_class"),
-    [(503, "capacity_exhausted", ServerError), (429, "rate_limited", RateLimitError)],
+    [
+        (503, "capacity_exhausted", ServerError),
+        (429, "rate_limited", RateLimitError),
+        (504, "deadline_exceeded", DfoTimeoutError),
+    ],
 )
 async def test_a_retry_problem_waits_its_retry_after_then_raises(
     status: int, code: str, error_class: type[DfoError]
 ) -> None:
     timeline = Timeline()
-    server = Server(
-        *[problem_response(status, code, "retry", {"retry-after": "4"})] * 3
-    )
+    server = Server(*[problem_response(code, {"retry-after": "4"}, retry_after=4)] * 3)
     async with make(server, timeline, max_retries=2) as transport:
         with pytest.raises(error_class) as caught:
             await fetch_version(transport, DATASET)
@@ -454,9 +479,7 @@ async def test_a_pending_file_is_asked_for_again_after_its_retry_after() -> None
     server = Server(
         json_response(200, facts()),
         problem_response(
-            503,
             "service_unavailable",
-            "retry",
             {"retry-after": "20"},
             cause="file_pending",
             retry_after=20,
@@ -514,8 +537,8 @@ async def test_a_file_that_misses_its_digest_raises() -> None:
     "broken",
     [
         {"files": {}},
-        {"id": "version-1"},
-        {"dataset": "dataset-1"},
+        pytest.param({"id": "version-1"}, marks=MALFORMED),
+        pytest.param({"dataset": "dataset-1"}, marks=MALFORMED),
     ],
 )
 async def test_facts_without_a_parquet_or_ids_are_refused(
@@ -538,18 +561,12 @@ def expired(
     method: str = "POST",
     body: dict[str, str] | None = None,
 ) -> httpx2.Response:
+    rebuild: dict[str, Any] = {"method": method, "href": href}
+    if method != "GET":
+        rebuild["body"] = {"rebuild": VERSION} if body is None else body
     return problem_response(
-        410,
         "version_expired",
-        "fix",
-        next=[
-            {"method": "GET", "href": f"/v2/datasets/{DATASET}"},
-            {
-                "method": method,
-                "href": href,
-                "body": {"rebuild": VERSION} if body is None else body,
-            },
-        ],
+        next=[{"method": "GET", "href": f"/v2/datasets/{DATASET}"}, rebuild],
     )
 
 
@@ -591,7 +608,7 @@ async def test_an_expired_file_after_the_facts_rebuilds_and_reads_the_new_file()
 
 
 async def test_a_rebuild_version_replaced_raises_and_asks_once() -> None:
-    server = Server(expired(), problem_response(410, "version_replaced", "fix"))
+    server = Server(expired(), problem_response("version_replaced"))
     async with make(server) as transport:
         with pytest.raises(VersionUnavailableError) as caught:
             await fetch_version(transport, DATASET, version=VERSION)
@@ -1058,7 +1075,7 @@ class VersionServer:
             return parquet(member_parquet(dataset))
         found = _VERSION_PATH.fullmatch(url.path)
         if found is None:
-            return problem_response(404, "not_found", "stop")
+            return problem_response("not_found")
         dataset, version, rows = found.groups()
         if rows:
             return redirect(

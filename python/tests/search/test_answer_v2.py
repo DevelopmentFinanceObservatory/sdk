@@ -38,6 +38,7 @@ from dfo._search.answer_v2 import answer_from_v2_body, parts_body
 from dfo._search.structured import asked_code, parsed_input
 from tests._data import DATA
 from tests._fetch_support import BASE, ORIGIN, json_response
+from tests._v2_bodies import problem
 
 pytestmark = pytest.mark.anyio
 
@@ -540,9 +541,7 @@ async def test_a_question_posts_to_v2_and_reads_the_answer() -> None:
 
 async def test_a_v2_problem_raises_by_its_action() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
-        return json_response(
-            429, {"code": "rate_limited", "action": "retry", "status": 429}
-        )
+        return problem("rate_limited")
 
     with pytest.raises(RateLimitError) as caught:
         await _client(handler).search("aid to Kenya")

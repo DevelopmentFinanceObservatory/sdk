@@ -32,7 +32,8 @@ import { askedCode, parsedInput } from "../src/search/structured.ts";
 import type { CodeSearchOptions } from "../src/search/structured.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { json, mockFetch, problem } from "./support.ts";
+import { json, mockFetch } from "./support.ts";
+import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -656,7 +657,7 @@ describe("client.search with searchApi v2", () => {
   });
 
   test("a /v2 problem raises by its action", async () => {
-    const { fetch } = mockFetch(problem({ code: "rate_limited", action: "retry", status: 429 }));
+    const { fetch } = mockFetch(() => v2Problem("rate_limited"));
     await assert.rejects(
       clientOver(transportOf(fetch)).search("aid to Kenya"),
       (error: unknown) => {
