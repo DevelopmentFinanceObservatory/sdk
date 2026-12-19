@@ -69,7 +69,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
                     id: card,
                     kind: "line",
                     revision: 1,
-                    source: { dataset, version: earlier },
+                    source: { dataset: { id: dataset }, version: earlier },
                     drawn_on: { version: latest },
                   },
                 ]
@@ -135,7 +135,7 @@ test("a live CSV link stays with the page slot when the card changes", async () 
         id: path.split("/").at(-1),
         kind: "line",
         revision: 1,
-        source: { dataset },
+        source: { dataset: { id: dataset } },
       });
     },
     { componentApi: "v2" },
@@ -174,7 +174,7 @@ for (const phase of [
       id: second,
       kind: "line",
       revision: 1,
-      source: { dataset, version: earlier },
+      source: { dataset: { id: dataset }, version: earlier },
     };
     const sdk = gateway(
       async (request) => {
@@ -203,10 +203,10 @@ for (const phase of [
         if (!url.pathname.endsWith(page)) {
           if (url.pathname.endsWith(second)) return Response.json(secondItem);
           if (phase === "missing_version")
-            return Response.json({ ...firstItem, source: { dataset } });
+            return Response.json({ ...firstItem, source: { dataset: { id: dataset } } });
           return Response.json({
             ...firstItem,
-            source: { dataset, version: earlier },
+            source: { dataset: { id: dataset }, version: earlier },
             drawn_on: { version: latest },
           });
         }
@@ -461,7 +461,7 @@ test("shownFrame uses the draw history as of the selected date", async () => {
             id: card,
             kind: "line",
             revision: 1,
-            source: { dataset },
+            source: { dataset: { id: dataset } },
             title: "A drawing",
             drawn_on: { version: latest, since: "2026-03-01T00:00:00Z" },
             history: [
@@ -493,7 +493,7 @@ test("history uses the source of each saved card revision and reads it only once
           id: card,
           kind: "line",
           revision: 1,
-          source: { dataset: oldDataset },
+          source: { dataset: { id: oldDataset } },
         });
       }
       assert.equal(url.searchParams.get("expand"), "items");
@@ -507,7 +507,7 @@ test("history uses the source of each saved card revision and reads it only once
             id: card,
             kind: "line",
             revision: 2,
-            source: { dataset },
+            source: { dataset: { id: dataset } },
             history: [
               { version: latest, since: "2026-03-01T00:00:00Z", revision: 2 },
               { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },
@@ -537,7 +537,7 @@ test("history lists only draws active while the page slot held the card", async 
     id: card,
     kind: "line",
     revision: 1,
-    source: { dataset },
+    source: { dataset: { id: dataset } },
     history: [
       { version: latest, since: "2026-05-01T00:00:00Z", revision: 1 },
       { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },

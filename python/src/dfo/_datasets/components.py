@@ -538,7 +538,7 @@ async def _publish(
         if latest and "version" in _source(item):
             state = {
                 "kind": item["kind"],
-                "source": {"dataset": _source(item)["dataset"]},
+                "source": {"dataset": _dataset_id(_source(item))},
                 **{key: item[key] for key in ("title", "select") if key in item},
             }
             shown = await _create_seen(
@@ -585,8 +585,21 @@ async def _current_card(
 
 def _source(item: Mapping[str, Any]) -> Mapping[str, Any]:
     return require_members(
-        item.get("source"), "ComponentSource", (("dataset", "string"),)
+        item.get("source"), "ComponentSource", (("dataset", "object"),)
     )
+
+
+def _object_id(value: object) -> object:
+    """The `id` of a `{id, href}` reference, or None when `value` is no object."""
+    return value.get("id") if isinstance(value, Mapping) else None
+
+
+def _dataset_id(source: Mapping[str, Any]) -> str:
+    """The dataset id a response's component `source` names, at `dataset.id`."""
+    dataset = require_members(
+        source.get("dataset"), "DatasetRef", (("id", "string"),), "/source/dataset"
+    )
+    return dataset["id"]
 
 
 async def _create_seen(
@@ -696,6 +709,11 @@ async def snapshot_v2(
             {"fix": True, "require_snapshot": True},
             left,
             deadline=deadline,
+        )
+        # The page is fixed for good, so an error from the read-back says so.
+        left.append(
+            f"DFO fixed the page {page['id']} at {_page_url(transport, page['id'])} "
+            "as a snapshot before this error."
         )
         expanded = await _read_revision(transport, body, deadline=deadline)
         _check_page(expanded, _page(body))
@@ -838,7 +856,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
             continue
         source = raw.get("source")
         if not isinstance(source, Mapping) or not isinstance(
-            source.get("dataset"), str
+            _object_id(source.get("dataset")), str
         ):
             continue
         history = raw.get("history") or []
@@ -872,7 +890,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
                 slot,
                 raw["id"],
                 entry["revision"],
-                source["dataset"],
+                _dataset_id(source),
                 entry["version"],
                 _stamp(entry["since"]),
                 False,
@@ -928,10 +946,7 @@ async def _history_frames(
             revision, _ = await _get(
                 transport, row.card_id, revision=row.card_revision, deadline=deadline
             )
-            source = require_members(
-                revision.get("source"), "ComponentSource", (("dataset", "string"),)
-            )
-            datasets[key] = source["dataset"]
+            datasets[key] = _dataset_id(_source(revision))
         frames.append(replace(row, spec_id=datasets[key]))
     return frames
 
@@ -1058,10 +1073,7 @@ async def shown_frame_v2(
             transport, item["id"], revision=selected.card_revision, deadline=deadline
         )
         title = saved.get("title")
-        source = require_members(
-            saved.get("source"), "ComponentSource", (("dataset", "string"),)
-        )
-        dataset = source["dataset"]
+        dataset = _dataset_id(_source(saved))
     return ShownFrame(
         page["id"],
         number,
@@ -1080,10 +1092,8 @@ async def cite_version(
     component = await create_component(
         transport,
         {
-            "kind": "source",
+            "kind": "citation",
             "source": {"dataset": dataset, "version": version},
-            "published": True,
-            "cite": True,
         },
         deadline=deadline,
     )

@@ -74,7 +74,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             {"id": note, "kind": "note", "revision": 1},
             card(
                 1,
-                source={"dataset": DATASET, "version": EARLIER},
+                source={"dataset": {"id": DATASET}, "version": EARLIER},
                 drawn_on={"version": LATEST},
             ),
         ]
@@ -133,7 +133,7 @@ async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
             json={
                 **card(),
                 "id": path.rsplit("/", 1)[-1],
-                "source": {"dataset": DATASET},
+                "source": {"dataset": {"id": DATASET}},
             },
         )
 
@@ -197,16 +197,18 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                 return httpx2.Response(
                     200,
                     json={
-                        **card(source={"dataset": DATASET, "version": EARLIER}),
+                        **card(source={"dataset": {"id": DATASET}, "version": EARLIER}),
                         "id": second_id,
                     },
                 )
             if phase == "missing_version":
-                return httpx2.Response(200, json=card(source={"dataset": DATASET}))
+                return httpx2.Response(
+                    200, json=card(source={"dataset": {"id": DATASET}})
+                )
             return httpx2.Response(
                 200,
                 json=card(
-                    source={"dataset": DATASET, "version": EARLIER},
+                    source={"dataset": {"id": DATASET}, "version": EARLIER},
                     drawn_on={"version": LATEST},
                 ),
             )
@@ -230,7 +232,7 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                         },
                     ),
                     {
-                        **card(source={"dataset": DATASET, "version": EARLIER}),
+                        **card(source={"dataset": {"id": DATASET}, "version": EARLIER}),
                         "id": second_id,
                     },
                 ],
@@ -431,7 +433,7 @@ async def test_as_of_compares_microseconds(asked, version):
     ]
 
     def reply(request: httpx2.Request) -> httpx2.Response:
-        item = card(source={"dataset": DATASET}, history=history)
+        item = card(source={"dataset": {"id": DATASET}}, history=history)
         revisions = [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}]
         return httpx2.Response(200, json={**page(items=[item]), "revisions": revisions})
 
@@ -447,7 +449,7 @@ async def test_shown_frame_as_of_uses_the_draw_history():
         assert request.url.params.get("expand") == "items"
         item = card(
             1,
-            source={"dataset": DATASET},
+            source={"dataset": {"id": DATASET}},
             title="A drawing",
             drawn_on={"version": LATEST, "since": "2026-03-01T00:00:00Z"},
             history=[
@@ -482,11 +484,13 @@ async def test_history_resolves_the_source_of_an_edited_card_once_per_revision()
     def reply(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith(CARD):
             archived_reads.append(request.url.params.get("revision"))
-            return httpx2.Response(200, json=card(1, source={"dataset": old_dataset}))
+            return httpx2.Response(
+                200, json=card(1, source={"dataset": {"id": old_dataset}})
+            )
         assert request.url.params.get("expand") == "items"
         item = card(
             2,
-            source={"dataset": DATASET},
+            source={"dataset": {"id": DATASET}},
             history=[
                 {"version": LATEST, "since": "2026-03-01T00:00:00Z", "revision": 2},
                 {"version": EARLIER, "since": "2026-02-01T00:00:00Z", "revision": 1},
@@ -517,7 +521,7 @@ async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
         {"revision": 3, "created_at": "2026-03-01T00:00:00Z"},
         {"revision": 4, "created_at": "2026-04-01T00:00:00Z"},
     ]
-    live = card(source={"dataset": DATASET}, history=switches)
+    live = card(source={"dataset": {"id": DATASET}}, history=switches)
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         revision = int(request.url.params.get("revision", "4"))
@@ -555,7 +559,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
                 200,
                 json={
                     "id": version.content_version,
-                    "dataset": version.spec.spec_id,
+                    "dataset": {"id": version.spec.spec_id},
                     "sentence": "Population of Kenya, 2018 to 2023, from WDI.",
                     "citation": [{"source": "World Bank"}],
                 },
@@ -574,8 +578,9 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         f"Population of Kenya, 2018 to 2023, from WDI ({version.content_version}). "
         f"Development Finance Observatory. World Bank. {citation.url}"
     )
-    assert [body["published"] for body in bodies] == [False, True]
-    assert [body.get("cite") for body in bodies] == [None, True]
+    assert [body.get("published") for body in bodies] == [False, None]
+    assert [body["kind"] for body in bodies] == ["source", "citation"]
+    assert "cite" not in bodies[1]
 
 
 async def test_chart_controls_use_the_baked_intent_and_read_the_minted_summary():

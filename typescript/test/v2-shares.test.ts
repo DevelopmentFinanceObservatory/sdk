@@ -17,6 +17,7 @@ import {
   DfoTimeoutError,
   InvalidRequestError,
   NotFoundError,
+  PermissionDeniedError,
   VersionUnavailableError,
 } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
@@ -213,7 +214,9 @@ class PageServer {
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     const { dataset, version = latest } = body.source!;
     const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
-    return { ...shown, drawn_on: { version: latest }, links };
+    // A response names the dataset as a reference, a request by its id.
+    const source = { ...body.source!, dataset: { id: dataset, href: `/v2/datasets/${dataset}` } };
+    return { ...shown, source, drawn_on: { version: latest }, links };
   }
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
@@ -439,6 +442,7 @@ for (const kind of ["card", "page"]) {
     await assert.rejects(create, (error) => {
       assert(error instanceof DfoError);
       assert.equal(error.code, "subject_inactive");
+      assert(error instanceof PermissionDeniedError);
       assert(error.message.includes(`${site}/v2/components?owner=me`), error.message);
       return true;
     });
@@ -664,6 +668,11 @@ for (const [call, request, faults, left] of failing) {
       message,
     );
     assert.equal(
+      message.includes(`DFO fixed the page ${live.id} at ${live.url} as a snapshot`),
+      call === "snapshot" && request === "GET expand",
+      message,
+    );
+    assert.equal(
       server.writes.some((write) => write.startsWith("DELETE")),
       call === "unshare",
     );
@@ -706,7 +715,7 @@ for (const format of ["parquet", "csv"] as const) {
       const id = moved ? latest : member.contentVersion;
       const path = `/v2/datasets/${dataset}/versions/${id}`;
       server.versions.set(memberPath, moves(path));
-      server.versions.set(path, () => Response.json({ id, dataset, files }));
+      server.versions.set(path, () => Response.json({ id, dataset: { id: dataset }, files }));
       const reading = { ...member, rendering: { ...member.rendering, format } };
       const url = await server.client().fileUrl(reading);
       assert.equal(url, `${site}${path}/data?format=${format}`);
@@ -718,7 +727,7 @@ for (const format of ["parquet", "csv"] as const) {
 
 test("fileUrl refuses a format the version does not hold", async () => {
   const server = new PageServer();
-  const facts = { id: member.contentVersion, dataset: member.spec.spec_id, files };
+  const facts = { id: member.contentVersion, dataset: { id: member.spec.spec_id }, files };
   server.versions.set(memberPath, () => Response.json(facts));
   const reading = { ...member, rendering: { ...member.rendering, bundle: true } };
   const error = await failure(server.client().fileUrl(reading));
@@ -730,7 +739,7 @@ test("fileUrl refuses a format the version does not hold", async () => {
 
 test("fileUrl of an expired version throws and rebuilds nothing", async () => {
   const server = new PageServer();
-  const next = [{ method: "POST", href: `${versionsPath}?rebuild=${member.contentVersion}` }];
+  const next = [{ method: "POST", href: versionsPath, body: { rebuild: member.contentVersion } }];
   server.versions.set(memberPath, () =>
     Response.json({ status: 410, code: "version_expired", action: "fix", next }, { status: 410 }),
   );
@@ -743,12 +752,16 @@ test("a citation opens with the dataset's sentence", async () => {
   server.versions.set(memberPath, () =>
     Response.json({
       id: member.contentVersion,
-      dataset: member.spec.spec_id,
+      dataset: { id: member.spec.spec_id },
       sentence: "Population of Kenya, 2018 to 2023, from WDI.",
       citation: [{ source: "World Bank" }],
     }),
   );
   const citation = await server.client().cite(stored);
+  assert.deepEqual(
+    [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
+    [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
+  );
   assert.equal(citation.url, `${site}${memberPath}`);
   assert.equal(
     citation.text,

@@ -22,6 +22,7 @@ from dfo._core.errors import (
     DfoTimeoutError,
     InvalidRequestError,
     NotFoundError,
+    PermissionDeniedError,
     QuotaExceededError,
     VersionUnavailableError,
 )
@@ -55,6 +56,7 @@ UNSENT = {"unsent": httpx2.ConnectError, "untunnelled": httpx2.ProxyError}
 
 UNKNOWN = "under an id the client does not know"
 CHANGED = "DFO may have changed the page"
+FIXED = "DFO fixed the page"
 OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
@@ -220,6 +222,10 @@ class PageServer:
     def _plain(self, name: str) -> dict[str, Any]:
         body = self.bodies[name]
         shown = {key: value for key, value in body.items() if key != "fixed"}
+        if isinstance(source := shown.get("source"), dict):
+            # A response names the dataset as a reference, a request by its id.
+            ref = {"id": source["dataset"], "href": f"/v2/datasets/{source['dataset']}"}
+            shown["source"] = {**source, "dataset": ref}
         if body["kind"] == "page":
             shown["live"] = bool(body["items"]) and not body["fixed"]
         else:
@@ -437,6 +443,7 @@ async def test_a_create_by_a_moved_guest_says_where_to_look(kind: str) -> None:
                 else api.share(card, latest=True)
             )
     assert refused.value.code == "subject_inactive"
+    assert isinstance(refused.value, PermissionDeniedError)
     assert f"{SITE}/v2/components?owner=me" in str(refused.value)
     assert server.writes.count(f"POST {kind}") == 2
 
@@ -724,6 +731,8 @@ async def test_a_failed_call_names_the_copies_it_left(
     assert ("unshare again" in message) is (call == "unshare")
     changed = faults.get("PATCH page", ["forbidden"]) != ["forbidden"]
     assert (f"{CHANGED} {live.id} at {live.url}" in message) is changed
+    fixed = call == "snapshot" and "GET expand" in faults
+    assert (f"{FIXED} {live.id} at {live.url} as a snapshot" in message) is fixed
     deleted = any(write.startswith("DELETE") for write in server.writes)
     assert deleted is (call == "unshare")
 
@@ -772,7 +781,7 @@ async def test_unshare_by_url_withdraws_the_page_alone() -> None:
 
 def facts(dataset_id: str, version: str) -> httpx2.Response:
     files = {"csv": {"href": "c"}, "parquet": {"href": "p"}}
-    body = {"id": version, "dataset": dataset_id, "files": files}
+    body = {"id": version, "dataset": {"id": dataset_id}, "files": files}
     return httpx2.Response(200, json=body)
 
 
@@ -849,7 +858,7 @@ async def test_a_pin_that_fails_part_way_names_the_versions_it_cited() -> None:
         with pytest.raises(QuotaExceededError) as spent:
             await api.pin(data)
     assert spent.value.pinned == (member.content_version,)
-    assert [body["cite"] for body in server.bodies.values()] == [True]
+    assert [body["kind"] for body in server.bodies.values()] == ["citation"]
 
 
 @pytest.mark.parametrize(
