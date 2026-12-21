@@ -59,7 +59,6 @@ import {
   optionsOf,
   PermissionDeniedError,
   RateLimitError,
-  retryForbidden,
   serverCode,
   ServerError,
   DfoTimeoutError,
@@ -102,31 +101,22 @@ function statusClass(status: number): ErrorClass {
   return InvalidRequestError;
 }
 
-/**
- * The class a problem maps to and whether it is retried. A code with a row in the contract's
- * actions takes its class from the row, whatever the status, and is retried for `retry` unless the
- * row forbids a retry; a code without one takes both from its `action` and status.
- */
+/** The class a problem maps to. A code with a row in the contract's actions takes its class from
+ *  the row, whatever the status; a code without one takes it from its `action` and status. */
 function problemClass(
   action: "retry" | "fix" | "stop",
   status: number,
   code: string | null,
-): { ErrorClass: ErrorClass; retryable: boolean } {
-  if (code !== null && actionFor(code) !== undefined) {
-    return {
-      ErrorClass: errorClassFor(code, status),
-      retryable: action === "retry" && !retryForbidden(code),
-    };
-  }
-  if (action === "retry") return { ErrorClass: statusClass(status), retryable: true };
-  return {
-    ErrorClass:
-      STATUS_OVERRIDES[status] ?? (action === "fix" ? InvalidRequestError : PermissionDeniedError),
-    retryable: false,
-  };
+): ErrorClass {
+  if (code !== null && actionFor(code) !== undefined) return errorClassFor(code, status);
+  if (action === "retry") return statusClass(status);
+  return (
+    STATUS_OVERRIDES[status] ?? (action === "fix" ? InvalidRequestError : PermissionDeniedError)
+  );
 }
 
-/** `error` as the class and retry rule `problemClass` gives its problem. An error whose problem
+/** `error` as the class `problemClass` gives its problem, retryable when the problem's `action` is
+ *  `retry`. `DfoError` still refuses a retry to a code that forbids one. An error whose problem
  *  carries no action stays as it is. */
 export function v2Error(error: DfoError): DfoError {
   const action = error.problem?.["action"];
@@ -134,7 +124,7 @@ export function v2Error(error: DfoError): DfoError {
     return error;
   }
   const status = error.status;
-  const { ErrorClass, retryable } = problemClass(action, status, error.code);
+  const ErrorClass = problemClass(action, status, error.code);
   const seconds = error.problem?.["retry_after"];
   const retryAfterMs =
     error.retryAfterMs ?? (Number.isSafeInteger(seconds) ? (seconds as number) * 1000 : null);
@@ -144,7 +134,7 @@ export function v2Error(error: DfoError): DfoError {
     detail: error.detail,
     message: messageOf(error),
     traceId: error.traceId,
-    retryable,
+    retryable: action === "retry",
     retryAfterMs,
     problem: error.problem,
     docsUrl: error.docsUrl,

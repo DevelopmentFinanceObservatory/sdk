@@ -1,10 +1,11 @@
 """The one seam every reply a test serves passes through, and the check it applies.
 
-`install` wraps `_send` of the client's async and sync transports, the one
-method every request passes through, so each reply the client receives from a
-test's double to a path under `/v2`, `/v` or `/internal` is checked against the
-strict contract in `contract/v2/openapi.strict.json`, however the double was
-made:
+`install` notes each reply as the client's connection pool receives it, before any
+check of the client's own, and wraps `_send` of the async and sync transports, the
+one method every request passes through, to check it. So each reply the client
+receives from a test's double to a path under `/v2`, `/v` or `/internal`, one the
+client then refuses included, is checked against the strict contract in
+`contract/v2/openapi.strict.json`, however the double was made:
 
 - the operation, by method and path template (the template with the most literal
   segments wins);
@@ -23,13 +24,18 @@ made:
 A path whose first segment is `v2`, `v` or `internal` is checked as it is, and
 any other path from its first `v2` segment, so a client whose v2 base URL sits
 under a prefix (`/w/run/v2`) is checked too. The body is checked as the client
-read it, decoded.
+read it, decoded. When `_send` raises on a reply (a 2xx past its size limit, a body
+that does not decode or breaks off, a `Location` that is no URL), the body is
+checked only where the double gave it whole. A redirect or refusal past the
+client's size limit keeps no body, which is a `body_too_large` violation.
 
 A test that serves a reply off the contract on purpose (a status or enum value
 the client must tolerate, a malformed body, a truncated reply) carries
 `@pytest.mark.off_contract("<reason>", paths=(...))`, naming the requests it
 exempts as shell patterns over `"METHOD path"` (`"PATCH /v2/components/*"`), or
-`paths="*"` for every reply of the test. `tests/conftest.py` installs the seam and
+`paths="*"` for every reply of the test. A pattern spells out its method and the
+start of its first path segment, so none covers every request without saying `"*"`.
+Several markers on one test add up. `tests/conftest.py` installs the seam and
 fails a test with violations at teardown.
 """
 
@@ -46,8 +52,8 @@ from typing import Any
 import httpx2
 import jsonschema
 
-from dfo._http.transport import AsyncTransport
-from dfo._sync._http.transport import Transport
+from dfo._http import transport as async_transport
+from dfo._sync._http import transport as sync_transport
 
 STRICT_CONTRACT = (
     Path(__file__).resolve().parents[2] / "contract" / "v2" / "openapi.strict.json"
@@ -55,6 +61,8 @@ STRICT_CONTRACT = (
 # The first path segments a checked reply's path starts from.
 SCOPED_ROOTS = ("v2", "v", "internal")
 MODES = frozenset({"off", "report", "enforce"})
+# The start of a marker's pattern: a method and a path segment, neither a wildcard.
+_NAMED_REQUEST = re.compile(r"[A-Z]+ /\w")
 _MAX_SCHEMA_ERRORS = 5
 # The declared response headers the SDK reads on a scoped route, with the statuses
 # it reads each on, which a reply must send where its route declares them:
@@ -420,8 +428,18 @@ class Collector:
         self.live = live
         self.checked = self.exempted = 0
 
-    def record(self, method: str, path: str, response: httpx2.Response) -> None:
-        """Check `response`, whose body the client has read, unless exempt."""
+    def record(
+        self,
+        method: str,
+        path: str,
+        response: httpx2.Response,
+        body: bytes | None,
+        *,
+        past_limit: int = 0,
+    ) -> None:
+        """Check `response` to `method path`, unless exempt. `body` is None when it
+        was not read, and `past_limit` is the size, in bytes, of one the client
+        dropped for passing its limit."""
         if self.live or contract_path(path) is None:
             return
         if any(
@@ -430,15 +448,13 @@ class Collector:
             self.exempted += 1
             return
         self.checked += 1
-        self.violations.extend(
-            check(
-                method,
-                path,
-                response.status_code,
-                response.headers,
-                _read_body(response),
+        status = response.status_code
+        self.violations.extend(check(method, path, status, response.headers, body))
+        if past_limit:
+            detail = f"{past_limit} bytes or more, past the client's limit"
+            self.violations.append(
+                Violation("", status, "body_too_large", detail, method, path)
             )
-        )
 
 
 COLLECTOR = Collector()
@@ -449,39 +465,82 @@ def exemptions(reason: str, *, paths: str | Sequence[str] = ()) -> set[str]:
 
     Raises:
         ValueError: `reason` is blank, or `paths` is neither `"*"` nor a sequence of
-            `"METHOD path"` patterns.
+            `"METHOD path"` patterns, each with its method and the start of its
+            first path segment spelled out.
     """
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("needs a reason string")
     if paths == Collector.ALL:
         return {Collector.ALL}
-    if isinstance(paths, str) or not paths or any(" /" not in path for path in paths):
+    if (
+        isinstance(paths, str)
+        or not paths
+        or not all(_NAMED_REQUEST.match(path) for path in paths)
+    ):
         raise ValueError(
-            'needs paths: the requests it exempts, as "METHOD /path" patterns, or '
-            '"*" for every reply of the test'
+            'needs paths: the requests it exempts, as "METHOD /path" patterns whose '
+            'method and first segment are no wildcard, or "*" for every reply of the '
+            "test"
         )
     return set(paths)
 
 
-def _read_body(response: httpx2.Response) -> bytes | None:
-    """The body the client read, decoded; None when it stopped at its size limit
-    and kept none, which leaves the body unchecked."""
+# The request extension that holds its reply as the pool received it, with the body
+# the double gave whole, or None for a body still to be read from its stream.
+_RECEIVED = "dfo.tests.received"
+
+
+def _note(response: httpx2.Response) -> None:
+    response.request.extensions[_RECEIVED] = response, _held(response)
+
+
+async def _async_note(response: httpx2.Response) -> None:
+    _note(response)
+
+
+def _held(response: httpx2.Response) -> bytes | None:
     try:
         return response.content
     except httpx2.ResponseNotRead:
         return None
 
 
+def _record_refused(request: httpx2.Request) -> None:
+    """Record the reply to `request` that made `_send` raise, if one arrived."""
+    if (received := request.extensions.pop(_RECEIVED, None)) is not None:
+        COLLECTOR.record(request.method, request.url.path, *received)
+
+
+def _record_read(request: httpx2.Request, response: httpx2.Response) -> None:
+    """Record the reply to `request` that `_send` returned. One past the client's
+    size limit arrived with a body and keeps an empty one."""
+    _, held = request.extensions.pop(_RECEIVED, (response, None))
+    body = response.content
+    arrived = len(held) if held is not None else response.num_bytes_downloaded
+    past_limit = 0 if body else arrived
+    COLLECTOR.record(
+        request.method,
+        request.url.path,
+        response,
+        None if past_limit else body,
+        past_limit=past_limit,
+    )
+
+
 def _receiving(send: Any) -> Any:
-    """`send`, a client transport's `_send`, with every reply it returns
-    recorded."""
+    """`send`, a client transport's `_send`, with every reply it receives recorded,
+    whether it returns the reply or raises on it."""
     if inspect.iscoroutinefunction(send):
 
         async def async_send(
             self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
         ) -> httpx2.Response:
-            response = await send(self, request, *args, **kwargs)
-            COLLECTOR.record(request.method, request.url.path, response)
+            try:
+                response = await send(self, request, *args, **kwargs)
+            except BaseException:
+                _record_refused(request)
+                raise
+            _record_read(request, response)
             return response
 
         return async_send
@@ -489,17 +548,39 @@ def _receiving(send: Any) -> Any:
     def sync_send(
         self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
     ) -> httpx2.Response:
-        response = send(self, request, *args, **kwargs)
-        COLLECTOR.record(request.method, request.url.path, response)
+        try:
+            response = send(self, request, *args, **kwargs)
+        except BaseException:
+            _record_refused(request)
+            raise
+        _record_read(request, response)
         return response
 
     return sync_send
 
 
+def _noting(build: Any, note: Any) -> Any:
+    """`build`, a connection pool's `_build`, whose client calls `note` on each
+    response before any hook of its own."""
+
+    def built(self: Any) -> Any:
+        client = build(self)
+        hooks = client.event_hooks
+        client.event_hooks = {**hooks, "response": [note, *hooks["response"]]}
+        return client
+
+    return built
+
+
 @functools.cache
 def install() -> None:
-    """Wrap `_send` of the async and sync client transports, the one method every
-    request the client sends passes through, so every reply the client receives
-    is recorded, however the test made it. Idempotent."""
-    for transport in (AsyncTransport, Transport):
+    """Have every client pool built afterwards note its replies, and wrap `_send` of
+    the async and sync client transports, the one method every request the client
+    sends passes through, so every reply the client receives is recorded, however
+    the test made it. Idempotent."""
+    for module, transport, note in (
+        (async_transport, async_transport.AsyncTransport, _async_note),
+        (sync_transport, sync_transport.Transport, _note),
+    ):
+        module._Pool._build = _noting(module._Pool._build, note)
         transport._send = _receiving(transport._send)

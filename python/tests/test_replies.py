@@ -3,12 +3,13 @@ that applies it to every reply the client receives from a double."""
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 
 import httpx2
 import pytest
 
-from dfo._http.transport import AsyncTransport
+from dfo._core.errors import DfoError
+from dfo._http.transport import JSON_BODY_MAX_BYTES, AsyncTransport
 from dfo._sync._http.transport import Transport
 from tests import _replies
 from tests._v2_bodies import etag, problem, problem_body, version_facts
@@ -27,13 +28,7 @@ def _served(method: str, path: str, response: httpx2.Response) -> list[str]:
     saved = list(collector.violations), set(collector.exempt)
     collector.reset()
     try:
-        with Transport(
-            base_url="https://dfo.test",
-            api_key=False,
-            http_transport=httpx2.MockTransport(lambda request: response),
-        ) as transport:
-            request = httpx2.Request(method, f"https://dfo.test{path}")
-            transport._send(request, None, "the test request", 10**7)
+        _send_sync(response, 10**7, method=method, path=path)
         return [violation.kind for violation in collector.violations]
     finally:
         collector.reset(saved[1])
@@ -296,6 +291,128 @@ def test_the_client_checks_a_reply_however_the_double_was_made() -> None:
     assert _seen(lambda: asyncio.run(send_async())) == ["body_schema"]
 
 
+class _Pieces(httpx2.SyncByteStream):
+    """A body read from the connection, which the response does not hold whole."""
+
+    def __init__(self, stream: httpx2.ByteStream) -> None:
+        self._stream = stream
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._stream
+
+
+class _Breaking(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """A body that sends one piece and then loses its connection."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield b"{"
+        raise httpx2.ReadError("the connection closed")
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for piece in self:
+            yield piece
+
+
+def _off_schema() -> httpx2.Response:
+    return httpx2.Response(201, json=_component(source={"dataset": DATASET}))
+
+
+# Each reply makes `_send` raise the code given, before it returns the reply.
+@pytest.mark.parametrize(
+    ("reply", "limit", "code", "kinds"),
+    [
+        (_off_schema, 10, "response_too_large", ["body_schema"]),
+        (
+            lambda: httpx2.Response(302, headers={"location": "javascript:void(0)"}),
+            10**7,
+            "unexpected_response",
+            ["undeclared_status"],
+        ),
+        (
+            lambda: httpx2.Response(
+                201,
+                headers={"content-type": "text/plain", "content-encoding": "gzip"},
+                stream=httpx2.ByteStream(b"not gzip"),
+            ),
+            10**7,
+            "unexpected_response",
+            ["content_type"],
+        ),
+        (
+            lambda: httpx2.Response(202, headers=JSON, stream=_Breaking()),
+            10**7,
+            "network_error",
+            ["undeclared_status"],
+        ),
+    ],
+    ids=["oversized", "bad-location", "undecodable", "broken-off"],
+)
+def test_a_reply_the_client_refuses_to_read_is_checked(
+    reply: Callable[[], httpx2.Response], limit: int, code: str, kinds: list[str]
+) -> None:
+    def refused(response: httpx2.Response) -> None:
+        with pytest.raises(DfoError) as caught:
+            _send_sync(response, limit)
+        assert caught.value.code == code
+
+    async def refused_async() -> None:
+        with pytest.raises(DfoError) as caught:
+            await _send_async(reply(), limit)
+        assert caught.value.code == code
+
+    assert _seen(lambda: refused(reply())) == kinds
+    assert _seen(lambda: asyncio.run(refused_async())) == kinds
+
+
+@pytest.mark.parametrize("streamed", [False, True])
+def test_a_refusal_past_the_size_limit_reports_its_size(streamed: bool) -> None:
+    whole = problem("component_withdrawn", detail="x" * JSON_BODY_MAX_BYTES)
+    size = len(whole.content)
+    stream = httpx2.ByteStream(whole.content)
+    reply = (
+        httpx2.Response(
+            whole.status_code, headers=whole.headers, stream=_Pieces(stream)
+        )
+        if streamed
+        else whole
+    )
+    collector = _replies.COLLECTOR
+    details: list[str] = []
+
+    def run() -> None:
+        _send_sync(reply, 10**7, method="GET", path=_READ)
+        details.extend(violation.detail for violation in collector.violations)
+
+    assert _seen(run) == ["body_too_large"]
+    assert str(size) in details[0]
+
+
+def _send_sync(
+    response: httpx2.Response,
+    limit: int,
+    *,
+    method: str = "POST",
+    path: str = "/v2/components",
+) -> None:
+    with Transport(
+        base_url="https://dfo.test",
+        api_key=False,
+        http_transport=httpx2.MockTransport(lambda request: response),
+    ) as transport:
+        request = httpx2.Request(method, f"https://dfo.test{path}")
+        transport._send(request, None, "a test", limit)
+
+
+async def _send_async(response: httpx2.Response, limit: int) -> None:
+    async with AsyncTransport(
+        base_url="https://dfo.test",
+        api_key=False,
+        http_transport=httpx2.MockTransport(lambda request: response),
+    ) as transport:
+        request = httpx2.Request("POST", "https://dfo.test/v2/components")
+        await transport._send(request, None, "a test", limit)
+
+
 @pytest.mark.parametrize(
     ("reason", "paths"),
     [
@@ -303,9 +420,21 @@ def test_the_client_checks_a_reply_however_the_double_was_made() -> None:
         ("a reason", "GET /v2/jobs/x"),
         ("a reason", ("*",)),
         ("a reason", ("/v2/jobs/x",)),
+        ("a reason", ("* /*",)),
+        ("a reason", ("GET /*",)),
+        ("a reason", ("GET /v2/jobs/x", "[A-Z]* /v2/*")),
         (" ", "*"),
     ],
-    ids=["no-paths", "bare-string", "star-in-a-list", "no-method", "no-reason"],
+    ids=[
+        "no-paths",
+        "bare-string",
+        "star-in-a-list",
+        "no-method",
+        "every-method-and-path",
+        "every-path",
+        "every-method",
+        "no-reason",
+    ],
 )
 def test_a_marker_names_its_reason_and_the_requests_it_exempts(
     reason: str, paths: str | tuple[str, ...]
@@ -317,13 +446,22 @@ def test_a_marker_names_its_reason_and_the_requests_it_exempts(
 def test_a_marker_exempts_the_requests_it_names_alone() -> None:
     collector = _replies.Collector()
     collector.reset(_replies.exemptions("a", paths=("PATCH /v2/components/*",)))
-    collector.record("PATCH", _READ, httpx2.Response(200))
-    collector.record("GET", _READ, httpx2.Response(200))
+    collector.record("PATCH", _READ, httpx2.Response(200), b"")
+    collector.record("GET", _READ, httpx2.Response(200), b"")
     assert collector.exempted == 1
     assert {violation.method for violation in collector.violations} == {"GET"}
     collector.reset(_replies.exemptions("a", paths="*"))
-    collector.record("GET", _READ, httpx2.Response(200))
+    collector.record("GET", _READ, httpx2.Response(200), b"")
     assert (collector.exempted, collector.violations) == (1, [])
+
+
+@pytest.mark.off_contract("the closest marker", paths=("GET /v2/components/*",))
+@pytest.mark.off_contract("a further marker", paths=("PATCH /v2/components/*",))
+def test_the_markers_of_one_test_add_up() -> None:
+    assert _replies.COLLECTOR.exempt == {
+        "GET /v2/components/*",
+        "PATCH /v2/components/*",
+    }
 
 
 def test_a_live_test_is_left_unchecked() -> None:
@@ -332,7 +470,7 @@ def test_a_live_test_is_left_unchecked() -> None:
     collector.reset(live=True)
     try:
         response = httpx2.Response(200)
-        collector.record("GET", f"/v2/components/{COMPONENT}", response)
+        collector.record("GET", f"/v2/components/{COMPONENT}", response, b"")
         assert (collector.checked, collector.violations) == (0, [])
     finally:
         collector.reset(saved)

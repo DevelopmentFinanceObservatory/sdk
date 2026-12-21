@@ -12,7 +12,6 @@ import {
   REFUSAL_CODE,
   faultField,
   refusalMessage,
-  retryForbidden,
   serverCode,
 } from "../core/errors.ts";
 import type { DfoTimeoutError } from "../core/errors.ts";
@@ -1952,7 +1951,8 @@ export class Transport {
    * the `title`, else the legacy `error`, else the code that is not one. The message quotes at
    * most `MESSAGE_TEXT_MAX` characters of server text and names the `pointer`. The trace id is
    * the document's `trace_id` when it is an HTTP token, else `traceId`; whether to retry is the
-   * document's `retryable`, else the status's rule. The detail stays the server's.
+   * document's `retryable`, else the status's rule, and never for a code whose action is
+   * `wait_for_reset`, which `DfoError` decides. The detail stays the server's.
    */
   problemError(
     problem: Readonly<Record<string, unknown>> | null,
@@ -1978,7 +1978,7 @@ export class Transport {
     const given = problem?.["code"];
     const code = typeof given === "string" && REFUSAL_CODE.test(given) ? given : null;
     const raised = code ?? fallbackCode;
-    const retryable = !retryForbidden(raised) && isRetryable(status, problem);
+    const retryable = isRetryable(status, problem);
     // A codeless document's text falls back to its code that is no refusal code.
     const text =
       problemText(problem) ??

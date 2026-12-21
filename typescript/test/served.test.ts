@@ -294,6 +294,50 @@ describe("the reply check", () => {
     );
   });
 
+  // Each reply makes the transport raise the code given, before it returns the reply.
+  const refusedReplies: [string, () => Response, number, string, string[]][] = [
+    [
+      "past the size limit",
+      () => Response.json(component(), { status: 202 }),
+      10,
+      "response_too_large",
+      ["undeclared_status"],
+    ],
+    [
+      "broken off",
+      () =>
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new TypeError("the connection closed"));
+            },
+          }),
+          { status: 202, headers: JSON_TYPE },
+        ),
+      10_000,
+      "network_error",
+      ["undeclared_status"],
+    ],
+  ];
+  for (const [name, reply, maxBytes, code, expected] of refusedReplies) {
+    test(`checks a reply the client refuses to read (${name})`, async () => {
+      const transport = new Transport({
+        baseUrl: "https://dfo.test/api/v1",
+        apiKey: false,
+        env: envFrom({}),
+        maxRetries: 0,
+        fetch: () => Promise.resolve(reply()),
+      });
+      takeViolations();
+      const url = "https://dfo.test/v2/components";
+      await assert.rejects(transport.request({ url, method: "POST", maxBytes }), { code });
+      assert.deepEqual(
+        takeViolations().map((v) => v.kind),
+        expected,
+      );
+    });
+  }
+
   test("refuses a value that is not a Response on a checked path alone", async () => {
     const fetch = served(() => Promise.resolve({ status: 200 } as Response));
     takeViolations();

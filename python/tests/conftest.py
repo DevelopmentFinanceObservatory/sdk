@@ -56,7 +56,7 @@ def pytest_configure(config: pytest.Config) -> None:
         f"{OFF_CONTRACT}(reason, paths=(...)): the test serves replies off the "
         "strict contract on purpose; leave those to the requests given, shell "
         'patterns over "METHOD path", or with paths="*" every reply of the test, '
-        "out of the reply check",
+        "out of the reply check. Several markers on one test add up",
     )
     try:
         sync_contract.ensure_current()
@@ -73,9 +73,9 @@ def served_replies_follow_the_contract(
     """Check the replies the test serves; report or fail on violations."""
     collector = _replies.COLLECTOR
     exempt: set[str] = set()
-    if (marker := request.node.get_closest_marker(OFF_CONTRACT)) is not None:
+    for marker in request.node.iter_markers(OFF_CONTRACT):
         try:
-            exempt = _replies.exemptions(*marker.args, **marker.kwargs)
+            exempt |= _replies.exemptions(*marker.args, **marker.kwargs)
         except (TypeError, ValueError) as error:
             pytest.fail(f"{OFF_CONTRACT}: {error}", pytrace=False)
     collector.reset(exempt, live=request.node.get_closest_marker("live") is not None)

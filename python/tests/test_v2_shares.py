@@ -30,7 +30,7 @@ from dfo._datasets.dataset import build_dataset
 from dfo._datasets.publication import Share
 from tests._async.datasets.test_publication import dataset, derived
 from tests._datasets import other_member, recorded_member
-from tests._v2_bodies import etag, problem, version_facts
+from tests._v2_bodies import NEVER_RETRIED, etag, problem, version_facts
 from tests.test_v2_publication import LATEST, OLD, client
 
 pytestmark = pytest.mark.anyio
@@ -74,7 +74,8 @@ class PageServer:
     `DELETE card`) to what happens to the next ones: `lost` does the work and
     drops the reply, `garbled` and `shapeless` do it and answer what the client
     cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
-    finds no connection, and a refusal in `REFUSALS` does no work. A plain read of a
+    finds no connection, and a refusal in `REFUSALS`, or a code in `NEVER_RETRIED`,
+    does no work. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes.
     Each request takes `delay` seconds.
     """
@@ -148,8 +149,8 @@ class PageServer:
             call = "GET expand"
         self.calls.append(call)
         fault = self.faults[call].pop(0) if self.faults.get(call) else None
-        if fault in REFUSALS:
-            return problem(REFUSALS[fault][1])
+        if fault in REFUSALS or fault in NEVER_RETRIED:
+            return problem(REFUSALS[fault][1] if fault in REFUSALS else fault)
         if fault in UNSENT:
             raise UNSENT[fault]("the connection was refused", request=request)
         answer = self._answer(request, name, sent)
@@ -738,6 +739,36 @@ async def test_a_failed_call_names_the_copies_it_left(
     assert (f"{FIXED} {live.id} at {live.url} as a snapshot" in message) is fixed
     deleted = any(write.startswith("DELETE") for write in server.writes)
     assert deleted is (call == "unshare")
+
+
+@pytest.mark.parametrize("code", NEVER_RETRIED)
+@pytest.mark.parametrize(
+    ("call", "refused"),
+    [
+        ("share", "POST card"),
+        ("share", "POST page"),
+        ("replace", "PATCH page"),
+        ("snapshot", "PATCH page"),
+        ("snapshot", "GET expand"),
+    ],
+)
+async def test_a_share_step_whose_code_forbids_a_retry_is_sent_once(
+    call: str, refused: str, code: str
+) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        line = await api.cards.line(dataset())
+        live = await api.share(line, latest=True)
+        server.calls.clear()
+        server.faults[refused] = [code] * 3
+        with pytest.raises(DfoError) as failed:
+            if call == "snapshot":
+                await api.snapshot(live)
+            else:
+                replace = live.url if call == "replace" else None
+                await api.share(line, latest=True, replace=replace)
+    assert (failed.value.code, failed.value.retryable) == (code, False)
+    assert server.calls.count(refused) == 1
 
 
 async def test_a_share_that_fails_after_its_page_names_the_page() -> None:

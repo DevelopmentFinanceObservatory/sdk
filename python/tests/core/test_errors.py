@@ -10,6 +10,7 @@ from datetime import date
 from pathlib import Path
 from typing import TypeAliasType, get_args
 
+import httpx2
 import pytest
 
 import dfo
@@ -36,14 +37,17 @@ from dfo._core.errors import (
     VersionNotPinnedError,
     VersionUnavailableError,
     WarningCode,
+    recast,
     status_class,
     warn,
     warn_once,
+    with_hint,
 )
 from dfo._core.raw_response import RawResponse
 from dfo._core.refusals import error_class, problem_error
 from dfo._core.types import FormatErrorReason
 from dfo._datasets.bundle import BundleErrorReason
+from dfo._datasets.v2 import _job_problem, v2_error
 from dfo._generated.error_map import (
     ACTIONS,
     CLIENT_CODES,
@@ -51,7 +55,9 @@ from dfo._generated.error_map import (
     REFUSAL_WITHOUT_CODE,
     WARNING_CODES,
 )
+from dfo._sync._http.transport import Transport
 from dfo.errors import BundleError, FormatError
+from tests._v2_bodies import NEVER_RETRIED
 from tests.rule_vectors import CONTRACT
 
 ORIGIN = "https://api.example.org"
@@ -74,6 +80,58 @@ ACTION_CLASSES = {
 }
 
 _ROWS = json.loads((CONTRACT / "actions.json").read_text(encoding="utf-8"))["codes"]
+
+
+_STATED = {"action": "retry", "retryable": True}
+
+
+def _refused(code: str) -> DfoError:
+    return problem_error(503, {"code": code, **_STATED}, reason="", origin=ORIGIN)
+
+
+def _under_success(code: str) -> DfoError | None:
+    request = httpx2.Request("GET", ORIGIN)
+    with Transport(base_url=ORIGIN, api_key=False) as transport:
+        return transport.success_problem(
+            httpx2.Response(200, request=request), {"code": code, **_STATED}
+        )
+
+
+# Every way the client builds an error from a code a server can send, with a retry
+# stated each time.
+BUILDERS: dict[str, Callable[[str], DfoError | None]] = {
+    "constructor": lambda code: DfoError("refused", code=code, retryable=True),
+    "problem_error": _refused,
+    "problem_error-fallback": lambda code: problem_error(
+        503, None, reason="", origin=ORIGIN, fallback_code=code
+    ),
+    "success_problem": _under_success,
+    "v2_error": lambda code: v2_error(_refused(code)),
+    "job_problem": lambda code: _job_problem(
+        {"problem": {"status": 503, "code": code, **_STATED}},
+        httpx2.Response(200),
+        ORIGIN,
+    ),
+    "recast": lambda code: recast(
+        DfoError("refused", code=code), ServerError, retryable=True
+    ),
+    "with_hint": lambda code: with_hint(_refused(code), "Try again later."),
+    "pickle": lambda code: pickle.loads(pickle.dumps(_refused(code))),
+}
+
+
+@pytest.mark.parametrize("code", NEVER_RETRIED)
+@pytest.mark.parametrize("build", BUILDERS.values(), ids=BUILDERS)
+def test_no_builder_makes_a_never_retried_code_retryable(
+    build: Callable[[str], DfoError | None], code: str
+) -> None:
+    error = build(code)
+    assert error is not None
+    assert (error.code, error.retryable) == (code, False)
+    # The same builder keeps the retry a server states for any other code.
+    other = build("internal_error")
+    assert other is not None
+    assert (other.code, other.retryable) == ("internal_error", True)
 
 
 def test_the_contract_lists_codes() -> None:

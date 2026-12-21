@@ -411,6 +411,27 @@ describe("a /v2 fetch", () => {
     });
   }
 
+  for (const code of NEVER_RETRIED) {
+    const failed = json(job("failed", { problem: problemBody(code) }));
+    // No job read lists the code among its refusals.
+    const refused = () =>
+      offContract(
+        "a code the operation does not list",
+        v2Problem(code, {}, { "retry-after": "1" }),
+      );
+    for (const [name, answer] of [
+      ["a refused job read", refused],
+      ["a failed job", failed],
+    ] as const) {
+      test(`raises ${name} whose code ${code} forbids a retry at once`, async () => {
+        const { fetch, seen } = mockFetch(json(job("running"), 202), answer, answer, answer);
+        const error = await rejection(fetchVersion(transportOf(fetch, { maxRetries: 2 }), DATASET));
+        assert.deepEqual([error.code, error.retryable], [code, false]);
+        assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${V2}/jobs/${JOB}`]);
+      });
+    }
+  }
+
   test("some code is never retried", () => {
     assert.ok(NEVER_RETRIED.includes("allowance_exhausted"));
   });

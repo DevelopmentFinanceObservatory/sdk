@@ -75,7 +75,6 @@ from dfo._core.refs import OPS_ID, VersionRefMember
 from dfo._core.refusals import (
     error_class,
     problem_error,
-    retry_forbidden,
     trace_id_of,
 )
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
@@ -113,25 +112,22 @@ _STATUS_OVERRIDES: dict[int, type[DfoError]] = {
 }
 
 
-def _problem_class(
-    action: str, status: int, code: str | None
-) -> tuple[type[DfoError], bool]:
-    """The class a problem maps to and whether it is retried. A code with a row in
-    the contract's actions takes its class from the row, whatever the status, and
-    is retried for `retry` unless the row forbids a retry; a code without one
-    takes both from its `action` and status."""
+def _problem_class(action: str, status: int, code: str | None) -> type[DfoError]:
+    """The class a problem maps to. A code with a row in the contract's actions
+    takes its class from the row, whatever the status; a code without one takes it
+    from its `action` and status."""
     if code in ACTIONS:
-        retryable = action == "retry" and not retry_forbidden(code)
-        return error_class(code, status), retryable
+        return error_class(code, status)
     if action == "retry":
-        return status_class(status), True
+        return status_class(status)
     fallback = InvalidRequestError if action == "fix" else PermissionDeniedError
-    return _STATUS_OVERRIDES.get(status, fallback), False
+    return _STATUS_OVERRIDES.get(status, fallback)
 
 
 def v2_error(error: DfoError) -> DfoError:
-    """`error` as the class and retry rule `_problem_class` gives its problem. An
-    error whose problem carries no action stays as it is."""
+    """`error` as the class `_problem_class` gives its problem, retryable when the
+    problem's `action` is `retry`. `DfoError` still refuses a retry to a code that
+    forbids one. An error whose problem carries no action stays as it is."""
     problem = error.problem
     action = problem.get("action") if isinstance(problem, Mapping) else None
     if action not in _ACTIONS or error.status is None:
@@ -140,8 +136,8 @@ def v2_error(error: DfoError) -> DfoError:
     retry_after = error.retry_after
     if retry_after is None and isinstance(seconds := problem.get("retry_after"), int):
         retry_after = float(seconds)
-    cls, retryable = _problem_class(action, error.status, error.code)
-    return recast(error, cls, retryable=retryable, retry_after=retry_after)
+    cls = _problem_class(action, error.status, error.code)
+    return recast(error, cls, retryable=action == "retry", retry_after=retry_after)
 
 
 def _wait(transport: Transport, deadline: float | None) -> int:

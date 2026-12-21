@@ -13,11 +13,14 @@ import {
   InvalidRequestError,
   isDfoError,
   NotFoundError,
+  optionsOf,
   PermissionDeniedError,
+  problemAt200,
   RateLimitError,
   ServerError,
   serverCode,
   VersionUnavailableError,
+  withHint,
 } from "../src/core/errors.ts";
 import type { RaisedClientCode } from "../src/core/errors.ts";
 import { CLIENT_WARNING_CODES } from "../src/generated/warning-codes.ts";
@@ -26,10 +29,13 @@ import type { ClientWarningCode } from "../src/core/warnings.ts";
 import { Client, clientOver } from "../src/client.ts";
 import { DatasetRef, FormatError } from "../src/core/ref.ts";
 import type { FormatErrorReason } from "../src/core/ref.ts";
-import { RawResponse } from "../src/http/transport.ts";
+import { envFrom } from "../src/config/env.ts";
+import { v2Error } from "../src/datasets/v2.ts";
+import { RawResponse, Transport } from "../src/http/transport.ts";
 import { Answer } from "../src/search/answer.ts";
 import { NO_EXCHANGES, replay } from "./replay.ts";
 import { contractJson } from "./support.ts";
+import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 test("every code in contract/actions.json maps to a class below DfoError", async () => {
   const { codes } = await contractJson<{ codes: { code: string; action: string }[] }>(
@@ -43,6 +49,35 @@ test("every code in contract/actions.json maps to a class below DfoError", async
     assert.ok(new ErrorClass({ code: serverCode(code) }) instanceof DfoError, code);
   }
 });
+
+// Every way the client builds an error from a code a server can send, with a retry stated each
+// time.
+const stated = { action: "retry", retryable: true };
+const refusedWith = (code: string): DfoError =>
+  new Transport({
+    baseUrl: "https://api.example/api",
+    apiKey: false,
+    env: envFrom({}),
+  }).problemError({ code, ...stated }, { status: 503, traceId: null, untold: "Refused." });
+const builders: Record<string, (code: string) => DfoError | undefined> = {
+  DfoError: (code) => new DfoError({ code: serverCode(code), retryable: true }),
+  problemError: refusedWith,
+  problemAt200: (code) => problemAt200({ code, ...stated }, null),
+  v2Error: (code) => v2Error(refusedWith(code)),
+  optionsOf: (code) => new ServerError({ ...optionsOf(refusedWith(code)), retryable: true }),
+  withHint: (code) => withHint(refusedWith(code), "Try again later.", { retryable: true }),
+};
+for (const [name, build] of Object.entries(builders)) {
+  for (const code of NEVER_RETRIED) {
+    test(`${name} never makes ${code} retryable`, () => {
+      const error = build(code);
+      assert.deepEqual([error?.code, error?.retryable], [code, false]);
+      // The same builder keeps the retry a server states for any other code.
+      const other = build("internal_error");
+      assert.deepEqual([other?.code, other?.retryable], ["internal_error", true]);
+    });
+  }
+}
 
 test("a code maps on its action before its HTTP status", () => {
   assert.equal(errorClassFor("snapshot_revoked", 404), VersionUnavailableError);

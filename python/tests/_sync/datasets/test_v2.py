@@ -456,6 +456,32 @@ def test_a_problem_maps_by_its_action_and_is_not_retried(
     assert len(server.requests) == 1
 
 
+@pytest.mark.off_contract(
+    "a job read refused with a code the operation does not list",
+    paths=(f"GET /v2/jobs/{JOB}",),
+)
+@pytest.mark.parametrize("code", NEVER_RETRIED)
+@pytest.mark.parametrize("failed", [False, True], ids=["refused-read", "failed-job"])
+def test_a_job_whose_code_forbids_a_retry_is_raised_at_once(
+    failed: bool, code: str
+) -> None:
+    answer = (
+        json_response(200, job("failed", problem=problem_body(code)))
+        if failed
+        else problem_response(code, {"retry-after": "1"})
+    )
+    server = Server(
+        json_response(202, job("running"), {"location": f"/v2/jobs/{JOB}"}),
+        *[answer] * 3,
+    )
+    timeline = Timeline()
+    with make(server, timeline, max_retries=2) as transport:
+        with pytest.raises(DfoError) as caught:
+            fetch_version(transport, DATASET)
+    assert (caught.value.code, caught.value.retryable) == (code, False)
+    assert calls(server) == [f"POST {VERSIONS}", f"GET {V2}/jobs/{JOB}"]
+
+
 def test_some_code_is_never_retried() -> None:
     assert "allowance_exhausted" in NEVER_RETRIED
 

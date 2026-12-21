@@ -90,6 +90,8 @@ export class DfoError extends Error {
   readonly status: number | null;
   readonly detail: string;
   readonly traceId: string | null;
+  /** Whether the same call can succeed later. False for a code whose action is
+   *  `wait_for_reset`, whatever the server or the caller stated. */
   readonly retryable: boolean;
   /** The wait the response's `Retry-After` header asked for, in milliseconds, or null. */
   readonly retryAfterMs: number | null;
@@ -109,7 +111,7 @@ export class DfoError extends Error {
     this.status = options.status ?? null;
     this.detail = detail;
     this.traceId = options.traceId ?? null;
-    this.retryable = options.retryable ?? false;
+    this.retryable = (options.retryable ?? false) && !retryForbidden(options.code);
     this.retryAfterMs = options.retryAfterMs ?? null;
     this.problem = options.problem ?? null;
     this.docsUrl = options.docsUrl ?? null;
@@ -317,8 +319,8 @@ const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 /** Whether a refusal whose body does not say is retryable, by its HTTP status. */
 const isRetryableStatus = (status: number): boolean => RETRYABLE_STATUSES.has(status);
 
-/** Whether a refusal is retried: as its problem document's `retryable` says, and otherwise by
- *  its status. */
+/** Whether a refusal states that it can be retried: as its problem document's `retryable` says,
+ *  and otherwise by its status. `DfoError` refuses a retry to a code that forbids one. */
 export function isRetryable(status: number, body: unknown): boolean {
   if (isRecord(body) && typeof body["retryable"] === "boolean") return body["retryable"];
   return isRetryableStatus(status);
@@ -343,11 +345,11 @@ export function actionFor(code: string): Action | undefined {
   return lookUp(CODE_ACTIONS, code);
 }
 
-/** Whether a refusal with `code` is never retried, whatever its document and status say: its
+/** Whether an error with `code` is never retried, whatever its document and status say: its
  *  code's action is `wait_for_reset`, an allowance that resets on its own schedule, which a retry
  *  only spends. */
-export function retryForbidden(code: string | null | undefined): boolean {
-  return code !== null && code !== undefined && actionFor(code) === "wait_for_reset";
+function retryForbidden(code: string | null): boolean {
+  return code !== null && actionFor(code) === "wait_for_reset";
 }
 
 /** The field a problem document names: its `pointer` (a body member), else its `parameter` (a

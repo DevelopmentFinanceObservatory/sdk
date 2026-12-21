@@ -13,6 +13,7 @@ import { Transport } from "../src/http/transport.ts";
 import { mint, resume } from "./builds.ts";
 import { scenario, scenarioBytes, stepOf } from "./replay.ts";
 import { json, mockFetch, problem, specMember } from "./support.ts";
+import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 const BASE = "https://api.example/api";
 const OP = `op_${"a".repeat(64)}`;
@@ -682,6 +683,31 @@ describe("a long build", () => {
     assert.equal(dataset.rowCount, 4);
     assert.equal(seen[2]!.method, "POST");
   });
+
+  for (const code of NEVER_RETRIED) {
+    const refusal = { code, status: 429, retryable: true };
+    const spent = problem(refusal, { "retry-after": "1" });
+    const accepted = json(operation("pending", { retry_after_ms: 1000 }), 202);
+    const failed = json({ ...operation("failed"), error: refusal });
+    for (const [step, replies, sent] of [
+      ["a build POST", [spent], ["POST"]],
+      ["a refused poll", [accepted, spent], ["POST", "GET"]],
+      ["a failed operation", [accepted, failed], ["POST", "GET"]],
+    ] as const) {
+      test(`raises ${step} whose code ${code} forbids a retry at once`, async () => {
+        const { spec, manifest, parquet } = await built();
+        const { fetch, seen } = mockFetch(...replies, json(manifest), ...download(parquet));
+        await assert.rejects(fetchDataset(client(fetch).transport, spec), {
+          code,
+          retryable: false,
+        });
+        assert.deepEqual(
+          seen.map(({ method }) => method),
+          sent,
+        );
+      });
+    }
+  }
 
   test("raises a failure that is not retryable", async () => {
     const { spec } = await built();

@@ -25,7 +25,7 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
 import { offContract } from "./served.ts";
-import { etag, v2Problem, versionFacts } from "./v2-bodies.ts";
+import { etag, NEVER_RETRIED, v2Problem, versionFacts } from "./v2-bodies.ts";
 import { contractJson, recordedJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
@@ -98,6 +98,8 @@ class PageServer {
   now = 0;
   delay = 0;
   beforePatch: ((id: string) => void) | undefined;
+  /** The request refused every time, and the code that refuses it. */
+  refusal: { call: string; code: string } | undefined;
 
   client(options: Partial<TransportOptions> = {}): Client {
     return clientOver(
@@ -151,6 +153,7 @@ class PageServer {
     this.calls.push(call);
     const key = request.headers.get("idempotency-key") ?? "";
     if (request.method === "POST") this.keys.push([call, key]);
+    if (this.refusal?.call === call) return v2Problem(this.refusal.code);
     const fault = this.faults[call]?.shift();
     if (fault !== undefined && fault in REFUSALS) {
       const [status, code] = REFUSALS[fault as keyof typeof REFUSALS];
@@ -680,6 +683,33 @@ for (const [call, request, faults, left] of failing) {
       call === "unshare",
     );
   });
+}
+
+for (const code of NEVER_RETRIED) {
+  for (const [call, request] of [
+    ["share", "POST card"],
+    ["share", "POST page"],
+    ["replace", "PATCH page"],
+    ["snapshot", "PATCH page"],
+    ["snapshot", "GET expand"],
+  ] as const) {
+    test(`${call} sends a ${request} once when its code ${code} forbids a retry`, async () => {
+      const server = new PageServer();
+      const client = server.client();
+      const line = await client.cards.line(stored);
+      const live = await client.share(line, { latest: true });
+      server.calls = [];
+      server.refusal = { call: request, code };
+      const replace = call === "replace" ? { replace: live.url } : {};
+      const error = await failure(
+        call === "snapshot"
+          ? client.snapshot(live)
+          : client.share(line, { latest: true, ...replace }),
+      );
+      assert.deepEqual([error.code, error.retryable], [code, false]);
+      assert.equal(server.calls.filter((sent) => sent === request).length, 1);
+    });
+  }
 }
 
 test("a share that fails after its page names the page", async () => {
