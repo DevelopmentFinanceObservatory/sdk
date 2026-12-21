@@ -1,22 +1,12 @@
 /**
- * The reply check (served.ts) and the sweep that keeps every fetch double on it.
- *
- * The sweep reads each test file's syntax tree. A function is a fetch double when it is the value
- * of a `fetch` property or variable, is declared or cast as `typeof fetch` or
- * `typeof globalThis.fetch`, is assigned to `globalThis.fetch`, or is a function declaration named
- * `fetch`. Every fetch double must be the direct argument of `served(...)`, so each reply it gives
- * is checked. served.ts is not swept, and `ELSEWHERE` lists the directories whose replies come
- * from a running service rather than a double.
+ * The reply check (served.ts) and the hook on the client's transport that applies it to every
+ * reply the client receives through a `fetch` option.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
-import ts from "typescript";
-
+import { envFrom } from "../src/config/env.ts";
+import { Transport } from "../src/http/transport.ts";
 import {
   INTERIM_REMOVED,
   checkReply,
@@ -28,130 +18,6 @@ import {
   withInterimRemovals,
 } from "./served.ts";
 import { problemBody } from "./v2-bodies.ts";
-
-const TESTS = fileURLToPath(new URL(".", import.meta.url));
-const SEAM = "served.ts";
-const ELSEWHERE: Record<string, string> = {
-  e2e: "the fetch functions there wrap the real fetch to a running service",
-};
-const FETCH_TYPE = /typeof (globalThis\.)?fetch\b/;
-
-const isFunction = (node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression =>
-  ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-
-const isWrapper = (node: ts.Node): boolean =>
-  ts.isParenthesizedExpression(node) ||
-  ts.isAsExpression(node) ||
-  ts.isSatisfiesExpression(node) ||
-  ts.isTypeAssertionExpression(node);
-
-/** Why the function `node` reads as a fetch double, or undefined when it does not. */
-function fetchShaped(node: ts.ArrowFunction | ts.FunctionExpression, source: ts.SourceFile) {
-  let outer: ts.Node = node;
-  let cast = false;
-  while (isWrapper(outer.parent)) {
-    outer = outer.parent;
-    if (
-      (ts.isAsExpression(outer) || ts.isTypeAssertionExpression(outer)) &&
-      FETCH_TYPE.test(outer.type.getText(source))
-    ) {
-      cast = true;
-    }
-  }
-  const parent = outer.parent;
-  if (
-    ts.isCallExpression(parent) &&
-    ts.isIdentifier(parent.expression) &&
-    parent.expression.text === "served"
-  ) {
-    return undefined;
-  }
-  if (cast) return "cast as fetch";
-  if (ts.isPropertyAssignment(parent) && parent.name.getText(source) === "fetch")
-    return "fetch property";
-  if (ts.isVariableDeclaration(parent)) {
-    if (parent.name.getText(source) === "fetch") return "fetch variable";
-    if (parent.type !== undefined && FETCH_TYPE.test(parent.type.getText(source)))
-      return "typed as fetch";
-  }
-  if (
-    ts.isBinaryExpression(parent) &&
-    parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    parent.left.getText(source) === "globalThis.fetch"
-  ) {
-    return "assigned to globalThis.fetch";
-  }
-  return undefined;
-}
-
-/** Each fetch double in `text` that does not go through `served`, as `line: why`. */
-function offSeam(name: string, text: string): string[] {
-  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-  const found: string[] = [];
-  const visit = (node: ts.Node): void => {
-    let why: string | undefined;
-    if (isFunction(node)) why = fetchShaped(node, source);
-    else if (ts.isFunctionDeclaration(node) && node.name?.text === "fetch") why = "function fetch";
-    if (why !== undefined) {
-      const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-      found.push(`${String(line + 1)}: ${why}`);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return found;
-}
-
-function sweep(root: string): Record<string, string[]> {
-  const found: Record<string, string[]> = {};
-  const walk = (dir: string): void => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, entry.name);
-      const name = relative(root, path).split("\\").join("/");
-      if (entry.isDirectory()) {
-        if (!(name in ELSEWHERE) && entry.name !== "data") walk(path);
-      } else if (name.endsWith(".ts") && name !== SEAM) {
-        const problems = offSeam(name, readFileSync(path, "utf8"));
-        if (problems.length > 0) found[name] = problems;
-      }
-    }
-  };
-  walk(root);
-  return found;
-}
-
-describe("the sweep", () => {
-  test("finds no fetch double outside the seam", () => {
-    assert.deepEqual(sweep(TESTS), {});
-  });
-
-  const cases: [string, string, boolean][] = [
-    ["served", "const fetch = served(async () => new Response());", false],
-    ["served-cast", "const fetch = served((() => 1) as unknown as typeof fetch);", false],
-    ["property", "new Client({ fetch: async () => new Response() });", true],
-    ["variable", "const fetch = async () => new Response();", true],
-    ["typed", "const reply: typeof globalThis.fetch = async () => new Response();", true],
-    ["cast", "const reply = (() => 1) as unknown as typeof globalThis.fetch;", true],
-    ["global", "globalThis.fetch = async () => new Response();", true],
-    ["declaration", "async function fetch() { return new Response(); }", true],
-    ["handler", "mockFetch(() => new Response());", false],
-    ["other-property", "new Client({ sleep: async () => undefined });", false],
-  ];
-  for (const [name, text, flagged] of cases) {
-    test(`flags a fetch double outside served (${name})`, () => {
-      assert.equal(offSeam(`${name}.ts`, text).length > 0, flagged);
-    });
-  }
-
-  test("names the file and skips a running service", () => {
-    const root = mkdtempSync(join(tmpdir(), "sweep-"));
-    mkdirSync(join(root, "e2e"));
-    const double = "const fetch = async () => new Response();\n";
-    writeFileSync(join(root, "e2e", "live.ts"), double);
-    writeFileSync(join(root, "double.test.ts"), double);
-    assert.deepEqual(Object.keys(sweep(root)), ["double.test.ts"]);
-  });
-});
 
 const COMPONENT = `comp_${"0".repeat(25)}1`;
 const DATASET = `spec_${"1".repeat(32)}`;
@@ -332,6 +198,15 @@ describe("the reply check", () => {
       ["missing_header"],
     ],
     [
+      "empty-200",
+      "GET",
+      READ,
+      new Response(null, { status: 200, headers: { etag: TAGGED.etag } }),
+      "",
+      ["content_type"],
+    ],
+    ["empty-404", "GET", READ, new Response(null, { status: 404 }), "", ["content_type"]],
+    [
       "redirect-without-location",
       "GET",
       READ,
@@ -398,6 +273,41 @@ describe("the reply check", () => {
         assert.ok(text.includes(`"#/components/schemas/${name}_Interim_Open"`));
       }
     }
+  });
+
+  test("checks a reply the client receives through any fetch option", async () => {
+    // A plain function, built with no helper, as any test may write one.
+    const reply = () =>
+      Promise.resolve(Response.json(component({ source: { dataset: DATASET } }), { status: 201 }));
+    const transport = new Transport({
+      baseUrl: "https://dfo.test/api/v1",
+      apiKey: "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe",
+      env: envFrom({}),
+      readCredentialsFile: () => null,
+      fetch: reply,
+    });
+    takeViolations();
+    await transport.request({ url: "https://dfo.test/v2/components", method: "POST" });
+    assert.deepEqual(
+      takeViolations().map((v) => v.kind),
+      ["body_schema"],
+    );
+  });
+
+  test("refuses a value that is not a Response on a checked path alone", async () => {
+    const fetch = served(() => Promise.resolve({ status: 200 } as Response));
+    takeViolations();
+    await fetch("https://dfo.test/api/v1/datasets");
+    await fetch("https://dfo.test/v2/components");
+    assert.deepEqual(
+      takeViolations().map((v) => [v.path, v.kind]),
+      [["/v2/components", "not_a_response"]],
+    );
+  });
+
+  test("wraps a served fetch once", () => {
+    const fetch = served(() => Promise.resolve(new Response()));
+    assert.equal(served(fetch), fetch);
   });
 
   test("defaults to enforce and refuses an unknown mode", () => {

@@ -56,7 +56,8 @@ STORED = {
 UNSENT = {"unsent": httpx2.ConnectError, "untunnelled": httpx2.ProxyError}
 
 UNREADABLE = pytest.mark.off_contract(
-    "a write answered with a body the client cannot read"
+    "a write answered with a body the client cannot read",
+    paths=("POST /v2/components", "PATCH /v2/components/*"),
 )
 UNKNOWN = "under an id the client does not know"
 CHANGED = "DFO may have changed the page"
@@ -345,7 +346,10 @@ async def test_a_live_page_that_draws_nothing_is_replaced(given: str) -> None:
     assert (changed.id, changed.revision) == (live.id, 2)
 
 
-@pytest.mark.off_contract("a page read without live, which the client refuses")
+@pytest.mark.off_contract(
+    "a page read without live, which the client refuses",
+    paths=("GET /v2/components/*",),
+)
 async def test_a_page_reply_without_live_is_refused_before_the_edit() -> None:
     server = PageServer()
     plain = server._plain

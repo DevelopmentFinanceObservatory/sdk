@@ -2,7 +2,7 @@
 keep `DFO_BASE_URL` out of every test not marked `live`, and `DFO_TIMEOUT` and
 `DFO_MAX_RETRIES` out of every test.
 
-Every reply a test serves through `httpx2.MockTransport` to a `/v2`, `/v` or
+Every reply the client receives in a test not marked `live` for a `/v2`, `/v` or
 `/internal` path is checked against the strict contract (`tests/_replies.py`).
 `DFO_REPLY_CHECK` selects the mode: `off`; `report`, which appends each test's
 violations as JSON lines to the file `DFO_REPLY_CHECK_REPORT` names and fails
@@ -53,9 +53,10 @@ def no_limits_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",
-        f"{OFF_CONTRACT}(reason, paths=()): the test serves replies off the strict "
-        "contract on purpose; leave them, or those to the exact request paths "
-        "given, out of the reply check",
+        f"{OFF_CONTRACT}(reason, paths=(...)): the test serves replies off the "
+        "strict contract on purpose; leave those to the requests given, shell "
+        'patterns over "METHOD path", or with paths="*" every reply of the test, '
+        "out of the reply check",
     )
     try:
         sync_contract.ensure_current()
@@ -73,12 +74,11 @@ def served_replies_follow_the_contract(
     collector = _replies.COLLECTOR
     exempt: set[str] = set()
     if (marker := request.node.get_closest_marker(OFF_CONTRACT)) is not None:
-        reason = marker.args[0] if marker.args else marker.kwargs.get("reason")
-        if not isinstance(reason, str) or not reason.strip():
-            pytest.fail(f"{OFF_CONTRACT} needs a reason string", pytrace=False)
-        paths = marker.kwargs.get("paths", ())
-        exempt = set(paths) if paths else {collector.ALL}
-    collector.reset(exempt)
+        try:
+            exempt = _replies.exemptions(*marker.args, **marker.kwargs)
+        except (TypeError, ValueError) as error:
+            pytest.fail(f"{OFF_CONTRACT}: {error}", pytrace=False)
+    collector.reset(exempt, live=request.node.get_closest_marker("live") is not None)
     yield
     found = list(collector.violations)
     counts = {"checked": collector.checked, "exempted": collector.exempted}

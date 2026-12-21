@@ -5,10 +5,21 @@
  * cannot pair a code with a status or action the service never sends.
  */
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 
 import { strictContract } from "./served.ts";
 
 const TYPE_BASE = "https://docs.developmentfinance.org/codes/";
+
+/** The codes whose row in the contract's actions forbids a retry, whatever the problem's own
+ *  `action`, `retryable` or status says. */
+export const NEVER_RETRIED: readonly string[] = (
+  JSON.parse(readFileSync(new URL("../../contract/actions.json", import.meta.url), "utf8")) as {
+    codes: { code: string; action: string }[];
+  }
+).codes
+  .filter(({ action }) => action === "wait_for_reset")
+  .map(({ code }) => code);
 
 type Row = { status: number; action: string };
 

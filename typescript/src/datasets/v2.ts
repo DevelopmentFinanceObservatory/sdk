@@ -37,8 +37,10 @@
  * redirect to the file. On any other route, the request is sent again with `follow` and the
  * browser follows the 308 on the API's origin.
  *
- * A problem maps by its `action`: `retry` is retryable and keeps the class of its status, `fix`
- * raises `InvalidRequestError` and `stop` `PermissionDeniedError`, except that a 401 raises
+ * A problem whose code has a row in the contract's `actions.json` raises the class of that row, and
+ * is retryable when its `action` is `retry`, unless the row is `wait_for_reset`. Any other maps by
+ * its `action`: `retry` is retryable and keeps the class of its status, `fix` raises
+ * `InvalidRequestError` and `stop` `PermissionDeniedError`, except that a 401 raises
  * `AuthenticationError`, a 404 `NotFoundError` and a 410 `VersionUnavailableError` under either.
  * The error keeps the problem's `code`. A retryable refusal, such as `503 service_unavailable`
  * with cause `file_pending`, is sent again after its `Retry-After`, as many times as the client's
@@ -57,6 +59,7 @@ import {
   optionsOf,
   PermissionDeniedError,
   RateLimitError,
+  retryForbidden,
   serverCode,
   ServerError,
   DfoTimeoutError,
@@ -99,22 +102,39 @@ function statusClass(status: number): ErrorClass {
   return InvalidRequestError;
 }
 
-/** `error` as the class its problem's `action` maps to, retryable only for `retry`. An error
- *  whose problem carries no action stays as it is. */
+/**
+ * The class a problem maps to and whether it is retried. A code with a row in the contract's
+ * actions takes its class from the row, whatever the status, and is retried for `retry` unless the
+ * row forbids a retry; a code without one takes both from its `action` and status.
+ */
+function problemClass(
+  action: "retry" | "fix" | "stop",
+  status: number,
+  code: string | null,
+): { ErrorClass: ErrorClass; retryable: boolean } {
+  if (code !== null && actionFor(code) !== undefined) {
+    return {
+      ErrorClass: errorClassFor(code, status),
+      retryable: action === "retry" && !retryForbidden(code),
+    };
+  }
+  if (action === "retry") return { ErrorClass: statusClass(status), retryable: true };
+  return {
+    ErrorClass:
+      STATUS_OVERRIDES[status] ?? (action === "fix" ? InvalidRequestError : PermissionDeniedError),
+    retryable: false,
+  };
+}
+
+/** `error` as the class and retry rule `problemClass` gives its problem. An error whose problem
+ *  carries no action stays as it is. */
 export function v2Error(error: DfoError): DfoError {
   const action = error.problem?.["action"];
   if ((action !== "retry" && action !== "fix" && action !== "stop") || error.status === null) {
     return error;
   }
   const status = error.status;
-  // The contract's row for the code decides the class whatever the status.
-  const ErrorClass =
-    error.code !== null && actionFor(error.code) !== undefined
-      ? errorClassFor(error.code, status)
-      : action === "retry"
-        ? statusClass(status)
-        : (STATUS_OVERRIDES[status] ??
-          (action === "fix" ? InvalidRequestError : PermissionDeniedError));
+  const { ErrorClass, retryable } = problemClass(action, status, error.code);
   const seconds = error.problem?.["retry_after"];
   const retryAfterMs =
     error.retryAfterMs ?? (Number.isSafeInteger(seconds) ? (seconds as number) * 1000 : null);
@@ -124,7 +144,7 @@ export function v2Error(error: DfoError): DfoError {
     detail: error.detail,
     message: messageOf(error),
     traceId: error.traceId,
-    retryable: action === "retry",
+    retryable,
     retryAfterMs,
     problem: error.problem,
     docsUrl: error.docsUrl,

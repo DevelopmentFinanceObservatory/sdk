@@ -35,6 +35,7 @@ from dfo._core.errors import (
 )
 from dfo._core.parse import parse_spec
 from dfo._core.refs import DatasetRef, VersionRefMember
+from dfo._core.refusals import error_class as error_class_for
 from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
@@ -57,16 +58,18 @@ from tests._fetch_support import (
     posted_spec,
     redirect,
 )
-from tests._v2_bodies import problem_body
+from tests._v2_bodies import NEVER_RETRIED, problem_body
 
 pytestmark = pytest.mark.anyio
-MALFORMED = pytest.mark.off_contract("facts the client refuses as malformed")
-
 V2 = f"{ORIGIN}/v2"
 DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa"
 OLD_ID = POSTED_ID
 VERSION = "cv_e41f0eed4c2657bedc73118f49f188cd"
 JOB = "job_01JF8Z6Q3R4S5T6V7W8X9Y0ZAB"
+REQUEST_VERSION = f"POST /v2/datasets/{DATASET}/versions"
+MALFORMED = pytest.mark.off_contract(
+    "facts the client refuses as malformed", paths=(REQUEST_VERSION,)
+)
 VERSIONS = f"{V2}/datasets/{DATASET}/versions"
 VERSION_URL = f"{VERSIONS}/{VERSION}"
 ROWS = f"{VERSION_URL}/data"
@@ -304,11 +307,11 @@ async def test_a_job_is_followed_to_its_version_without_a_second_request() -> No
         ("permanent", None, True, None),
         pytest.param(
             "held_for_review",
-            None,
+            "2027-01-11T11:30:00Z",
             False,
             None,
             marks=pytest.mark.off_contract(
-                "a retention value the client does not know"
+                "a retention value the client does not know", paths=(REQUEST_VERSION,)
             ),
         ),
     ],
@@ -348,7 +351,9 @@ async def test_retention_is_pinned_for_permanent_only_and_held_until_for_tempora
         pytest.param(
             {"status": "cancelled", "done": None},
             "contract_violation",
-            marks=pytest.mark.off_contract("a job whose done is null"),
+            marks=pytest.mark.off_contract(
+                "a job whose done is null", paths=(f"GET /v2/jobs/{JOB}",)
+            ),
         ),
     ],
     ids=["not-done", "done-with-problem", "done-without-problem", "no-done"],
@@ -450,6 +455,24 @@ async def test_a_problem_maps_by_its_action_and_is_not_retried(
         status,
         False,
     )
+    assert len(server.requests) == 1
+
+
+def test_some_code_is_never_retried() -> None:
+    assert "allowance_exhausted" in NEVER_RETRIED
+
+
+@pytest.mark.parametrize("code", NEVER_RETRIED)
+async def test_a_retry_problem_whose_code_forbids_a_retry_is_raised_at_once(
+    code: str,
+) -> None:
+    server = Server(*[problem_response(code, {"retry-after": "1"})] * 3)
+    async with make(server, Timeline(), max_retries=2) as transport:
+        with pytest.raises(DfoError) as caught:
+            await fetch_version(transport, DATASET)
+    assert caught.value.problem["action"] == "retry"
+    assert type(caught.value) is error_class_for(code, caught.value.status)
+    assert (caught.value.code, caught.value.retryable) == (code, False)
     assert len(server.requests) == 1
 
 
@@ -561,9 +584,11 @@ def expired(
     method: str = "POST",
     body: dict[str, str] | None = None,
 ) -> httpx2.Response:
-    rebuild: dict[str, Any] = {"method": method, "href": href}
-    if method != "GET":
-        rebuild["body"] = {"rebuild": VERSION} if body is None else body
+    rebuild: dict[str, Any] = {
+        "method": method,
+        "href": href,
+        "body": {"rebuild": VERSION} if body is None else body,
+    }
     return problem_response(
         "version_expired",
         next=[{"method": "GET", "href": f"/v2/datasets/{DATASET}"}, rebuild],
@@ -635,7 +660,15 @@ async def test_a_rebuild_of_another_version_raises_and_downloads_nothing() -> No
         (VERSIONS_PATH, "POST", {}),
         (f"{VERSIONS_PATH}?rebuild={VERSION}", "POST", None),
         (f"{VERSIONS_PATH}/{VERSION}/data", "POST", None),
-        (VERSIONS_PATH, "GET", None),
+        pytest.param(
+            VERSIONS_PATH,
+            "GET",
+            None,
+            marks=pytest.mark.off_contract(
+                "a GET in next with the rebuild body, which only its method rules out",
+                paths=(f"GET /v2/datasets/{DATASET}/versions/{VERSION}",),
+            ),
+        ),
     ],
     ids=[
         "another-origin",

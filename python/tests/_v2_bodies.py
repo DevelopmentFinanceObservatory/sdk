@@ -17,6 +17,15 @@ TYPE_BASE = "https://docs.developmentfinance.org/codes/"
 _REGISTRY: dict[str, Any] = json.loads(STRICT_CONTRACT.read_text(encoding="utf-8"))[
     "x-problem-registry"
 ]
+# The codes whose row in the contract's actions forbids a retry, whatever the
+# problem's own `action`, `retryable` or status says.
+NEVER_RETRIED: list[str] = [
+    row["code"]
+    for row in json.loads(
+        (STRICT_CONTRACT.parents[1] / "actions.json").read_text(encoding="utf-8")
+    )["codes"]
+    if row["action"] == "wait_for_reset"
+]
 
 
 def problem_body(

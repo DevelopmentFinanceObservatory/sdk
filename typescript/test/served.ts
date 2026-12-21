@@ -1,9 +1,10 @@
 /**
  * The one seam every reply a test serves passes through, and the check it applies.
  *
- * A test serves HTTP replies with a fetch double built by `served`, directly or through
- * `mockFetch` in support.ts. Each reply to a path under `/v2`, `/v` or `/internal` is checked
- * against the strict contract in `contract/v2/openapi.strict.json`:
+ * `checkEveryClientFetch`, which `test/setup.ts` calls before any test file, wraps the fetch of
+ * every transport the client builds with `served`, however the test made that fetch. Each reply to
+ * a path under `/v2`, `/v` or `/internal` is checked against the strict contract in
+ * `contract/v2/openapi.strict.json`:
  *
  * - the operation, by method and path template (the template with the most literal segments
  *   wins);
@@ -21,8 +22,8 @@
  * A path whose first segment is `v2`, `v` or `internal` is checked as it is, and any other path
  * from its first `v2` segment, so a client whose v2 base URL sits under a prefix (`/w/run/v2`)
  * is checked too. A reply that followed a redirect is checked at its final URL, and left out
- * when that URL is on another origin. Status, media type and headers are checked when the reply is served, and the
- * body once the client has read the whole of it.
+ * when that URL is on another origin. Status, media type and headers are checked when the reply is
+ * served, and the body once the client has read the whole of it.
  *
  * A reply served off the contract on purpose (a status or enum value the client must tolerate, a
  * malformed or truncated body) is wrapped in `offContract(reason, response)`, which leaves it out.
@@ -37,6 +38,8 @@ import { afterEach } from "node:test";
 
 import Ajv2020 from "ajv/dist/2020.js";
 import type { ErrorObject, ValidateFunction } from "ajv";
+
+import { observeFetches } from "../src/http/transport.ts";
 
 type Json = Record<string, unknown>;
 
@@ -65,10 +68,11 @@ export const SDK_READ_HEADERS: Readonly<Record<string, readonly [number, number]
 
 /**
  * Members the API no longer sends, which the strict document at the pinned commit still lets
- * through because `Component` and `Node` stay open for the schemas that extend them. Each entry
- * names the schema, the member paths within it, and the schemas that extend it and keep the
- * member. Delete the list when the pin reaches the commit that closes both schemas;
- * `served.test.ts` fails once the document refuses an entry itself.
+ * through because `Component`, `Node` and the version facts stay open for the schemas that extend
+ * them. Each entry names the schema, the member paths within it, and the schemas that extend it
+ * and keep the member. The version facts lost no member, so they have no entry, and an unknown
+ * member there passes until the pin moves. Delete the list when the pin reaches the commit that
+ * closes the three; `served.test.ts` fails once the document refuses an entry itself.
  */
 export const INTERIM_REMOVED: Readonly<
   Record<string, { members: readonly (readonly string[])[]; extenders: readonly string[] }>
@@ -332,7 +336,7 @@ function contentViolations(
     return [];
   }
   if (media === undefined) {
-    if (body === "" || head) return [];
+    if (head) return [];
     return [["content_type", `none sent; declared: ${Object.keys(content).join(", ")}`]];
   }
   const declared = declaredMedia(content, media);
@@ -432,6 +436,8 @@ function checked(method: string, url: string, response: Response): Response {
   if (MODE === "off" || final.origin !== asked.origin || contractPath(path) === undefined) {
     return response;
   }
+  // A browser's opaque redirect hides the server's reply, which the browser then follows.
+  if (response.type === "opaqueredirect") return response;
   if (exempt.has(response)) {
     collected.exempted += 1;
     return response;
@@ -471,16 +477,40 @@ function checked(method: string, url: string, response: Response): Response {
 }
 
 /**
- * A fetch double whose every reply goes through the reply check. `fetch` answers each request as
- * a test wants; a value that is not a `Response` passes through unchecked.
+ * `fetch` with every reply it gives put through the reply check. A value that is not a `Response`
+ * cannot be read here, so on a checked path it is a violation.
  */
 export function served(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
-  return async (input, init) => {
+  if (servedFetches.has(fetch)) return fetch;
+  const checking: typeof globalThis.fetch = async (input, init) => {
     const reply: unknown = await fetch(input, init);
-    if (!(reply instanceof Response)) return reply as Response;
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (!(reply instanceof Response)) {
+      const path = new URL(urlOf(input)).pathname;
+      if (MODE !== "off" && contractPath(path) !== undefined) {
+        collected.violations.push({
+          method,
+          path,
+          status: 0,
+          operation: "",
+          kind: "not_a_response",
+          detail: "the double answered a value that is not a Response",
+        });
+      }
+      return reply as Response;
+    }
     return checked(method, urlOf(input), reply);
   };
+  servedFetches.add(checking);
+  return checking;
+}
+
+const servedFetches = new WeakSet<typeof globalThis.fetch>();
+
+/** Checks every reply each transport built afterwards receives. The test runner imports
+ *  `test/setup.ts`, which calls it, before any test file. */
+export function checkEveryClientFetch(): void {
+  observeFetches(served);
 }
 
 /** The violations recorded since the last call, which clears them. Fails nothing. */

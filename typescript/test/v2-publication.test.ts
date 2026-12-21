@@ -8,7 +8,7 @@ import { Client } from "../src/client.ts";
 import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import { ContractError, DfoDeprecationWarning, DfoError } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
-import { offContract, served } from "./served.ts";
+import { offContract } from "./served.ts";
 import { etag, v2Problem } from "./v2-bodies.ts";
 
 const base = "https://developmentfinance.org";
@@ -39,7 +39,7 @@ function gateway(fetch: (request: Request) => Promise<Response> | Response, opti
     apiKey: "fixture-key",
     maxRetries: 0,
     baseUrl: `${base}/api/v1`,
-    fetch: served(async (target, init) => fetch(new Request(target, init))),
+    fetch: async (target, init) => fetch(new Request(target, init)),
     ...options,
   });
 }

@@ -2,7 +2,6 @@ import type { CredentialsFileReader } from "../config/credentials.ts";
 import { readProcessEnv } from "../config/env.ts";
 import type { EnvReader } from "../config/env.ts";
 import {
-  actionFor,
   capped,
   clientError,
   DfoError,
@@ -13,6 +12,7 @@ import {
   REFUSAL_CODE,
   faultField,
   refusalMessage,
+  retryForbidden,
   serverCode,
 } from "../core/errors.ts";
 import type { DfoTimeoutError } from "../core/errors.ts";
@@ -115,6 +115,15 @@ const RESERVED_HEADERS = new Set([
 ]);
 
 type Fetch = typeof globalThis.fetch;
+
+let fetchObserver: ((fetch: Fetch) => Fetch) | undefined;
+
+/** Wraps the fetch of every transport built afterwards in `observe`, or stops with undefined.
+ *  The package's own tests install one to check every reply a transport receives. */
+export function observeFetches(observe: ((fetch: Fetch) => Fetch) | undefined): void {
+  fetchObserver = observe;
+}
+
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 export type HeaderProvider = (request: {
   method: string;
@@ -1057,7 +1066,8 @@ export class Transport {
         ? DEFAULT_ATTEMPT_TIMEOUT_MS
         : checkedTimeout(options.attemptTimeout, "attemptTimeout", false);
     this.maxRetries = resolveMaxRetries(options.maxRetries, env).value;
-    this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    const fetch: Fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetchObserver?.(fetch) ?? fetch;
     this.#now = options.now ?? (() => performance.now());
     this.#sleep = options.sleep ?? defaultSleep;
     this.#onWarning = options.onWarning ?? emitWarning;
@@ -1968,10 +1978,7 @@ export class Transport {
     const given = problem?.["code"];
     const code = typeof given === "string" && REFUSAL_CODE.test(given) ? given : null;
     const raised = code ?? fallbackCode;
-    // A refusal that waits for a reset is never retried: a retry only spends the allowance.
-    const retryable =
-      (raised === undefined || actionFor(raised) !== "wait_for_reset") &&
-      isRetryable(status, problem);
+    const retryable = !retryForbidden(raised) && isRetryable(status, problem);
     // A codeless document's text falls back to its code that is no refusal code.
     const text =
       problemText(problem) ??

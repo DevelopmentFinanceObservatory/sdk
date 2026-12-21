@@ -103,6 +103,13 @@ def error_class(code: str | None, status: int | None) -> type[DfoError]:
     return status_class(status)
 
 
+def retry_forbidden(code: str | None) -> bool:
+    """Whether a refusal with `code` is never retried, whatever its document and
+    status say: its code's action is `wait_for_reset`, an allowance that resets on
+    its own schedule, which a retry only spends."""
+    return code is not None and ACTIONS.get(code) == "wait_for_reset"
+
+
 def maps_to_class(code: str) -> bool:
     """Whether the contract maps `code` to a class whatever the status, because it
     has an action or the website proxy answers it with a fixed status."""
@@ -313,8 +320,7 @@ def problem_error(
     if text is not None:
         text = redacted(text, key)
     code = code or fallback_code
-    if ACTIONS.get(code or "") == "wait_for_reset":
-        # The allowance resets on its own schedule; a retry only spends it.
+    if retry_forbidden(code):
         retryable = False
     if code is None:
         lead = f"HTTP {status} with no refusal code"

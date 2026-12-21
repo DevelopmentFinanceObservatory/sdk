@@ -4,8 +4,7 @@
  *
  * A client built with `searchApi: "v2"` posts a question as `{"question": ...}` and a search by
  * series codes as a `parts` body, one part per code (`partsBody`), buffered, under the client's
- * `v2BaseUrl`. A problem maps as every `/v2` problem does (`v2Error`): by its `action`, with the
- * class its status names.
+ * `v2BaseUrl`. A problem maps as every `/v2` problem does (`v2Error`).
  *
  * `answerFromV2Body` reads the answer. Each part becomes the part a `/api/v1` answer gives for
  * the same fact, so `answer.parts`, `answer.facts`, the gaps and `String(answer)` read it as

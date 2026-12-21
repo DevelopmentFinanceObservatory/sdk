@@ -24,7 +24,7 @@ import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
-import { offContract, served } from "./served.ts";
+import { offContract } from "./served.ts";
 import { etag, v2Problem, versionFacts } from "./v2-bodies.ts";
 import { contractJson, recordedJson } from "./support.ts";
 
@@ -112,7 +112,7 @@ class PageServer {
           this.now += ms;
           return Promise.resolve();
         },
-        fetch: served(async (target, init) => this.reply(new Request(target, init))),
+        fetch: async (target, init) => this.reply(new Request(target, init)),
         ...options,
       }),
     );
@@ -351,7 +351,7 @@ test("a page reply without live is refused before the edit", async () => {
   const page = await server.client().share(card, { latest: true });
   server.calls = [];
   const client = server.client({
-    fetch: served(async (target, init) => {
+    fetch: async (target, init) => {
       const answer = await server.reply(new Request(target, init));
       const body = (await answer.json()) as Record<string, unknown>;
       delete body.live;
@@ -359,7 +359,7 @@ test("a page reply without live is refused before the edit", async () => {
         "a page read without live, which the client refuses",
         Response.json(body, answer),
       );
-    }),
+    },
   });
   await assert.rejects(client.share(card, { latest: true, replace: page.url }), (error) => {
     assert(error instanceof DfoError);
@@ -532,11 +532,11 @@ test("unshare returns when a concurrent call withdrew the rest", async () => {
   const share = await client.share(await client.cards.line(stored), { latest: true });
   server.faults["DELETE card"] = ["forbidden"];
   const late = server.client({
-    fetch: served(async (target, init) => {
+    fetch: async (target, init) => {
       const answer = await server.reply(new Request(target, init));
       if (answer.status === 403) await client.unshare(share);
       return answer;
-    }),
+    },
   });
   await late.unshare(share);
   assert.deepEqual(server.liveCards, []);
@@ -606,7 +606,7 @@ test("each concurrent share tells of its own create", async () => {
       const name = caller.getStore();
       return name ? { authorization: `Bearer ${name}` } : {};
     },
-    fetch: served(async (target, init) => {
+    fetch: async (target, init) => {
       const request = new Request(target, init);
       if (!armed || request.method !== "POST") return server.reply(request);
       const name = request.headers.get("authorization") ?? "";
@@ -619,7 +619,7 @@ test("each concurrent share tells of its own create", async () => {
       refuse();
       const [status, code] = REFUSALS[name === "" ? "forbidden" : "spent"];
       return problem(status, code);
-    }),
+    },
   });
   const line = await client.cards.line(stored);
   armed = true;

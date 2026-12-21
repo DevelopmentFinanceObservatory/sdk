@@ -4,8 +4,7 @@
 A client built with `search_api="v2"` posts a question as `{"question": ...}`
 and a search by series codes as a `parts` body, one part per code
 (`parts_body`), buffered, under the client's `v2_base_url`. A problem maps as
-every `/v2` problem does (`dfo._datasets.v2.v2_error`): by its `action`, with
-the class its status names.
+every `/v2` problem does (`dfo._datasets.v2.v2_error`).
 
 `answer_from_v2_body` reads the answer. Each member lands where the `/api/v1`
 reader puts the same fact:

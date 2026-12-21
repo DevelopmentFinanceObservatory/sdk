@@ -26,7 +26,8 @@ EARLIER = "cv_" + "2" * 32
 LATEST = "cv_" + "3" * 32
 TAG = etag("editable-revision")
 NOT_STRONG = pytest.mark.off_contract(
-    "an ETag other than the strong validator, which the client refuses"
+    "an ETag other than the strong validator, which the client refuses",
+    paths=(f"GET /v2/components/{PAGE}",),
 )
 
 
@@ -292,7 +293,10 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
         "wrong_id",
         pytest.param(
             "malformed",
-            marks=pytest.mark.off_contract("a page item that is not a component id"),
+            marks=pytest.mark.off_contract(
+                "a page item that is not a component id",
+                paths=(f"GET /v2/components/{PAGE}", f"PATCH /v2/components/{PAGE}"),
+            ),
         ),
         "live",
     ],
@@ -351,7 +355,8 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
 # The pinned contract declares no 204 on PATCH /v2/components/{id}; the next pin
 # does. Remove the marker at that pin move.
 PATCH_204 = pytest.mark.off_contract(
-    "a PATCH that stores its change and answers 204 with an ETag and no body"
+    "a PATCH that stores its change and answers 204 with an ETag and no body",
+    paths=(f"PATCH /v2/components/{PAGE}",),
 )
 
 

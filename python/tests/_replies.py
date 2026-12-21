@@ -1,8 +1,10 @@
 """The one seam every reply a test serves passes through, and the check it applies.
 
-Tests serve HTTP replies with `httpx2.MockTransport`. `install` wraps its two
-handle methods, so each reply to a path under `/v2`, `/v` or `/internal` is
-checked against the strict contract in `contract/v2/openapi.strict.json`:
+`install` wraps `_send` of the client's async and sync transports, the one
+method every request passes through, so each reply the client receives from a
+test's double to a path under `/v2`, `/v` or `/internal` is checked against the
+strict contract in `contract/v2/openapi.strict.json`, however the double was
+made:
 
 - the operation, by method and path template (the template with the most literal
   segments wins);
@@ -20,28 +22,32 @@ checked against the strict contract in `contract/v2/openapi.strict.json`:
 
 A path whose first segment is `v2`, `v` or `internal` is checked as it is, and
 any other path from its first `v2` segment, so a client whose v2 base URL sits
-under a prefix (`/w/run/v2`) is checked too. A reply that
-streams its body is checked once the client has read the whole of it.
+under a prefix (`/w/run/v2`) is checked too. The body is checked as the client
+read it, decoded.
 
 A test that serves a reply off the contract on purpose (a status or enum value
 the client must tolerate, a malformed body, a truncated reply) carries
-`@pytest.mark.off_contract("<reason>")`, optionally with `paths=(...)` naming the
-exact request paths it exempts. `tests/conftest.py` installs the seam and fails a
-test with violations at teardown.
+`@pytest.mark.off_contract("<reason>", paths=(...))`, naming the requests it
+exempts as shell patterns over `"METHOD path"` (`"PATCH /v2/components/*"`), or
+`paths="*"` for every reply of the test. `tests/conftest.py` installs the seam and
+fails a test with violations at teardown.
 """
 
+import fnmatch
 import functools
-import gzip
+import inspect
 import json
 import re
-import zlib
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 import httpx2
 import jsonschema
+
+from dfo._http.transport import AsyncTransport
+from dfo._sync._http.transport import Transport
 
 STRICT_CONTRACT = (
     Path(__file__).resolve().parents[2] / "contract" / "v2" / "openapi.strict.json"
@@ -60,11 +66,12 @@ SDK_READ_HEADERS: dict[str, range] = {
     "Retry-After": range(400, 600),
 }
 # Members the API no longer sends, which the strict document at the pinned commit
-# still lets through because `Component` and `Node` stay open for the schemas that
-# extend them. Each entry names the schema, the member's path within it, and the
-# schemas that extend it and keep the member. Delete the list when the pin reaches
-# the commit that closes both schemas; `test_replies.py` fails once the document
-# refuses an entry itself.
+# still lets through because `Component`, `Node` and the version facts stay open
+# for the schemas that extend them. Each entry names the schema, the member's path
+# within it, and the schemas that extend it and keep the member. The version facts
+# lost no member, so they have no entry, and an unknown member there passes until
+# the pin moves. Delete the list when the pin reaches the commit that closes the
+# three; `test_replies.py` fails once the document refuses an entry itself.
 INTERIM_REMOVED: dict[str, tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]] = {
     "Component": ((("cite",), ("payload", "chart")), ("ComponentDrawing",)),
     "Node": ((("detail",),), ("TypedNode_Item",)),
@@ -336,7 +343,7 @@ def _content_violations(  # noqa: PLR0911 - one return per step of the check
             ]
         return []
     if media is None:
-        if body == b"" or head:
+        if head:
             return []
         return [("content_type", f"none sent; declared: {', '.join(content)}")]
     declared = _declared_media(content, media)
@@ -392,28 +399,34 @@ def _problem_violations(
 
 
 class Collector:
-    """The running test's violations, and the request paths its marker exempts
-    (`ALL` for every path, empty for none)."""
+    """The running test's violations, and the requests its marker exempts: each a
+    shell pattern over `"METHOD path"`, such as `"PATCH /v2/components/*"`; `ALL`
+    for every request, none for no marker."""
 
     ALL = "*"
 
     def __init__(self) -> None:
         self.violations: list[Violation] = []
         self.exempt: set[str] = set()
+        self.live = False
         self.checked = 0
         self.exempted = 0
 
-    def reset(self, exempt: set[str] | None = None) -> None:
+    def reset(self, exempt: set[str] | None = None, *, live: bool = False) -> None:
+        """Start a test; a `live` test talks to a running service and is left
+        unchecked."""
         self.violations.clear()
         self.exempt = set(exempt or ())
+        self.live = live
         self.checked = self.exempted = 0
 
-    def record(
-        self, method: str, path: str, response: httpx2.Response, body: bytes | None
-    ) -> None:
-        if contract_path(path) is None:
+    def record(self, method: str, path: str, response: httpx2.Response) -> None:
+        """Check `response`, whose body the client has read, unless exempt."""
+        if self.live or contract_path(path) is None:
             return
-        if self.ALL in self.exempt or path in self.exempt:
+        if any(
+            fnmatch.fnmatchcase(f"{method} {path}", pattern) for pattern in self.exempt
+        ):
             self.exempted += 1
             return
         self.checked += 1
@@ -423,7 +436,7 @@ class Collector:
                 path,
                 response.status_code,
                 response.headers,
-                _decoded(response, body),
+                _read_body(response),
             )
         )
 
@@ -431,103 +444,62 @@ class Collector:
 COLLECTOR = Collector()
 
 
-def _decoded(response: httpx2.Response, body: bytes | None) -> bytes | None:
-    """The body as the client reads it; None for an encoding the check does not
-    decode."""
-    encoding = response.headers.get("content-encoding", "identity").strip().lower()
-    if body is None or encoding == "identity":
-        return body
-    if encoding == "gzip":
-        return gzip.decompress(body)
-    if encoding == "deflate":
-        return zlib.decompress(body)
-    return None
+def exemptions(reason: str, *, paths: str | Sequence[str] = ()) -> set[str]:
+    """The requests an `off_contract` marker with these arguments exempts.
+
+    Raises:
+        ValueError: `reason` is blank, or `paths` is neither `"*"` nor a sequence of
+            `"METHOD path"` patterns.
+    """
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("needs a reason string")
+    if paths == Collector.ALL:
+        return {Collector.ALL}
+    if isinstance(paths, str) or not paths or any(" /" not in path for path in paths):
+        raise ValueError(
+            'needs paths: the requests it exempts, as "METHOD /path" patterns, or '
+            '"*" for every reply of the test'
+        )
+    return set(paths)
 
 
-class _CheckedStream(httpx2.SyncByteStream):
-    def __init__(
-        self, inner: Any, request: httpx2.Request, response: httpx2.Response
-    ) -> None:
-        self._inner, self._request, self._response = inner, request, response
-        self._done = False
-
-    def __iter__(self) -> Iterator[bytes]:
-        chunks = []
-        for chunk in self._inner:
-            chunks.append(chunk)
-            yield chunk
-        self._finish(b"".join(chunks))
-
-    def _finish(self, body: bytes | None) -> None:
-        if not self._done:
-            self._done = True
-            COLLECTOR.record(
-                self._request.method, self._request.url.path, self._response, body
-            )
-
-    def close(self) -> None:
-        self._finish(None)
-        self._inner.close()
-
-
-class _AsyncCheckedStream(httpx2.AsyncByteStream):
-    def __init__(
-        self, inner: Any, request: httpx2.Request, response: httpx2.Response
-    ) -> None:
-        self._inner, self._request, self._response = inner, request, response
-        self._done = False
-
-    async def __aiter__(self) -> AsyncIterator[bytes]:
-        chunks = []
-        async for chunk in self._inner:
-            chunks.append(chunk)
-            yield chunk
-        self._finish(b"".join(chunks))
-
-    def _finish(self, body: bytes | None) -> None:
-        if not self._done:
-            self._done = True
-            COLLECTOR.record(
-                self._request.method, self._request.url.path, self._response, body
-            )
-
-    async def aclose(self) -> None:
-        self._finish(None)
-        await self._inner.aclose()
-
-
-def _served(
-    request: httpx2.Request, response: httpx2.Response, *, sync: bool
-) -> httpx2.Response:
-    """Record `response` now when its body is read, or once the client reads it."""
-    if contract_path(request.url.path) is None:
-        return response
+def _read_body(response: httpx2.Response) -> bytes | None:
+    """The body the client read, decoded; None when it stopped at its size limit
+    and kept none, which leaves the body unchecked."""
     try:
-        body = response.content
+        return response.content
     except httpx2.ResponseNotRead:
-        stream = _CheckedStream if sync else _AsyncCheckedStream
-        response.stream = stream(response.stream, request, response)
+        return None
+
+
+def _receiving(send: Any) -> Any:
+    """`send`, a client transport's `_send`, with every reply it returns
+    recorded."""
+    if inspect.iscoroutinefunction(send):
+
+        async def async_send(
+            self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
+        ) -> httpx2.Response:
+            response = await send(self, request, *args, **kwargs)
+            COLLECTOR.record(request.method, request.url.path, response)
+            return response
+
+        return async_send
+
+    def sync_send(
+        self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
+    ) -> httpx2.Response:
+        response = send(self, request, *args, **kwargs)
+        COLLECTOR.record(request.method, request.url.path, response)
         return response
-    COLLECTOR.record(request.method, request.url.path, response, body)
-    return response
+
+    return sync_send
 
 
 @functools.cache
 def install() -> None:
-    """Wrap `httpx2.MockTransport`'s handle methods so every reply it serves is
-    recorded. Idempotent."""
-    sync_handle = httpx2.MockTransport.handle_request
-    async_handle = httpx2.MockTransport.handle_async_request
-
-    def handle_request(
-        self: httpx2.MockTransport, request: httpx2.Request
-    ) -> httpx2.Response:
-        return _served(request, sync_handle(self, request), sync=True)
-
-    async def handle_async_request(
-        self: httpx2.MockTransport, request: httpx2.Request
-    ) -> httpx2.Response:
-        return _served(request, await async_handle(self, request), sync=False)
-
-    httpx2.MockTransport.handle_request = handle_request
-    httpx2.MockTransport.handle_async_request = handle_async_request
+    """Wrap `_send` of the async and sync client transports, the one method every
+    request the client sends passes through, so every reply the client receives
+    is recorded, however the test made it. Idempotent."""
+    for transport in (AsyncTransport, Transport):
+        transport._send = _receiving(transport._send)

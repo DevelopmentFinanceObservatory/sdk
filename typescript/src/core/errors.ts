@@ -343,6 +343,13 @@ export function actionFor(code: string): Action | undefined {
   return lookUp(CODE_ACTIONS, code);
 }
 
+/** Whether a refusal with `code` is never retried, whatever its document and status say: its
+ *  code's action is `wait_for_reset`, an allowance that resets on its own schedule, which a retry
+ *  only spends. */
+export function retryForbidden(code: string | null | undefined): boolean {
+  return code !== null && code !== undefined && actionFor(code) === "wait_for_reset";
+}
+
 /** The field a problem document names: its `pointer` (a body member), else its `parameter` (a
  *  query parameter) written `?name`. */
 export function faultField(

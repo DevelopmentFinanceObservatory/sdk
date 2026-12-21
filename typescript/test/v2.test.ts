@@ -15,6 +15,7 @@ import { envFrom } from "../src/config/env.ts";
 import {
   DfoError,
   DfoTimeoutError,
+  errorClassFor,
   InvalidRequestError,
   NotFoundError,
   PermissionDeniedError,
@@ -33,8 +34,8 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
 import type { Seen } from "./support.ts";
-import { offContract, served } from "./served.ts";
-import { problemBody, v2Problem } from "./v2-bodies.ts";
+import { offContract } from "./served.ts";
+import { NEVER_RETRIED, problemBody, v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -266,7 +267,7 @@ describe("a /v2 fetch", () => {
     ["temporary", "temporary", "2027-01-11T11:30:00Z", false, new Date("2027-01-11T00:00:00Z")],
     ["kept", "kept", undefined, false, null],
     ["permanent", "permanent", undefined, true, null],
-    ["an unknown value", "held_for_review", undefined, false, null],
+    ["an unknown value", "held_for_review", "2027-01-11T11:30:00Z", false, null],
   ] as const) {
     test(`reads ${name} retention as pinned ${pinned}`, async () => {
       const rest = { ...facts(), expires_at: undefined };
@@ -407,6 +408,25 @@ describe("a /v2 fetch", () => {
       assert.deepEqual([error.code, error.retryable], [code, true]);
       assert.deepEqual(waits, [4000, 4000]);
       assert.equal(seen.length, 3);
+    });
+  }
+
+  test("some code is never retried", () => {
+    assert.ok(NEVER_RETRIED.includes("allowance_exhausted"));
+  });
+  for (const code of NEVER_RETRIED) {
+    test(`raises a retry problem whose code forbids a retry at once (${code})`, async () => {
+      const { sleep, waits } = recordingSleep();
+      const refused = () => v2Problem(code, {}, { "retry-after": "1" });
+      const { fetch, seen } = mockFetch(refused, refused, refused);
+      const error = await rejection(
+        fetchVersion(transportOf(fetch, { sleep, maxRetries: 2 }), DATASET),
+      );
+      assert.equal(error.problem?.["action"], "retry");
+      assert.equal(error.constructor, errorClassFor(code, error.status ?? 0));
+      assert.deepEqual([error.code, error.retryable], [code, false]);
+      assert.deepEqual(waits, []);
+      assert.equal(seen.length, 1);
     });
   }
 
@@ -778,11 +798,17 @@ describe("an expired exact version", () => {
       { method: "POST", href: `${versions}?rebuild=${VERSION}`, body: rebuilding },
     ],
     ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data`, body: rebuilding }],
-    ["a GET", { method: "GET", href: versions }],
+    ["a GET", { method: "GET", href: versions, body: rebuilding }],
   ] as const) {
     test(`raises the 410 when next names ${name}, asking nothing more`, async () => {
       const { fetch, seen } = mockFetch(
-        problemOf(410, "version_expired", "fix", {}, { next: [next] }),
+        next.method === "GET"
+          ? () =>
+              offContract(
+                "a GET in next with the rebuild body, which only its method rules out",
+                problemOf(410, "version_expired", "fix", {}, { next: [next] })(),
+              )
+          : problemOf(410, "version_expired", "fix", {}, { next: [next] }),
       );
       const error = await rejection(
         fetchVersion(transportOf(fetch), DATASET, { version: VERSION }),
@@ -1072,7 +1098,7 @@ const VERSION_PATH = /^\/v2\/datasets\/(spec_\w+)\/versions(?:\/(cv_\w+))?(\/dat
  *  404 problem. */
 function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen: Seen[] } {
   const seen: Seen[] = [];
-  const fetch = served((input, init = {}) => {
+  const fetch: typeof globalThis.fetch = (input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : input);
     seen.push({
       url: url.href,
@@ -1096,7 +1122,7 @@ function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen
     const parquet = (body["files"] as { parquet: Record<string, unknown> }).parquet;
     parquet["href"] = `/v2/datasets/${dataset}/versions/${id}/data?format=parquet`;
     return Promise.resolve(json({ ...body, id, sentence: `The rows of ${dataset}.` })());
-  });
+  };
   return { fetch, seen };
 }
 

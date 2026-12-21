@@ -9,7 +9,6 @@ import type { Layout, Spec } from "../src/core/ref.ts";
 import { CLIENT_HEADER, ownIdentity } from "../src/http/client-identity.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { served } from "./served.ts";
 
 /** The route an analysis step posts to, whose 202s ask for a pending wait. */
 const ANALYSIS_PATH = "/datasets/analysis";
@@ -288,7 +287,7 @@ export function replay(
   const longBuilds: LongBuild[] = [];
   let pollWaitsSeen = 0;
   let clock = 0;
-  const fetch = served(async (input, init = {}) => {
+  const fetch: typeof globalThis.fetch = async (input, init = {}) => {
     const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
     urls.push(url);
     const exchange = queue.shift();
@@ -343,7 +342,7 @@ export function replay(
       ),
     );
     return new Response(body, { status: response.status, headers });
-  });
+  };
   const transport = new Transport({
     baseUrl: base.href,
     apiKey: REPLAY_KEY,

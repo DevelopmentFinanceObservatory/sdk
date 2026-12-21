@@ -34,11 +34,13 @@ expired `cv_`, which the fetch sends as given. A rebuild that returns
 the same `cv_` gives its member; one that returns another raises
 `VersionUnavailableError`, downloading nothing.
 
-A problem maps by its `action`: `retry` is retryable and keeps the class of its
-status, `fix` raises `InvalidRequestError` and `stop` `PermissionDeniedError`,
-except that a 401 raises `AuthenticationError`, a 404 `NotFoundError` and a 410
-`VersionUnavailableError` under either. The error keeps the problem's `code`. A
-retryable refusal, such as `503 service_unavailable` with cause
+A problem whose code has a row in the contract's `actions.json` raises the class
+of that row, and is retryable when its `action` is `retry`, unless the row is
+`wait_for_reset`. Any other maps by its `action`: `retry` is retryable and keeps
+the class of its status, `fix` raises `InvalidRequestError` and `stop`
+`PermissionDeniedError`, except that a 401 raises `AuthenticationError`, a 404
+`NotFoundError` and a 410 `VersionUnavailableError` under either. The error keeps
+the problem's `code`. A retryable refusal, such as `503 service_unavailable` with cause
 `file_pending`, is sent again after its `Retry-After`, as many times as the
 client's `max_retries` allows.
 """
@@ -69,7 +71,12 @@ from dfo._core.errors import (
     status_class,
 )
 from dfo._core.refs import OPS_ID, VersionRefMember
-from dfo._core.refusals import error_class, problem_error, trace_id_of
+from dfo._core.refusals import (
+    error_class,
+    problem_error,
+    retry_forbidden,
+    trace_id_of,
+)
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
 from dfo._datasets.build import check_strict, response_json
@@ -105,18 +112,25 @@ _STATUS_OVERRIDES: dict[int, type[DfoError]] = {
 }
 
 
-def _problem_class(action: str, status: int, code: str | None) -> type[DfoError]:
-    if code in ACTIONS:  # the contract's row for the code, whatever the status
-        return error_class(code, status)
+def _problem_class(
+    action: str, status: int, code: str | None
+) -> tuple[type[DfoError], bool]:
+    """The class a problem maps to and whether it is retried. A code with a row in
+    the contract's actions takes its class from the row, whatever the status, and
+    is retried for `retry` unless the row forbids a retry; a code without one
+    takes both from its `action` and status."""
+    if code in ACTIONS:
+        retryable = action == "retry" and not retry_forbidden(code)
+        return error_class(code, status), retryable
     if action == "retry":
-        return status_class(status)
+        return status_class(status), True
     fallback = InvalidRequestError if action == "fix" else PermissionDeniedError
-    return _STATUS_OVERRIDES.get(status, fallback)
+    return _STATUS_OVERRIDES.get(status, fallback), False
 
 
 def v2_error(error: DfoError) -> DfoError:
-    """`error` as the class its code's row in the contract maps to, else the class
-    its problem's `action` and status map to, retryable only for `retry`. An error whose problem carries no action stays as it is."""
+    """`error` as the class and retry rule `_problem_class` gives its problem. An
+    error whose problem carries no action stays as it is."""
     problem = error.problem
     action = problem.get("action") if isinstance(problem, Mapping) else None
     if action not in _ACTIONS or error.status is None:
@@ -125,12 +139,8 @@ def v2_error(error: DfoError) -> DfoError:
     retry_after = error.retry_after
     if retry_after is None and isinstance(seconds := problem.get("retry_after"), int):
         retry_after = float(seconds)
-    return recast(
-        error,
-        _problem_class(action, error.status, error.code),
-        retryable=action == "retry",
-        retry_after=retry_after,
-    )
+    cls, retryable = _problem_class(action, error.status, error.code)
+    return recast(error, cls, retryable=retryable, retry_after=retry_after)
 
 
 def _wait(transport: AsyncTransport, deadline: float | None) -> int:

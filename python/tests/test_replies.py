@@ -1,216 +1,39 @@
-"""The reply check (`tests/_replies.py`) and the sweep that keeps every served `/v2`
-reply on it.
+"""The reply check (`tests/_replies.py`) and the hook on the client's transport
+that applies it to every reply the client receives from a double."""
 
-The sweep reads each test file's syntax tree. A file serves replies outside the
-seam when it subclasses an httpx2 transport or `BaseHTTPRequestHandler`, defines
-`handle_request` or `handle_async_request`, opens a socket or `http.server`
-server, builds an ASGI or WSGI transport, imports a mocking library other than
-httpx2's, or calls a test helper that does one of these. Such a file must name no
-path under `/v2`, `/v` or `/internal`. The seam module is not swept, and
-`ELSEWHERE` lists the directories whose replies come from a running service
-rather than a double.
-"""
-
-import ast
+import asyncio
 import json
-import re
-from pathlib import Path
+from collections.abc import Callable
 
 import httpx2
 import pytest
 
+from dfo._http.transport import AsyncTransport
+from dfo._sync._http.transport import Transport
 from tests import _replies
 from tests._v2_bodies import etag, problem, problem_body, version_facts
 
-TESTS = Path(__file__).resolve().parent
 COMPONENT = "comp_" + "0" * 25 + "1"
 DATASET = "spec_" + "1" * 32
 VERSION = "cv_" + "3" * 32
 JSON = {"content-type": "application/json"}
 
-# The seam itself, which wraps `httpx2.MockTransport`'s handle methods.
-SEAM = "_replies.py"
-ELSEWHERE = {
-    "e2e": "the transports there wrap a real one to a running service",
-}
-SERVER_BASES = frozenset(
-    {"BaseTransport", "AsyncBaseTransport", "MockTransport", "BaseHTTPRequestHandler"}
-)
-SERVER_METHODS = frozenset({"handle_request", "handle_async_request"})
-SERVER_CALLS = frozenset(
-    {
-        "create_server",
-        "HTTPServer",
-        "ThreadingHTTPServer",
-        "ASGITransport",
-        "WSGITransport",
-    }
-)
-MOCK_LIBRARIES = frozenset({"respx", "pytest_httpx", "responses", "aioresponses"})
-SCOPED_PATH = re.compile(r"/(?:v2|v|internal)(?:/|\?|$)")
 
-
-def _name(node: ast.expr) -> str:
-    if isinstance(node, ast.Attribute):
-        return node.attr
-    return node.id if isinstance(node, ast.Name) else ""
-
-
-def _serves(node: ast.AST) -> list[str]:
-    """What under `node` serves replies outside the seam."""
-    found = []
-    for child in ast.walk(node):
-        if isinstance(child, ast.ClassDef):
-            found += [
-                f"class {child.name}({_name(base)})"
-                for base in child.bases
-                if _name(base) in SERVER_BASES
-            ]
-        elif isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
-            if child.name in SERVER_METHODS:
-                found.append(f"def {child.name}")
-        elif isinstance(child, ast.Call) and _name(child.func) in SERVER_CALLS:
-            found.append(f"{_name(child.func)}()")
-        elif isinstance(child, ast.Import | ast.ImportFrom):
-            modules = (
-                [alias.name for alias in child.names]
-                if isinstance(child, ast.Import)
-                else [child.module or ""]
-            )
-            found += [
-                f"import {module}"
-                for module in modules
-                if module.split(".")[0] in MOCK_LIBRARIES
-            ]
-    return found
-
-
-def server_helpers(trees: dict[str, ast.Module]) -> frozenset[str]:
-    """The names of the top-level functions in `trees` that serve replies outside
-    the seam."""
-    return frozenset(
-        node.name
-        for tree in trees.values()
-        for node in tree.body
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and _serves(node)
-    )
-
-
-def scoped_paths(tree: ast.Module) -> list[str]:
-    """The string constants in `tree` that name a path under `/v2`, `/v` or
-    `/internal`, f-string parts included."""
-    return sorted(
-        {
-            node.value
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Constant)
-            and isinstance(node.value, str)
-            and SCOPED_PATH.search(node.value)
-        }
-    )
-
-
-def off_seam(tree: ast.Module, helpers: frozenset[str]) -> list[str]:
-    """Why `tree` serves a scoped reply outside the seam, or nothing."""
-    serves = _serves(tree)
-    serves += sorted(
-        {
-            f"{_name(node.func)}()"
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and _name(node.func) in helpers
-        }
-    )
-    paths = scoped_paths(tree)
-    if not serves or not paths:
-        return []
-    return [f"serves through {', '.join(serves)} and names {', '.join(paths[:3])}"]
-
-
-def _sweep(root: Path) -> dict[str, list[str]]:
-    trees = {
-        path.relative_to(root).as_posix(): ast.parse(path.read_text(encoding="utf-8"))
-        for path in sorted(root.rglob("*.py"))
-        if path.relative_to(root).parts[0] not in ELSEWHERE
-        and path.relative_to(root).as_posix() != SEAM
-    }
-    helpers = server_helpers(trees)
-    return {
-        name: found
-        for name, tree in trees.items()
-        if (found := off_seam(tree, helpers))
-    }
-
-
-def test_no_test_file_serves_a_scoped_reply_outside_the_seam() -> None:
-    assert _sweep(TESTS) == {}
-
-
-@pytest.mark.parametrize(
-    ("source", "flagged"),
-    [
-        ("import httpx2\nhttpx2.MockTransport(lambda r: r)\nURL = '/v2/jobs'\n", False),
-        (
-            "import httpx2\nclass T(httpx2.BaseTransport):\n    pass\nURL = '/v2/jobs'\n",
-            True,
-        ),
-        (
-            "class T:\n    def handle_async_request(self, r):\n        pass\n"
-            "URL = f'{BASE}/internal/graph/nodes'\n",
-            True,
-        ),
-        ("import socket\nsocket.create_server(('', 0))\nURL = '/v/cv_1'\n", True),
-        ("import respx\nURL = '/v2'\n", True),
-        (
-            "import socket\nsocket.create_server(('', 0))\nURL = '/api/v1/datasets'\n",
-            False,
-        ),
-        ("with live_server({}) as s:\n    URL = '/v2/datasets'\n", True),
-        ("with live_server({}) as s:\n    URL = '/api/v1/datasets'\n", False),
-        ("URL = '/v2/datasets'\nTYPE = 'application/vnd.v2+json'\n", False),
-    ],
-    ids=[
-        "mock-transport",
-        "transport-subclass",
-        "handler-method",
-        "socket-server",
-        "mock-library",
-        "v1-path",
-        "server-helper",
-        "server-helper-v1",
-        "no-server",
-    ],
-)
-def test_the_sweep_flags_a_server_beside_a_scoped_path(
-    source: str, flagged: bool
-) -> None:
-    helpers = server_helpers(
-        {
-            "support.py": ast.parse(
-                "import socket\ndef live_server(r):\n    socket.create_server(('', 0))\n"
-            )
-        }
-    )
-    assert bool(off_seam(ast.parse(source), helpers)) is flagged
-
-
-def test_the_sweep_names_the_file_and_skips_a_running_service(tmp_path: Path) -> None:
-    (tmp_path / "e2e").mkdir()
-    server = (
-        "import httpx2\nclass T(httpx2.BaseTransport):\n    pass\nURL = '/v2/jobs'\n"
-    )
-    (tmp_path / "e2e" / "test_live.py").write_text(server)
-    (tmp_path / "test_double.py").write_text(server)
-    assert list(_sweep(tmp_path)) == ["test_double.py"]
-
-
+# The hook on the client's transport, which checks every reply it receives.
 def _served(method: str, path: str, response: httpx2.Response) -> list[str]:
+    """The kinds of violation `response` to `method path` gives, through the
+    client's transport, as a test's double would serve it."""
     collector = _replies.COLLECTOR
     saved = list(collector.violations), set(collector.exempt)
     collector.reset()
     try:
-        transport = httpx2.MockTransport(lambda request: response)
-        with httpx2.Client(transport=transport, base_url="https://dfo.test") as client:
-            client.request(method, path).read()
+        with Transport(
+            base_url="https://dfo.test",
+            api_key=False,
+            http_transport=httpx2.MockTransport(lambda request: response),
+        ) as transport:
+            request = httpx2.Request(method, f"https://dfo.test{path}")
+            transport._send(request, None, "the test request", 10**7)
         return [violation.kind for violation in collector.violations]
     finally:
         collector.reset(saved[1])
@@ -336,6 +159,13 @@ _READ = f"/v2/components/{COMPONENT}"
             ),
             ["missing_header"],
         ),
+        (
+            "GET",
+            _READ,
+            httpx2.Response(200, headers={"ETag": etag(1)}),
+            ["content_type"],
+        ),
+        ("GET", _READ, httpx2.Response(404), ["content_type"]),
         ("GET", _READ, httpx2.Response(308), ["missing_header"]),
         (
             "GET",
@@ -367,6 +197,8 @@ _READ = f"/v2/components/{COMPONENT}"
         "body-status-not-http",
         "common-code",
         "retry-without-retry-after",
+        "empty-200",
+        "empty-404",
         "redirect-without-location",
         "redirect",
     ],
@@ -418,10 +250,92 @@ def test_the_interim_list_leaves_the_extending_schemas_open() -> None:
             )
 
 
-def test_a_streamed_body_is_checked_once_the_client_reads_it() -> None:
-    body = json.dumps(_component(source={"dataset": DATASET})).encode()
-    response = httpx2.Response(201, headers=JSON, stream=httpx2.ByteStream(body))
-    assert _served("POST", "/v2/components", response) == ["body_schema"]
+class _Handwritten(httpx2.BaseTransport):
+    """A double built without `MockTransport`, as any test may write one."""
+
+    def handle_request(self, request: httpx2.Request) -> httpx2.Response:
+        body = json.dumps(_component(source={"dataset": DATASET})).encode()
+        return httpx2.Response(201, headers=JSON, stream=httpx2.ByteStream(body))
+
+
+class _AsyncHandwritten(httpx2.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        return _Handwritten().handle_request(request)
+
+
+def _seen(run: Callable[[], None]) -> list[str]:
+    collector = _replies.COLLECTOR
+    saved = list(collector.violations), set(collector.exempt)
+    collector.reset()
+    try:
+        run()
+        return [violation.kind for violation in collector.violations]
+    finally:
+        collector.reset(saved[1])
+        collector.violations.extend(saved[0])
+
+
+def test_the_client_checks_a_reply_however_the_double_was_made() -> None:
+    request = httpx2.Request("POST", "https://dfo.test/v2/components")
+
+    def run_sync() -> None:
+        with Transport(
+            base_url="https://dfo.test", api_key=False, http_transport=_Handwritten()
+        ) as transport:
+            transport._send(request, None, "a test", 10**7)
+
+    async def send_async() -> None:
+        async with AsyncTransport(
+            base_url="https://dfo.test",
+            api_key=False,
+            http_transport=_AsyncHandwritten(),
+        ) as transport:
+            await transport._send(request, None, "a test", 10**7)
+
+    assert _seen(run_sync) == ["body_schema"]
+    assert _seen(lambda: asyncio.run(send_async())) == ["body_schema"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "paths"),
+    [
+        ("a reason", ()),
+        ("a reason", "GET /v2/jobs/x"),
+        ("a reason", ("*",)),
+        ("a reason", ("/v2/jobs/x",)),
+        (" ", "*"),
+    ],
+    ids=["no-paths", "bare-string", "star-in-a-list", "no-method", "no-reason"],
+)
+def test_a_marker_names_its_reason_and_the_requests_it_exempts(
+    reason: str, paths: str | tuple[str, ...]
+) -> None:
+    with pytest.raises(ValueError, match="needs"):
+        _replies.exemptions(reason, paths=paths)
+
+
+def test_a_marker_exempts_the_requests_it_names_alone() -> None:
+    collector = _replies.Collector()
+    collector.reset(_replies.exemptions("a", paths=("PATCH /v2/components/*",)))
+    collector.record("PATCH", _READ, httpx2.Response(200))
+    collector.record("GET", _READ, httpx2.Response(200))
+    assert collector.exempted == 1
+    assert {violation.method for violation in collector.violations} == {"GET"}
+    collector.reset(_replies.exemptions("a", paths="*"))
+    collector.record("GET", _READ, httpx2.Response(200))
+    assert (collector.exempted, collector.violations) == (1, [])
+
+
+def test_a_live_test_is_left_unchecked() -> None:
+    collector = _replies.COLLECTOR
+    saved = set(collector.exempt)
+    collector.reset(live=True)
+    try:
+        response = httpx2.Response(200)
+        collector.record("GET", f"/v2/components/{COMPONENT}", response)
+        assert (collector.checked, collector.violations) == (0, [])
+    finally:
+        collector.reset(saved)
 
 
 def test_a_problem_takes_its_status_action_and_retry_after_from_the_registry() -> None:

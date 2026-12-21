@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises";
 
 import { isVersionMember } from "../src/core/ref.ts";
 import type { AnyRefMember, VersionRefMember } from "../src/core/ref.ts";
-import { served } from "./served.ts";
 
 /** Reads a file under the repository's contract/ directory. */
 export const contractText = (name: string): Promise<string> =>
@@ -17,7 +16,7 @@ export type Seen = { url: string; method: string; headers: Headers; body: string
 type Handler = (request: Seen, init: RequestInit) => Response | Promise<Response>;
 
 /** A `fetch` that answers from a queue of handlers, one per request, and records each request.
- *  A request beyond the queue fails the test. Each reply goes through the reply check
+ *  A request beyond the queue fails the test. A transport built over it checks each reply
  *  (served.ts). */
 export function mockFetch(...handlers: Handler[]): {
   fetch: typeof globalThis.fetch;
@@ -25,7 +24,7 @@ export function mockFetch(...handlers: Handler[]): {
 } {
   const seen: Seen[] = [];
   const queue = [...handlers];
-  const fetch = served(async (input, init = {}) => {
+  const fetch: typeof globalThis.fetch = async (input, init = {}) => {
     const request: Seen = {
       url: input instanceof URL ? input.href : input instanceof Request ? input.url : input,
       method: init.method ?? "GET",
@@ -37,7 +36,7 @@ export function mockFetch(...handlers: Handler[]): {
     if (handler === undefined)
       throw new Error(`unexpected request ${request.method} ${request.url}`);
     return handler(request, init);
-  });
+  };
   return { fetch, seen };
 }
 
