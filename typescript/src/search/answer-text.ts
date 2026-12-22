@@ -12,8 +12,6 @@ import type { Part } from "../core/parts.ts";
 import { inline } from "../core/text.ts";
 import type { Notice } from "../wire.ts";
 
-const SHOWN_SEVERITIES = new Set(["warn", "degraded"]);
-
 const DECLINED_REASONS: Readonly<Record<string, string>> = {
   out_of_scope:
     "Search declined the question: it asks for no published statistic about a place, a " +
@@ -27,15 +25,16 @@ const CATALOGUE =
 const DECLINED_NEXT =
   "\n  Next: ask for a figure DFO publishes; client.lookup.catalogue() lists example questions.";
 
-/** The line that shows a `warn` or `degraded` warning, null for any other. */
+/** The line that shows a warning, null for an `info` one. A severity this client does not know
+ *  reads as `warn`. */
 const noteOf = ({ severity, message }: Notice): string | null =>
-  SHOWN_SEVERITIES.has(severity) && message ? `Note: ${message}` : null;
+  severity !== "info" && message ? `Note: ${message}` : null;
 
 export type Hint = { readonly code: string; readonly line: string };
 
 /**
  * How the answered parts differ from the question: each computation Search did not run, each
- * `warn` and `degraded` warning of the answer and its answered parts and, with `departures`, each
+ * warning above `info` of the answer and its answered parts and, with `departures`, each
  * departure. Search's sentence already closes with the departures, so the display leaves them
  * out. `info` warnings stay hidden. Each line passes through `inline`.
  */

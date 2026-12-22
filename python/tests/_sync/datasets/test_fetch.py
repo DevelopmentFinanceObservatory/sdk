@@ -1017,9 +1017,12 @@ OMITTED = {
 
 
 DEGRADED = {"code": "date_coverage_partial", "severity": "degraded", "message": "cut"}
+# A severity this client does not know reads as `warn`.
+UNKNOWN = {"code": "heavier", "severity": "severe", "message": "Unsafe."}
 SEARCH_ONLY = [
     (SearchWarning, "deflator_missing_omitted"),
     (SearchWarning, "date_coverage_partial"),
+    (SearchWarning, "heavier"),
 ]
 
 
@@ -1032,6 +1035,7 @@ SEARCH_ONLY = [
             [
                 (DataWarning, "deflator_missing_omitted"),
                 (SearchWarning, "date_coverage_partial"),
+                (SearchWarning, "heavier"),
             ],
         ),
         # A manifest warning at info is not issued, so it hides nothing.
@@ -1044,7 +1048,7 @@ def test_a_conversion_warning_is_issued_once(
 ) -> None:
     reply = load("probe-resubmit-unit-constant.json")
     info = {"code": "unit_conversion_applied", "severity": "info", "message": "x"}
-    reply["parts"][0]["warnings"] = [OMITTED, info, DEGRADED, OMITTED]
+    reply["parts"][0]["warnings"] = [OMITTED, info, DEGRADED, UNKNOWN, OMITTED]
     server = Server(
         json_response(200, reply),
         json_response(200, converted_manifest(warnings=manifest_warnings)),

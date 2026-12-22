@@ -42,7 +42,7 @@ export class DataWarning extends DfoWarning {
 export class SeriesLeftOutWarning extends DfoWarning {}
 
 /** How the readings an answer builds differ from the question: departures, computations Search
- *  did not run, and its `warn` and `degraded` warnings, including those Search gives a converted
+ *  did not run, and its warnings above `info`, including those Search gives a converted
  *  reading. */
 export class SearchWarning extends DfoWarning {}
 Object.defineProperty(SearchWarning.prototype, "name", {

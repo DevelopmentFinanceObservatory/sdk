@@ -15,7 +15,7 @@
  * `contract/actions.json` gives its reason or code, or the base `DfoError` for one it lacks,
  * even under `partial`, since the refusal is of this call's arguments. Its `cause`, such as the
  * rates the tables lack, stays on the error's `problem`. A converted member carries the converted
- * part's assumptions, departures and operations, and its `warn` and `degraded` warnings reach
+ * part's assumptions, departures and operations, and its warnings above `info` reach
  * the warning handler as `SearchWarning`s once the member is built (`fetchMembers`), or the first
  * raises under `strict`. A build whose sentence comes from resubmitting the built reading, as one
  * the server puts in another canonical form does, takes that reply's warnings instead.

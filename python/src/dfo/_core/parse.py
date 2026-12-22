@@ -282,14 +282,14 @@ def parse_candidate(
     /,
     *,
     reading_assumptions: Wire | None = None,
-    reading_warnings: Wire | None = None,
+    warnings: object = None,
 ) -> Candidate:
     """One reading of a candidates part, from its full spec.
 
     The label is the sentence's heading segment, and the unit is the byline's unit
     slot, so a label, unit and source read together say what the sentence says.
     `reading_assumptions` is the part's map of each reading's assumptions by
-    `spec_id`, and `reading_warnings` the map of its warnings, which only a gap
+    `spec_id`, and `warnings` the list of its own warnings, which only a gap
     saved from a `/v2` answer holds.
 
     Raises:
@@ -328,7 +328,7 @@ def parse_candidate(
         unit=unit,
         raw=spec,
         assumptions=parse_assumptions((reading_assumptions or {}).get(parsed.spec_id)),
-        warnings=parse_notices((reading_warnings or {}).get(parsed.spec_id)),
+        warnings=parse_notices(warnings),
     )
 
 
@@ -542,14 +542,16 @@ def _candidates(part: Wire, pointer: str) -> CandidatesPart:
     )
     specs = candidate_set["specs"]
     reading_assumptions = _object(part.get("reading_assumptions"))
-    reading_warnings = _object(_object(part["candidates"]).get("warnings"))
+    saved = _object(part["candidates"]).get("warnings")
+    # One list per spec, in the order of `specs`.
+    warnings = saved if isinstance(saved, list) else []
     return CandidatesPart(
         candidates=tuple(
             parse_candidate(
                 spec,
                 f"{pointer}/candidates/specs/{index}",
                 reading_assumptions=reading_assumptions,
-                reading_warnings=reading_warnings,
+                warnings=warnings[index] if index < len(warnings) else None,
             )
             for index, spec in enumerate(specs)
         ),

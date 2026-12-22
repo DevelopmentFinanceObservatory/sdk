@@ -14,14 +14,15 @@ const NO_ASSUMPTIONS: readonly Assumption[] = Object.freeze([]);
 /** Each reading of a candidates part, with what Search assumed for it and warns of it. */
 export function candidatesOf(part: CandidatesPart): Candidate[] {
   const { readingAssumptions } = partFacts(part);
-  // Only a part read from a `/v2` answer holds `reasons` and `warnings`, by `spec_id`.
+  // Only a part read from a `/v2` answer holds `reasons`, by `spec_id`, and `warnings`, one list
+  // per spec in order.
   const { reasons, warnings } = part.candidates;
-  return part.candidates.specs.map((spec) =>
+  return part.candidates.specs.map((spec, index) =>
     candidateFrom(
       spec,
       readingAssumptions.get(spec.spec_id) ?? NO_ASSUMPTIONS,
       isRecord(reasons) ? text(reasons[spec.spec_id]) : null,
-      warningsOf(isRecord(warnings) ? warnings[spec.spec_id] : undefined),
+      warningsOf(Array.isArray(warnings) ? warnings[index] : undefined),
     ),
   );
 }

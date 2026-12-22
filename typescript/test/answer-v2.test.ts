@@ -278,11 +278,17 @@ describe("the generated fixtures", () => {
   });
 
   // The part has no warning of its own, so the candidate is the one place that says why it has
-  // no figures.
+  // no figures. Readings of one dataset each keep their own, and a severity this client does not
+  // know reads as `warn`.
   test("a candidate's own warning prints under it and is saved", async () => {
     const body = await v2Of("search-2.json");
     const [part] = body["parts"] as { candidates: Record<string, unknown>[] }[];
-    const withheld = part!.candidates[1]!;
+    const [first, withheld, last] = [0, 1, 2].map((index) => part!.candidates[index]!) as [
+      Record<string, unknown>,
+      Record<string, unknown>,
+      Record<string, unknown>,
+    ];
+    first["dataset"] = last["dataset"] = withheld["dataset"];
     const { id } = withheld["dataset"] as { id: string };
     withheld["warnings"] = [
       {
@@ -293,6 +299,7 @@ describe("the generated fixtures", () => {
       },
       { code: "routine", severity: "info", detail: "Kept out of the text." },
     ];
+    last["warnings"] = [{ code: "heavier", severity: "severe", detail: "Unsafe." }];
     const answer = answerFromV2Body(body, offline(), "q", null);
     const [gap] = answer.gaps;
     const { partIndex: part_index, part: raw, kind, message: said } = gap!;
@@ -311,7 +318,7 @@ describe("the generated fixtures", () => {
             ["observations_withdrawn", id],
             ["routine", undefined],
           ],
-          [],
+          [["heavier", undefined]],
         ],
       );
     }
@@ -328,7 +335,8 @@ describe("the generated fixtures", () => {
       const at = lines.findIndex((line) => line.startsWith("    [1] "));
       assert.equal(lines[at + 1], "        Note: The published figures are withdrawn.");
       assert.ok(lines[at + 2]!.startsWith("    [2] "));
-      assert.equal(shown.split("Note: ").length, 2);
+      assert.equal(lines[at + 3], "        Note: Unsafe.");
+      assert.equal(shown.split("Note: ").length, 3);
     }
   });
 

@@ -28,8 +28,6 @@ from dfo._core.types import (
 from dfo._datasets.progress import progress_mode
 from dfo._search.structured import asked_code
 
-_SHOWN_SEVERITIES = frozenset({"warn", "degraded"})
-
 _DECLINED_REASONS = {
     "out_of_scope": (
         "Search declined the question: it asks for no published statistic about a "
@@ -85,7 +83,7 @@ def answered(parts: Sequence[Part], gaps: Iterable[Gap]) -> frozenset[int]:
 def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     """How the answered parts differ from the question, as `(code, line)` pairs.
 
-    Lists each computation Search did not run, each `warn` and `degraded` warning
+    Lists each computation Search did not run, each warning above `info`
     of the answer and its answered parts and, with `departures`, each departure.
     Search's sentence already closes with the departures, so the display leaves
     them out. `info` warnings stay hidden.
@@ -221,8 +219,9 @@ def _add_notices(found: dict[str, str], notices: Sequence[Notice]) -> None:
 
 
 def _note(notice: Notice) -> str | None:
-    """The line that shows a `warn` or `degraded` warning, None for any other."""
-    if notice.severity in _SHOWN_SEVERITIES and notice.message:
+    """The line that shows a warning, None for an `info` one. A severity this
+    client does not know reads as `warn`."""
+    if notice.severity != "info" and notice.message:
         return f"Note: {notice.message}"
     return None
 

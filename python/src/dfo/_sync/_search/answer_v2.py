@@ -902,7 +902,8 @@ def saved_gaps(gaps: Sequence[Gap], /) -> tuple[Gap, ...]:
 def _v1_part(part: Part) -> dict[str, Any]:
     """A `/v2` part in the `/api/v1` form of the facts a gap holds: its status,
     question and sentence, its warnings, and the candidates with theirs,
-    refusal options or code its status reads."""
+    refusal options or code its status reads. The candidates' warnings are one
+    list per spec, in the order of `specs`, so two of one dataset keep their own."""
     body: dict[str, Any] = {"status": part.status}
     if part.variable_text is not None:
         body["variable_text"] = part.variable_text
@@ -917,11 +918,7 @@ def _v1_part(part: Part) -> dict[str, Any]:
             body["candidates"] = {
                 "specs": [_v1_spec(each.spec) for each in part.candidates],
                 "truncated": part.truncated,
-                "warnings": {
-                    each.spec.spec_id: _v1_warnings(each.warnings)
-                    for each in part.candidates
-                    if each.warnings
-                },
+                "warnings": [_v1_warnings(each.warnings) for each in part.candidates],
             }
         case NoDataPart():
             body["no_data"] = {
