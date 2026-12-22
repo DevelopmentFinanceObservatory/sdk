@@ -24,6 +24,7 @@ import {
   InvalidRequestError,
   RateLimitError,
 } from "../src/core/errors.ts";
+import { loadGap } from "../src/datasets/saved.ts";
 import { isKnownPart, partSentence, partText } from "../src/core/parts.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import type { AnswerContext } from "../src/search/answer.ts";
@@ -273,6 +274,61 @@ describe("the generated fixtures", () => {
         warnings?.map((each) => each.spec_id),
         [id, undefined, undefined],
       );
+    }
+  });
+
+  // The part has no warning of its own, so the candidate is the one place that says why it has
+  // no figures.
+  test("a candidate's own warning prints under it and is saved", async () => {
+    const body = await v2Of("search-2.json");
+    const [part] = body["parts"] as { candidates: Record<string, unknown>[] }[];
+    const withheld = part!.candidates[1]!;
+    const { id } = withheld["dataset"] as { id: string };
+    withheld["warnings"] = [
+      {
+        code: "observations_withdrawn",
+        severity: "warn",
+        detail: "The published figures are withdrawn.",
+        dataset: withheld["dataset"],
+      },
+      { code: "routine", severity: "info", detail: "Kept out of the text." },
+    ];
+    const answer = answerFromV2Body(body, offline(), "q", null);
+    const [gap] = answer.gaps;
+    const { partIndex: part_index, part: raw, kind, message: said } = gap!;
+    const saved = JSON.stringify({ part_index, part: raw, kind, message: said, options: [] });
+    const loaded = loadGap(JSON.parse(saved), "/missing/0");
+    for (const { options } of [gap!, loaded]) {
+      assert.deepEqual(
+        options.map((option) =>
+          option.kind === "candidate"
+            ? option.warnings.map((each) => [each.code, each.spec_id])
+            : null,
+        ),
+        [
+          [],
+          [
+            ["observations_withdrawn", id],
+            ["routine", undefined],
+          ],
+          [],
+        ],
+      );
+    }
+    assert.deepEqual(answer.facts[0]!.warnings, []);
+
+    let message = "";
+    await assert.rejects(answer.fetch(), (error: unknown) => {
+      assert.ok(error instanceof IncompleteAnswerError);
+      message = error.message;
+      return true;
+    });
+    for (const shown of [String(answer), message]) {
+      const lines = shown.split("\n");
+      const at = lines.findIndex((line) => line.startsWith("    [1] "));
+      assert.equal(lines[at + 1], "        Note: The published figures are withdrawn.");
+      assert.ok(lines[at + 2]!.startsWith("    [2] "));
+      assert.equal(shown.split("Note: ").length, 2);
     }
   });
 

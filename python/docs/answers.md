@@ -353,7 +353,7 @@ for part in answer.parts:
 ```
 
 - `DefinitePart(spec)` has one reading.
-- `CandidatesPart(candidates)` has several, in the server's order. Each `Candidate` has a `spec`, `sentence`, `label`, `source`, `unit`, and `assumptions`. `truncated` is True when the server left readings out.
+- `CandidatesPart(candidates)` has several, in the server's order. Each `Candidate` has a `spec`, `sentence`, `label`, `source`, `unit`, `assumptions`, and `warnings`. An answer from `/v2` states a warning about one reading on that candidate, such as `observations_withdrawn` for a reading shown without its figures, and `print(answer)` shows it under the reading. `truncated` is True when the server left readings out.
 - `NoDataPart(reason)` has no reading. `reason` is a code such as `variable_not_resolved` or `entity_ambiguous`, `message` is the server's explanation, and `options` holds the places or sources that would settle it.
 - `UnsupportedPart(reason)` was understood and is outside what DFO answers.
 - `UnknownPart(status, raw)` has a status newer than this client. Upgrade `development-finance` to read it.

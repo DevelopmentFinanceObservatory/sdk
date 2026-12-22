@@ -763,6 +763,12 @@ function partOf(value: unknown, pointer: string): Part {
           reasons: Object.fromEntries(
             candidates.map((item, index) => [ids[index]!, item["reason"]]),
           ),
+          warnings: Object.fromEntries(
+            candidates.map((item, index) => [
+              ids[index]!,
+              objects(item["warnings"]).map(warningOf),
+            ]),
+          ),
         },
         reading_assumptions: Object.fromEntries(
           candidates.map((item, index) => [

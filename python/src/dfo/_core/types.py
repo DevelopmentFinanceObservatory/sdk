@@ -480,6 +480,9 @@ class Candidate:
             `reading_assumptions`. A pick posts them back to Search.
         reason: Why a `/v2` answer offers the reading, such as `nominated`;
             None when it gives no reason, and for a `/api/v1` answer.
+        warnings: The warnings a `/v2` answer states on this reading alone, such
+            as `observations_withdrawn` for one shown without its figures; empty
+            for a `/api/v1` answer.
     """
 
     spec: Spec
@@ -490,6 +493,7 @@ class Candidate:
     raw: Mapping[str, Any] = field(compare=False)
     assumptions: tuple[Assumption, ...] = field(default=(), kw_only=True)
     reason: str | None = field(default=None, kw_only=True)
+    warnings: tuple[Notice, ...] = field(default=(), kw_only=True)
 
     @override
     def __repr__(self) -> str:

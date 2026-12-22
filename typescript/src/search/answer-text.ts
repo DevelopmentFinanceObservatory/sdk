@@ -27,6 +27,10 @@ const CATALOGUE =
 const DECLINED_NEXT =
   "\n  Next: ask for a figure DFO publishes; client.lookup.catalogue() lists example questions.";
 
+/** The line that shows a `warn` or `degraded` warning, null for any other. */
+const noteOf = ({ severity, message }: Notice): string | null =>
+  SHOWN_SEVERITIES.has(severity) && message ? `Note: ${message}` : null;
+
 export type Hint = { readonly code: string; readonly line: string };
 
 /**
@@ -42,8 +46,9 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
     if (!found.has(shown)) found.set(shown, code);
   };
   const addNotices = (warnings: readonly Notice[]): void => {
-    for (const { code, severity, message } of warnings) {
-      if (SHOWN_SEVERITIES.has(severity) && message) add(`Note: ${message}`, code);
+    for (const warning of warnings) {
+      const note = noteOf(warning);
+      if (note !== null) add(note, warning.code);
     }
   };
   for (const part of definiteParts(answer.parts.filter((_, index) => isAnswered(answer, index)))) {
@@ -157,6 +162,10 @@ function gapText(
     lines.push(`  missing  ${name}: ${gap.message}`);
     for (const [number, option] of gap.options.entries()) {
       lines.push(`    [${number}] ${optionLine(option)}`);
+      if (option.kind !== "candidate") continue;
+      for (const note of option.warnings.map(noteOf)) {
+        if (note !== null) lines.push(`        ${note}`);
+      }
     }
   }
   const several = waitingGaps(answer).length > 1;

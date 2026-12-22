@@ -15,7 +15,7 @@ reader puts the same fact:
   is; `answer.datasets` lists the ids, and `answer.specs` is empty, since no
   spec holds a definition to build from;
 - a candidate's `dataset` is its spec, its `sentence` its label's stand-in,
-  and its `reason` is kept;
+  and its `reason` and `warnings` are kept;
 - a part's `question` is its `variable_text`, `steps` its `operations`, a
   refusal's code a no-data or unsupported part's `reason` and its `detail` the
   `message`, and an `edit` alternative carrying an `ask` an `Option` whose
@@ -886,6 +886,7 @@ def _candidate(item: object, pointer: str) -> Candidate:
         raw=item,
         assumptions=_assumptions(item.get("assumptions")),
         reason=_text(item.get("reason")),
+        warnings=_notices(item.get("warnings")),
     )
 
 
@@ -900,24 +901,15 @@ def saved_gaps(gaps: Sequence[Gap], /) -> tuple[Gap, ...]:
 
 def _v1_part(part: Part) -> dict[str, Any]:
     """A `/v2` part in the `/api/v1` form of the facts a gap holds: its status,
-    question and sentence, its warnings, and the candidates, refusal options
-    or code its status reads."""
+    question and sentence, its warnings, and the candidates with theirs,
+    refusal options or code its status reads."""
     body: dict[str, Any] = {"status": part.status}
     if part.variable_text is not None:
         body["variable_text"] = part.variable_text
     if part.sentence is not None:
         body["rendered_sentence"] = part.sentence
     if part.warnings:
-        body["warnings"] = [
-            {
-                "code": each.code,
-                "severity": each.severity,
-                "message": each.message,
-                **({"spec_id": each.spec_id} if each.spec_id is not None else {}),
-                **({"params": dict(each.params)} if each.params else {}),
-            }
-            for each in part.warnings
-        ]
+        body["warnings"] = _v1_warnings(part.warnings)
     match part:
         case DefinitePart():
             body["spec"] = _v1_spec(part.spec)
@@ -925,6 +917,11 @@ def _v1_part(part: Part) -> dict[str, Any]:
             body["candidates"] = {
                 "specs": [_v1_spec(each.spec) for each in part.candidates],
                 "truncated": part.truncated,
+                "warnings": {
+                    each.spec.spec_id: _v1_warnings(each.warnings)
+                    for each in part.candidates
+                    if each.warnings
+                },
             }
         case NoDataPart():
             body["no_data"] = {
@@ -942,6 +939,19 @@ def _v1_part(part: Part) -> dict[str, Any]:
         case UnsupportedPart():
             body["unsupported"] = {"code": part.reason, "detail": part.message}
     return body
+
+
+def _v1_warnings(warnings: Sequence[Notice]) -> list[dict[str, Any]]:
+    return [
+        {
+            "code": each.code,
+            "severity": each.severity,
+            "message": each.message,
+            **({"spec_id": each.spec_id} if each.spec_id is not None else {}),
+            **({"params": dict(each.params)} if each.params else {}),
+        }
+        for each in warnings
+    ]
 
 
 def _v1_spec(spec: Spec) -> dict[str, Any]:

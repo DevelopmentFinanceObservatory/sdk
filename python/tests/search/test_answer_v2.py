@@ -25,10 +25,12 @@ from dfo._core.errors import (
     InvalidRequestError,
     RateLimitError,
 )
+from dfo._core.parse import parse_part
 from dfo._core.types import (
     CandidatesPart,
     DefinitePart,
     NoDataPart,
+    Part,
     UnsupportedPart,
 )
 from dfo._datasets.cache import Cache
@@ -198,6 +200,42 @@ def test_a_warning_names_the_dataset_it_is_about() -> None:
     for gap in gaps:
         saved = gap.part.raw["warnings"]
         assert [each.get("spec_id") for each in saved] == [about["id"], None, None]
+
+
+async def test_a_candidates_own_warning_prints_under_it_and_is_saved() -> None:
+    """The part has no warning of its own, so the candidate is the one place that
+    says why it has no figures."""
+    body = json.loads((V2_DATA / "search-2.json").read_text())
+    withheld = body["parts"][0]["candidates"][1]
+    withheld["warnings"] = [
+        {
+            "code": "observations_withdrawn",
+            "severity": "warn",
+            "detail": "The published figures are withdrawn.",
+            "dataset": withheld["dataset"],
+        },
+        {"code": "routine", "severity": "info", "detail": "Kept out of the text."},
+    ]
+    answer = answer_from_v2_body(body, question=body["question"], source=_source)
+
+    def codes(part: Part) -> list[list[tuple[str, str | None]]]:
+        assert isinstance(part, CandidatesPart)
+        return [[(n.code, n.spec_id) for n in c.warnings] for c in part.candidates]
+
+    about = ("observations_withdrawn", withheld["dataset"]["id"])
+    assert codes(answer.parts[0]) == [[], [about, ("routine", None)], []]
+    assert not answer.parts[0].warnings
+    (saved,) = saved_gaps(answer.gaps)
+    assert codes(parse_part(saved.part.raw)) == codes(answer.parts[0])
+
+    with pytest.raises(IncompleteAnswerError) as caught:
+        await answer.fetch()
+    for text in (str(answer), str(caught.value)):
+        lines = text.splitlines()
+        at = next(i for i, line in enumerate(lines) if line.startswith("    [1] "))
+        assert lines[at + 1] == "        Note: The published figures are withdrawn."
+        assert lines[at + 2].startswith("    [2] ")
+        assert text.count("Note: ") == 1
 
 
 def test_an_answer_that_could_not_read_the_years_sent_is_refused() -> None:
