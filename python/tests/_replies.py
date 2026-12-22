@@ -13,10 +13,10 @@ client then refuses included, is checked against the strict contract in
   that only `default` covers is a violation;
 - the media type, among that status's `content`;
 - a JSON body (`application/json` or any `+json` type) against the declared
-  schema under JSON Schema 2020-12, formats unchecked, with the members in
-  `INTERIM_REMOVED` refused;
-- the declared response headers: present when marked `required` or named in
-  `SDK_READ_HEADERS`, and matching their schema when present;
+  schema under JSON Schema 2020-12, formats unchecked;
+- the declared response headers: present when marked `required` and not in
+  `UNREAD_HEADERS`, or when named in `SDK_READ_HEADERS`, and matching their schema
+  when present;
 - a problem: its code among the operation's `x-problem-codes` and the document's
   `x-common-problem-codes`, its `status` equal to the HTTP status, and a code in
   `x-problem-registry` against that code's status and action.
@@ -66,23 +66,21 @@ _NAMED_REQUEST = re.compile(r"[A-Z]+ /\w")
 _MAX_SCHEMA_ERRORS = 5
 # The declared response headers the SDK reads on a scoped route, with the statuses
 # it reads each on, which a reply must send where its route declares them:
-# `Location` on a redirect, `Retry-After` on an error it may retry. The SDK reads
-# no Cache-Control, WWW-Authenticate, Accept-Post or Accept-Patch, no `Location`
-# on a 201, and no `Retry-After` on a 202.
+# `Location` on a redirect, `Retry-After` on an error it may retry.
 SDK_READ_HEADERS: dict[str, range] = {
     "Location": range(300, 400),
     "Retry-After": range(400, 600),
 }
-# Members the API no longer sends, which the strict document at the pinned commit
-# still lets through because `Component`, `Node` and the version facts stay open
-# for the schemas that extend them. Each entry names the schema, the member's path
-# within it, and the schemas that extend it and keep the member. The version facts
-# lost no member, so they have no entry, and an unknown member there passes until
-# the pin moves. Delete the list when the pin reaches the commit that closes the
-# three; `test_replies.py` fails once the document refuses an entry itself.
-INTERIM_REMOVED: dict[str, tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]] = {
-    "Component": ((("cite",), ("payload", "chart")), ("ComponentDrawing",)),
-    "Node": ((("detail",),), ("TypedNode_Item",)),
+# The headers the contract requires and the SDK reads nothing from, with the
+# statuses, which a double may leave out: no test's result can turn on them. Every
+# other required header must be sent. `test_replies.py` finds each place the source
+# names one of these headers, and fails on a read it does not list.
+UNREAD_HEADERS: dict[str, range] = {
+    "Cache-Control": range(200, 600),
+    "WWW-Authenticate": range(401, 402),
+    "Content-Location": range(200, 201),
+    "Location": range(201, 203),
+    "Retry-After": range(202, 203),
 }
 
 
@@ -160,44 +158,11 @@ class Contract:
         return found
 
 
-def _refused(members: tuple[tuple[str, ...], ...]) -> dict[str, Any]:
-    """A schema that refuses each member path in `members` and allows the rest."""
-    properties: dict[str, Any] = {}
-    for member in members:
-        level = properties
-        for part in member[:-1]:
-            level = level.setdefault(part, {"properties": {}})["properties"]
-        level[member[-1]] = False
-    return {"properties": properties}
-
-
-def with_interim_removals(document: Mapping[str, Any]) -> dict[str, Any]:
-    """`document` with each `INTERIM_REMOVED` member refused where a response names
-    its schema, and the schemas that extend it left as they are."""
-    copied = json.loads(json.dumps(document))
-    schemas = copied["components"]["schemas"]
-    for name, (members, extenders) in INTERIM_REMOVED.items():
-        open_name = f"{name}_Interim_Open"
-        schemas[open_name] = schemas[name]
-        schemas[name] = {
-            "allOf": [{"$ref": f"#/components/schemas/{open_name}"}, _refused(members)]
-        }
-        for extender in extenders:
-            text = json.dumps(schemas[extender])
-            schemas[extender] = json.loads(
-                text.replace(
-                    f'"#/components/schemas/{name}"',
-                    f'"#/components/schemas/{open_name}"',
-                )
-            )
-    return copied
-
-
 @functools.cache
 def strict_contract() -> Contract:
-    """The strict contract the copy in `contract/` holds, with `INTERIM_REMOVED`."""
+    """The strict contract the copy in `contract/` holds, as it is."""
     document = json.loads(STRICT_CONTRACT.read_text(encoding="utf-8"))
-    return Contract(with_interim_removals(document))
+    return Contract(document)
 
 
 def contract_path(path: str) -> str | None:
@@ -273,7 +238,10 @@ def _header_violations(
         spec = contract.resolve(raw)
         value = headers.get(name)
         if value is None:
-            if spec.get("required") or status in _SDK_READ.get(name.lower(), ()):
+            required = spec.get("required") and status not in _UNREAD.get(
+                name.lower(), ()
+            )
+            if required or status in _SDK_READ.get(name.lower(), ()):
                 found.append(("missing_header", name))
             continue
         schema = spec.get("schema")
@@ -294,6 +262,7 @@ def _header_violations(
 
 
 _SDK_READ = {name.lower(): statuses for name, statuses in SDK_READ_HEADERS.items()}
+_UNREAD = {name.lower(): statuses for name, statuses in UNREAD_HEADERS.items()}
 
 
 def _explain(error: jsonschema.ValidationError) -> str:

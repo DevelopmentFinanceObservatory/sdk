@@ -13,7 +13,7 @@ from dfo._core.errors import ContractError, DfoDeprecationWarning, DfoError
 from dfo._core.periods import latest_year
 from dfo._http.transport import AsyncTransport
 from tests._async.datasets.test_publication import dataset
-from tests._v2_bodies import etag, problem, version_facts
+from tests._v2_bodies import component_reply, etag, problem, version_facts
 
 pytestmark = pytest.mark.anyio
 
@@ -90,7 +90,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             assert request.headers["if-match"] == TAG
             assert request.headers["content-type"] == "application/merge-patch+json"
             assert request.read() == b'{"fix":true,"require_snapshot":true}'
-            return httpx2.Response(200, json=page(2, [note, CARD]))
+            return component_reply(page(2, [note, CARD]))
         assert request.headers["accept-encoding"] == "identity"
         expanded = [
             {"id": note, "kind": "note", "revision": 1},
@@ -100,12 +100,11 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
                 drawn_on={"version": LATEST},
             ),
         ]
-        return httpx2.Response(
-            200,
-            json=page(2, expanded, live=False)
+        return component_reply(
+            page(2, expanded, live=False)
             if request.url.params
             else page(1, [note, CARD]),
-            headers={"ETag": tag},
+            tag=tag,
         )
 
     async with client(reply, component_api="v2") as api:
@@ -142,21 +141,20 @@ async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
             body = json.loads(request.read())
             if body["kind"] == "page":
                 assert body["items"] == [CARD]
-                return httpx2.Response(201, json=page(items=[CARD]))
-            return httpx2.Response(201, json={**card(), "id": next(drafted)})
+                return component_reply(page(items=[CARD]), 201)
+            return component_reply({**card(), "id": next(drafted)}, 201)
         if request.method == "PATCH":
             assert request.headers["if-match"] == TAG
             assert json.loads(request.read()) == {"items": [replacement]}
-            return httpx2.Response(200, json=page(2, [replacement]))
+            return component_reply(page(2, [replacement]))
         if path.endswith(PAGE):
-            return httpx2.Response(200, json=page(items=[CARD]), headers={"ETag": TAG})
-        return httpx2.Response(
-            200,
-            json={
+            return component_reply(page(items=[CARD]), tag=TAG)
+        return component_reply(
+            {
                 **card(),
                 "id": path.rsplit("/", 1)[-1],
                 "source": {"dataset": {"id": DATASET}},
-            },
+            }
         )
 
     async with client(reply, component_api="v2") as api:
@@ -195,7 +193,7 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
         if request.method == "POST":
             body = json.loads(request.read())
             if body["kind"] != "page":
-                return httpx2.Response(201, json={**card(), "id": next(drafted)})
+                return component_reply({**card(), "id": next(drafted)}, 201)
             page_calls.append("POST")
             assert body == {
                 "kind": "page",
@@ -205,41 +203,36 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                     {"revision": 1, "version": EARLIER},
                 ],
             }
-            return httpx2.Response(
-                201,
-                json=page(
+            return component_reply(
+                page(
                     items=[second_id, CARD]
                     if phase == "reordered"
                     else [CARD, second_id]
                 ),
+                201,
             )
         assert request.method == "GET"
         if not path.endswith(PAGE):
             if path.endswith(second_id):
-                return httpx2.Response(
-                    200,
-                    json={
+                return component_reply(
+                    {
                         **card(source={"dataset": {"id": DATASET}, "version": EARLIER}),
                         "id": second_id,
-                    },
+                    }
                 )
             if phase == "missing_version":
-                return httpx2.Response(
-                    200, json=card(source={"dataset": {"id": DATASET}})
-                )
-            return httpx2.Response(
-                200,
-                json=card(
+                return component_reply(card(source={"dataset": {"id": DATASET}}))
+            return component_reply(
+                card(
                     source={"dataset": {"id": DATASET}, "version": EARLIER},
                     drawn_on={"version": LATEST},
-                ),
+                )
             )
         page_calls.append("GET")
         assert request.url.params.get("expand") == "items"
         assert request.url.params.get("revision") == "1"
-        return httpx2.Response(
-            200,
-            json=page(
+        return component_reply(
+            page(
                 2 if phase == "page_revision" else 1,
                 [
                     card(
@@ -259,7 +252,7 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
                     },
                 ],
                 live=phase == "unfrozen",
-            ),
+            )
         )
 
     async with client(reply, component_api="v2") as api:
@@ -314,24 +307,23 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
         if request.method == "PATCH":
             assert request.headers["if-match"] == TAG
             assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
-            return httpx2.Response(200, json=page(2, slots))
+            return component_reply(page(2, slots))
         if request.url.params.get("expand") == "items":
             assert request.url.params.get("revision") == "2"
             drawn_on = {"version": LATEST}
             if projection == "live":
                 drawn_on["since"] = "2026-01-03T00:00:00Z"
-            return httpx2.Response(
-                200,
-                json=page(
+            return component_reply(
+                page(
                     2,
                     [
                         other if projection == "wrong_id" else missing,
                         card(drawn_on=drawn_on),
                     ],
                     live=projection == "live",
-                ),
+                )
             )
-        return httpx2.Response(200, json=page(1, slots), headers={"ETag": TAG})
+        return component_reply(page(1, slots), tag=TAG)
 
     async with client(reply, component_api="v2") as api:
         target = f"https://developmentfinance.org/s/{PAGE}"
@@ -352,19 +344,10 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
     assert methods == ["GET", "PATCH", "GET"]
 
 
-# The pinned contract declares no 204 on PATCH /v2/components/{id}; the next pin
-# does. Remove the marker at that pin move.
-PATCH_204 = pytest.mark.off_contract(
-    "a PATCH that stores its change and answers 204 with an ETag and no body",
-    paths=(f"PATCH /v2/components/{PAGE}",),
-)
-
-
 def stored(new_tag: str) -> httpx2.Response:
     return httpx2.Response(204, headers={"ETag": new_tag})
 
 
-@PATCH_204
 async def test_a_snapshot_answered_204_reads_the_page_it_stored():
     methods = []
 
@@ -374,14 +357,12 @@ async def test_a_snapshot_answered_204_reads_the_page_it_stored():
             return stored(etag("fixed"))
         if request.url.params.get("expand") == "items":
             assert request.url.params.get("revision") == "2"
-            return httpx2.Response(
-                200, json=page(2, [card(drawn_on={"version": LATEST})], live=False)
+            return component_reply(
+                page(2, [card(drawn_on={"version": LATEST})], live=False)
             )
         if methods.count("GET") == 1:
-            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
-        return httpx2.Response(
-            200, json=page(2, [CARD], live=False), headers={"ETag": etag("fixed")}
-        )
+            return component_reply(page(1, [CARD]), tag=TAG)
+        return component_reply(page(2, [CARD], live=False), tag=etag("fixed"))
 
     async with client(reply, component_api="v2") as api:
         saved = await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
@@ -389,7 +370,6 @@ async def test_a_snapshot_answered_204_reads_the_page_it_stored():
     assert methods == ["GET", "PATCH", "GET", "GET"]
 
 
-@PATCH_204
 async def test_a_failed_read_after_a_204_says_the_change_is_stored():
     methods = []
 
@@ -398,7 +378,7 @@ async def test_a_failed_read_after_a_204_says_the_change_is_stored():
         if request.method == "PATCH":
             return stored(etag("fixed"))
         if len(methods) == 1:
-            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+            return component_reply(page(1, [CARD]), tag=TAG)
         return problem("service_unavailable")
 
     async with client(reply, component_api="v2") as api:
@@ -409,7 +389,6 @@ async def test_a_failed_read_after_a_204_says_the_change_is_stored():
     assert methods == ["GET", "PATCH", "GET"]
 
 
-@PATCH_204
 async def test_a_replace_answered_204_reads_the_page_it_stored():
     replacement = "comp_" + "0" * 25 + "3"
     drafted = iter((CARD, replacement))
@@ -420,21 +399,20 @@ async def test_a_replace_answered_204_reads_the_page_it_stored():
         if request.method == "POST":
             body = json.loads(request.read())
             if body["kind"] == "page":
-                return httpx2.Response(201, json=page(items=[CARD]))
-            return httpx2.Response(201, json={**card(), "id": next(drafted)})
+                return component_reply(page(items=[CARD]), 201)
+            return component_reply({**card(), "id": next(drafted)}, 201)
         if request.method == "PATCH":
             patched.append(json.loads(request.read()))
             return stored(etag("replaced"))
         if path.endswith(PAGE):
             current = page(2, [replacement]) if patched else page(items=[CARD])
-            return httpx2.Response(200, json=current, headers={"ETag": TAG})
-        return httpx2.Response(
-            200,
-            json={
+            return component_reply(current, tag=TAG)
+        return component_reply(
+            {
                 **card(),
                 "id": path.rsplit("/", 1)[-1],
                 "source": {"dataset": {"id": DATASET}},
-            },
+            }
         )
 
     async with client(reply, component_api="v2") as api:
@@ -453,7 +431,7 @@ async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
         methods.append(request.method)
         if request.method == "GET":
             assert not request.url.params
-            return httpx2.Response(200, json=page(1, [CARD]), headers={"ETag": TAG})
+            return component_reply(page(1, [CARD]), tag=TAG)
         assert request.method == "PATCH" and request.headers["if-match"] == TAG
         assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
         return problem("request_invalid")
@@ -471,9 +449,9 @@ async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
     def reply(request: httpx2.Request) -> httpx2.Response:
         calls.append(request.method)
         if request.method == "GET":
-            return httpx2.Response(200, json=page(), headers={"ETag": TAG})
+            return component_reply(page(), tag=TAG)
         assert request.method == "DELETE" and request.headers["if-match"] == TAG
-        return problem("edit_conflict")
+        return problem("edit_conflict", headers={"ETag": etag("moved on")})
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as exc:
@@ -561,7 +539,7 @@ async def test_as_of_compares_microseconds(asked, version):
     def reply(request: httpx2.Request) -> httpx2.Response:
         item = card(source={"dataset": {"id": DATASET}}, history=history)
         revisions = [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}]
-        return httpx2.Response(200, json={**page(items=[item]), "revisions": revisions})
+        return component_reply({**page(items=[item]), "revisions": revisions})
 
     async with client(reply, component_api="v2") as api:
         shown = await api.shown_frame(
@@ -583,12 +561,11 @@ async def test_shown_frame_as_of_uses_the_draw_history():
                 {"version": EARLIER, "since": "2026-01-01T00:00:00Z", "revision": 1},
             ],
         )
-        return httpx2.Response(
-            200,
-            json={
+        return component_reply(
+            {
                 **page(items=[item]),
                 "revisions": [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}],
-            },
+            }
         )
 
     async with client(reply, component_api="v2") as api:
@@ -610,9 +587,7 @@ async def test_history_resolves_the_source_of_an_edited_card_once_per_revision()
     def reply(request: httpx2.Request) -> httpx2.Response:
         if request.url.path.endswith(CARD):
             archived_reads.append(request.url.params.get("revision"))
-            return httpx2.Response(
-                200, json=card(1, source={"dataset": {"id": old_dataset}})
-            )
+            return component_reply(card(1, source={"dataset": {"id": old_dataset}}))
         assert request.url.params.get("expand") == "items"
         item = card(
             2,
@@ -623,7 +598,7 @@ async def test_history_resolves_the_source_of_an_edited_card_once_per_revision()
                 {"version": oldest, "since": "2026-01-01T00:00:00Z", "revision": 1},
             ],
         )
-        return httpx2.Response(200, json=page(items=[item]))
+        return component_reply(page(items=[item]))
 
     async with client(reply, component_api="v2") as api:
         history = await api.history(f"https://developmentfinance.org/s/{PAGE}")
@@ -651,12 +626,11 @@ async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         revision = int(request.url.params.get("revision", "4"))
-        return httpx2.Response(
-            200,
-            json={
+        return component_reply(
+            {
                 **page(revision, [live] if revision in {2, 3} else []),
                 "revisions": revisions,
-            },
+            }
         )
 
     async with client(reply, component_api="v2") as api:
@@ -693,8 +667,8 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         assert request.url.path == "/v2/components"
         sent = json.loads(request.read())
         bodies.append(sent)
-        return httpx2.Response(
-            201, json={**card(), **created(sent), "links": {"version": path}}
+        return component_reply(
+            {**card(), **created(sent), "links": {"version": path}}, 201
         )
 
     async with client(reply, component_api="v2") as api:
@@ -717,13 +691,13 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
     def reply(request: httpx2.Request) -> httpx2.Response:
         sent = json.loads(request.read())
         seen.append(sent)
-        return httpx2.Response(
-            201,
-            json={
+        return component_reply(
+            {
                 **card(),
                 **created(sent),
                 "payload": {"rows": []},
             },
+            201,
         )
 
     data = dataset()

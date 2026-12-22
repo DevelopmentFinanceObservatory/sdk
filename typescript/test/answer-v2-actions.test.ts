@@ -41,6 +41,7 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { offContract } from "./served.ts";
 import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
@@ -460,7 +461,13 @@ async function withSources(): Promise<Body> {
 
 /** Route 5's answer for a stored edit, checked against the contract. */
 function storedDataset(status = 201) {
-  const dataset = { id: STORED, kind: "base", sentence: "Germany's ODA to Kenya." };
+  const dataset = {
+    id: STORED,
+    kind: "base",
+    sentence: "Germany's ODA to Kenya.",
+    latest_version: null,
+    links: { versions: `/v2/datasets/${STORED}/versions` },
+  };
   conforms("Dataset", dataset);
   return json(dataset, status);
 }
@@ -511,7 +518,12 @@ describe("follow (mock route 5)", () => {
   });
 
   test("route 5 answering no spec_ id is a contract violation", async () => {
-    const { answer } = await sourcedAnswer(json({ kind: "base" }, 201));
+    const { answer } = await sourcedAnswer(() =>
+      offContract(
+        "a stored dataset without its id, which the client refuses",
+        Response.json({ kind: "base" }, { status: 201 }),
+      ),
+    );
     await assert.rejects(
       answer.follow("OECD CRS"),
       (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
@@ -726,6 +738,8 @@ const factsOf = (dataset: string): Body => ({
       state: "stored",
     },
   },
+  facts_format: 1,
+  cite_as: `https://developmentfinance.org/v/${VERSION}`,
   retention: "temporary",
   expires_at: "2027-01-11T11:30:00Z",
 });

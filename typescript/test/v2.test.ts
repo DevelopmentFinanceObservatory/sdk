@@ -75,21 +75,18 @@ const FILE = new Uint8Array(
 );
 const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
-/** Route 8's facts for `VERSION`, or route 10's when `stored`, which have no retention and no
- *  file state. Their warning is at `severity`, and only one above `info` is issued. */
+/** The facts of `VERSION`, as a build and a stored read answer them. Their warning is at
+ *  `severity`, and only one above `info` is issued. */
 function facts({
   data = FILE,
   dataset = DATASET,
-  stored = false,
   severity = "info",
-}: { data?: Uint8Array; dataset?: string; stored?: boolean; severity?: string } = {}): Record<
-  string,
-  unknown
-> {
+}: { data?: Uint8Array; dataset?: string; severity?: string } = {}): Record<string, unknown> {
   const parquet: Record<string, unknown> = {
     href: `/v2/datasets/${dataset}/versions/${VERSION}/data?format=parquet`,
     bytes: data.byteLength,
     sha256: sha256(data),
+    state: "stored",
   };
   return {
     id: VERSION,
@@ -116,7 +113,9 @@ function facts({
         detail: "The served coverage falls short of the requested scope.",
       },
     ],
-    files: { parquet: stored ? parquet : { ...parquet, state: "stored" } },
+    files: { parquet },
+    facts_format: 1,
+    cite_as: `https://developmentfinance.org/v/${VERSION}`,
     retention: "temporary",
     expires_at: "2027-01-11T11:30:00Z",
   };
@@ -125,9 +124,11 @@ function facts({
 const job = (status: string, members: Record<string, unknown> = {}) => ({
   id: JOB,
   kind: "build",
-  dataset: { id: DATASET },
+  dataset: { id: DATASET, href: `/v2/datasets/${DATASET}` },
   status,
   done: status === "succeeded" || status === "failed",
+  progress: { rows_written: 0, rows_estimated: null },
+  created_at: "2026-12-12T11:29:00Z",
   ...members,
 });
 
@@ -147,7 +148,7 @@ const jobResult = (version = VERSION) => ({
   kind: "version",
   version,
   href: `${VERSIONS}/${version}`,
-  files: { parquet: { href: `${VERSIONS}/${version}/data?format=parquet` } },
+  files: { parquet: { href: `${VERSIONS}/${version}/data?format=parquet`, state: "pending" } },
 });
 
 const moved = (location: string, status: number) => () =>
@@ -243,7 +244,7 @@ describe("a /v2 fetch", () => {
       json(job("succeeded", { result: jobResult() }), 200, {
         "preference-applied": "wait=60",
       }),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -313,7 +314,7 @@ describe("a /v2 fetch", () => {
           ? () => offContract("a job whose done is null", json(job("running", members), 200)())
           : json(job("running", members), 200),
         json(finished, 200),
-        json(facts({ stored: true })),
+        json(facts()),
         signedRedirect,
         file(),
       );
@@ -339,7 +340,7 @@ describe("a /v2 fetch", () => {
         }),
         200,
       ),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -353,7 +354,7 @@ describe("a /v2 fetch", () => {
       json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
       json(job("running"), 200),
       json(job("succeeded", { result: jobResult() }), 200),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -861,7 +862,7 @@ describe("a ref of a /v2 version", () => {
     const data = await v2Dataset();
     const ref = DatasetRef.fromJSON(JSON.stringify(data.ref));
     assert.ok(ref.equals(data.ref));
-    const { fetch, seen } = mockFetch(json(facts({ stored: true })), signedRedirect, file());
+    const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
     const again = await clientOver(transportOf(fetch)).fetch(ref);
     assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, `GET ${ROWS}`, `GET ${SIGNED}`]);
     assert.ok(again.ref.equals(data.ref));
@@ -881,7 +882,7 @@ describe("a ref of a /v2 version", () => {
 
   test("refuses the facts of another version than it names", async () => {
     const ref = new DatasetRef([{ dataset: DATASET, version: `cv_${"1".repeat(32)}` }]);
-    const { fetch } = mockFetch(json(facts({ stored: true })));
+    const { fetch } = mockFetch(json(facts()));
     const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
     assert.equal(error.code, "contract_violation");
   });
@@ -891,7 +892,7 @@ describe("a ref of a /v2 version", () => {
     const old = new DatasetRef([{ dataset: OLD_ID, version: oldVersion }]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -925,11 +926,11 @@ describe("a ref of a /v2 version", () => {
     ]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
     );
     const data = await clientOver(transportOf(fetch)).fetch(ref);
     assert.equal(calls(seen).filter((call) => call === `GET ${SIGNED}`).length, 1);
@@ -958,11 +959,11 @@ describe("a ref of a /v2 version", () => {
     ]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
       moved(`/v2/datasets/${DATASET}/versions/${OTHER_VERSION}`, 308),
-      json({ ...facts({ stored: true }), id: OTHER_VERSION }),
+      json({ ...facts(), id: OTHER_VERSION }),
     );
     const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
     assert.ok(error instanceof FormatError);

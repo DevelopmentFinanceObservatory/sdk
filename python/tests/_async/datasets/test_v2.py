@@ -140,16 +140,15 @@ def facts(
     data: bytes = FILE,
     *,
     dataset: str = DATASET,
-    stored: bool = False,
     severity: str = "info",
 ) -> dict[str, Any]:
-    """Route 8's facts for `VERSION`, or route 10's when `stored`, which have no
-    file state. Their warning is at `severity`, and only one
-    above `info` is issued."""
+    """The facts of `VERSION`, as a build and a stored read answer them. Their
+    warning is at `severity`, and only one above `info` is issued."""
     parquet_file: dict[str, Any] = {
         "href": f"/v2/datasets/{dataset}/versions/{VERSION}/data?format=parquet",
         "bytes": len(data),
         "sha256": hashlib.sha256(data).hexdigest(),
+        "state": "stored",
     }
     body: dict[str, Any] = {
         "id": VERSION,
@@ -177,11 +176,11 @@ def facts(
             }
         ],
         "files": {"parquet": parquet_file},
+        "facts_format": 1,
+        "cite_as": f"https://developmentfinance.org/v/{VERSION}",
         "retention": "temporary",
         "expires_at": "2027-01-11T11:30:00Z",
     }
-    if not stored:
-        parquet_file["state"] = "stored"
     return body
 
 
@@ -190,9 +189,11 @@ def job(status: str, **members: Any) -> dict[str, Any]:
     return {
         "id": JOB,
         "kind": "build",
-        "dataset": {"id": DATASET},
+        "dataset": {"id": DATASET, "href": f"/v2/datasets/{DATASET}"},
         "status": status,
         "done": done,
+        "progress": {"rows_written": 0, "rows_estimated": None},
+        "created_at": "2026-12-12T11:29:00Z",
         **members,
     }
 
@@ -216,7 +217,9 @@ def job_result(version: str = VERSION) -> dict[str, Any]:
         "kind": "version",
         "version": version,
         "href": href,
-        "files": {"parquet": {"href": f"{href}/data?format=parquet"}},
+        "files": {
+            "parquet": {"href": f"{href}/data?format=parquet", "state": "pending"}
+        },
     }
 
 
@@ -281,7 +284,7 @@ async def test_a_job_is_followed_to_its_version_without_a_second_request() -> No
             job("succeeded", result=job_result()),
             {"preference-applied": "wait=60"},
         ),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
     )
@@ -366,7 +369,7 @@ async def test_a_job_in_an_unknown_status_is_read_by_done(
         json_response(202, job("running")),
         json_response(200, job(**members)),
         json_response(200, finished),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
     )
@@ -392,7 +395,7 @@ async def test_a_final_job_in_an_unknown_status_with_a_result_names_its_version(
             200,
             job("cancelled", done=True, result=job_result()),
         ),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
     )
@@ -952,7 +955,7 @@ async def test_a_v2_ref_read_from_json_fetches_the_same_version() -> None:
     data = await _v2_dataset()
     ref = DatasetRef.from_json(data.ref.to_json())
     assert ref == data.ref
-    server = Server(json_response(200, facts(stored=True)), redirect(), parquet(FILE))
+    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
     async with v2_client(server) as client:
         again = await client.fetch(ref)
     assert calls(server) == [
@@ -978,7 +981,7 @@ async def test_latest_fetches_the_dataset_through_the_version_request() -> None:
 
 async def test_facts_of_another_version_than_the_ref_names_are_refused() -> None:
     ref = DatasetRef((VersionRefMember(dataset=DATASET, version="cv_" + "1" * 32),))
-    server = Server(json_response(200, facts(stored=True)))
+    server = Server(json_response(200, facts()))
     async with v2_client(server) as client:
         with pytest.raises(DfoError) as caught:
             await client.fetch(ref)
@@ -990,7 +993,7 @@ async def test_fetch_old_cv_follows_move() -> None:
     old = DatasetRef((VersionRefMember(dataset=OLD_ID, version=old_version),))
     server = Server(
         moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
     )
@@ -1023,11 +1026,11 @@ async def test_two_refs_that_move_to_one_dataset_save_and_load() -> None:
     )
     server = Server(
         moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
         moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
     )
     async with v2_client(server) as client:
         data = await client.fetch(DatasetRef(olds))
@@ -1050,11 +1053,11 @@ async def test_two_refs_that_move_to_one_dataset_at_two_versions_are_refused() -
     )
     server = Server(
         moved(f"/v2/datasets/{DATASET}/versions/{VERSION}", 308),
-        json_response(200, facts(stored=True)),
+        json_response(200, facts()),
         redirect(),
         parquet(FILE),
         moved(f"/v2/datasets/{DATASET}/versions/{OTHER_VERSION}", 308),
-        json_response(200, facts(stored=True) | {"id": OTHER_VERSION}),
+        json_response(200, facts() | {"id": OTHER_VERSION}),
     )
     async with v2_client(server) as client:
         with pytest.raises(FormatError) as caught:

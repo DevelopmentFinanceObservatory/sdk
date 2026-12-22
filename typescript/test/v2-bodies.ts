@@ -78,6 +78,48 @@ export function v2Problem(
 export const etag = (...parts: unknown[]): string =>
   `"${createHash("sha256").update(parts.map(String).join("\0")).digest("hex").slice(0, 32)}"`;
 
+/** The shorter strong ETag that a problem on a component's read carries. */
+export const problemEtag = (...parts: unknown[]): string => `${etag(...parts).slice(0, 17)}"`;
+
+type Shown = Record<string, unknown>;
+
+/** `body` with the members every component carries where it leaves them out: its revisions,
+ *  `published`, `listed` and `created_at`, and the `href` of its source's dataset. Each expanded
+ *  item of a page is filled in the same way. */
+export function componentBody(body: Shown): Shown {
+  const created = "2026-01-01T00:00:00Z";
+  const filled: Shown = {
+    revisions: Array.from({ length: Number(body["revision"]) }, (_, index) => ({
+      revision: index + 1,
+      created_at: created,
+    })),
+    published: true,
+    listed: false,
+    created_at: created,
+    ...body,
+  };
+  const source = filled["source"] as { dataset?: unknown } | undefined;
+  if (typeof source?.dataset === "object") {
+    const href = `/v2/datasets/${(source.dataset as { id: string }).id}`;
+    filled["source"] = { ...source, dataset: { href, ...source.dataset } };
+  }
+  if (Array.isArray(filled["items"])) {
+    filled["items"] = filled["items"].map((item: unknown) =>
+      typeof item === "object" && item !== null ? componentBody(item as Shown) : item,
+    );
+  }
+  return filled;
+}
+
+/** `componentBody(body)` as a reply with its ETag, `tag` or one for its revision. */
+export const componentReply = (
+  body: Shown,
+  {
+    status = 200,
+    tag = etag(body["id"], body["revision"]),
+  }: { status?: number; tag?: string } = {},
+): Response => Response.json(componentBody(body), { status, headers: { etag: tag } });
+
 /** Route 8 facts for `version` of `dataset` with the required members, one temporary version of
  *  four rows. `members` add to or replace them. */
 export const versionFacts = (
@@ -93,6 +135,8 @@ export const versionFacts = (
   series: [],
   series_total: 1,
   files: {},
+  facts_format: 1,
+  cite_as: `https://developmentfinance.org/v/${version}`,
   retention: "temporary",
   expires_at: "2027-01-11T11:30:00Z",
   ...members,

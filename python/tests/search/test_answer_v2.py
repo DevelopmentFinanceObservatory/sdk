@@ -158,7 +158,9 @@ def test_a_declined_answer_keeps_its_refusal_and_next_request() -> None:
     )
     assert answer.refusal is not None
     assert answer.refusal.action == "fix"
-    assert [(n.method, n.href) for n in answer.refusal.next] == [("GET", "/v2")]
+    assert [(n.method, n.href) for n in answer.refusal.next] == [
+        ("GET", "/v2/graph/node?kind=source")
+    ]
     assert answer.refusal.next[0].body_schema is None
     v1 = answer_from_body(
         json.loads((DATA / "search-catalogue.json").read_text()),

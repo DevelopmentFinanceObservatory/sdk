@@ -25,7 +25,14 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
 import { offContract } from "./served.ts";
-import { etag, NEVER_RETRIED, v2Problem, versionFacts } from "./v2-bodies.ts";
+import {
+  componentReply,
+  etag,
+  NEVER_RETRIED,
+  problemEtag,
+  v2Problem,
+  versionFacts,
+} from "./v2-bodies.ts";
 import { contractJson, recordedJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
@@ -46,6 +53,7 @@ type Body = {
   revision: number;
   items?: string[];
   published?: boolean;
+  title?: string;
   snapshot?: unknown;
   source?: { dataset: string; version?: string };
   fix?: boolean;
@@ -82,14 +90,15 @@ const unreadable = (response: Response): Response =>
  * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
  * `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer what the
  * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
- * a component in `undrawable` answers a problem whose `current` a withdrawal takes. Each request
- * takes `delay` milliseconds.
+ * a component in `undrawable` answers a problem whose `current` a withdrawal takes, and an
+ * expanded page shows one in `oversized` as its id alone. Each request takes `delay` milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
   readonly undrawable = new Set<string>();
+  readonly oversized = new Set<string>();
   readonly versions = new Map<string, () => Response>();
   readonly created = new Map<string, { sent: string; id: string }>();
   keys: [call: string, key: string][] = [];
@@ -178,13 +187,13 @@ class PageServer {
     const held = this.created.get(key);
     if (held !== undefined && !this.withdrawn.has(held.id))
       return held.sent === JSON.stringify(sent)
-        ? Response.json(this.#plain(held.id))
+        ? componentReply(this.#plain(held.id))
         : problem(422, "idempotency_key_reused");
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     this.created.set(key, { sent: JSON.stringify(sent), id });
     this.bodies.set(id, { ...sent, id, revision: 1 });
     if (sent.snapshot !== undefined) this.fixed.add(id);
-    return Response.json(this.#plain(id), { status: 201 });
+    return componentReply(this.#plain(id), { status: 201 });
   }
 
   #answer(request: Request, id: string, sent: Body, expand: boolean): Response {
@@ -192,14 +201,15 @@ class PageServer {
     if (request.method === "PATCH") this.beforePatch?.(id);
     const body = this.bodies.get(id)!;
     const undrawable = this.undrawable.has(id);
-    const tag = undrawable ? etag("withdraw", id) : etag(id, body.revision);
+    const tag = undrawable ? problemEtag("withdraw", id) : etag(id, body.revision);
     if (undrawable && request.method === "GET")
       return v2Problem("version_withdrawn", { current: tag }, { etag: tag });
     if (request.method === "GET") {
       const items = expand ? { items: body.items!.map((item) => this.#drawn(item, id)) } : {};
-      return Response.json({ ...this.#plain(id), ...items }, { headers: { etag: tag } });
+      return componentReply({ ...this.#plain(id), ...items }, { tag });
     }
-    if (request.headers.get("if-match") !== tag) return problem(412, "edit_conflict");
+    if (request.headers.get("if-match") !== tag)
+      return v2Problem("edit_conflict", { current: tag }, { etag: tag });
     if (request.method === "DELETE") {
       this.withdrawn.add(id);
       return new Response(null, { status: 204 });
@@ -207,12 +217,13 @@ class PageServer {
     body.revision += 1;
     if (sent.fix) this.fixed.add(id);
     if (sent.items) body.items = sent.items;
-    return Response.json(this.#plain(id));
+    return componentReply(this.#plain(id));
   }
 
   #plain(id: string): Record<string, unknown> {
     const body = this.bodies.get(id)!;
     const shown = { created_at: since, ...body };
+    delete shown.snapshot; // a read shows no snapshot member
     if (body.kind === "page")
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     const { dataset, version = latest } = body.source!;
@@ -224,7 +235,7 @@ class PageServer {
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
   #drawn(id: string, page: string): unknown {
-    if (this.bodies.get(id)!.published === false) return id;
+    if (this.bodies.get(id)!.published === false || this.oversized.has(id)) return id;
     const drawn = this.fixed.has(page) ? {} : { since };
     return { ...this.#plain(id), drawn_on: { version: latest, ...drawn } };
   }
@@ -409,6 +420,41 @@ test("an unpublished card is refused before the page is made", async () => {
   assert.deepEqual(server.writes, []);
   const live = await client.share(kept, { latest: true });
   assert.deepEqual(server.pages, [live.id]);
+});
+
+test("a snapshot links a card too large to expand", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const cards = [await client.cards.line(stored), await client.cards.bar(stored)];
+  const whole = await client.share(cards, { latest: false });
+  server.oversized.add(cards[0]!.id);
+  const saved = await client.share(cards, { latest: false });
+  assert.deepEqual(
+    saved.dataUrls.map((url) => url.replace(saved.id, whole.id)),
+    whole.dataUrls,
+  );
+});
+
+test("a title past the limit is refused before any write", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const longest = await client.cards.line(stored, { title: "\u{1F30E}".repeat(120) });
+  const mapped = await client.cards.line(stored, { title: "Aid" });
+  server.bodies.get(mapped.id)!.title = "a".repeat(121); // as a card moved from v1 can have
+  server.calls = [];
+  await assert.rejects(
+    client.cards.line(stored, { title: "a".repeat(121) }),
+    refused("invalid_argument"),
+  );
+  assert.deepEqual(server.calls, []);
+  await assert.rejects(
+    client.share([longest, mapped], { latest: true }),
+    refused("invalid_argument", mapped.id),
+  );
+  assert.deepEqual(server.writes, []);
+  const saved = await client.share([longest, mapped], { latest: false });
+  const live = await client.share(longest, { latest: true });
+  assert.deepEqual(server.pages, [saved.id, live.id]);
 });
 
 test("an error after the page is made names the page", async () => {
@@ -736,7 +782,10 @@ const member = stored.members[0]!;
 assert(isDatasetMember(member));
 const versionsPath = `/v2/datasets/${member.spec.spec_id}/versions`;
 const memberPath = `${versionsPath}/${member.contentVersion}`;
-const files = { csv: { href: "c" }, parquet: { href: "p" } };
+const files = {
+  csv: { href: "c", state: "pending" },
+  parquet: { href: "p", state: "pending" },
+};
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 

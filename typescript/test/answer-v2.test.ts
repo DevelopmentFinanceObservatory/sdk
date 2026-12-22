@@ -222,7 +222,7 @@ describe("the generated fixtures", () => {
     assert.equal(refusal.action, "fix");
     assert.deepEqual(
       refusal.next.map((each) => [each.method, each.href]),
-      [["GET", "/v2"]],
+      [["GET", "/v2/graph/node?kind=source"]],
     );
   });
 

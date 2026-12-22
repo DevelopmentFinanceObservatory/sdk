@@ -190,8 +190,8 @@ export function storedVersion(ref: DatasetRef): readonly [string, string] {
 /**
  * Creates a card on the exact version, with the drawing controls v2 defines.
  *
- * @throws {InvalidRequestError} `ref` names data DFO computed (`invalid_argument`), and no request
- *   is sent.
+ * @throws {InvalidRequestError} `ref` names data DFO computed, or the title is longer than 120
+ *   characters (`invalid_argument`), and no request is sent.
  */
 export async function createCardV2(
   transport: Transport,
@@ -203,6 +203,11 @@ export async function createCardV2(
 ): Promise<Card> {
   const [dataset, version] = storedVersion(ref);
   const { title, ...editor } = intent;
+  if (typeof title === "string" && characters(title) > TITLE_LIMIT)
+    throw clientError("invalid_argument", {
+      detail:
+        `title is at most ${TITLE_LIMIT} characters, ` + `and this one has ${characters(title)}.`,
+    });
   const saved = await makeComponent(
     transport,
     {
@@ -246,6 +251,11 @@ function items(page: Component): unknown[] {
     });
   return page.items;
 }
+
+const TITLE_LIMIT = 120; // the most characters a create takes in a title
+
+/** The length of `text` in Unicode characters, as the server counts it. */
+const characters = (text: string): number => Array.from(text).length;
 
 type SnapshotDrawing = { revision: number; version: string };
 
@@ -426,9 +436,9 @@ const notReplaceable = (id: string): InvalidRequestError =>
  * Publishes `cards` on a new page, or on the live page `replace` names. Every read and check comes
  * before the first write.
  *
- * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished or has a newer
- *   revision (`invalid_argument`); or `replace` names a page that is not live
- *   (`share_not_replaceable`).
+ * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished, has a newer
+ *   revision, or has a title its live copy cannot take (`invalid_argument`); or `replace` names a
+ *   page that is not live (`share_not_replaceable`).
  * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
  *   published before it, and says when DFO may hold a component whose id the client
  *   never saw or may have changed the page. An error that is not a `DfoError`, such as one the
@@ -466,6 +476,14 @@ export async function shareV2(
         detail:
           `Card ${card.id} is unpublished, so a page cannot show it. Make a published card of the ` +
           "data with client.cards, such as client.cards.source(data).",
+      });
+    const length = typeof item.title === "string" ? characters(item.title) : undefined;
+    if (copied && length !== undefined && (length < 1 || length > TITLE_LIMIT))
+      throw clientError("invalid_argument", {
+        detail:
+          `The title of card ${card.id} has ${length} characters, and the live copy a live page ` +
+          `shows takes 1 to ${TITLE_LIMIT}. Share the card with latest: false, or make one with a ` +
+          "title in that range.",
       });
     if (!latest) {
       const version = drawnVersion(item);
@@ -588,7 +606,9 @@ async function telling<T>(
   }
 }
 
-/** The share a create answered, once the page holds what was asked for. */
+/** The share a create answered, once the page holds what was asked for. The read leaves a card
+ *  whose drawing is too large to expand as its id. Its slot links to the drawing the create asked
+ *  for. */
 async function createdShare(
   transport: Transport,
   page: Component,
@@ -601,13 +621,18 @@ async function createdShare(
   if (drawings === undefined) return shareValue(transport, page, true, copies);
   const expanded = await readRevision(transport, page, deadline);
   checkPage(expanded, selected);
-  for (const [index, item] of items(expanded).entries()) {
-    const saved = component(item);
+  const shown = items(expanded).map((item, index) => {
     const expected = drawings[index];
+    if (typeof item === "string" && expected !== undefined) {
+      const drawn = { version: expected.version };
+      return { id: item, kind: "", revision: expected.revision, drawn_on: drawn };
+    }
+    const saved = component(item);
     if (saved.revision !== expected?.revision || drawnVersion(saved) !== expected.version)
       return invalid("The snapshot drew another card revision or version.");
-  }
-  return shareValue(transport, expanded, false, copies);
+    return saved;
+  });
+  return shareValue(transport, { ...expanded, items: shown }, false, copies);
 }
 
 /** The page revision `page` names, with its items expanded. */

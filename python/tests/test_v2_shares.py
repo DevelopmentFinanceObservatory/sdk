@@ -30,7 +30,14 @@ from dfo._datasets.dataset import build_dataset
 from dfo._datasets.publication import Share
 from tests._async.datasets.test_publication import dataset, derived
 from tests._datasets import other_member, recorded_member
-from tests._v2_bodies import NEVER_RETRIED, etag, problem, version_facts
+from tests._v2_bodies import (
+    NEVER_RETRIED,
+    component_reply,
+    etag,
+    problem,
+    problem_etag,
+    version_facts,
+)
 from tests.test_v2_publication import LATEST, OLD, client
 
 pytestmark = pytest.mark.anyio
@@ -65,6 +72,10 @@ FIXED = "DFO fixed the page"
 OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
+# What the server keeps of a page and no read shows.
+_UNSHOWN = {"fixed", "snapshot"}
+
+
 class PageServer:
     """The `/v2` component routes over components held in memory, and the facts of
     the dataset versions in `versions`, by path, or the redirect or problem there.
@@ -76,7 +87,8 @@ class PageServer:
     cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
     finds no connection, and a refusal in `REFUSALS`, or a code in `NEVER_RETRIED`,
     does no work. A plain read of a
-    component in `undrawable` answers a problem whose `current` a withdrawal takes.
+    component in `undrawable` answers a problem whose `current` a withdrawal takes,
+    and an expanded page shows one in `oversized` as its id alone.
     Each request takes `delay` seconds.
     """
 
@@ -84,6 +96,7 @@ class PageServer:
         self.bodies: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
         self.undrawable: set[str] = set()
+        self.oversized: set[str] = set()
         self.versions: dict[str, httpx2.Response] = {}
         self.created: dict[str, tuple[dict[str, Any], str]] = {}
         self.keys: list[tuple[str, str]] = []
@@ -174,7 +187,7 @@ class PageServer:
         if body is not None and held not in self.withdrawn:
             if body != sent:
                 return problem("idempotency_key_reused")
-            return httpx2.Response(200, json=self._plain(held))
+            return component_reply(self._plain(held))
         name = f"comp_{len(self.bodies) + 1:026d}"
         self.created[key] = (sent, name)
         self.bodies[name] = {
@@ -184,7 +197,7 @@ class PageServer:
             "created_at": SINCE,
             "fixed": "snapshot" in sent,
         }
-        return httpx2.Response(201, json=self._plain(name))
+        return component_reply(self._plain(name), 201)
 
     def _answer(
         self, request: httpx2.Request, name: str, sent: dict[str, Any]
@@ -195,7 +208,7 @@ class PageServer:
             return problem("component_withdrawn")
         tag = etag(name, self.bodies[name]["revision"])
         if name in self.undrawable:
-            tag = etag("withdraw", name)
+            tag = problem_etag("withdraw", name)
         if request.method == "GET":
             if name in self.undrawable:
                 return problem("version_withdrawn", current=tag, headers={"ETag": tag})
@@ -205,9 +218,9 @@ class PageServer:
                     self._drawn(item, fixed=self.bodies[name]["fixed"])
                     for item in shown["items"]
                 ]
-            return httpx2.Response(200, json=shown, headers={"ETag": tag})
+            return component_reply(shown, tag=tag)
         if request.headers["if-match"] != tag:
-            return problem("edit_conflict")
+            return problem("edit_conflict", current=tag, headers={"ETag": tag})
         return self._change(request.method, name, sent)
 
     def _change(self, method: str, name: str, sent: dict[str, Any]) -> httpx2.Response:
@@ -218,11 +231,11 @@ class PageServer:
         body["revision"] += 1
         body["fixed"] = body["fixed"] or bool(sent.get("fix"))
         body["items"] = sent.get("items", body["items"])
-        return httpx2.Response(200, json=self._plain(name))
+        return component_reply(self._plain(name))
 
     def _plain(self, name: str) -> dict[str, Any]:
         body = self.bodies[name]
-        shown = {key: value for key, value in body.items() if key != "fixed"}
+        shown = {key: value for key, value in body.items() if key not in _UNSHOWN}
         if isinstance(source := shown.get("source"), dict):
             # A response names the dataset as a reference, a request by its id.
             ref = {"id": source["dataset"], "href": f"/v2/datasets/{source['dataset']}"}
@@ -240,7 +253,7 @@ class PageServer:
 
     def _drawn(self, name: str, *, fixed: bool) -> object:
         """A card as an expanded page shows it: an unpublished one is its id alone."""
-        if self.bodies[name].get("published") is False:
+        if self.bodies[name].get("published") is False or name in self.oversized:
             return name
         drawn = {"version": LATEST} if fixed else {"version": LATEST, "since": SINCE}
         return {**self._plain(name), "drawn_on": drawn}
@@ -408,6 +421,41 @@ async def test_an_unpublished_card_is_refused_before_the_page_is_made() -> None:
         assert server.writes == []
         live = await api.share(kept, latest=True)
     assert server.pages == [live.id]
+
+
+async def test_a_snapshot_links_a_card_too_large_to_expand() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        cards = [await api.cards.line(dataset()), await api.cards.bar(dataset())]
+        whole = await api.share(cards, latest=False)
+        server.oversized.add(cards[0].id)
+        saved = await api.share(cards, latest=False)
+    assert [url.replace(saved.id, whole.id) for url in saved.data_urls] == list(
+        whole.data_urls
+    )
+
+
+async def test_a_title_past_the_limit_is_refused_before_any_write() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        longest = await api.cards.line(
+            dataset(), title="\N{EARTH GLOBE AMERICAS}" * 120
+        )
+        mapped = await api.cards.line(dataset(), title="Aid")
+        server.bodies[mapped.id]["title"] = (
+            "a" * 121
+        )  # as a card moved from v1 can have
+        server.calls.clear()
+        with pytest.raises(InvalidRequestError) as long:
+            await api.cards.line(dataset(), title="a" * 121)
+        assert (long.value.code, server.calls) == ("invalid_argument", [])
+        with pytest.raises(InvalidRequestError) as copied:
+            await api.share([longest, mapped], latest=True)
+        assert copied.value.code == "invalid_argument"
+        assert mapped.id in str(copied.value) and server.writes == []
+        saved = await api.share([longest, mapped], latest=False)
+        live = await api.share(longest, latest=True)
+    assert server.pages == [saved.id, live.id]
 
 
 async def test_an_error_after_the_page_is_made_names_the_page() -> None:
@@ -814,7 +862,10 @@ async def test_unshare_by_url_withdraws_the_page_alone() -> None:
 
 
 def facts(dataset_id: str, version: str) -> httpx2.Response:
-    files = {"csv": {"href": "c"}, "parquet": {"href": "p"}}
+    files = {
+        "csv": {"href": "c", "state": "pending"},
+        "parquet": {"href": "p", "state": "pending"},
+    }
     return httpx2.Response(200, json=version_facts(dataset_id, version, files=files))
 
 

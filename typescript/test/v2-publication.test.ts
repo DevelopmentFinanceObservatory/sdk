@@ -9,7 +9,7 @@ import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import { ContractError, DfoDeprecationWarning, DfoError } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
 import { offContract } from "./served.ts";
-import { etag, v2Problem } from "./v2-bodies.ts";
+import { componentReply, etag, v2Problem } from "./v2-bodies.ts";
 
 const base = "https://developmentfinance.org";
 const page = `comp_${"0".repeat(25)}1`;
@@ -62,7 +62,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
           assert.equal(request.headers.get("if-match"), tag);
           assert.equal(request.headers.get("content-type"), "application/merge-patch+json");
           assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
-          return Response.json({
+          return componentReply({
             id: page,
             kind: "page",
             revision: 2,
@@ -72,7 +72,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
         }
         if (!url.searchParams.has("expand"))
           assert.equal(request.headers.get("accept-encoding"), "identity");
-        const read = Response.json(
+        const read = componentReply(
           {
             id: page,
             kind: "page",
@@ -91,7 +91,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
                 ]
               : [note, card],
           },
-          { headers: { etag: validator } },
+          { tag: validator },
         );
         return validator === tag ? read : notStrong(read);
       },
@@ -112,14 +112,9 @@ for (const validator of [tag, "", 'W/"weak"']) {
   });
 }
 
-/** A PATCH that stores its change and answers 204 with an ETag and no body. The pinned contract
- *  declares no 204 on `PATCH /v2/components/{id}`; the next pin does. Drop the `offContract` at
- *  that pin move. */
+/** A PATCH that stores its change and answers 204 with an ETag and no body. */
 const stored = (newTag: string): Response =>
-  offContract(
-    "a PATCH that stores its change and answers 204, which the next pinned contract declares",
-    new Response(null, { status: 204, headers: { etag: newTag } }),
-  );
+  new Response(null, { status: 204, headers: { etag: newTag } });
 
 test("a snapshot answered 204 reads the page it stored", async () => {
   const methods: string[] = [];
@@ -130,7 +125,7 @@ test("a snapshot answered 204 reads the page it stored", async () => {
       if (request.method === "PATCH") return stored(etag("fixed"));
       if (url.searchParams.get("expand") === "items") {
         assert.equal(url.searchParams.get("revision"), "2");
-        return Response.json({
+        return componentReply({
           id: page,
           kind: "page",
           revision: 2,
@@ -139,9 +134,9 @@ test("a snapshot answered 204 reads the page it stored", async () => {
         });
       }
       const fixed = methods.length > 1;
-      return Response.json(
+      return componentReply(
         { id: page, kind: "page", revision: fixed ? 2 : 1, items: [card], live: !fixed },
-        { headers: { etag: fixed ? etag("fixed") : tag } },
+        { tag: fixed ? etag("fixed") : tag },
       );
     },
     { componentApi: "v2" },
@@ -158,9 +153,9 @@ test("a failed read after a 204 says the change is stored", async () => {
       methods.push(request.method);
       if (request.method === "PATCH") return stored(etag("fixed"));
       if (methods.length === 1)
-        return Response.json(
+        return componentReply(
           { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { headers: { etag: tag } },
+          { tag },
         );
       return v2Problem("service_unavailable");
     },
@@ -185,11 +180,11 @@ test("a replace answered 204 reads the page it stored", async () => {
       if (request.method === "POST") {
         const body = (await request.json()) as { kind: string };
         if (body.kind === "page")
-          return Response.json(
+          return componentReply(
             { id: page, kind: "page", revision: 1, items: [card], live: true },
             { status: 201 },
           );
-        return Response.json(
+        return componentReply(
           { id: drafted.next().value, kind: "line", revision: 1 },
           { status: 201 },
         );
@@ -200,12 +195,12 @@ test("a replace answered 204 reads the page it stored", async () => {
       }
       if (path.endsWith(page)) {
         const items = patched.length > 0 ? [replacement] : [card];
-        return Response.json(
+        return componentReply(
           { id: page, kind: "page", revision: patched.length + 1, items, live: true },
-          { headers: { etag: tag } },
+          { tag },
         );
       }
-      return Response.json({
+      return componentReply({
         id: path.split("/").at(-1),
         kind: "line",
         revision: 1,
@@ -232,12 +227,12 @@ test("a live CSV link stays with the page slot when the card changes", async () 
         const body = (await request.json()) as { kind: string; items?: string[] };
         if (body.kind === "page") {
           assert.deepEqual(body.items, [card]);
-          return Response.json(
+          return componentReply(
             { id: page, kind: "page", revision: 1, items: [card], live: true },
             { status: 201 },
           );
         }
-        return Response.json(
+        return componentReply(
           { id: drafted.next().value, kind: "line", revision: 1 },
           { status: 201 },
         );
@@ -245,7 +240,7 @@ test("a live CSV link stays with the page slot when the card changes", async () 
       if (request.method === "PATCH") {
         assert.equal(request.headers.get("if-match"), tag);
         assert.deepEqual(await request.json(), { items: [replacement] });
-        return Response.json({
+        return componentReply({
           id: page,
           kind: "page",
           revision: 2,
@@ -254,11 +249,11 @@ test("a live CSV link stays with the page slot when the card changes", async () 
         });
       }
       if (path.endsWith(page))
-        return Response.json(
+        return componentReply(
           { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { headers: { etag: tag } },
+          { tag },
         );
-      return Response.json({
+      return componentReply({
         id: path.split("/").at(-1),
         kind: "line",
         revision: 1,
@@ -309,7 +304,7 @@ for (const phase of [
         if (request.method === "POST") {
           const body = (await request.json()) as { kind: string };
           if (body.kind !== "page")
-            return Response.json({ ...firstItem, id: drafted.next().value }, { status: 201 });
+            return componentReply({ ...firstItem, id: drafted.next().value }, { status: 201 });
           calls.push("POST");
           assert.deepEqual(body, {
             kind: "page",
@@ -319,19 +314,17 @@ for (const phase of [
               { revision: 1, version: earlier },
             ],
           });
-          return Response.json(
+          return componentReply(
             pageBody(1, phase === "reordered" ? [second, card] : [card, second]),
-            {
-              status: 201,
-            },
+            { status: 201 },
           );
         }
         assert.equal(request.method, "GET");
         if (!url.pathname.endsWith(page)) {
-          if (url.pathname.endsWith(second)) return Response.json(secondItem);
+          if (url.pathname.endsWith(second)) return componentReply(secondItem);
           if (phase === "missing_version")
-            return Response.json({ ...firstItem, source: { dataset: { id: dataset } } });
-          return Response.json({
+            return componentReply({ ...firstItem, source: { dataset: { id: dataset } } });
+          return componentReply({
             ...firstItem,
             source: { dataset: { id: dataset }, version: earlier },
             drawn_on: { version: latest },
@@ -340,7 +333,7 @@ for (const phase of [
         calls.push("GET");
         assert.equal(url.searchParams.get("expand"), "items");
         assert.equal(url.searchParams.get("revision"), "1");
-        return Response.json(
+        return componentReply(
           pageBody(phase === "page_revision" ? 2 : 1, [
             {
               ...firstItem,
@@ -404,12 +397,12 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
         if (request.method === "PATCH") {
           assert.equal(request.headers.get("if-match"), tag);
           assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
-          return malformed(Response.json(saved));
+          return malformed(componentReply(saved));
         }
         if (url.searchParams.get("expand") === "items") {
           assert.equal(url.searchParams.get("revision"), "2");
           return malformed(
-            Response.json({
+            componentReply({
               ...saved,
               items: [
                 projection === "wrong ID" ? `comp_${"0".repeat(25)}4` : missing,
@@ -427,12 +420,12 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
           );
         }
         return malformed(
-          Response.json(
+          componentReply(
             {
               ...saved,
               revision: 1,
             },
-            { headers: { etag: tag } },
+            { tag },
           ),
         );
       },
@@ -458,9 +451,9 @@ test("explicit snapshot surfaces a rejected fix without readback", async () => {
       methods.push(request.method);
       if (request.method === "GET") {
         assert.equal(new URL(request.url).search, "");
-        return Response.json(
+        return componentReply(
           { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { headers: { etag: tag } },
+          { tag },
         );
       }
       assert.equal(request.method, "PATCH");
@@ -489,13 +482,13 @@ test("a stale v2 delete supplies the strong validator and surfaces the conflict"
       methods.push(request.method);
       if (request.method === "GET") {
         assert.equal(request.headers.get("accept-encoding"), "identity");
-        return Response.json(
+        return componentReply(
           { id: page, kind: "page", revision: 1, items: [], live: false },
-          { headers: { etag: tag } },
+          { tag },
         );
       }
       assert.equal(request.headers.get("if-match"), tag);
-      return v2Problem("edit_conflict");
+      return v2Problem("edit_conflict", {}, { etag: etag("moved on") });
     },
     { componentApi: "v2" },
   );
@@ -581,7 +574,7 @@ test("shownFrame uses the draw history as of the selected date", async () => {
   const sdk = gateway(
     (request) => {
       assert.equal(new URL(request.url).searchParams.get("expand"), "items");
-      return Response.json({
+      return componentReply({
         id: page,
         kind: "page",
         revision: 1,
@@ -620,7 +613,7 @@ test("history uses the source of each saved card revision and reads it only once
       const url = new URL(request.url);
       if (url.pathname.endsWith(card)) {
         archivedReads.push(url.searchParams.get("revision"));
-        return Response.json({
+        return componentReply({
           id: card,
           kind: "line",
           revision: 1,
@@ -628,7 +621,7 @@ test("history uses the source of each saved card revision and reads it only once
         });
       }
       assert.equal(url.searchParams.get("expand"), "items");
-      return Response.json({
+      return componentReply({
         id: page,
         kind: "page",
         live: true,
@@ -685,7 +678,7 @@ test("history lists only draws active while the page slot held the card", async 
   const sdk = gateway(
     (request) => {
       const revision = Number(new URL(request.url).searchParams.get("revision") ?? 4);
-      return Response.json({
+      return componentReply({
         id: page,
         kind: "page",
         live: true,
@@ -720,7 +713,7 @@ test("card windows, filters and comparisons use the baked intent, and the series
     async (request) => {
       const body = (await request.json()) as Record<string, unknown>;
       sent.push(body);
-      return Response.json(
+      return componentReply(
         {
           id: card,
           revision: 1,

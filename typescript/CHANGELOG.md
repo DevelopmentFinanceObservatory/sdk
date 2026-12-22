@@ -32,7 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - In v2 mode a `share(..., { replace })` or `snapshot` whose `PATCH` answers 204, the change stored with no component in the reply, reads the page and returns it. An error from that read says DFO stored the change. `Transport.request` takes `noContent`, which returns a 204 with a null body.
-- The contract follows apis `89a159294`.
+- In v2 mode a card title longer than 120 characters throws `InvalidRequestError` (`invalid_argument`) before any request. `share` with `latest: true` of a card whose title is longer, as a card moved from v1 can have, throws the same before any write, because the live copy it would make cannot take the title. `share` with `latest: false` shows such a card.
+- In v2 mode a snapshot that holds a card too large to expand returns a link for every slot, where it threw `ContractError` after the page was made.
+- The contract follows apis `a0d989e8b`.
 - `lookup.resolve` and `lookup.node` reject with `InvalidRequestError` (`invalid_argument`) before any request on a client built with `graphApi: "v2"`, because the v2 graph routes serve thin nodes and not their typed results. Build the client without `graphApi` to call them. `lookup.statVars` keeps `graphApi: "v2"`. Their v1 notice reads `The SDK has no v2 form of this method yet.`
 - `retention` on a dataset member holds the server's retention value for a `/v2` version: `temporary`, `kept` or `permanent`. `pinned` is true for `permanent` only, and `heldUntil` is the version's expiry while it is `temporary`. A value the client does not list reads as `temporary` with no expiry. A saved file does not keep `retention`.
 - `NextRequest.bodySchema` names the request schema of a template the caller completes, and `body` is a request ready to send. A derive is a POST to `/v2/datasets` whose `bodySchema` is `DatasetCreateRequest`. `ParsedInput.parts` can be absent from a query.

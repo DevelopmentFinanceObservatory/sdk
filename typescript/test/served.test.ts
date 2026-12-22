@@ -3,33 +3,31 @@
  * reply the client receives through a `fetch` option.
  */
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
+
+import ts from "typescript";
 
 import { envFrom } from "../src/config/env.ts";
 import { Transport } from "../src/http/transport.ts";
 import {
-  INTERIM_REMOVED,
+  SDK_READ_HEADERS,
+  UNREAD_HEADERS,
   checkReply,
   offContract,
   replyCheckMode,
   served,
-  strictDocument,
   takeViolations,
-  withInterimRemovals,
 } from "./served.ts";
-import { problemBody } from "./v2-bodies.ts";
+import { componentBody, problemBody, versionFacts } from "./v2-bodies.ts";
 
 const COMPONENT = `comp_${"0".repeat(25)}1`;
 const DATASET = `spec_${"1".repeat(32)}`;
 const VERSION = `cv_${"3".repeat(32)}`;
 const JSON_TYPE = { "content-type": "application/json" };
 
-const component = (members: Record<string, unknown> = {}) => ({
-  id: COMPONENT,
-  kind: "line",
-  revision: 1,
-  ...members,
-});
+const component = (members: Record<string, unknown> = {}) =>
+  componentBody({ id: COMPONENT, kind: "line", revision: 1, ...members });
 
 const READ = `/v2/components/${COMPONENT}`;
 const TAGGED = { ...JSON_TYPE, etag: `"${"a".repeat(32)}"` };
@@ -38,6 +36,62 @@ const nodes = (members: Record<string, unknown> = {}) => ({
   mode: "batch",
   items: [{ id: "country/KEN", kind: "place", label: "Kenya", origin: "base", ...members }],
 });
+
+/** The functions that read one of these headers for their callers. */
+const READERS: Readonly<Record<string, string>> = {
+  locationOf: "location",
+  retryAfterMs: "retry-after",
+};
+
+/** Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a `/v2` route each
+ *  reads it only at the statuses `SDK_READ_HEADERS` gives it; the operation and analysis polls read
+ *  it on a 202 of `/api/v1`, which the check leaves out. A `/v2` read at an exempt status takes the
+ *  header off `UNREAD_HEADERS`. */
+const READS: Readonly<Record<string, readonly string[]>> = {
+  location: [
+    "datasets/components.ts:get",
+    "datasets/v2.ts:locationOf",
+    "datasets/v2.ts:send",
+    "datasets/v2.ts:rows",
+    "http/transport.ts:locate",
+  ],
+  "retry-after": [
+    "datasets/analysis.ts:pendingWait",
+    "datasets/operation.ts:operationReply",
+    "datasets/operation.ts:buildReply",
+    "http/transport.ts:retryAfterMs",
+    "http/transport.ts:#refusal",
+    "http/transport.ts:#refusal",
+  ],
+};
+
+/** The functions of the source that hold each header name as a string, whatever its case, or call
+ *  its reader. `generated` is left out, since it holds the contract's own types and codes. */
+function namedInSource(names: ReadonlySet<string>): Record<string, string[]> {
+  const root = new URL("../src/", import.meta.url);
+  const found: Record<string, string[]> = {};
+  const files = readdirSync(root, { recursive: true, encoding: "utf8" })
+    .filter((file) => file.endsWith(".ts") && !file.startsWith("generated"))
+    .sort();
+  for (const file of files) {
+    const visit = (node: ts.Node, outer: string): void => {
+      let site = outer;
+      if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node))
+        site = node.name?.getText() ?? outer;
+      else if (outer === "" && ts.isVariableDeclaration(node)) site = node.name.getText();
+      let name: string | undefined;
+      if (ts.isStringLiteralLike(node)) name = node.text.toLowerCase();
+      else if (ts.isCallExpression(node)) name = READERS[node.expression.getText()];
+      if (name !== undefined && names.has(name)) (found[name] ??= []).push(`${file}:${site}`);
+      ts.forEachChild(node, (child) => {
+        visit(child, site);
+      });
+    };
+    const text = readFileSync(new URL(file, root), "utf8");
+    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true), "");
+  }
+  return found;
+}
 
 const kinds = (method: string, path: string, response: Response, body?: string): string[] =>
   checkReply(method, path, response.status, response.headers, body).map((v) => v.kind);
@@ -64,7 +118,7 @@ describe("the reply check", () => {
       "dataset-by-id",
       "POST",
       "/v2/components",
-      new Response(null, { status: 201, headers: JSON_TYPE }),
+      new Response(null, { status: 201, headers: TAGGED }),
       JSON.stringify(component({ source: { dataset: DATASET } })),
       ["body_schema"],
     ],
@@ -114,6 +168,38 @@ describe("the reply check", () => {
       new Response(null, { status: 200, headers: JSON_TYPE }),
       JSON.stringify({ id: VERSION }),
       ["body_schema", "body_schema", "body_schema", "body_schema", "body_schema"],
+    ],
+    [
+      "facts",
+      "GET",
+      `/v2/datasets/${DATASET}/versions/${VERSION}`,
+      new Response(null, { status: 200, headers: JSON_TYPE }),
+      JSON.stringify(versionFacts(DATASET, VERSION)),
+      [],
+    ],
+    [
+      "facts-unknown-member",
+      "GET",
+      `/v2/datasets/${DATASET}/versions/${VERSION}`,
+      new Response(null, { status: 200, headers: JSON_TYPE }),
+      JSON.stringify(versionFacts(DATASET, VERSION, { unknown: 1 })),
+      ["body_schema"],
+    ],
+    [
+      "stored-204",
+      "PATCH",
+      READ,
+      new Response(null, { status: 204, headers: { etag: TAGGED.etag } }),
+      "",
+      [],
+    ],
+    [
+      "stored-204-without-etag",
+      "PATCH",
+      READ,
+      new Response(null, { status: 204 }),
+      "",
+      ["missing_header"],
     ],
     ["v1", "GET", "/api/v1/datasets", new Response(null, { status: 200 }), "anything", []],
     [
@@ -231,7 +317,10 @@ describe("the reply check", () => {
 
   test("checks each reply a served fetch gives, and leaves out one marked off the contract", async () => {
     const replies = [
-      Response.json(component({ source: { dataset: DATASET } }), { status: 201 }),
+      Response.json(component({ source: { dataset: DATASET } }), {
+        status: 201,
+        headers: { etag: TAGGED.etag },
+      }),
       offContract("a body the client refuses", Response.json({}, { status: 201 })),
     ];
     const fetch = served(() => Promise.resolve(replies.shift()!));
@@ -244,41 +333,24 @@ describe("the reply check", () => {
     );
   });
 
-  const document = strictDocument();
-  const schemas = (document["components"] as { schemas: Record<string, Record<string, unknown>> })
-    .schemas;
-  for (const [name, { members }] of Object.entries(INTERIM_REMOVED)) {
-    for (const member of members) {
-      test(`the interim list holds ${name} ${member.join(".")} only while the document lets it through`, () => {
-        let level = schemas[name]!;
-        for (const part of member.slice(0, -1)) {
-          level = (level["properties"] as Record<string, Record<string, unknown>>)[part]!;
-        }
-        // Once the pinned document refuses the member itself, delete its entry.
-        assert.ok(!(member.at(-1)! in ((level["properties"] as object | undefined) ?? {})));
-        assert.notEqual(level["additionalProperties"], false);
-        assert.notEqual(level["unevaluatedProperties"], false);
-      });
+  test("the source reads no header a double may leave out", () => {
+    assert.deepEqual(namedInSource(new Set(Object.keys(UNREAD_HEADERS))), READS);
+    for (const [name, [low, high]] of Object.entries(UNREAD_HEADERS)) {
+      const read = SDK_READ_HEADERS[name];
+      assert.ok(read === undefined || high < read[0] || low > read[1], name);
     }
-  }
-
-  test("the interim list leaves the extending schemas open", () => {
-    const closed = (
-      withInterimRemovals(document)["components"] as { schemas: Record<string, unknown> }
-    ).schemas;
-    for (const [name, { extenders }] of Object.entries(INTERIM_REMOVED)) {
-      for (const extender of extenders) {
-        const text = JSON.stringify(closed[extender]);
-        assert.ok(!text.includes(`"#/components/schemas/${name}"`));
-        assert.ok(text.includes(`"#/components/schemas/${name}_Interim_Open"`));
-      }
-    }
+    for (const name of Object.keys(READS)) assert.ok(name in SDK_READ_HEADERS, name);
   });
 
   test("checks a reply the client receives through any fetch option", async () => {
     // A plain function, built with no helper, as any test may write one.
     const reply = () =>
-      Promise.resolve(Response.json(component({ source: { dataset: DATASET } }), { status: 201 }));
+      Promise.resolve(
+        Response.json(component({ source: { dataset: DATASET } }), {
+          status: 201,
+          headers: { etag: TAGGED.etag },
+        }),
+      );
     const transport = new Transport({
       baseUrl: "https://dfo.test/api/v1",
       apiKey: "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe",

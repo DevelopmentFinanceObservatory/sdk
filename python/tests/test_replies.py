@@ -1,18 +1,21 @@
 """The reply check (`tests/_replies.py`) and the hook on the client's transport
 that applies it to every reply the client receives from a double."""
 
+import ast
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
+from pathlib import Path
 
 import httpx2
 import pytest
 
+import dfo
 from dfo._core.errors import DfoError
 from dfo._http.transport import JSON_BODY_MAX_BYTES, AsyncTransport
 from dfo._sync._http.transport import Transport
 from tests import _replies
-from tests._v2_bodies import etag, problem, problem_body, version_facts
+from tests._v2_bodies import component, etag, problem, problem_body, version_facts
 
 COMPONENT = "comp_" + "0" * 25 + "1"
 DATASET = "spec_" + "1" * 32
@@ -36,7 +39,7 @@ def _served(method: str, path: str, response: httpx2.Response) -> list[str]:
 
 
 def _component(**members: object) -> dict[str, object]:
-    return {"id": COMPONENT, "kind": "line", "revision": 1, **members}
+    return component({"id": COMPONENT, "kind": "line", "revision": 1, **members})
 
 
 def _nodes(**members: object) -> dict[str, object]:
@@ -65,7 +68,11 @@ _READ = f"/v2/components/{COMPONENT}"
         (
             "POST",
             "/v2/components",
-            httpx2.Response(201, json=_component(source={"dataset": DATASET})),
+            httpx2.Response(
+                201,
+                json=_component(source={"dataset": DATASET}),
+                headers={"ETag": etag(1)},
+            ),
             ["body_schema"],
         ),
         (
@@ -106,6 +113,14 @@ _READ = f"/v2/components/{COMPONENT}"
             httpx2.Response(200, json=version_facts(DATASET, VERSION)),
             [],
         ),
+        (
+            "GET",
+            f"/v2/datasets/{DATASET}/versions/{VERSION}",
+            httpx2.Response(200, json=version_facts(DATASET, VERSION, unknown=1)),
+            ["body_schema"],
+        ),
+        ("PATCH", _READ, httpx2.Response(204, headers={"ETag": etag(2)}), []),
+        ("PATCH", _READ, httpx2.Response(204), ["missing_header"]),
         ("GET", "/api/v1/datasets", httpx2.Response(200, text="anything"), []),
         ("GET", "/api/v1/datasets/s/v/files/d", httpx2.Response(200, text="x"), []),
         (
@@ -181,6 +196,9 @@ _READ = f"/v2/components/{COMPONENT}"
         "unknown-path-404",
         "prefixed-base",
         "facts",
+        "facts-unknown-member",
+        "stored-204",
+        "stored-204-without-etag",
         "v1",
         "v1-files-route",
         "removed-cite",
@@ -204,45 +222,65 @@ def test_a_served_reply_is_checked_against_its_operation(
     assert _served(method, path, response) == kinds
 
 
-def _object_level(
-    document: dict[str, object], schema: dict[str, object], parts: tuple[str, ...]
-) -> dict[str, object]:
-    for part in parts:
-        member = schema.get("properties", {})[part]  # type: ignore[union-attr]
-        schema = _replies.Contract(document).resolve(member)  # type: ignore[arg-type]
-    return schema
-
-
-@pytest.mark.parametrize(
-    ("name", "member"),
-    [
-        (name, member)
-        for name, (members, _) in _replies.INTERIM_REMOVED.items()
-        for member in members
+# The functions that read one of these headers for their callers.
+READERS = {"_location": "location", "retry_after": "retry-after"}
+# Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a
+# `/v2` route each reads it only at the statuses `SDK_READ_HEADERS` gives it; the
+# operation and analysis polls read it on a 202 of `/api/v1`, which the check leaves
+# out. A `/v2` read at an exempt status takes the header off `UNREAD_HEADERS`.
+READS = {
+    "location": [
+        "_datasets/components.py:_get",
+        "_datasets/fetch.py:download",
+        "_datasets/v2.py:_location",
+        "_datasets/v2.py:_send",
+        "_datasets/v2.py:_rows",
+        "_http/transport.py:_check_location",
+        "_search/lookups.py:_v2_stat_var_bytes",
     ],
-)
-def test_the_interim_list_holds_only_what_the_document_lets_through(
-    name: str, member: tuple[str, ...]
-) -> None:
-    """Fails once the pinned document refuses the member itself: delete its entry."""
-    document = json.loads(_replies.STRICT_CONTRACT.read_text(encoding="utf-8"))
-    level = _object_level(
-        document, document["components"]["schemas"][name], member[:-1]
-    )
-    assert member[-1] not in level.get("properties", {})
-    assert level.get("additionalProperties") is not False
-    assert level.get("unevaluatedProperties") is not False
+    "retry-after": [
+        "_datasets/analysis.py:_pending_wait",
+        "_datasets/operation.py:_operation_reply",
+        "_datasets/operation.py:_poll_reply",
+        "_http/transport.py:retry_after",
+        "_http/transport.py:request",
+    ],
+}
 
 
-def test_the_interim_list_leaves_the_extending_schemas_open() -> None:
-    document = json.loads(_replies.STRICT_CONTRACT.read_text(encoding="utf-8"))
-    closed = _replies.with_interim_removals(document)["components"]["schemas"]
-    for name, (_, extenders) in _replies.INTERIM_REMOVED.items():
-        for extender in extenders:
-            assert f'"#/components/schemas/{name}"' not in json.dumps(closed[extender])
-            assert f'"#/components/schemas/{name}_Interim_Open"' in json.dumps(
-                closed[extender]
-            )
+def _named_in_source(names: set[str]) -> dict[str, list[str]]:
+    """The functions of the source that hold each header name as a string, whatever
+    its case, or call its reader. `_sync` is left out, since it is generated from
+    the async source."""
+    root = Path(dfo.__file__).parent
+    found: dict[str, list[str]] = {}
+
+    def visit(node: ast.AST, site: str, file: str) -> None:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            site = node.name
+        name = None
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            name = node.value.lower()
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = READERS.get(node.func.id)
+        if name in names:
+            found.setdefault(name, []).append(f"{file}:{site}")
+        for child in ast.iter_child_nodes(node):
+            visit(child, site, file)
+
+    paths = [p.relative_to(root) for p in root.rglob("*.py")]
+    for path in sorted(p for p in paths if p.parts[0] != "_sync"):
+        visit(ast.parse((root / path).read_bytes()), "", path.as_posix())
+    return found
+
+
+def test_the_source_reads_no_header_a_double_may_leave_out() -> None:
+    exempt = {name.lower() for name in _replies.UNREAD_HEADERS}
+    assert _named_in_source(exempt) == READS
+    read = {name.lower(): at for name, at in _replies.SDK_READ_HEADERS.items()}
+    for name, statuses in _replies.UNREAD_HEADERS.items():
+        assert not set(statuses) & set(read.get(name.lower(), ()))
+    assert set(READS) <= set(read)
 
 
 class _Handwritten(httpx2.BaseTransport):
@@ -250,7 +288,8 @@ class _Handwritten(httpx2.BaseTransport):
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         body = json.dumps(_component(source={"dataset": DATASET})).encode()
-        return httpx2.Response(201, headers=JSON, stream=httpx2.ByteStream(body))
+        headers = {**JSON, "ETag": etag(1)}
+        return httpx2.Response(201, headers=headers, stream=httpx2.ByteStream(body))
 
 
 class _AsyncHandwritten(httpx2.AsyncBaseTransport):
@@ -314,7 +353,9 @@ class _Breaking(httpx2.SyncByteStream, httpx2.AsyncByteStream):
 
 
 def _off_schema() -> httpx2.Response:
-    return httpx2.Response(201, json=_component(source={"dataset": DATASET}))
+    return httpx2.Response(
+        201, json=_component(source={"dataset": DATASET}), headers={"ETag": etag(1)}
+    )
 
 
 # Each reply makes `_send` raise the code given, before it returns the reply.
@@ -331,7 +372,11 @@ def _off_schema() -> httpx2.Response:
         (
             lambda: httpx2.Response(
                 201,
-                headers={"content-type": "text/plain", "content-encoding": "gzip"},
+                headers={
+                    "content-type": "text/plain",
+                    "content-encoding": "gzip",
+                    "etag": etag(1),
+                },
                 stream=httpx2.ByteStream(b"not gzip"),
             ),
             10**7,

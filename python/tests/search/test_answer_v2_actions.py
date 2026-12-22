@@ -260,7 +260,13 @@ def with_unit_edit(body: dict[str, Any]) -> dict[str, Any]:
 
 async def test_following_an_edit_stores_it_then_describes_the_new_dataset() -> None:
     asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
-    stored = {"id": EDITED, "kind": "base", "sentence": "Aid in constant dollars."}
+    stored = {
+        "id": EDITED,
+        "kind": "base",
+        "sentence": "Aid in constant dollars.",
+        "latest_version": None,
+        "links": {"versions": f"/v2/datasets/{EDITED}/versions"},
+    }
     conforms(stored, "Dataset")
     server = Server(json_response(201, stored), served(described(EDITED, asked, 0)))
     answer = read(asked, server)

@@ -52,6 +52,7 @@ _SAVED_VERSION = re.compile(r"(?:cv|ocv)_[a-z0-9]{1,128}")
 _ETAG = re.compile(r'"[^"\r\n]+"')
 _DRAW_KIND = {"stat": "key_number"}
 _PRECISE = {"Accept-Encoding": "identity"}
+_TITLE_LIMIT = 120  # the most characters a create takes in a title
 
 
 class LegacyShareNotMappedError(Exception):
@@ -201,12 +202,18 @@ def create_card_v2(
     """Create a card on the exact version, with the drawing controls v2 defines.
 
     Raises:
-        InvalidRequestError: `ref` names data DFO computed (`invalid_argument`),
-            and no request is sent.
+        InvalidRequestError: `ref` names data DFO computed, or the title is longer
+            than 120 characters (`invalid_argument`), and no request is sent.
     """
     dataset, version = stored_version(ref)
     editor = dict(intent)
     title = editor.pop("title", None)
+    if title is not None and len(title) > _TITLE_LIMIT:
+        raise client_error(
+            INVALID_ARGUMENT,
+            f"title is at most {_TITLE_LIMIT} characters, and this one has "
+            f"{len(title)}",
+        )
     state: dict[str, Any] = {
         "kind": _DRAW_KIND.get(kind, kind),
         "source": {"dataset": dataset, "version": version},
@@ -457,9 +464,10 @@ def share_v2(
     Every read and check comes before the first write.
 
     Raises:
-        InvalidRequestError: An argument is malformed, or a card is unpublished
-            or has a newer revision (`invalid_argument`); or `replace` names a
-            page that is not live (`share_not_replaceable`).
+        InvalidRequestError: An argument is malformed, or a card is unpublished,
+            has a newer revision, or has a title its live copy cannot take
+            (`invalid_argument`); or `replace` names a page that is not live
+            (`share_not_replaceable`).
         DfoError: Whatever a write raised. The message names the live copies of
             cards this call published before it, and says when DFO may hold a
             component whose id the client never saw or may have changed the page.
@@ -495,6 +503,14 @@ def share_v2(
                 f"Card {card.id} is unpublished, so a page cannot show it. Make a "
                 f"published card of the data with {transport.caller}.cards, such as "
                 f"{transport.caller}.cards.source(data)",
+            )
+        title = item.get("title")
+        if copied and isinstance(title, str) and not 1 <= len(title) <= _TITLE_LIMIT:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"The title of card {card.id} has {len(title)} characters, and the "
+                f"live copy a live page shows takes 1 to {_TITLE_LIMIT}. Share the "
+                "card with latest=False, or make one with a title in that range",
             )
         if not latest:
             version = _drawn_version(item)
@@ -663,13 +679,25 @@ def _created_share(
     latest: bool,
     deadline: float | None,
 ) -> Share:
-    """The share a create answered, once the page holds what was asked for."""
+    """The share a create answered, once the page holds what was asked for.
+
+    The read leaves a card whose drawing is too large to expand as its id. Its
+    slot links to the drawing the create asked for.
+    """
     _check_page(body, items)
     if latest:
         return _share(transport, body, True, copies)
     expanded = _read_revision(transport, body, deadline=deadline)
     _check_page(expanded, items)
+    shown: list[Any] = []
     for item, expected in zip(_page(expanded), drawings, strict=True):
+        if isinstance(item, str):
+            drawn_on = {"version": expected["version"]}
+            shown.append(
+                {"id": item, "revision": expected["revision"], "drawn_on": drawn_on}
+            )
+            continue
+        shown.append(item)
         saved = require_members(item, "SavedComponent", (("revision", "integer"),))
         if (
             saved["revision"] != expected["revision"]
@@ -678,7 +706,7 @@ def _created_share(
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
             )
-    return _share(transport, expanded, False, copies)
+    return _share(transport, {**expanded, "items": shown}, False, copies)
 
 
 def _read_revision(

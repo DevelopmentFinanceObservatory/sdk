@@ -12,9 +12,9 @@
  *   `default` covers is a violation;
  * - the media type, among that status's `content`;
  * - a JSON body (`application/json` or any `+json` type) against the declared schema under JSON
- *   Schema 2020-12, formats unchecked, with the members in `INTERIM_REMOVED` refused;
- * - the declared response headers: present when marked `required` or named in
- *   `SDK_READ_HEADERS`, and matching their schema when present;
+ *   Schema 2020-12, formats unchecked;
+ * - the declared response headers: present when marked `required` and not in `UNREAD_HEADERS`, or
+ *   when named in `SDK_READ_HEADERS`, and matching their schema when present;
  * - a problem: its code among the operation's `x-problem-codes` and the document's
  *   `x-common-problem-codes`, its `status` equal to the HTTP status, and a code in
  *   `x-problem-registry` against that code's status and action.
@@ -59,62 +59,32 @@ const MODES = new Set(["off", "report", "enforce"]);
 
 /** The declared response headers the SDK reads on a scoped route, with the statuses it reads each
  *  on, which a reply must send where its route declares them: `Location` on a redirect,
- *  `Retry-After` on an error it may retry. The SDK reads no Cache-Control, WWW-Authenticate,
- *  Accept-Post or Accept-Patch, no `Location` on a 201, and no `Retry-After` on a 202. */
+ *  `Retry-After` on an error it may retry. */
 export const SDK_READ_HEADERS: Readonly<Record<string, readonly [number, number]>> = {
   location: [300, 399],
   "retry-after": [400, 599],
 };
 
-/**
- * Members the API no longer sends, which the strict document at the pinned commit still lets
- * through because `Component`, `Node` and the version facts stay open for the schemas that extend
- * them. Each entry names the schema, the member paths within it, and the schemas that extend it
- * and keep the member. The version facts lost no member, so they have no entry, and an unknown
- * member there passes until the pin moves. Delete the list when the pin reaches the commit that
- * closes the three; `served.test.ts` fails once the document refuses an entry itself.
- */
-export const INTERIM_REMOVED: Readonly<
-  Record<string, { members: readonly (readonly string[])[]; extenders: readonly string[] }>
-> = {
-  Component: { members: [["cite"], ["payload", "chart"]], extenders: ["ComponentDrawing"] },
-  Node: { members: [["detail"]], extenders: ["TypedNode_Item"] },
+/** The headers the contract requires and the SDK reads nothing from, with the statuses, which a
+ *  double may leave out: no test's result can turn on them. Every other required header must be
+ *  sent. `served.test.ts` finds each place the source names one of these headers, and fails on a
+ *  read it does not list. */
+export const UNREAD_HEADERS: Readonly<Record<string, readonly [number, number]>> = {
+  "cache-control": [200, 599],
+  "www-authenticate": [401, 401],
+  "content-location": [200, 200],
+  location: [201, 202],
+  "retry-after": [202, 202],
 };
 
-/** A schema that refuses each member path in `members` and allows the rest. */
-function refused(members: readonly (readonly string[])[]): Json {
-  const properties: Json = {};
-  for (const member of members) {
-    let level = properties;
-    for (const part of member.slice(0, -1)) {
-      const next = (level[part] ??= { properties: {} }) as { properties: Json };
-      level = next.properties;
-    }
-    level[member.at(-1) ?? ""] = false;
-  }
-  return { properties };
-}
-
-/** `document` with each `INTERIM_REMOVED` member refused where a response names its schema, and
- *  the schemas that extend it left as they are. */
-export function withInterimRemovals(document: Json): Json {
-  const copied = structuredClone(document);
-  const schemas = (copied["components"] as { schemas: Json }).schemas;
-  for (const [name, { members, extenders }] of Object.entries(INTERIM_REMOVED)) {
-    const open = `${name}_Interim_Open`;
-    schemas[open] = schemas[name];
-    schemas[name] = { allOf: [{ $ref: `#/components/schemas/${open}` }, refused(members)] };
-    for (const extender of extenders) {
-      schemas[extender] = JSON.parse(
-        JSON.stringify(schemas[extender]).replaceAll(
-          `"#/components/schemas/${name}"`,
-          `"#/components/schemas/${open}"`,
-        ),
-      ) as unknown;
-    }
-  }
-  return copied;
-}
+const within = (
+  table: Readonly<Record<string, readonly [number, number]>>,
+  name: string,
+  status: number,
+): boolean => {
+  const range = table[name.toLowerCase()];
+  return range !== undefined && status >= range[0] && status <= range[1];
+};
 
 /** The check's mode, `DFO_REPLY_CHECK` in `environ`: `enforce` when it is unset. */
 export function replyCheckMode(environ: Record<string, string | undefined>): string {
@@ -189,9 +159,9 @@ export function strictDocument(): Json {
   return JSON.parse(readFileSync(STRICT_CONTRACT, "utf8")) as Json;
 }
 
-/** The strict contract the copy in `contract/` holds, with `INTERIM_REMOVED`. */
+/** The strict contract the copy in `contract/` holds, as it is. */
 export function strictContract(): Contract {
-  strict ??= new Contract(withInterimRemovals(strictDocument()));
+  strict ??= new Contract(strictDocument());
   return strict;
 }
 
@@ -286,8 +256,8 @@ function headerViolations(
     const spec = contract.resolve(raw);
     const value = headers.get(name);
     if (value === null) {
-      const [low, high] = SDK_READ_HEADERS[name.toLowerCase()] ?? [1, 0];
-      if (spec["required"] === true || (status >= low && status <= high)) {
+      const required = spec["required"] === true && !within(UNREAD_HEADERS, name, status);
+      if (required || within(SDK_READ_HEADERS, name, status)) {
         found.push(["missing_header", name]);
       }
       continue;
