@@ -29,7 +29,7 @@ import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
-import { fetchVersion } from "../src/datasets/v2.ts";
+import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
@@ -111,6 +111,7 @@ function facts({
         code: "coverage_below_scope",
         severity,
         detail: "The served coverage falls short of the requested scope.",
+        dataset: { id: DATASET, href: `/v2/datasets/${DATASET}` },
       },
     ],
     files: { parquet },
@@ -208,12 +209,24 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
     ["OECD Creditor Reporting System (CRS)"],
   );
   assert.deepEqual(
-    data.warnings.map(({ code, severity }) => [code, severity]),
-    [["coverage_below_scope", "info"]],
+    data.warnings.map(({ code, severity, spec_id }) => [code, severity, spec_id]),
+    [["coverage_below_scope", "info", DATASET]],
   );
   assert.equal(data.complete, true);
   assert.equal((await data.toRows()).length, 4);
 }
+
+test("a facts warning names only the dataset it is about", () => {
+  const body = facts();
+  const [named] = body["warnings"] as { dataset: Record<string, unknown> }[];
+  const { dataset, ...unnamed } = named!;
+  const warnings = [named, unnamed, { ...unnamed, dataset: { ...dataset, id: 7 } }];
+  const read = factsManifest({ ...body, warnings })["warnings"] as { spec_id?: unknown }[];
+  assert.deepEqual(
+    read.map((each) => each.spec_id),
+    [DATASET, undefined, undefined],
+  );
+});
 
 /** The members as a saved file keeps them: the retention value is not saved. */
 const unkept = (members: Dataset["members"]) =>
@@ -664,6 +677,7 @@ describe("one version through /api/v1 and /v2", () => {
         code: "coverage_below_scope",
         severity: "warn",
         message: "The served coverage falls short of the requested scope.",
+        spec_id: DATASET,
       },
     ];
     const citation = manifest["citation"] as { sources: Record<string, unknown>[] };

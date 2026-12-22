@@ -40,6 +40,7 @@ from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
 from dfo._datasets.dataset import Dataset, Provenance
+from dfo._datasets.version_facts import facts_manifest
 from dfo._sync._client.client import Client
 from dfo._sync._datasets.fetch import Session
 from dfo._sync._datasets.resolve import fetch
@@ -173,6 +174,7 @@ def facts(
                 "code": "coverage_below_scope",
                 "severity": severity,
                 "detail": "The served coverage falls short of the requested scope.",
+                "dataset": {"id": dataset, "href": f"/v2/datasets/{dataset}"},
             }
         ],
         "files": {"parquet": parquet_file},
@@ -246,8 +248,8 @@ def assert_version(data: Dataset, *, pinned: bool | None = False) -> None:
     assert [s.label for s in data.citation.sources] == [
         "OECD Creditor Reporting System (CRS)"
     ]
-    assert [(w.code, w.severity) for w in data.warnings] == [
-        ("coverage_below_scope", "info")
+    assert [(w.code, w.severity, w.spec_id) for w in data.warnings] == [
+        ("coverage_below_scope", "info", DATASET)
     ]
     assert data.complete
     assert not data.stale
@@ -730,6 +732,16 @@ def test_a_v2_base_url_moves_every_v2_path_under_it() -> None:
     ]
 
 
+def test_a_facts_warning_names_only_the_dataset_it_is_about() -> None:
+    body = facts()
+    (named,) = body["warnings"]
+    unnamed = {name: value for name, value in named.items() if name != "dataset"}
+    unread = {**named, "dataset": {**named["dataset"], "id": 7}}
+    body["warnings"] = [named, unnamed, unread]
+    warnings = facts_manifest(body)["warnings"]
+    assert [each["spec_id"] for each in warnings] == [DATASET, None, None]
+
+
 def test_one_version_through_v1_and_v2_gives_the_same_dataset() -> None:
     """The same rows through `/api/v1` with `layout="frame"` and through `/v2`.
 
@@ -750,6 +762,7 @@ def test_one_version_through_v1_and_v2_gives_the_same_dataset() -> None:
                 "code": "coverage_below_scope",
                 "severity": "warn",
                 "message": "The served coverage falls short of the requested scope.",
+                "spec_id": POSTED_ID,
             }
         ],
     )

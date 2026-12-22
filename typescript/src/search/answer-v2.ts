@@ -23,7 +23,8 @@
  * - a part's `question` is its `variable_text`, `sentence` its `rendered_sentence`, `steps` its
  *   `operations`, an assumption's `code` its `kind`, `about` its `binding_ref` and `detail`, or
  *   else a string `value`, its `text`; a departure's `about` is its `binding_ref`, `served` its
- *   `shown` and `detail` its `text`; a warning's `detail` is its `message`, and its `params`
+ *   `shown` and `detail` its `text`; a warning's `detail` is its `message`, the id of its
+ *   `dataset` its `spec_id`, and its `params`
  *   are kept;
  * - a no-data or unsupported part's refusal code is its `reason` or `code`, its `detail` the
  *   message, and an `edit` alternative carrying an `ask` an `Option` whose `data_query` is
@@ -821,10 +822,12 @@ function datasetId(value: unknown, pointer: string): string {
 }
 
 function warningOf(item: Record<string, unknown>): Record<string, unknown> {
+  const about = isRecord(item["dataset"]) ? text(item["dataset"]["id"]) : null;
   return {
     code: text(item["code"]) ?? "",
     severity: text(item["severity"]) ?? "",
     message: text(item["detail"]) ?? "",
+    ...(about === null ? {} : { spec_id: about }),
     ...(isRecord(item["params"]) ? { params: item["params"] } : {}),
   };
 }
