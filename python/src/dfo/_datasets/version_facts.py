@@ -17,7 +17,8 @@ several versions stack into one Dataset as a `/api/v1` ref's members stack:
   the member's ref member is a `VersionRefMember` of the two ids;
 - each `citation` entry becomes a source labelled by its `source`, with its
   `licence` and `url`, and the citation text is empty;
-- each warning becomes a notice whose message is its `detail`;
+- each warning becomes a notice whose message is its `detail` and whose `spec_id`
+  is the id of the `dataset` it is about;
 - `retention` becomes `state`, and with `expires_at` the `pinned` flag (true for
   `permanent` only) and `held_until` (the date a `temporary` version expires);
 - `coverage.rows` counts the rows the file must hold.
@@ -73,6 +74,7 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
             "code": _text(warning.get("code")) or "",
             "severity": _text(warning.get("severity")) or "",
             "message": _text(warning.get("detail")) or "",
+            "spec_id": _text(_object(warning.get("dataset")).get("id")),
         }
         for warning in map(_object, _list(facts.get("warnings")))
     ]

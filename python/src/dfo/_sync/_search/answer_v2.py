@@ -24,8 +24,8 @@ reader puts the same fact:
   which carries a request;
 - every alternative is on the part's `alternatives`, a refusal's on its
   `refusal.alternatives`;
-- a warning's `detail` is its `message` and its `params`, such as
-  `loose_match`'s, are kept;
+- a warning's `detail` is its `message`, the id of the `dataset` it is about its
+  `spec_id`, and its `params`, such as `loose_match`'s, are kept;
 - a declined answer's refusal code is its `reason`, and its `next` requests
   are on `answer.refusal`.
 
@@ -913,6 +913,7 @@ def _v1_part(part: Part) -> dict[str, Any]:
                 "code": each.code,
                 "severity": each.severity,
                 "message": each.message,
+                **({"spec_id": each.spec_id} if each.spec_id is not None else {}),
                 **({"params": dict(each.params)} if each.params else {}),
             }
             for each in part.warnings
@@ -1047,6 +1048,7 @@ def _notices(value: object) -> tuple[Notice, ...]:
             code=_text(item.get("code")) or "",
             severity=_text(item.get("severity")) or "",
             message=_text(item.get("detail")) or "",
+            spec_id=_text(_mapping(item.get("dataset")).get("id")),
             params=_mapping(item.get("params")),
         )
         for item in _objects(value)

@@ -1,7 +1,7 @@
 {
- "approved_list_sha256": "14c66f91102ae1616e5baf73eaf3e8ba5eebc14578cf3e67dc41ab6b3fb9e4bf",
+ "approved_list_sha256": "3eba8a8b18fc5917bf40a1deb14684cd6286a9615f667ba913e2e62adcaedc70",
  "consumer": "sdk",
- "contract_sha256": "4d9e1e98fe99af3bf0375b157897def16c86ebb4eef80b615d188a754988adfc",
+ "contract_sha256": "94fba51996ac1c851b5f9b16827d2022287f35a357c853cb0af6801488127141",
  "differences": {
   "probe-option-posted.json": [
    {
@@ -93,6 +93,36 @@
     "entry": "tokens_per_part",
     "name": "SentenceToken.text",
     "part": null
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.code",
+    "part": 0
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.code",
+    "part": 1
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.message",
+    "part": 0
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.message",
+    "part": 1
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.severity",
+    "part": 0
+   },
+   {
+    "entry": "undeclared_warnings_left_out",
+    "name": "Warning.severity",
+    "part": 1
    }
   ],
   "probe-resubmit-unit-constant.json": [
@@ -241,7 +271,8 @@
   "part_sentence_closes_with_its_clauses": "A definite part's sentence is its Spec's sentence, its heading, byline and coverage tokens, followed by the part's own departures and assumptions.",
   "places_is_the_largest_role_count": "coverage.places is the largest headline role count; the breadth dimensions, counted per role, are route 7's.",
   "source_token_is_served_provenance": "Where the question names no source, the part's source tokens name the served facet's provenance alone; the upstream source is route 14's read.",
-  "tokens_per_part": "Tokens are per part, each part's heading and byline a stretch of the v1 sentence plan, a definite part closing with its own departures and assumptions, which a folded v1 plan states once, and a no_data part names its elected reading; the folded sentence is answer.sentence."
+  "tokens_per_part": "Tokens are per part, each part's heading and byline a stretch of the v1 sentence plan, a definite part closing with its own departures and assumptions, which a folded v1 plan states once, and a no_data part names its elected reading; the folded sentence is answer.sentence.",
+  "undeclared_warnings_left_out": "A v2 answer serves the warning codes the contract declares; served_warnings.DROPPED names each engine code it leaves out, with the reason."
  },
  "format": 3,
  "may_differ": {},
@@ -876,13 +907,13 @@
   {
    "blocked": "",
    "class": "A",
-   "comparator": "value",
+   "comparator": "",
    "map": "",
    "member": "Headline.series",
    "read_by": "sdk-python",
    "v1_paths": "event:observations:headline.series",
-   "v2_home": "coverage.series",
-   "v2_path": "parts[].coverage.series"
+   "v2_home": "no v2 home: v1 counts the series with a point in the headline year, and coverage.series counts those of the whole window",
+   "v2_path": ""
   },
   {
    "blocked": "step 4 route 6",
@@ -2025,8 +2056,8 @@
    "member": "ResolvedSpec.stat_vars",
    "read_by": "ai sdk-python sdk-typescript website",
    "v1_paths": "parts[].spec.resolved.stat_vars",
-   "v2_home": "parts[].coverage.series; parts[].members",
-   "v2_path": "parts[].coverage.series"
+   "v2_home": "parts[].members",
+   "v2_path": "parts[].members.served"
   },
   {
    "blocked": "",

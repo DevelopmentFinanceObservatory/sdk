@@ -1,9 +1,9 @@
 {
- "apis_commit": "a0d989e8be3ffd89ce39e221b2dae92d9ec17830",
+ "apis_commit": "254880cf600487223249a339ebd918e4feaec0b9",
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "4d9e1e98fe99af3bf0375b157897def16c86ebb4eef80b615d188a754988adfc",
+ "contract_sha256": "94fba51996ac1c851b5f9b16827d2022287f35a357c853cb0af6801488127141",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -294,9 +294,7 @@
    "not_evidenced": 17
   },
   "Headline.series": {
-   "different": 0,
-   "equal": 0,
-   "not_evidenced": 18
+   "v1_present": 0
   },
   "IdentityCurrencyRole.role": {
    "v1_present": 0
@@ -1015,13 +1013,19 @@
    "not_evidenced": 18
   },
   "Warning.code": {
-   "different": 0,
-   "equal": 10,
+   "different": 1,
+   "different_pairs": [
+    "probe-resubmit-placeholders.json"
+   ],
+   "equal": 9,
    "not_evidenced": 8
   },
   "Warning.message": {
-   "different": 0,
-   "equal": 10,
+   "different": 1,
+   "different_pairs": [
+    "probe-resubmit-placeholders.json"
+   ],
+   "equal": 9,
    "not_evidenced": 8
   },
   "Warning.params": {
@@ -1030,8 +1034,11 @@
    "not_evidenced": 15
   },
   "Warning.severity": {
-   "different": 0,
-   "equal": 10,
+   "different": 1,
+   "different_pairs": [
+    "probe-resubmit-placeholders.json"
+   ],
+   "equal": 9,
    "not_evidenced": 8
   },
   "Warning.spec_id": {
@@ -1042,13 +1049,13 @@
  },
  "format": 3,
  "outputs": {
-  "equality.json": "490691b17d5428093642bb6a15ec778564f190fec2a42263269f209e6bd047b8",
+  "equality.json": "6f57819f8168200219e4f71998301a89019765fe3a17f20a50351d30f5ce0c8c",
   "probe-option-posted.json": "563b5c69098f76a086cfbcf810d63978ba97c4fe8439e093ad11e1e73ee5d57b",
   "probe-resubmit-candidate-chosen.json": "24eeda33e8767b0637d6842a7da2723c8a57bc2bb7d542fd8bfaf9bc0ebf4e89",
   "probe-resubmit-code-part.json": "91a19f56c1b13a43d48e264727d2bad385d4ef8a4acc9c5b06d405423d2129bc",
   "probe-resubmit-identity.json": "b081d29921ea0943289364d07ee9147cf312c1913a239fcbff85309b993dcb75",
   "probe-resubmit-option-chosen.json": "11524f6487abf2372be9c3a0546d25446dab602a762dfb7deb2662e4712791c4",
-  "probe-resubmit-placeholders.json": "88d0458a4867f25cedfef4a5965ae6f5c3f2fd2c0719356e9840da59541906f5",
+  "probe-resubmit-placeholders.json": "89b693068ba6e82ea6e072564d32d651345d927556c6773bf47a0320b4c0edf0",
   "probe-resubmit-unit-constant.json": "c757535950aead03805f6fb87a82d553d5048354950bac2946de643170ffdc71",
   "probe-resubmit-unit-rate-gap.json": "d41e19de7f31c99e8a9daa1a8b2afb617677991abe3d5724645d6e9146fda51c",
   "search-1.json": "0c33ce6c1a3d3310deec69daa04381d443bf87a1c3aab4be81dcb9b6eed16864",

@@ -250,6 +250,38 @@ describe("the generated fixtures", () => {
     assert.deepEqual(kept[0], params);
   });
 
+  test("a warning names the dataset it is about", async () => {
+    const body = await v2Of("search-codes.json");
+    const id = `spec_${"a".repeat(64)}`;
+    const warning = { code: "date_coverage_partial", severity: "info", detail: "Cut." };
+    for (const part of body["parts"] as Record<string, unknown>[]) {
+      part["warnings"] = [{ ...warning, dataset: { id, href: `/v2/datasets/${id}` } }, warning];
+    }
+    const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
+    const answer = answerFromV2Body(body, offline(), null, null, codes);
+    assert.deepEqual(
+      answer.facts.map((fact) => fact.warnings.map((each) => each.spec_id)),
+      codes.map(() => [id, undefined]),
+    );
+  });
+
+  test("an answer that could not read the years sent is refused", async () => {
+    const body = await v2Of("search-codes.json");
+    const parts = body["parts"] as Record<string, unknown>[];
+    parts[0]!["warnings"] = [{ code: "time_text_not_parsed", severity: "warn", detail: "Unread." }];
+    assert.throws(
+      () =>
+        answerFromV2Body(
+          body,
+          offline(),
+          null,
+          null,
+          parts.map(() => null),
+        ),
+      { code: "contract_violation", message: /time_text_not_parsed/ },
+    );
+  });
+
   test("a code part whose code name names another code is a gap", async () => {
     const body = await v2Of("search-codes.json");
     const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];

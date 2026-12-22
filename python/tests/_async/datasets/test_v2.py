@@ -173,6 +173,7 @@ def facts(
                 "code": "coverage_below_scope",
                 "severity": severity,
                 "detail": "The served coverage falls short of the requested scope.",
+                "dataset": {"id": dataset, "href": f"/v2/datasets/{dataset}"},
             }
         ],
         "files": {"parquet": parquet_file},
@@ -246,8 +247,8 @@ def assert_version(data: Dataset, *, pinned: bool | None = False) -> None:
     assert [s.label for s in data.citation.sources] == [
         "OECD Creditor Reporting System (CRS)"
     ]
-    assert [(w.code, w.severity) for w in data.warnings] == [
-        ("coverage_below_scope", "info")
+    assert [(w.code, w.severity, w.spec_id) for w in data.warnings] == [
+        ("coverage_below_scope", "info", DATASET)
     ]
     assert data.complete
     assert not data.stale
@@ -754,6 +755,7 @@ async def test_one_version_through_v1_and_v2_gives_the_same_dataset() -> None:
                 "code": "coverage_below_scope",
                 "severity": "warn",
                 "message": "The served coverage falls short of the requested scope.",
+                "spec_id": POSTED_ID,
             }
         ],
     )

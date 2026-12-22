@@ -111,6 +111,7 @@ function facts({
         code: "coverage_below_scope",
         severity,
         detail: "The served coverage falls short of the requested scope.",
+        dataset: { id: DATASET, href: `/v2/datasets/${DATASET}` },
       },
     ],
     files: { parquet },
@@ -208,8 +209,8 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
     ["OECD Creditor Reporting System (CRS)"],
   );
   assert.deepEqual(
-    data.warnings.map(({ code, severity }) => [code, severity]),
-    [["coverage_below_scope", "info"]],
+    data.warnings.map(({ code, severity, spec_id }) => [code, severity, spec_id]),
+    [["coverage_below_scope", "info", DATASET]],
   );
   assert.equal(data.complete, true);
   assert.equal((await data.toRows()).length, 4);
@@ -664,6 +665,7 @@ describe("one version through /api/v1 and /v2", () => {
         code: "coverage_below_scope",
         severity: "warn",
         message: "The served coverage falls short of the requested scope.",
+        spec_id: DATASET,
       },
     ];
     const citation = manifest["citation"] as { sources: Record<string, unknown>[] };

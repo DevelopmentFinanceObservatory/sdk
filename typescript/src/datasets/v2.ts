@@ -443,6 +443,7 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
       code: text(warning["code"]) ?? "",
       severity: text(warning["severity"]) ?? "",
       message: text(warning["detail"]) ?? "",
+      ...(isRecord(warning["dataset"]) ? { spec_id: warning["dataset"]["id"] } : {}),
     };
   });
   const retention = facts["retention"];

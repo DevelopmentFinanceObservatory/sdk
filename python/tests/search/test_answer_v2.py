@@ -19,6 +19,7 @@ import pytest
 
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
+    ContractError,
     DeclinedError,
     IncompleteAnswerError,
     InvalidRequestError,
@@ -34,7 +35,7 @@ from dfo._datasets.cache import Cache
 from dfo._datasets.fetch import Session
 from dfo._http.transport import AsyncTransport
 from dfo._search.answer import AsyncAnswer, answer_from_body
-from dfo._search.answer_v2 import answer_from_v2_body, parts_body
+from dfo._search.answer_v2 import answer_from_v2_body, parts_body, saved_gaps
 from dfo._search.structured import asked_code, parsed_input
 from tests._data import DATA
 from tests._fetch_support import BASE, ORIGIN, json_response
@@ -175,6 +176,38 @@ def test_loose_match_keeps_its_params() -> None:
     answer = answer_from_v2_body(body, question=body["question"], source=_source)
     loose = [n for n in answer.parts[0].warnings if n.code == "loose_match"]
     assert [n.params for n in loose] == [{"label": "Outstanding external debt"}]
+
+
+def test_a_warning_names_the_dataset_it_is_about() -> None:
+    body = json.loads((V2_DATA / "search-codes.json").read_text())
+    about = {"id": "spec_" + "a" * 64, "href": "/v2/datasets/spec_" + "a" * 64}
+    named = {"code": "date_coverage_partial", "severity": "info", "detail": "Cut."}
+    for part in body["parts"]:
+        part["warnings"] = [{**named, "dataset": about}, named]
+    answer = answer_from_v2_body(
+        body,
+        question=None,
+        source=_source,
+        codes=["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"],
+    )
+    for part in answer.parts:
+        assert [each.spec_id for each in part.warnings] == [about["id"], None]
+    gaps = saved_gaps(answer.gaps)
+    assert gaps
+    for gap in gaps:
+        saved = gap.part.raw["warnings"]
+        assert [each.get("spec_id") for each in saved] == [about["id"], None]
+
+
+def test_an_answer_that_could_not_read_the_years_sent_is_refused() -> None:
+    body = json.loads((V2_DATA / "search-codes.json").read_text())
+    body["parts"][0]["warnings"] = [
+        {"code": "time_text_not_parsed", "severity": "warn", "detail": "Unread."}
+    ]
+    with pytest.raises(ContractError, match="time_text_not_parsed"):
+        answer_from_v2_body(
+            body, question=None, source=_source, codes=[None] * len(body["parts"])
+        )
 
 
 def test_a_code_part_whose_code_name_names_another_code_is_a_gap() -> None:
