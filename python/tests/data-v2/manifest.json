@@ -1,9 +1,9 @@
 {
- "apis_commit": "89a159294dcb1be001abe631643ecb63d7fc9e97",
+ "apis_commit": "a0d989e8be3ffd89ce39e221b2dae92d9ec17830",
  "as_of": "2026-12-14",
  "catalogue_build": "20261012T084113Z-21663d22",
  "consumer": "sdk",
- "contract_sha256": "69c61bb50f140d2a57d059a24b2e52d5707025d0f0c708fcba513cc7b3ea5803",
+ "contract_sha256": "4d9e1e98fe99af3bf0375b157897def16c86ebb4eef80b615d188a754988adfc",
  "counts": {
   "not_projected": 3,
   "valid": 18
@@ -1042,7 +1042,7 @@
  },
  "format": 3,
  "outputs": {
-  "equality.json": "c86ddf0c5d5da3da34989afb97c15270120ece3be9bae04897d13772698b37c5",
+  "equality.json": "490691b17d5428093642bb6a15ec778564f190fec2a42263269f209e6bd047b8",
   "probe-option-posted.json": "563b5c69098f76a086cfbcf810d63978ba97c4fe8439e093ad11e1e73ee5d57b",
   "probe-resubmit-candidate-chosen.json": "24eeda33e8767b0637d6842a7da2723c8a57bc2bb7d542fd8bfaf9bc0ebf4e89",
   "probe-resubmit-code-part.json": "91a19f56c1b13a43d48e264727d2bad385d4ef8a4acc9c5b06d405423d2129bc",
@@ -1054,7 +1054,7 @@
   "search-1.json": "0c33ce6c1a3d3310deec69daa04381d443bf87a1c3aab4be81dcb9b6eed16864",
   "search-2.json": "c205aa59c7af2796dd37eaf69ae918a255ec5aad68d475116700b5f5a1b6e994",
   "search-4.json": "f1c80cea22a72414be597d3edb652e988c917736c689893bbe3f8150cdfd668d",
-  "search-catalogue.json": "54357d15627535d4b90310d05c11141c750bb310be280da64d60308015fe9ff3",
+  "search-catalogue.json": "74f7fcaf1d0ae3b082cc4fd7545d5231d67cd5846c51b219f7c5ac54d4474c93",
   "search-codes.json": "5b118310e5cd469550970815064c3da5006b3e466a4444c1cd3cc0d7266f754c",
   "search-debt-stock-ken.json": "3d63f11974bce317345a9d0feca3d17afd4ab4b58edf89ec47a9189b888d3eb5",
   "search-declined.json": "f9ee84e0dd164fdb3655299034647721b948d83aff5788b67c2e2ad1d12d38cb",
