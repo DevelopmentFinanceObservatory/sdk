@@ -9,11 +9,18 @@ from collections.abc import Mapping
 from typing import Any, override
 
 from dfo._core.text import printable, single_line
-from dfo._generated.error_map import ClientErrorCode
+from dfo._generated.error_map import ACTIONS, ClientErrorCode
 
 # An error's code is one the client raises itself, or any refusal code a server
 # sends, including one this client does not list.
 type ErrorCode = ClientErrorCode | str
+
+
+def _retry_forbidden(code: str | None) -> bool:
+    """Whether an error with `code` is never retried, whatever its document and
+    status say: its code's action is `wait_for_reset`, an allowance that resets on
+    its own schedule, which a retry only spends."""
+    return code is not None and ACTIONS.get(code) == "wait_for_reset"
 
 
 class DfoError(Exception):
@@ -31,7 +38,8 @@ class DfoError(Exception):
         status: The HTTP status, or None when no response arrived.
         detail: The server's explanation of this occurrence, or None.
         trace_id: The request's trace id, to quote when reporting a fault.
-        retryable: Whether the same call can succeed later.
+        retryable: Whether the same call can succeed later. False for a code whose
+            action is `wait_for_reset`, whatever the server or the caller stated.
         problem: The parsed problem document, or None.
         docs_url: The page that documents the code, or None.
         retry_after: The wait the response's `Retry-After` header asked for, in
@@ -62,7 +70,7 @@ class DfoError(Exception):
         self.status = status
         self.detail: str | None = None if detail is None else printable(detail)
         self.trace_id = trace_id
-        self.retryable = retryable
+        self.retryable: bool = retryable and not _retry_forbidden(code)
         self.problem = problem
         self.docs_url = docs_url
         self.retry_after = retry_after

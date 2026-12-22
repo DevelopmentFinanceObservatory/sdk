@@ -58,6 +58,7 @@ from tests._fetch_support import (
     stalling_server,
     trickling_server,
 )
+from tests._v2_bodies import NEVER_RETRIED
 from tests.rule_vectors import ids, vectors
 
 BASE = "https://api.example.org/api/v1"
@@ -1458,13 +1459,14 @@ def test_a_retry_after_past_the_ceiling_raises_at_once(retry_after: str) -> None
 # The action `wait_for_reset` outranks the document's `retryable` and the status.
 @pytest.mark.parametrize("status", [429, 503], ids=["429", "503"])
 @pytest.mark.parametrize("retry_after", ["30", "61"], ids=["30s", "61s"])
+@pytest.mark.parametrize("code", NEVER_RETRIED)
 def test_a_refusal_that_waits_for_reset_is_never_retried(
-    status: int, retry_after: str
+    code: str, status: int, retry_after: str
 ) -> None:
     timeline = Timeline()
     spent = problem(
         status,
-        code="allowance_exhausted",
+        code=code,
         retryable=True,
         headers={"Retry-After": retry_after},
     )
@@ -1472,7 +1474,7 @@ def test_a_refusal_that_waits_for_reset_is_never_retried(
     with make(recorder, timeline) as transport:
         with pytest.raises(QuotaExceededError) as caught:
             transport.request("POST", "/presentation/shares", json={})
-    assert caught.value.code == "allowance_exhausted"
+    assert caught.value.code == code
     assert caught.value.retry_after == float(retry_after)
     assert caught.value.retryable is False
     assert len(recorder.requests) == 1

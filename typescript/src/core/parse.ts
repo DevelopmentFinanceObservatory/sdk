@@ -152,8 +152,12 @@ export type NextRequest = {
   readonly method: string;
   /** The path or URL to send it to, such as `/v2`. */
   readonly href: string;
-  /** The JSON body to send, when it takes one. */
+  /** The JSON body to send as it is, when the request is ready to send. */
   readonly body: Readonly<Record<string, unknown>> | null;
+  /** The name of the request schema the caller writes the body to, such as
+   *  `DatasetCreateRequest`, when the request is a template. A POST or PATCH holds exactly one
+   *  of `body` and `bodySchema`. */
+  readonly bodySchema: string | null;
 };
 
 /** Why an answer from `/v2/search/resolve`, or one of its parts, holds no reading. */
@@ -417,13 +421,14 @@ export function refusalOf(value: unknown): Refusal | null {
     detail: text(value["detail"]),
     next: Object.freeze(
       objects(value["next"]).flatMap((item): NextRequest[] => {
-        const { method, href, body } = item;
+        const { method, href, body, body_schema: bodySchema } = item;
         if (typeof method !== "string" || typeof href !== "string") return [];
         return [
           Object.freeze({
             method,
             href,
             body: isRecord(body) ? frozenJson(body) : null,
+            bodySchema: typeof bodySchema === "string" ? bodySchema : null,
           }),
         ];
       }),

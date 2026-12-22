@@ -38,6 +38,7 @@ from dfo._search.answer_v2 import answer_from_v2_body, parts_body
 from dfo._search.structured import asked_code, parsed_input
 from tests._data import DATA
 from tests._fetch_support import BASE, ORIGIN, json_response
+from tests._v2_bodies import problem
 
 pytestmark = pytest.mark.anyio
 
@@ -132,6 +133,21 @@ def test_every_generated_answer_reads(row: Mapping[str, Any]) -> None:
     )
 
 
+def test_a_next_request_keeps_the_schema_its_body_is_written_to() -> None:
+    body = json.loads((V2_DATA / "search-catalogue.json").read_text())
+    body["refusal"]["next"].append(
+        {
+            "method": "POST",
+            "href": "/v2/datasets",
+            "body_schema": "DatasetCreateRequest",
+        }
+    )
+    answer = answer_from_v2_body(body, question=body["question"], source=_source)
+    assert answer.refusal is not None
+    template = answer.refusal.next[1]
+    assert (template.body, template.body_schema) == (None, "DatasetCreateRequest")
+
+
 def test_a_declined_answer_keeps_its_refusal_and_next_request() -> None:
     body = json.loads((V2_DATA / "search-catalogue.json").read_text())
     answer = answer_from_v2_body(body, question=body["question"], source=_source)
@@ -142,7 +158,10 @@ def test_a_declined_answer_keeps_its_refusal_and_next_request() -> None:
     )
     assert answer.refusal is not None
     assert answer.refusal.action == "fix"
-    assert [(n.method, n.href) for n in answer.refusal.next] == [("GET", "/v2")]
+    assert [(n.method, n.href) for n in answer.refusal.next] == [
+        ("GET", "/v2/graph/node?kind=source")
+    ]
+    assert answer.refusal.next[0].body_schema is None
     v1 = answer_from_body(
         json.loads((DATA / "search-catalogue.json").read_text()),
         question=body["question"],
@@ -524,9 +543,7 @@ async def test_a_question_posts_to_v2_and_reads_the_answer() -> None:
 
 async def test_a_v2_problem_raises_by_its_action() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
-        return json_response(
-            429, {"code": "rate_limited", "action": "retry", "status": 429}
-        )
+        return problem("rate_limited")
 
     with pytest.raises(RateLimitError) as caught:
         await _client(handler).search("aid to Kenya")

@@ -1669,20 +1669,19 @@ class Transport:
     ) -> httpx2.Response:
         """Send one API request, retrying what can succeed later.
 
-        A 2xx or 3xx response, a redirect included, returns as it is.
-        A refusal retries when its problem document says `retryable` (or, with
-        no such member, when its status is one that clears), waiting for
-        `Retry-After` or backing off from 0.5 to 8 seconds. A `Retry-After` past
-        `RETRY_AFTER_MAX_S`, or past the deadline, raises the refusal at once with
-        its `retry_after` set. A 401 resolves the key again and, when the key
-        changed, sends once more. When that lookup fails, the 401 raises with the
-        failure as its cause. A 404 with no refusal code names the request,
-        since the base URL is the likely fault. A refusal's body is read as a
-        problem document when it parses as a JSON object, whatever its media
-        type, and its trace id falls back to the `x-dfo-trace-id` header. A
-        refusal whose body passes `JSON_BODY_MAX_BYTES` raises the class of its
-        status, retryable by its status, with no code of its own
-        (`refusal_without_code`).
+        A 2xx or 3xx response, a redirect included, returns as it is. A refusal retries
+        when its problem document says `retryable` (or, with no such member, when its
+        status is one that clears), waiting for `Retry-After` or backing off from 0.5 to
+        8 seconds. A `Retry-After` past `RETRY_AFTER_MAX_S`, or past the deadline,
+        raises the refusal at once with its `retry_after` set, and so does a code whose
+        action is `wait_for_reset`, whatever its document says. A 401 resolves the key
+        again and, when the key changed, sends once more. When that lookup fails, the
+        401 raises with the failure as its cause. A 404 with no refusal code names the
+        request, since the base URL is the likely fault. A refusal's body is read as a
+        problem document when it parses as a JSON object, whatever its media type, and
+        its trace id falls back to the `x-dfo-trace-id` header. A refusal whose body
+        passes `JSON_BODY_MAX_BYTES` raises the class of its status, retryable by its
+        status, with no code of its own (`refusal_without_code`).
 
         `may_have_landed` says of the error raised, a cancellation included,
         whether DFO may have done the request's work: whether any attempt was

@@ -16,7 +16,8 @@ export type Seen = { url: string; method: string; headers: Headers; body: string
 type Handler = (request: Seen, init: RequestInit) => Response | Promise<Response>;
 
 /** A `fetch` that answers from a queue of handlers, one per request, and records each request.
- *  A request beyond the queue fails the test. */
+ *  A request beyond the queue fails the test. A transport built over it checks each reply
+ *  (served.ts). */
 export function mockFetch(...handlers: Handler[]): {
   fetch: typeof globalThis.fetch;
   seen: Seen[];

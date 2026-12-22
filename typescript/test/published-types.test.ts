@@ -161,7 +161,8 @@ export async function published(client: Client, dataset: Dataset): Promise<numbe
   const served: readonly Served[] = await client.history(fixed);
   const shown: Dataset = await client.fetch(fixed, { slot: 1, asOf: "2026-10-28" });
   await client.unshare(fixed);
-  const series: number = chart.series + chart.seriesCut;
+  // A v2 card's create reply does not count its series, so both counts can be undefined.
+  const series: number = chart.series === undefined ? 0 : chart.series + (chart.seriesCut ?? 0);
   const timed = await client.analysis.rank(shown, { by: "origin", timeout: 5_000, strict: true });
   return (
     served.length +

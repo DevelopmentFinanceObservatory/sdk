@@ -115,39 +115,39 @@
      "kind": "provider",
      "label": "Germany",
      "node": "country/DEU",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "measure",
      "label": "gross disbursements",
      "node": "amount",
-     "role": "assumed"
+     "origin": "assumed"
     },
     {
      "about": "how:dac1AidType",
      "kind": "slot",
      "label": "official development assistance",
      "node": "DAC1AidType1010",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "when:",
      "kind": "period",
      "label": "2015 to 2022",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "unit:",
      "kind": "unit",
      "label": "Current US dollars",
      "node": "CurrencyUSD",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "source",
      "label": "OECD DAC1",
      "node": "provenance/OECDDAC1",
-     "role": "provider_reported"
+     "origin": "provider_reported"
     }
    ],
    "open_axes": [
@@ -283,45 +283,45 @@
      "about": "where:",
      "kind": "place",
      "label": "Germany",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "measure",
      "label": "primary income",
      "node": "primaryIncome",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "how:fixedCapitalConsumptionBasis",
      "kind": "slot",
      "label": "gross of fixed capital consumption",
      "node": "GrossOfFixedCapitalConsumption",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "when:",
      "kind": "period",
      "label": "2015 to 2022",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "about": "unit:",
      "kind": "unit",
      "label": "Current US dollars",
      "node": "CurrencyUSD",
-     "role": "asked"
+     "origin": "asked"
     },
     {
      "kind": "source",
      "label": "OECD DAC1",
      "node": "provenance/OECDDAC1",
-     "role": "provider_reported"
+     "origin": "provider_reported"
     },
     {
      "kind": "place",
      "label": "Germany",
      "node": "country/DEU",
-     "role": "asked"
+     "origin": "asked"
     }
    ],
    "question": "gross national income",

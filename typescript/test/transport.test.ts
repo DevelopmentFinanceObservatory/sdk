@@ -25,6 +25,7 @@ import type { TransportOptions } from "../src/http/transport.ts";
 import { VERSION } from "../src/version.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { contractJson, json, mockFetch, problem, recordingSleep } from "./support.ts";
+import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
 
@@ -200,20 +201,20 @@ describe("refusals", () => {
   }
 
   // The action `wait_for_reset` outranks the document's `retryable` and the status.
-  for (const status of [429, 503]) {
+  const spentReplies = NEVER_RETRIED.flatMap((code) =>
+    [429, 503].map((status) => [code, status] as const),
+  );
+  for (const [code, status] of spentReplies) {
     for (const header of ["30", "61"]) {
-      test(`raise a spent allowance at once at HTTP ${status} with a Retry-After of ${header}`, async () => {
+      test(`raise ${code} at once at HTTP ${status} with a Retry-After of ${header}`, async () => {
         const { sleep, waits } = recordingSleep();
-        const spent = problem(
-          { code: "allowance_exhausted", status, retryable: true },
-          { "retry-after": header },
-        );
+        const spent = problem({ code, status, retryable: true }, { "retry-after": header });
         const { fetch, seen } = mockFetch(spent, json({ ok: true }));
         const error = await transport({ fetch, sleep })
           .request({ path: "/x" })
           .catch((e: unknown) => e);
         assert.ok(error instanceof QuotaExceededError);
-        assert.equal(error.code, "allowance_exhausted");
+        assert.equal(error.code, code);
         assert.equal(error.retryAfterMs, Number(header) * 1000);
         assert.equal(error.retryable, false);
         assert.deepEqual(waits, []);
@@ -352,7 +353,7 @@ describe("refusals", () => {
       const error = await transport({ fetch, sleep })
         .request({ path: "/x" })
         .catch((e: unknown) => e);
-      assert.ok(error instanceof errorClassFor("code_from_a_newer_server", status));
+      assert.ok(error instanceof errorClassFor(code, status));
       assert.equal(error.code, code);
       assert.equal(error.retryable, true);
       assert.equal(seen.length, 3);
@@ -397,6 +398,49 @@ describe("refusals", () => {
       assert.equal(error.detail, detail ?? "Refused");
     });
   }
+
+  for (const [members, message] of [
+    [{ parameter: "axis" }, "Unknown axis at ?axis [request_invalid trace=trace-1]"],
+    [{ parameter: "axis", pointer: "/a" }, "Unknown axis at /a [request_invalid trace=trace-1]"],
+    [{ parameter: "" }, "Unknown axis [request_invalid trace=trace-1]"],
+  ] as const) {
+    test(`name the query parameter in ${JSON.stringify(members)}`, async () => {
+      const { fetch } = mockFetch(
+        problem({ code: "request_invalid", status: 400, detail: "Unknown axis", ...members }),
+      );
+      const error = await transport({ fetch })
+        .request({ path: "/x" })
+        .catch((e: unknown) => e);
+      assert.ok(error instanceof InvalidRequestError);
+      assert.equal(error.message, message);
+    });
+  }
+
+  test("keep a derive step refusal's cause in its problem document", async () => {
+    const { fetch } = mockFetch(
+      problem({
+        code: "derive_step_invalid",
+        status: 422,
+        detail: "Step 2 has no such column.",
+        cause: "derive_column_unknown",
+      }),
+    );
+    const error = await transport({ fetch })
+      .request({ path: "/x" })
+      .catch((e: unknown) => e);
+    assert.ok(error instanceof InvalidRequestError);
+    assert.equal(error.code, "derive_step_invalid");
+    assert.equal((error.problem as Record<string, unknown>)["cause"], "derive_column_unknown");
+  });
+
+  test("map an unsupported media type to InvalidRequestError", async () => {
+    const { fetch } = mockFetch(problem({ code: "unsupported_media_type", status: 415 }));
+    const error = await transport({ fetch })
+      .request({ path: "/x" })
+      .catch((e: unknown) => e);
+    assert.ok(error instanceof InvalidRequestError);
+    assert.equal(error.status, 415);
+  });
 
   // A coded body with no detail shows its title, else its legacy error, else the status.
   for (const [body, message, detail] of [

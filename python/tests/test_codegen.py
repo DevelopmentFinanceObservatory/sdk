@@ -2,6 +2,7 @@
 
 import http.client
 import io
+import json
 import sys
 import tarfile
 from pathlib import Path
@@ -175,6 +176,7 @@ def test_the_error_map_takes_its_literals_from_the_schema() -> None:
     assert namespace["NO_CODE"] == "no_code"
     assert namespace["WARNING_CODES"] == {"a_notice": "DfoWarning"}
     assert namespace["PROXY_STATUSES"] == {"a_limit": 429}
+    assert namespace["PROXY_CLASSES"] == {}
 
 
 _FAILURE = {"code": "a_failure", "class": "ServerError", "condition": "A."}
@@ -220,7 +222,7 @@ _LIMIT = {"code": "a_limit", "status": 429, "condition": "D."}
     ("rows", "match"),
     [
         ([_LIMIT, _LIMIT], "a_limit is listed twice"),
-        ([{**_LIMIT, "code": "c"}], "c has a row in"),
+        ([{**_LIMIT, "code": "c", "class": "ContractError"}], "c names a class"),
     ],
     ids=["twice", "has-action"],
 )
@@ -232,6 +234,30 @@ def test_the_error_map_refuses_proxy_codes_it_cannot_generate(
         gen_errors.render(
             _REPORT_ACTIONS, _REPORT_SCHEMA, _CLIENT_CODES, _WARNING_CODES, proxy_codes
         )
+
+
+def test_the_error_map_holds_the_class_a_proxy_row_names() -> None:
+    gone = {
+        "code": "a_gone",
+        "status": 410,
+        "class": "ContractError",
+        "condition": "D.",
+    }
+    shared = {**_LIMIT, "code": "c"}
+    proxy_codes = {"format_version": 1, "codes": [gone, shared]}
+    schema = json.loads(json.dumps(_REPORT_SCHEMA))
+    schema["properties"]["codes"]["items"]["properties"]["gap_kind"]["enum"] = ["x"]
+    client_codes = {
+        "format_version": 1,
+        "codes": [*_CLIENT_CODES["codes"], {**_FAILURE, "retryable": False}],
+    }
+    source = gen_errors.render(
+        _REPORT_ACTIONS, schema, client_codes, _WARNING_CODES, proxy_codes
+    )
+    namespace: dict[str, object] = {}
+    exec(compile(source, "_error_map.py", "exec"), namespace)
+    assert namespace["PROXY_CLASSES"] == {"a_gone": "ContractError"}
+    assert namespace["PROXY_STATUSES"] == {"a_gone": 410, "c": 429}
 
 
 _REV = "a" * 40
@@ -253,9 +279,7 @@ class _CutOffResponse:
 
 
 def _source_file(checkout: Path, name: str) -> Path:
-    if name == "served/openapi.json":
-        return checkout / "contract/openapi.json"
-    return checkout / sync_contract.PACKAGE_DATA / name
+    return checkout / sync_contract.apis_path(name)
 
 
 def _commit(checkout: Path) -> str:
@@ -470,7 +494,10 @@ def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
     assert fixture in str(error.value)
 
 
-@pytest.mark.parametrize("name", ["served/openapi.json", "dataset-ref.schema.json"])
+@pytest.mark.parametrize(
+    "name",
+    ["served/openapi.json", "v2/openapi.strict.json", "dataset-ref.schema.json"],
+)
 def test_pin_rejects_a_reverted_core_contract(tmp_path, monkeypatch, name):
     _apis_archive(tmp_path, _REV)
     checkout = tmp_path / f"apis-{_REV}"

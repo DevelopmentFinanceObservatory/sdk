@@ -260,7 +260,13 @@ def with_unit_edit(body: dict[str, Any]) -> dict[str, Any]:
 
 async def test_following_an_edit_stores_it_then_describes_the_new_dataset() -> None:
     asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
-    stored = {"id": EDITED, "kind": "base", "sentence": "Aid in constant dollars."}
+    stored = {
+        "id": EDITED,
+        "kind": "base",
+        "sentence": "Aid in constant dollars.",
+        "latest_version": None,
+        "links": {"versions": f"/v2/datasets/{EDITED}/versions"},
+    }
     conforms(stored, "Dataset")
     server = Server(json_response(201, stored), served(described(EDITED, asked, 0)))
     answer = read(asked, server)
@@ -728,16 +734,22 @@ async def test_a_partial_fetch_saves_gaps_that_load() -> None:
     [
         {"parts": []},
         {"parts": None},
-        {"status": "maybe"},
+        {"status": 7},
         {"parts": [{"question": "aid"}]},
     ],
-    ids=["no parts", "parts null", "unknown status", "part without status"],
+    ids=["no parts", "parts null", "status not a string", "part without status"],
 )
 def test_a_malformed_answer_is_a_contract_violation(change: dict[str, Any]) -> None:
     body = {**fixture("search-oda-deu-ken.json"), **change}
     with pytest.raises(ContractError) as caught:
         answer_from_v2_body(body, question=None, source=client(Server())._current)
     assert caught.value.code == "contract_violation"
+
+
+def test_an_unlisted_answer_status_reads_as_mixed() -> None:
+    body = {**fixture("search-oda-deu-ken.json"), "status": "partial"}
+    answer = answer_from_v2_body(body, question=None, source=client(Server())._current)
+    assert answer.status == "mixed"
 
 
 def test_format_4_keeps_the_trace_id() -> None:
@@ -791,10 +803,18 @@ async def test_a_part_in_place_keeps_both_answers_warnings_and_drops_its_next() 
     candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
     kept = {"code": "kept", "severity": "warn", "detail": "Of the question."}
     added = {"code": "added", "severity": "warn", "detail": "Of the dataset."}
-    derive = {"method": "POST", "href": "/v2/datasets"}
+    derive = {
+        "method": "POST",
+        "href": "/v2/datasets",
+        "body_schema": "DatasetCreateRequest",
+    }
     others = [
         {"method": "GET", "href": "/v2/datasets"},
-        {**derive, "body": {"spec_id": candidate}},
+        {
+            "method": "POST",
+            "href": "/v2/datasets",
+            "body": {"spec_id": candidate},
+        },
     ]
     stepped = copy.deepcopy(asked)
     stepped["parts"][1]["steps"] = [{"verb": "rank", "phrase": "top 5"}]

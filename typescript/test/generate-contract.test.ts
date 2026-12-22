@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   renderFileSelector,
+  renderProxyCodes,
   renderReadingOrder,
   renderRoleKeys,
 } from "../scripts/generate-contract.ts";
@@ -95,5 +96,40 @@ for (const [name, text] of [
 ] as const) {
   test(`the file-selector rule with ${name} is refused`, () => {
     assert.throws(() => renderFileSelector(text));
+  });
+}
+
+const proxyRows = (rows: unknown[]): string => JSON.stringify({ format_version: 1, codes: rows });
+const actionRows = JSON.stringify({ format_version: 1, codes: [{ code: "shared" }] });
+
+test("the proxy codes come out with their statuses and the classes their rows name", () => {
+  assert.deepEqual(
+    renderProxyCodes(
+      proxyRows([
+        { code: "gone", status: 410, class: "ContractError" },
+        { code: "shared", status: 429 },
+      ]),
+      actionRows,
+    ),
+    {
+      PROXY_CODE_STATUSES: { gone: 410, shared: 429 },
+      PROXY_CODE_CLASSES: { gone: "ContractError" },
+    },
+  );
+});
+
+for (const [name, rows] of [
+  [
+    "a code listed twice",
+    [
+      { code: "a", status: 429 },
+      { code: "a", status: 429 },
+    ],
+  ],
+  ["a class on a code with an action row", [{ code: "shared", status: 410, class: "X" }]],
+  ["no row", []],
+] as const) {
+  test(`the proxy codes with ${name} are refused`, () => {
+    assert.throws(() => renderProxyCodes(proxyRows([...rows]), actionRows));
   });
 }

@@ -249,7 +249,7 @@ function onePart(option: Option): { query: ParsedInput; part: ParsedPart } {
       detail: `The option ${capped(JSON.stringify(option.label))} carries no data_query to post back.`,
     });
   }
-  const { parts } = query;
+  const parts = query.parts ?? [];
   if (parts.length !== 1) {
     throw clientError("contract_violation", {
       detail: `The option ${capped(JSON.stringify(option.label))} does not carry a one-part parsed input.`,

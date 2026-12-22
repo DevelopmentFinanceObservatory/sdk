@@ -27,6 +27,7 @@ import type { DfoWarning } from "../src/core/warnings.ts";
 import { scenario, scenarioBytes } from "./replay.ts";
 import { contractJson, json, mockFetch, problem, recordedBytes, recordedJson } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { componentReply, v2Problem, versionFacts } from "./v2-bodies.ts";
 
 const BASE = "https://api.example/api";
 const AID: Spec = { spec_id: `spec_${"a".repeat(32)}`, definition: {} };
@@ -597,15 +598,19 @@ describe("pin", () => {
     const source = { dataset: first!.spec.spec_id, version: first!.contentVersion };
     const { transport, seen } = makeWith(
       { componentApi: "v2" },
-      json({
-        id: `comp_${"0".repeat(26)}`,
-        kind: "source",
-        revision: 1,
-        source,
-        links: { version: `/v2/datasets/${source.dataset}/versions/${source.version}` },
-      }),
-      json({ id: source.version, dataset: source.dataset }),
-      problem({ status: 429, code: "allowance_exhausted" }),
+      () =>
+        componentReply({
+          id: `comp_${"0".repeat(26)}`,
+          kind: "source",
+          revision: 1,
+          source: {
+            ...source,
+            dataset: { id: source.dataset, href: `/v2/datasets/${source.dataset}` },
+          },
+          links: { version: `/v2/datasets/${source.dataset}/versions/${source.version}` },
+        }),
+      json(versionFacts(source.dataset, source.version)),
+      () => v2Problem("allowance_exhausted"),
     );
     await assert.rejects(pin(transport, data), {
       name: "QuotaExceededError",

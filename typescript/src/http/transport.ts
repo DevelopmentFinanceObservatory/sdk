@@ -2,7 +2,6 @@ import type { CredentialsFileReader } from "../config/credentials.ts";
 import { readProcessEnv } from "../config/env.ts";
 import type { EnvReader } from "../config/env.ts";
 import {
-  actionFor,
   capped,
   clientError,
   DfoError,
@@ -11,6 +10,7 @@ import {
   isRetryable,
   markLanded,
   REFUSAL_CODE,
+  faultField,
   refusalMessage,
   serverCode,
 } from "../core/errors.ts";
@@ -114,6 +114,15 @@ const RESERVED_HEADERS = new Set([
 ]);
 
 type Fetch = typeof globalThis.fetch;
+
+let fetchObserver: ((fetch: Fetch) => Fetch) | undefined;
+
+/** Wraps the fetch of every transport built afterwards in `observe`, or stops with undefined.
+ *  The package's own tests install one to check every reply a transport receives. */
+export function observeFetches(observe: ((fetch: Fetch) => Fetch) | undefined): void {
+  fetchObserver = observe;
+}
+
 export type Sleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 export type HeaderProvider = (request: {
   method: string;
@@ -1056,7 +1065,8 @@ export class Transport {
         ? DEFAULT_ATTEMPT_TIMEOUT_MS
         : checkedTimeout(options.attemptTimeout, "attemptTimeout", false);
     this.maxRetries = resolveMaxRetries(options.maxRetries, env).value;
-    this.#fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    const fetch: Fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
+    this.#fetch = fetchObserver?.(fetch) ?? fetch;
     this.#now = options.now ?? (() => performance.now());
     this.#sleep = options.sleep ?? defaultSleep;
     this.#onWarning = options.onWarning ?? emitWarning;
@@ -1256,11 +1266,22 @@ export class Transport {
   /** Sends a request and parses its JSON body, raising a `DfoError` for a refusal and
    *  `ContractError` `unexpected_response` for a response with no JSON body. A redirect is never
    *  followed, so no client header reaches another host. The key sent reads as `[redacted]` in
-   *  the parsed body, as in a refusal's, so no error built from the body quotes it. */
+   *  the parsed body, as in a refusal's, so no error built from the body quotes it. With
+   *  `noContent`, a 204 returns with a null body. */
   async request(
-    options: RequestOptions & { returnRedirect?: boolean; follow?: boolean },
+    options: RequestOptions & { returnRedirect?: boolean; follow?: boolean; noContent?: boolean },
   ): Promise<JsonResponse> {
     const { response, body, key, url: sent } = await this.#send(options);
+    if (options.noContent && response.status === 204) {
+      const { status, headers } = response;
+      return {
+        status,
+        headers,
+        url: sent,
+        body: null,
+        traceId: traceIdOf(headers, undefined, key),
+      };
+    }
     if (isRedirect(response)) {
       if (options.returnRedirect) {
         return {
@@ -1930,7 +1951,8 @@ export class Transport {
    * the `title`, else the legacy `error`, else the code that is not one. The message quotes at
    * most `MESSAGE_TEXT_MAX` characters of server text and names the `pointer`. The trace id is
    * the document's `trace_id` when it is an HTTP token, else `traceId`; whether to retry is the
-   * document's `retryable`, else the status's rule. The detail stays the server's.
+   * document's `retryable`, else the status's rule, and never for a code whose action is
+   * `wait_for_reset`, which `DfoError` decides. The detail stays the server's.
    */
   problemError(
     problem: Readonly<Record<string, unknown>> | null,
@@ -1956,10 +1978,7 @@ export class Transport {
     const given = problem?.["code"];
     const code = typeof given === "string" && REFUSAL_CODE.test(given) ? given : null;
     const raised = code ?? fallbackCode;
-    // A refusal that waits for a reset is never retried: a retry only spends the allowance.
-    const retryable =
-      (raised === undefined || actionFor(raised) !== "wait_for_reset") &&
-      isRetryable(status, problem);
+    const retryable = isRetryable(status, problem);
     // A codeless document's text falls back to its code that is no refusal code.
     const text =
       problemText(problem) ??
@@ -1971,7 +1990,7 @@ export class Transport {
         code: serverCode(raised),
         status,
         detail: text ?? code ?? refused.untold,
-        message: refusalMessage(text ?? refused.untold, problem?.["pointer"], { unmatched }),
+        message: refusalMessage(text ?? refused.untold, faultField(problem), { unmatched }),
         traceId,
         retryable,
         retryAfterMs: retryAfter,

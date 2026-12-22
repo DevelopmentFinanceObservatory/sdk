@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { Client } from "../src/client.ts";
-import { ContractError } from "../src/errors.ts";
+import { InvalidRequestError } from "../src/errors.ts";
 
 const base = "https://developmentfinance.org";
 
@@ -17,7 +17,7 @@ function gateway(fetch: (request: Request) => Promise<Response> | Response, opti
   });
 }
 
-test("typed graph options reach v2 and the signed indicator request omits the API key", async () => {
+test("the signed indicator request omits the API key", async () => {
   const bytes = await readFile(new URL("./data/stat-var-table.parquet", import.meta.url));
   const sdk = gateway(
     (request) => {
@@ -27,69 +27,38 @@ test("typed graph options reach v2 and the signed indicator request omits the AP
         assert.equal(request.headers.get("x-api-key"), null);
         return new Response(bytes);
       }
-      if (url.pathname.endsWith("/detail")) {
-        assert.equal(url.searchParams.get("view"), "typed");
-        assert.equal(url.searchParams.get("as_of"), "2026-01-01");
-        return Response.json({
-          detail: { ref: "country/KEN", label: "Kenya", kind: "country", types: ["Country"] },
-        });
-      }
       assert.equal(url.pathname, "/v2/graph/node");
-      if (url.searchParams.get("format") === "parquet")
-        return new Response(null, {
-          status: 302,
-          headers: { location: "https://storage.googleapis.com/fixture/indicators.parquet" },
-        });
-      assert.deepEqual(url.searchParams.getAll("kinds"), ["country", "group"]);
-      assert.equal(url.searchParams.get("expand_members"), "true");
-      return Response.json({
-        items: [
-          {
-            name: "Kenya",
-            resolution: {
-              input: "Kenya",
-              status: "resolved",
-              entity: { ref: "country/KEN", label: "Kenya", kind: "country" },
-            },
-          },
-        ],
+      assert.equal(url.searchParams.get("format"), "parquet");
+      return new Response(null, {
+        status: 302,
+        headers: { location: "https://storage.googleapis.com/fixture/indicators.parquet" },
       });
     },
     { graphApi: "v2" },
   );
-  const matches = await sdk.lookup.resolve("Kenya", {
-    kinds: ["country", "group"],
-    expandMembers: true,
-  });
-  assert.equal(matches[0]?.entity?.dcid, "country/KEN");
-  const node = await sdk.lookup.node("country/KEN", { asOf: "2026-01-01" });
-  assert.deepEqual(node.types, ["Country"]);
   assert((await sdk.lookup.statVars()).items.length > 0);
 });
 
-for (const [original, normal] of [
-  [" Kenya ", "Kenya"],
-  ["\u0085Kenya\u2003", "Kenya"],
-  ["\ufeffKenya\ufeff", "\ufeffKenya\ufeff"],
+for (const [name, call] of [
+  ["resolve", (sdk: Client) => sdk.lookup.resolve("Kenya", { kinds: ["country"] })],
+  ["node", (sdk: Client) => sdk.lookup.node("country/KEN", { asOf: "2026-01-01" })],
 ] as const) {
-  test(`typed Graph checks the envelope and normalises its resolution (${JSON.stringify(original)})`, async () => {
-    let echoed: string = original;
-    let resolved: string = normal;
+  test(`lookup.${name} refuses a graphApi "v2" client before any request`, async () => {
+    const sent: string[] = [];
     const sdk = gateway(
       (request) => {
-        assert.deepEqual(new URL(request.url).searchParams.getAll("name"), [original]);
-        return Response.json({
-          items: [{ name: echoed, resolution: { input: resolved, status: "not_found" } }],
-        });
+        sent.push(request.url);
+        return new Response(null, { status: 500 });
       },
       { graphApi: "v2" },
     );
-    assert.equal((await sdk.lookup.resolve(original))[0]?.text, normal);
-    echoed = "Another name";
-    await assert.rejects(sdk.lookup.resolve(original), ContractError);
-    echoed = original;
-    resolved = "Another name";
-    await assert.rejects(sdk.lookup.resolve(original), ContractError);
+    await assert.rejects(call(sdk), (error: unknown) => {
+      assert(error instanceof InvalidRequestError);
+      assert.equal(error.code, "invalid_argument");
+      assert.match(error.message, /graphApi: "v2"/);
+      return true;
+    });
+    assert.deepEqual(sent, []);
   });
 }
 

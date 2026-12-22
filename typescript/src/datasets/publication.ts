@@ -56,8 +56,8 @@ type CardFields = {
   readonly heldUntil: Date | null;
   readonly pinned: boolean;
   readonly writeToken: string;
-  readonly series: number;
-  readonly seriesCut: number;
+  readonly series: number | undefined;
+  readonly seriesCut: number | undefined;
 };
 
 /** A card DFO stores and draws from one frame. A card on its own stays in DFO's 30-day tier;
@@ -82,10 +82,12 @@ export class Card {
   /** Whether DFO kept that version with no time limit when the card was made. */
   readonly pinned: boolean;
   /** How many series the card draws, which the text form prints, so a card that draws 40 donors
-   *  shows it before it goes on a page. 0 for a source card. */
-  readonly series: number;
-  /** How many of those series the create reply's summary did not list; DFO lists at most 12. */
-  readonly seriesCut: number;
+   *  shows it before it goes on a page. 0 for a source card, and undefined on a v2 card, whose
+   *  create reply does not say; the text form then leaves the count out. */
+  readonly series: number | undefined;
+  /** How many of those series the create reply's summary did not list; DFO lists at most 12.
+   *  Undefined on a v2 card. */
+  readonly seriesCut: number | undefined;
   readonly #writeToken: string;
 
   /** @internal A card comes from a `client.cards` call. */
@@ -114,7 +116,10 @@ export class Card {
     const [member] = this.ref.members;
     const [specId, contentVersion] = member === undefined ? ["?", "?"] : memberVersion(member);
     const title = this.title ? `, "${clipped(this.title)}"` : "";
-    const drawn = this.kind === "source" ? "" : `, ${this.series.toLocaleString("en-GB")} series`;
+    const drawn =
+      this.kind === "source" || this.series === undefined
+        ? ""
+        : `, ${this.series.toLocaleString("en-GB")} series`;
     return inline(
       `Card(${this.kind} ${this.id}${title}${drawn}, draws ${specId} at ${contentVersion})`,
     );

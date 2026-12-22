@@ -17,12 +17,22 @@ import {
   DfoTimeoutError,
   InvalidRequestError,
   NotFoundError,
+  PermissionDeniedError,
   VersionUnavailableError,
 } from "../src/errors.ts";
 import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
+import { offContract } from "./served.ts";
+import {
+  componentReply,
+  etag,
+  NEVER_RETRIED,
+  problemEtag,
+  v2Problem,
+  versionFacts,
+} from "./v2-bodies.ts";
 import { contractJson, recordedJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
@@ -43,6 +53,7 @@ type Body = {
   revision: number;
   items?: string[];
   published?: boolean;
+  title?: string;
   snapshot?: unknown;
   source?: { dataset: string; version?: string };
   fix?: boolean;
@@ -67,8 +78,9 @@ const ownership =
 /** How many times a message states who can withdraw a component. */
 const rules = (message: string): number => [...message.matchAll(ownership)].length;
 
-const problem = (status: number, code: string): Response =>
-  Response.json({ status, code }, { status });
+const problem = (status: number, code: string): Response => v2Problem(code, { status });
+const unreadable = (response: Response): Response =>
+  offContract("a write answered with a body the client cannot read", response);
 
 /**
  * The `/v2` component routes over components held in memory, and what each path in `versions`
@@ -78,14 +90,15 @@ const problem = (status: number, code: string): Response =>
  * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
  * `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer what the
  * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
- * a component in `undrawable` answers a problem whose `current` a withdrawal takes. Each request
- * takes `delay` milliseconds.
+ * a component in `undrawable` answers a problem whose `current` a withdrawal takes, and an
+ * expanded page shows one in `oversized` as its id alone. Each request takes `delay` milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
   readonly undrawable = new Set<string>();
+  readonly oversized = new Set<string>();
   readonly versions = new Map<string, () => Response>();
   readonly created = new Map<string, { sent: string; id: string }>();
   keys: [call: string, key: string][] = [];
@@ -94,6 +107,8 @@ class PageServer {
   now = 0;
   delay = 0;
   beforePatch: ((id: string) => void) | undefined;
+  /** The request refused every time, and the code that refuses it. */
+  refusal: { call: string; code: string } | undefined;
 
   client(options: Partial<TransportOptions> = {}): Client {
     return clientOver(
@@ -147,6 +162,7 @@ class PageServer {
     this.calls.push(call);
     const key = request.headers.get("idempotency-key") ?? "";
     if (request.method === "POST") this.keys.push([call, key]);
+    if (this.refusal?.call === call) return v2Problem(this.refusal.code);
     const fault = this.faults[call]?.shift();
     if (fault !== undefined && fault in REFUSALS) {
       const [status, code] = REFUSALS[fault as keyof typeof REFUSALS];
@@ -157,12 +173,12 @@ class PageServer {
     if (fault === "lost") throw new TypeError("the connection closed");
     if (fault === "full") return problem(503, "capacity_exhausted");
     if (fault === "undrawn")
-      return Response.json(
-        { status: 410, code: "version_withdrawn", current: '"withdraw-it"' },
-        { status: 410 },
-      );
+      return v2Problem("version_withdrawn", { current: etag("withdraw-it") });
     if (fault === "garbled" || fault === "shapeless")
-      return new Response(fault === "garbled" ? "<p>" : "{}", { status: 201 });
+      // The write's own status, with a body the client cannot read.
+      return unreadable(
+        new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
+      );
     return answer;
   }
 
@@ -171,13 +187,13 @@ class PageServer {
     const held = this.created.get(key);
     if (held !== undefined && !this.withdrawn.has(held.id))
       return held.sent === JSON.stringify(sent)
-        ? Response.json(this.#plain(held.id))
+        ? componentReply(this.#plain(held.id))
         : problem(422, "idempotency_key_reused");
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     this.created.set(key, { sent: JSON.stringify(sent), id });
     this.bodies.set(id, { ...sent, id, revision: 1 });
     if (sent.snapshot !== undefined) this.fixed.add(id);
-    return Response.json(this.#plain(id), { status: 201 });
+    return componentReply(this.#plain(id), { status: 201 });
   }
 
   #answer(request: Request, id: string, sent: Body, expand: boolean): Response {
@@ -185,17 +201,15 @@ class PageServer {
     if (request.method === "PATCH") this.beforePatch?.(id);
     const body = this.bodies.get(id)!;
     const undrawable = this.undrawable.has(id);
-    const etag = undrawable ? `"withdraw-${id}"` : `"${id}-${body.revision}"`;
+    const tag = undrawable ? problemEtag("withdraw", id) : etag(id, body.revision);
     if (undrawable && request.method === "GET")
-      return Response.json(
-        { status: 410, code: "version_withdrawn", current: etag },
-        { status: 410, headers: { etag } },
-      );
+      return v2Problem("version_withdrawn", { current: tag }, { etag: tag });
     if (request.method === "GET") {
       const items = expand ? { items: body.items!.map((item) => this.#drawn(item, id)) } : {};
-      return Response.json({ ...this.#plain(id), ...items }, { headers: { etag } });
+      return componentReply({ ...this.#plain(id), ...items }, { tag });
     }
-    if (request.headers.get("if-match") !== etag) return problem(412, "edit_conflict");
+    if (request.headers.get("if-match") !== tag)
+      return v2Problem("edit_conflict", { current: tag }, { etag: tag });
     if (request.method === "DELETE") {
       this.withdrawn.add(id);
       return new Response(null, { status: 204 });
@@ -203,22 +217,25 @@ class PageServer {
     body.revision += 1;
     if (sent.fix) this.fixed.add(id);
     if (sent.items) body.items = sent.items;
-    return Response.json(this.#plain(id));
+    return componentReply(this.#plain(id));
   }
 
   #plain(id: string): Record<string, unknown> {
     const body = this.bodies.get(id)!;
     const shown = { created_at: since, ...body };
+    delete shown.snapshot; // a read shows no snapshot member
     if (body.kind === "page")
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     const { dataset, version = latest } = body.source!;
     const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
-    return { ...shown, drawn_on: { version: latest }, links };
+    // A response names the dataset as a reference, a request by its id.
+    const source = { ...body.source!, dataset: { id: dataset, href: `/v2/datasets/${dataset}` } };
+    return { ...shown, source, drawn_on: { version: latest }, links };
   }
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
   #drawn(id: string, page: string): unknown {
-    if (this.bodies.get(id)!.published === false) return id;
+    if (this.bodies.get(id)!.published === false || this.oversized.has(id)) return id;
     const drawn = this.fixed.has(page) ? {} : { since };
     return { ...this.#plain(id), drawn_on: { version: latest, ...drawn } };
   }
@@ -352,7 +369,10 @@ test("a page reply without live is refused before the edit", async () => {
       const answer = await server.reply(new Request(target, init));
       const body = (await answer.json()) as Record<string, unknown>;
       delete body.live;
-      return Response.json(body, answer);
+      return offContract(
+        "a page read without live, which the client refuses",
+        Response.json(body, answer),
+      );
     },
   });
   await assert.rejects(client.share(card, { latest: true, replace: page.url }), (error) => {
@@ -402,6 +422,41 @@ test("an unpublished card is refused before the page is made", async () => {
   assert.deepEqual(server.pages, [live.id]);
 });
 
+test("a snapshot links a card too large to expand", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const cards = [await client.cards.line(stored), await client.cards.bar(stored)];
+  const whole = await client.share(cards, { latest: false });
+  server.oversized.add(cards[0]!.id);
+  const saved = await client.share(cards, { latest: false });
+  assert.deepEqual(
+    saved.dataUrls.map((url) => url.replace(saved.id, whole.id)),
+    whole.dataUrls,
+  );
+});
+
+test("a title past the limit is refused before any write", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const longest = await client.cards.line(stored, { title: "\u{1F30E}".repeat(120) });
+  const mapped = await client.cards.line(stored, { title: "Aid" });
+  server.bodies.get(mapped.id)!.title = "a".repeat(121); // as a card moved from v1 can have
+  server.calls = [];
+  await assert.rejects(
+    client.cards.line(stored, { title: "a".repeat(121) }),
+    refused("invalid_argument"),
+  );
+  assert.deepEqual(server.calls, []);
+  await assert.rejects(
+    client.share([longest, mapped], { latest: true }),
+    refused("invalid_argument", mapped.id),
+  );
+  assert.deepEqual(server.writes, []);
+  const saved = await client.share([longest, mapped], { latest: false });
+  const live = await client.share(longest, { latest: true });
+  assert.deepEqual(server.pages, [saved.id, live.id]);
+});
+
 test("an error after the page is made names the page", async () => {
   const server = new PageServer();
   server.faults["GET expand"] = ["busy", "busy", "busy"];
@@ -439,6 +494,7 @@ for (const kind of ["card", "page"]) {
     await assert.rejects(create, (error) => {
       assert(error instanceof DfoError);
       assert.equal(error.code, "subject_inactive");
+      assert(error instanceof PermissionDeniedError);
       assert(error.message.includes(`${site}/v2/components?owner=me`), error.message);
       return true;
     });
@@ -664,10 +720,42 @@ for (const [call, request, faults, left] of failing) {
       message,
     );
     assert.equal(
+      message.includes(`DFO fixed the page ${live.id} at ${live.url} as a snapshot`),
+      call === "snapshot" && request === "GET expand",
+      message,
+    );
+    assert.equal(
       server.writes.some((write) => write.startsWith("DELETE")),
       call === "unshare",
     );
   });
+}
+
+for (const code of NEVER_RETRIED) {
+  for (const [call, request] of [
+    ["share", "POST card"],
+    ["share", "POST page"],
+    ["replace", "PATCH page"],
+    ["snapshot", "PATCH page"],
+    ["snapshot", "GET expand"],
+  ] as const) {
+    test(`${call} sends a ${request} once when its code ${code} forbids a retry`, async () => {
+      const server = new PageServer();
+      const client = server.client();
+      const line = await client.cards.line(stored);
+      const live = await client.share(line, { latest: true });
+      server.calls = [];
+      server.refusal = { call: request, code };
+      const replace = call === "replace" ? { replace: live.url } : {};
+      const error = await failure(
+        call === "snapshot"
+          ? client.snapshot(live)
+          : client.share(line, { latest: true, ...replace }),
+      );
+      assert.deepEqual([error.code, error.retryable], [code, false]);
+      assert.equal(server.calls.filter((sent) => sent === request).length, 1);
+    });
+  }
 }
 
 test("a share that fails after its page names the page", async () => {
@@ -694,7 +782,10 @@ const member = stored.members[0]!;
 assert(isDatasetMember(member));
 const versionsPath = `/v2/datasets/${member.spec.spec_id}/versions`;
 const memberPath = `${versionsPath}/${member.contentVersion}`;
-const files = { csv: { href: "c" }, parquet: { href: "p" } };
+const files = {
+  csv: { href: "c", state: "pending" },
+  parquet: { href: "p", state: "pending" },
+};
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 
@@ -706,7 +797,7 @@ for (const format of ["parquet", "csv"] as const) {
       const id = moved ? latest : member.contentVersion;
       const path = `/v2/datasets/${dataset}/versions/${id}`;
       server.versions.set(memberPath, moves(path));
-      server.versions.set(path, () => Response.json({ id, dataset, files }));
+      server.versions.set(path, () => Response.json(versionFacts(dataset, id, { files })));
       const reading = { ...member, rendering: { ...member.rendering, format } };
       const url = await server.client().fileUrl(reading);
       assert.equal(url, `${site}${path}/data?format=${format}`);
@@ -718,7 +809,7 @@ for (const format of ["parquet", "csv"] as const) {
 
 test("fileUrl refuses a format the version does not hold", async () => {
   const server = new PageServer();
-  const facts = { id: member.contentVersion, dataset: member.spec.spec_id, files };
+  const facts = versionFacts(member.spec.spec_id, member.contentVersion, { files });
   server.versions.set(memberPath, () => Response.json(facts));
   const reading = { ...member, rendering: { ...member.rendering, bundle: true } };
   const error = await failure(server.client().fileUrl(reading));
@@ -730,10 +821,8 @@ test("fileUrl refuses a format the version does not hold", async () => {
 
 test("fileUrl of an expired version throws and rebuilds nothing", async () => {
   const server = new PageServer();
-  const next = [{ method: "POST", href: `${versionsPath}?rebuild=${member.contentVersion}` }];
-  server.versions.set(memberPath, () =>
-    Response.json({ status: 410, code: "version_expired", action: "fix", next }, { status: 410 }),
-  );
+  const next = [{ method: "POST", href: versionsPath, body: { rebuild: member.contentVersion } }];
+  server.versions.set(memberPath, () => v2Problem("version_expired", { next }));
   await assert.rejects(server.client().fileUrl(member), VersionUnavailableError);
   assert.deepEqual(server.calls, ["GET version"]);
 });
@@ -741,14 +830,18 @@ test("fileUrl of an expired version throws and rebuilds nothing", async () => {
 test("a citation opens with the dataset's sentence", async () => {
   const server = new PageServer();
   server.versions.set(memberPath, () =>
-    Response.json({
-      id: member.contentVersion,
-      dataset: member.spec.spec_id,
-      sentence: "Population of Kenya, 2018 to 2023, from WDI.",
-      citation: [{ source: "World Bank" }],
-    }),
+    Response.json(
+      versionFacts(member.spec.spec_id, member.contentVersion, {
+        sentence: "Population of Kenya, 2018 to 2023, from WDI.",
+        citation: [{ source: "World Bank" }],
+      }),
+    ),
   );
   const citation = await server.client().cite(stored);
+  assert.deepEqual(
+    [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
+    [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
+  );
   assert.equal(citation.url, `${site}${memberPath}`);
   assert.equal(
     citation.text,

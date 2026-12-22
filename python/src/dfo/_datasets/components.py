@@ -39,7 +39,6 @@ from dfo._datasets.publication import (
     Share,
     ShownFrame,
     as_of_instant,
-    card_title,
     check_slot,
     chosen_slot,
     share_id_of,
@@ -52,6 +51,7 @@ _SAVED_VERSION = re.compile(r"(?:cv|ocv)_[a-z0-9]{1,128}")
 _ETAG = re.compile(r'"[^"\r\n]+"')
 _DRAW_KIND = {"stat": "key_number"}
 _PRECISE = {"Accept-Encoding": "identity"}
+_TITLE_LIMIT = 120  # the most characters a create takes in a title
 
 
 class LegacyShareNotMappedError(Exception):
@@ -203,12 +203,18 @@ async def create_card_v2(
     """Create a card on the exact version, with the drawing controls v2 defines.
 
     Raises:
-        InvalidRequestError: `ref` names data DFO computed (`invalid_argument`),
-            and no request is sent.
+        InvalidRequestError: `ref` names data DFO computed, or the title is longer
+            than 120 characters (`invalid_argument`), and no request is sent.
     """
     dataset, version = stored_version(ref)
     editor = dict(intent)
     title = editor.pop("title", None)
+    if title is not None and len(title) > _TITLE_LIMIT:
+        raise client_error(
+            INVALID_ARGUMENT,
+            f"title is at most {_TITLE_LIMIT} characters, and this one has "
+            f"{len(title)}",
+        )
     state: dict[str, Any] = {
         "kind": _DRAW_KIND.get(kind, kind),
         "source": {"dataset": dataset, "version": version},
@@ -218,18 +224,18 @@ async def create_card_v2(
         state["title"] = title
     if kind != "source":
         state["select"] = {"intent": editor}
-    body = await create_component(transport, state, deadline=deadline)
-    payload = body.get("payload") or {}
-    chart = payload.get("chart") or {} if isinstance(payload, Mapping) else {}
-    chart = chart if isinstance(chart, Mapping) else {}
-    summary = chart.get("fact_summary") or {}
-    if not isinstance(summary, Mapping):
-        summary = {}
-    series = summary.get("series")
-    cut = summary.get("series_cut", 0)
-    count = len(series) if isinstance(series, list) else 0
-    series_cut = cut if type(cut) is int and cut >= 0 else 0
-    title = body.get("title") or card_title(chart)
+    try:
+        body = await create_component(transport, state, deadline=deadline)
+    except DfoError as error:
+        if "current" in (error.problem or {}):  # DFO stored it, then could not draw it
+            raise with_hint(
+                error,
+                "DFO stored the card but could not draw it, under an id this client "
+                f"does not know. Read {_base(transport)}/components?owner=me before "
+                "you create it again, since another call makes a second card.",
+            ) from error
+        raise
+    title = body.get("title")
     return Card(
         body["id"],
         body["revision"],
@@ -237,8 +243,8 @@ async def create_card_v2(
         ref,
         title if isinstance(title, str) else None,
         "",
-        series=count + series_cut,
-        series_cut=series_cut,
+        series=None,
+        series_cut=None,
     )
 
 
@@ -390,12 +396,16 @@ async def _change(
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    """Change one page, and add to `left` that DFO may have changed it when the
-    request raises and may have landed."""
+    """Change one page and return it, and add to `left` that DFO may have changed
+    it when the request raises and may have landed.
+
+    A 204 stores the change and sends no representation, so the page is read
+    after it, and an error from that read says the change is stored.
+    """
+    url = _page_url(transport, component_id)
     told = (
-        f"DFO may have changed the page {component_id} at "
-        f"{_page_url(transport, component_id)}. Read it before you withdraw a copy or "
-        "try again."
+        f"DFO may have changed the page {component_id} at {url}. Read it before you "
+        "withdraw a copy or try again."
     )
     with _noting(left, told):
         response = await transport.request(
@@ -409,7 +419,13 @@ async def _change(
             json=dict(patch),
             deadline=deadline,
         )
-        return _written(response)
+        if response.status_code != 204:
+            return _written(response)
+    stored = f"DFO stored the change to the page {component_id} at {url}."
+    left.append(stored)
+    body, _ = await _get(transport, component_id, deadline=deadline)
+    left.remove(stored)
+    return body
 
 
 async def _replaceable(
@@ -451,9 +467,10 @@ async def share_v2(
     Every read and check comes before the first write.
 
     Raises:
-        InvalidRequestError: An argument is malformed, or a card is unpublished
-            or has a newer revision (`invalid_argument`); or `replace` names a
-            page that is not live (`share_not_replaceable`).
+        InvalidRequestError: An argument is malformed, or a card is unpublished,
+            has a newer revision, or has a title its live copy cannot take
+            (`invalid_argument`); or `replace` names a page that is not live
+            (`share_not_replaceable`).
         DfoError: Whatever a write raised. The message names the live copies of
             cards this call published before it, and says when DFO may hold a
             component whose id the client never saw or may have changed the page.
@@ -491,6 +508,14 @@ async def share_v2(
                 f"Card {card.id} is unpublished, so a page cannot show it. Make a "
                 f"published card of the data with {transport.caller}.cards, such as "
                 f"{transport.caller}.cards.source(data)",
+            )
+        title = item.get("title")
+        if copied and isinstance(title, str) and not 1 <= len(title) <= _TITLE_LIMIT:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"The title of card {card.id} has {len(title)} characters, and the "
+                f"live copy a live page shows takes 1 to {_TITLE_LIMIT}. Share the "
+                "card with latest=False, or make one with a title in that range",
             )
         if not latest:
             version = _drawn_version(item)
@@ -538,7 +563,7 @@ async def _publish(
         if latest and "version" in _source(item):
             state = {
                 "kind": item["kind"],
-                "source": {"dataset": _source(item)["dataset"]},
+                "source": {"dataset": _dataset_id(_source(item))},
                 **{key: item[key] for key in ("title", "select") if key in item},
             }
             shown = await _create_seen(
@@ -585,8 +610,21 @@ async def _current_card(
 
 def _source(item: Mapping[str, Any]) -> Mapping[str, Any]:
     return require_members(
-        item.get("source"), "ComponentSource", (("dataset", "string"),)
+        item.get("source"), "ComponentSource", (("dataset", "object"),)
     )
+
+
+def _object_id(value: object) -> object:
+    """The `id` of a `{id, href}` reference, or None when `value` is no object."""
+    return value.get("id") if isinstance(value, Mapping) else None
+
+
+def _dataset_id(source: Mapping[str, Any]) -> str:
+    """The dataset id a response's component `source` names, at `dataset.id`."""
+    dataset = require_members(
+        source.get("dataset"), "DatasetRef", (("id", "string"),), "/source/dataset"
+    )
+    return dataset["id"]
 
 
 async def _create_seen(
@@ -646,13 +684,25 @@ async def _created_share(
     latest: bool,
     deadline: float | None,
 ) -> Share:
-    """The share a create answered, once the page holds what was asked for."""
+    """The share a create answered, once the page holds what was asked for.
+
+    The read leaves a card whose drawing is too large to expand as its id. Its
+    slot links to the drawing the create asked for.
+    """
     _check_page(body, items)
     if latest:
         return _share(transport, body, True, copies)
     expanded = await _read_revision(transport, body, deadline=deadline)
     _check_page(expanded, items)
+    shown: list[Any] = []
     for item, expected in zip(_page(expanded), drawings, strict=True):
+        if isinstance(item, str):
+            drawn_on = {"version": expected["version"]}
+            shown.append(
+                {"id": item, "revision": expected["revision"], "drawn_on": drawn_on}
+            )
+            continue
+        shown.append(item)
         saved = require_members(item, "SavedComponent", (("revision", "integer"),))
         if (
             saved["revision"] != expected["revision"]
@@ -661,7 +711,7 @@ async def _created_share(
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
             )
-    return _share(transport, expanded, False, copies)
+    return _share(transport, {**expanded, "items": shown}, False, copies)
 
 
 async def _read_revision(
@@ -696,6 +746,11 @@ async def snapshot_v2(
             {"fix": True, "require_snapshot": True},
             left,
             deadline=deadline,
+        )
+        # The page is fixed for good, so an error from the read-back says so.
+        left.append(
+            f"DFO fixed the page {page['id']} at {_page_url(transport, page['id'])} "
+            "as a snapshot before this error."
         )
         expanded = await _read_revision(transport, body, deadline=deadline)
         _check_page(expanded, _page(body))
@@ -838,7 +893,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
             continue
         source = raw.get("source")
         if not isinstance(source, Mapping) or not isinstance(
-            source.get("dataset"), str
+            _object_id(source.get("dataset")), str
         ):
             continue
         history = raw.get("history") or []
@@ -872,7 +927,7 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
                 slot,
                 raw["id"],
                 entry["revision"],
-                source["dataset"],
+                _dataset_id(source),
                 entry["version"],
                 _stamp(entry["since"]),
                 False,
@@ -928,10 +983,7 @@ async def _history_frames(
             revision, _ = await _get(
                 transport, row.card_id, revision=row.card_revision, deadline=deadline
             )
-            source = require_members(
-                revision.get("source"), "ComponentSource", (("dataset", "string"),)
-            )
-            datasets[key] = source["dataset"]
+            datasets[key] = _dataset_id(_source(revision))
         frames.append(replace(row, spec_id=datasets[key]))
     return frames
 
@@ -1058,10 +1110,7 @@ async def shown_frame_v2(
             transport, item["id"], revision=selected.card_revision, deadline=deadline
         )
         title = saved.get("title")
-        source = require_members(
-            saved.get("source"), "ComponentSource", (("dataset", "string"),)
-        )
-        dataset = source["dataset"]
+        dataset = _dataset_id(_source(saved))
     return ShownFrame(
         page["id"],
         number,
@@ -1080,10 +1129,8 @@ async def cite_version(
     component = await create_component(
         transport,
         {
-            "kind": "source",
+            "kind": "citation",
             "source": {"dataset": dataset, "version": version},
-            "published": True,
-            "cite": True,
         },
         deadline=deadline,
     )

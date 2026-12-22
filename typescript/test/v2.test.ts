@@ -14,6 +14,8 @@ import { PARQUET_COMPRESSORS, ZSTD_PAGE_MAX_BYTES } from "../src/datasets/parque
 import { envFrom } from "../src/config/env.ts";
 import {
   DfoError,
+  DfoTimeoutError,
+  errorClassFor,
   InvalidRequestError,
   NotFoundError,
   PermissionDeniedError,
@@ -32,6 +34,8 @@ import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
 import type { Seen } from "./support.ts";
+import { offContract } from "./served.ts";
+import { NEVER_RETRIED, problemBody, v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
 const BASE = `${ORIGIN}/api/v1`;
@@ -71,25 +75,22 @@ const FILE = new Uint8Array(
 );
 const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
-/** Route 8's facts for `VERSION`, or route 10's when `stored`, which have no retention and no
- *  file state. Their warning is at `severity`, and only one above `info` is issued. */
+/** The facts of `VERSION`, as a build and a stored read answer them. Their warning is at
+ *  `severity`, and only one above `info` is issued. */
 function facts({
   data = FILE,
   dataset = DATASET,
-  stored = false,
   severity = "info",
-}: { data?: Uint8Array; dataset?: string; stored?: boolean; severity?: string } = {}): Record<
-  string,
-  unknown
-> {
+}: { data?: Uint8Array; dataset?: string; severity?: string } = {}): Record<string, unknown> {
   const parquet: Record<string, unknown> = {
     href: `/v2/datasets/${dataset}/versions/${VERSION}/data?format=parquet`,
     bytes: data.byteLength,
     sha256: sha256(data),
+    state: "stored",
   };
   return {
     id: VERSION,
-    dataset,
+    dataset: { id: dataset, href: `/v2/datasets/${dataset}` },
     built_at: "2026-12-12T11:30:00Z",
     release: "a".repeat(64),
     sentence: SENTENCE,
@@ -112,16 +113,22 @@ function facts({
         detail: "The served coverage falls short of the requested scope.",
       },
     ],
-    files: { parquet: stored ? parquet : { ...parquet, state: "stored" } },
-    ...(stored ? {} : { kept: false, permanent: false, expires_at: "2027-01-11T11:30:00Z" }),
+    files: { parquet },
+    facts_format: 1,
+    cite_as: `https://developmentfinance.org/v/${VERSION}`,
+    retention: "temporary",
+    expires_at: "2027-01-11T11:30:00Z",
   };
 }
 
 const job = (status: string, members: Record<string, unknown> = {}) => ({
   id: JOB,
   kind: "build",
-  dataset: DATASET,
+  dataset: { id: DATASET, href: `/v2/datasets/${DATASET}` },
   status,
+  done: status === "succeeded" || status === "failed",
+  progress: { rows_written: 0, rows_estimated: null },
+  created_at: "2026-12-12T11:29:00Z",
   ...members,
 });
 
@@ -134,10 +141,15 @@ const problemOf =
     extra = {},
   ) =>
   () =>
-    new Response(JSON.stringify({ code, action, status, ...extra }), {
-      status,
-      headers: { "content-type": "application/problem+json", ...headers },
-    });
+    v2Problem(code, { status, action, ...extra }, headers);
+
+/** A finished build's result: the version, its facts and its files. */
+const jobResult = (version = VERSION) => ({
+  kind: "version",
+  version,
+  href: `${VERSIONS}/${version}`,
+  files: { parquet: { href: `${VERSIONS}/${version}/data?format=parquet`, state: "pending" } },
+});
 
 const moved = (location: string, status: number) => () =>
   new Response(null, { status, headers: { location } });
@@ -203,6 +215,12 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
   assert.equal((await data.toRows()).length, 4);
 }
 
+/** The members as a saved file keeps them: the retention value is not saved. */
+const unkept = (members: Dataset["members"]) =>
+  members.map((member) =>
+    Object.fromEntries(Object.entries(member).filter(([key]) => key !== "retention")),
+  );
+
 describe("a /v2 fetch", () => {
   for (const status of [200, 201]) {
     test(`follows ${status} facts to the canonical Parquet`, async () => {
@@ -223,10 +241,10 @@ describe("a /v2 fetch", () => {
     const { fetch, seen } = mockFetch(
       json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
       json(job("running"), 200, { "preference-applied": "wait=60" }),
-      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200, {
+      json(job("succeeded", { result: jobResult() }), 200, {
         "preference-applied": "wait=60",
       }),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -243,8 +261,91 @@ describe("a /v2 fetch", () => {
       seen.slice(1, 3).map((request) => request.headers.get("prefer")),
       ["wait=60", "wait=60"],
     );
-    // Route 10's facts say nothing of retention.
-    await assertVersion(data, { pinned: null });
+    await assertVersion(data);
+  });
+
+  for (const [name, retention, expiresAt, pinned, heldUntil] of [
+    ["temporary", "temporary", "2027-01-11T11:30:00Z", false, new Date("2027-01-11T00:00:00Z")],
+    ["kept", "kept", undefined, false, null],
+    ["permanent", "permanent", undefined, true, null],
+    ["an unknown value", "held_for_review", "2027-01-11T11:30:00Z", false, null],
+  ] as const) {
+    test(`reads ${name} retention as pinned ${pinned}`, async () => {
+      const rest = { ...facts(), expires_at: undefined };
+      const body = {
+        ...rest,
+        retention,
+        ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+      };
+      const reply =
+        retention === "held_for_review"
+          ? () => offContract("a retention value the client does not know", json(body)())
+          : json(body);
+      const { fetch } = mockFetch(reply, signedRedirect, file());
+      const data = await fetchVersion(transportOf(fetch), DATASET);
+      const [member] = data.members;
+      assert.ok(member !== undefined && "spec" in member);
+      assert.deepEqual(
+        ["retention" in member ? member.retention : undefined, member.pinned, member.heldUntil],
+        [retention, pinned, heldUntil],
+      );
+    });
+  }
+
+  for (const [name, members, outcome] of [
+    ["is not done", { status: "cancelling", done: false }, "polls"],
+    [
+      "is done with a problem",
+      {
+        status: "cancelled",
+        done: true,
+        problem: problemBody("build_cancelled", { status: 503, action: "retry" }),
+      },
+      "build_cancelled",
+    ],
+    ["is done with no problem", { status: "cancelled", done: true }, "contract_violation"],
+    ["has no done", { status: "cancelled", done: null }, "contract_violation"],
+  ] as const) {
+    test(`reads a job in an unknown status that ${name} by done`, async () => {
+      const finished = job("succeeded", { result: jobResult() });
+      const { fetch, seen } = mockFetch(
+        json(job("running"), 202),
+        members.done === null
+          ? () => offContract("a job whose done is null", json(job("running", members), 200)())
+          : json(job("running", members), 200),
+        json(finished, 200),
+        json(facts()),
+        signedRedirect,
+        file(),
+      );
+      if (outcome === "polls") {
+        await fetchVersion(transportOf(fetch), DATASET);
+        assert.equal(seen.length, 6);
+        return;
+      }
+      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+      assert.equal(error.code, outcome);
+      assert.equal(seen.length, 2);
+    });
+  }
+
+  test("reads the result of a final job in an unknown status", async () => {
+    const { fetch, seen } = mockFetch(
+      json(job("running"), 202),
+      json(
+        job("running", {
+          status: "cancelled",
+          done: true,
+          result: jobResult(),
+        }),
+        200,
+      ),
+      json(facts()),
+      signedRedirect,
+      file(),
+    );
+    await fetchVersion(transportOf(fetch), DATASET);
+    assert.equal(seen.length, 5);
   });
 
   test("caps a poll delay at the time the call has left", async () => {
@@ -252,8 +353,8 @@ describe("a /v2 fetch", () => {
     const { fetch } = mockFetch(
       json(job("running"), 202, { location: `/v2/jobs/${JOB}` }),
       json(job("running"), 200),
-      json(job("succeeded", { result: { version: VERSION, href: VERSION_URL } }), 200),
-      json(facts({ stored: true })),
+      json(job("succeeded", { result: jobResult() }), 200),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -262,14 +363,14 @@ describe("a /v2 fetch", () => {
   });
 
   test("raises a failed job's problem and asks nothing more", async () => {
-    const failure = { code: "population_empty", action: "stop", status: 422 };
+    const failure = problemBody("job_stopped", { status: 422, action: "stop" });
     const { fetch, seen } = mockFetch(
       json(job("running"), 202),
       json(job("failed", { problem: failure })),
     );
     const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
     assert.ok(error instanceof PermissionDeniedError);
-    assert.deepEqual([error.code, error.status, error.retryable], ["population_empty", 422, false]);
+    assert.deepEqual([error.code, error.status, error.retryable], ["job_stopped", 422, false]);
     assert.equal(seen.length, 2);
   });
 
@@ -278,6 +379,8 @@ describe("a /v2 fetch", () => {
     [404, "dataset_unknown", "fix", NotFoundError],
     [403, "forbidden", "stop", PermissionDeniedError],
     [410, "version_withdrawn", "stop", VersionUnavailableError],
+    [410, "dataset_not_carried_over", "stop", NotFoundError],
+    [422, "population_empty", "stop", InvalidRequestError],
   ];
   for (const [status, code, action, ErrorClass] of mapped) {
     test(`maps ${status} ${code} by its action ${action} and does not retry it`, async () => {
@@ -292,11 +395,12 @@ describe("a /v2 fetch", () => {
   const retried: [number, string, typeof DfoError][] = [
     [503, "capacity_exhausted", ServerError],
     [429, "rate_limited", RateLimitError],
+    [504, "deadline_exceeded", DfoTimeoutError],
   ];
   for (const [status, code, ErrorClass] of retried) {
     test(`waits a retry problem's Retry-After, then raises ${code}`, async () => {
       const { sleep, waits } = recordingSleep();
-      const refused = problemOf(status, code, "retry", { "retry-after": "4" });
+      const refused = problemOf(status, code, "retry", { "retry-after": "4" }, { retry_after: 4 });
       const { fetch, seen } = mockFetch(refused, refused, refused);
       const error = await rejection(
         fetchVersion(transportOf(fetch, { sleep, maxRetries: 2 }), DATASET),
@@ -305,6 +409,46 @@ describe("a /v2 fetch", () => {
       assert.deepEqual([error.code, error.retryable], [code, true]);
       assert.deepEqual(waits, [4000, 4000]);
       assert.equal(seen.length, 3);
+    });
+  }
+
+  for (const code of NEVER_RETRIED) {
+    const failed = json(job("failed", { problem: problemBody(code) }));
+    // No job read lists the code among its refusals.
+    const refused = () =>
+      offContract(
+        "a code the operation does not list",
+        v2Problem(code, {}, { "retry-after": "1" }),
+      );
+    for (const [name, answer] of [
+      ["a refused job read", refused],
+      ["a failed job", failed],
+    ] as const) {
+      test(`raises ${name} whose code ${code} forbids a retry at once`, async () => {
+        const { fetch, seen } = mockFetch(json(job("running"), 202), answer, answer, answer);
+        const error = await rejection(fetchVersion(transportOf(fetch, { maxRetries: 2 }), DATASET));
+        assert.deepEqual([error.code, error.retryable], [code, false]);
+        assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${V2}/jobs/${JOB}`]);
+      });
+    }
+  }
+
+  test("some code is never retried", () => {
+    assert.ok(NEVER_RETRIED.includes("allowance_exhausted"));
+  });
+  for (const code of NEVER_RETRIED) {
+    test(`raises a retry problem whose code forbids a retry at once (${code})`, async () => {
+      const { sleep, waits } = recordingSleep();
+      const refused = () => v2Problem(code, {}, { "retry-after": "1" });
+      const { fetch, seen } = mockFetch(refused, refused, refused);
+      const error = await rejection(
+        fetchVersion(transportOf(fetch, { sleep, maxRetries: 2 }), DATASET),
+      );
+      assert.equal(error.problem?.["action"], "retry");
+      assert.equal(error.constructor, errorClassFor(code, error.status ?? 0));
+      assert.deepEqual([error.code, error.retryable], [code, false]);
+      assert.deepEqual(waits, []);
+      assert.equal(seen.length, 1);
     });
   }
 
@@ -370,7 +514,13 @@ describe("a /v2 fetch", () => {
 
   for (const broken of [{ files: {} }, { id: "version-1" }, { dataset: "dataset-1" }]) {
     test(`refuses facts with ${JSON.stringify(broken)}`, async () => {
-      const { fetch } = mockFetch(json({ ...facts(), ...broken }), signedRedirect, file());
+      const reply = () =>
+        offContract("facts the client refuses as malformed", json({ ...facts(), ...broken })());
+      const { fetch } = mockFetch(
+        "files" in broken ? json({ ...facts(), ...broken }) : reply,
+        signedRedirect,
+        file(),
+      );
       const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
       assert.equal(error.code, "contract_violation");
     });
@@ -604,20 +754,17 @@ describe("an expired exact version", () => {
     {
       next: [
         { method: "GET", href: `/v2/datasets/${DATASET}` },
-        {
-          method: "POST",
-          href: `/v2/datasets/${DATASET}/versions?rebuild=${VERSION}`,
-        },
+        { method: "POST", href: `/v2/datasets/${DATASET}/versions`, body: { rebuild: VERSION } },
       ],
     },
   );
-  const rebuild = `POST ${VERSIONS}?rebuild=${VERSION}`;
+  const rebuild = `POST ${VERSIONS}`;
 
   test("an expired exact version rebuilds through next", async () => {
     const { fetch, seen } = mockFetch(expired, json(facts(), 201), signedRedirect, file());
     const data = await fetchVersion(transportOf(fetch), DATASET, { version: VERSION });
     assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, rebuild, `GET ${ROWS}`, `GET ${SIGNED}`]);
-    assert.equal(seen[1]!.body, "{}");
+    assert.deepEqual(JSON.parse(seen[1]!.body as string), { rebuild: VERSION });
     assert.equal(seen[1]!.headers.get("prefer"), "wait=60");
     await assertVersion(data);
   });
@@ -660,23 +807,30 @@ describe("an expired exact version", () => {
   });
 
   const versions = `/v2/datasets/${DATASET}/versions`;
+  const rebuilding = { rebuild: VERSION };
   for (const [name, next] of [
     [
       "another origin",
-      { method: "POST", href: `https://elsewhere.example${versions}?rebuild=${VERSION}` },
+      { method: "POST", href: `https://elsewhere.example${versions}`, body: rebuilding },
     ],
-    ["another cv_", { method: "POST", href: `${versions}?rebuild=cv_${"6".repeat(32)}` }],
-    ["no rebuild=", { method: "POST", href: versions }],
+    ["another cv_", { method: "POST", href: versions, body: { rebuild: `cv_${"6".repeat(32)}` } }],
+    ["no rebuild", { method: "POST", href: versions, body: {} }],
     [
-      "two rebuild= values",
-      { method: "POST", href: `${versions}?rebuild=${VERSION}&rebuild=${VERSION}` },
+      "rebuild in the query",
+      { method: "POST", href: `${versions}?rebuild=${VERSION}`, body: rebuilding },
     ],
-    ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data?rebuild=${VERSION}` }],
-    ["a GET", { method: "GET", href: `${versions}?rebuild=${VERSION}` }],
+    ["the rows path", { method: "POST", href: `${versions}/${VERSION}/data`, body: rebuilding }],
+    ["a GET", { method: "GET", href: versions, body: rebuilding }],
   ] as const) {
     test(`raises the 410 when next names ${name}, asking nothing more`, async () => {
       const { fetch, seen } = mockFetch(
-        problemOf(410, "version_expired", "fix", {}, { next: [next] }),
+        next.method === "GET"
+          ? () =>
+              offContract(
+                "a GET in next with the rebuild body, which only its method rules out",
+                problemOf(410, "version_expired", "fix", {}, { next: [next] })(),
+              )
+          : problemOf(410, "version_expired", "fix", {}, { next: [next] }),
       );
       const error = await rejection(
         fetchVersion(transportOf(fetch), DATASET, { version: VERSION }),
@@ -708,7 +862,7 @@ describe("a ref of a /v2 version", () => {
     const data = await v2Dataset();
     const ref = DatasetRef.fromJSON(JSON.stringify(data.ref));
     assert.ok(ref.equals(data.ref));
-    const { fetch, seen } = mockFetch(json(facts({ stored: true })), signedRedirect, file());
+    const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
     const again = await clientOver(transportOf(fetch)).fetch(ref);
     assert.deepEqual(calls(seen), [`GET ${VERSION_URL}`, `GET ${ROWS}`, `GET ${SIGNED}`]);
     assert.ok(again.ref.equals(data.ref));
@@ -728,7 +882,7 @@ describe("a ref of a /v2 version", () => {
 
   test("refuses the facts of another version than it names", async () => {
     const ref = new DatasetRef([{ dataset: DATASET, version: `cv_${"1".repeat(32)}` }]);
-    const { fetch } = mockFetch(json(facts({ stored: true })));
+    const { fetch } = mockFetch(json(facts()));
     const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
     assert.equal(error.code, "contract_violation");
   });
@@ -738,7 +892,7 @@ describe("a ref of a /v2 version", () => {
     const old = new DatasetRef([{ dataset: OLD_ID, version: oldVersion }]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
     );
@@ -772,11 +926,11 @@ describe("a ref of a /v2 version", () => {
     ]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
     );
     const data = await clientOver(transportOf(fetch)).fetch(ref);
     assert.equal(calls(seen).filter((call) => call === `GET ${SIGNED}`).length, 1);
@@ -805,11 +959,11 @@ describe("a ref of a /v2 version", () => {
     ]);
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions/${VERSION}`, 308),
-      json(facts({ stored: true })),
+      json(facts()),
       signedRedirect,
       file(),
       moved(`/v2/datasets/${DATASET}/versions/${OTHER_VERSION}`, 308),
-      json({ ...facts({ stored: true }), id: OTHER_VERSION }),
+      json({ ...facts(), id: OTHER_VERSION }),
     );
     const error = await rejection(clientOver(transportOf(fetch)).fetch(ref));
     assert.ok(error instanceof FormatError);
@@ -852,11 +1006,11 @@ describe("a ref of a /v2 version", () => {
     const data = await v2Dataset();
     const loaded = await Dataset.fromBytes(await data.toBytes());
     assert.ok(loaded.ref.equals(data.ref));
-    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(loaded.members, unkept(data.members));
     assert.deepEqual(await loaded.toRows(), await data.toRows());
     const provenance = Provenance.fromJSON(JSON.stringify(data.provenance));
     assert.ok(provenance.equals(data.provenance));
-    assert.deepEqual(provenance.members, data.members);
+    assert.deepEqual(provenance.members, unkept(data.members));
   });
 });
 
@@ -1033,7 +1187,7 @@ describe("a ref of several /v2 versions", () => {
     );
     const loaded = await Dataset.fromBytes(await data.toBytes());
     assert.ok(loaded.ref.equals(TWO));
-    assert.deepEqual(loaded.members, data.members);
+    assert.deepEqual(loaded.members, unkept(data.members));
     assert.deepEqual(await loaded.toRows(), rows);
   });
 

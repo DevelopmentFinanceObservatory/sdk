@@ -5,6 +5,7 @@ file, so the sync client passes the same tests.
 """
 
 import logging
+from collections.abc import Callable
 
 import httpx2
 import pytest
@@ -47,6 +48,7 @@ from tests._fetch_support import (
 from tests._fetch_support import (
     operation as resource,
 )
+from tests._v2_bodies import NEVER_RETRIED
 
 pytestmark = pytest.mark.anyio
 
@@ -452,6 +454,37 @@ async def test_a_retryable_failed_operation_is_resubmitted_once() -> None:
             await fetch(transport, spec())
     assert caught.value.code == "operation_failed"
     assert len(server.requests) == 4
+
+
+def spent(code: str) -> httpx2.Response:
+    """A refusal that states a retry under a code that forbids one."""
+    return refused(429, code, "1")
+
+
+def failed_with(code: str) -> httpx2.Response:
+    """A failed operation whose error states a retry under a code that forbids one."""
+    return json_response(200, {**resource("failed"), "error": spent(code).json()})
+
+
+@pytest.mark.parametrize("code", NEVER_RETRIED)
+@pytest.mark.parametrize(
+    ("replies", "sent"),
+    [
+        (lambda code: [spent(code)], [f"POST {BASE}/datasets"]),
+        (lambda code: [accepted(), spent(code)], [f"POST {BASE}/datasets", POLL]),
+        (lambda code: [accepted(), failed_with(code)], [f"POST {BASE}/datasets", POLL]),
+    ],
+    ids=["build-post", "refused-poll", "failed-operation"],
+)
+async def test_a_build_step_whose_code_forbids_a_retry_is_raised_at_once(
+    replies: Callable[[str], list[httpx2.Response]], sent: list[str], code: str
+) -> None:
+    server = Server(*replies(code), done(), redirect(), parquet())
+    async with make(server, max_retries=2) as transport:
+        with pytest.raises(DfoError) as caught:
+            await fetch(transport, spec())
+    assert (caught.value.code, caught.value.retryable) == (code, False)
+    assert server.calls() == sent
 
 
 async def test_a_failed_operation_without_an_error_fails_with_operation_failed() -> (

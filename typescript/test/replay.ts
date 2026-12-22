@@ -283,7 +283,7 @@ export function replay(
   const retryWaits: number[] = [];
   const pendingWaits: number[] = [];
   const urls: string[] = [];
-  let served: Exchange | undefined;
+  let answered: Exchange | undefined;
   const longBuilds: LongBuild[] = [];
   let pollWaitsSeen = 0;
   let clock = 0;
@@ -292,7 +292,7 @@ export function replay(
     urls.push(url);
     const exchange = queue.shift();
     assert.ok(exchange, `${record.name}: unexpected request ${init.method ?? "GET"} ${url}`);
-    served = exchange;
+    answered = exchange;
     const { request, response } = exchange;
     assert.equal(init.method ?? "GET", request.method, `${record.name}: method of ${url}`);
     assert.equal(url, expectedUrl(base, request), `${record.name}: request URL`);
@@ -353,7 +353,7 @@ export function replay(
     sleep: (ms) => {
       waits.push(ms);
       const pollWaits = longBuilds.reduce((sum, build) => sum + build.pollWaits.length, 0);
-      const pending = served?.request.path === ANALYSIS_PATH && served.response.status === 202;
+      const pending = answered?.request.path === ANALYSIS_PATH && answered.response.status === 202;
       if (pollWaits === pollWaitsSeen) (pending ? pendingWaits : retryWaits).push(ms);
       pollWaitsSeen = pollWaits;
       clock += ms;
@@ -371,7 +371,7 @@ export function replay(
     waits,
     retryWaits,
     pendingWaits,
-    lastJson: () => served?.response.json,
+    lastJson: () => answered?.response.json,
     remaining: () => [...queue],
     urls,
   };

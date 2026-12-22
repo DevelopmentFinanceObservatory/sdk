@@ -4,8 +4,7 @@
  *
  * A client built with `searchApi: "v2"` posts a question as `{"question": ...}` and a search by
  * series codes as a `parts` body, one part per code (`partsBody`), buffered, under the client's
- * `v2BaseUrl`. A problem maps as every `/v2` problem does (`v2Error`): by its `action`, with the
- * class its status names.
+ * `v2BaseUrl`. A problem maps as every `/v2` problem does (`v2Error`).
  *
  * `answerFromV2Body` reads the answer. Each part becomes the part a `/api/v1` answer gives for
  * the same fact, so `answer.parts`, `answer.facts`, the gaps and `String(answer)` read it as
@@ -84,7 +83,7 @@ import type { ParsedInput, ParsedPart } from "../wire.ts";
 export const RESOLVE_V2_PATH = "/search/resolve";
 /** The path under the client's `v2BaseUrl` an edit posts to: route 5, which stores it. */
 export const DATASETS_V2_PATH = "/datasets";
-/** The statuses `Answer.status` takes in the `/v2` contract. */
+/** The statuses `Answer.status` takes in the `/v2` contract. Another string reads as `mixed`. */
 const STATUSES: ReadonlySet<string> = new Set([
   "definite",
   "candidates",
@@ -482,12 +481,12 @@ export function replacePart(
   return body;
 }
 
-/** Whether a `next` request of an answer is a derive, whose body the caller writes: a POST to
- *  the datasets route without a body. */
+/** Whether a `next` request of an answer is a derive, whose body the caller writes to the
+ *  `DatasetCreateRequest` schema: a POST to the datasets route. */
 const derives = (request: Readonly<Record<string, unknown>>): boolean =>
   request["method"] === "POST" &&
   request["href"] === "/v2/datasets" &&
-  (request["body"] ?? null) === null;
+  request["body_schema"] === "DatasetCreateRequest";
 
 /** The top-level members of a `/v2` answer that name what all its parts were read against. */
 const READ_AGAINST: readonly string[] = ["release", "as_of"];
@@ -653,16 +652,12 @@ export function answerFromV2Body(
     throw clientError("contract_violation", { detail: "The Search answer is not an object." });
   }
   const body = frozenJson(value);
-  const status = body["status"];
-  if (typeof status !== "string") {
+  const stated = body["status"];
+  if (typeof stated !== "string") {
     throw violation("The Search answer names no status", "/status");
   }
-  if (!STATUSES.has(status)) {
-    throw violation(
-      `The Search answer's status ${JSON.stringify(status)} is not one the /v2 contract gives`,
-      "/status",
-    );
-  }
+  // The contract reads a status it does not list as mixed.
+  const status = STATUSES.has(stated) ? stated : "mixed";
   const warnings = warningsOf(objects(body["warnings"]).map(warningOf));
   if (status === "declined") {
     const refusal = refusalOf(body["refusal"]);

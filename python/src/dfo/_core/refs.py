@@ -135,6 +135,12 @@ class Member:
         held_until: The date the version can still be fetched without being
             pinned. None when it is pinned, the server did not say, or the
             client does not know.
+        retention: The server's retention value for the version: `temporary`,
+            `kept` or `permanent`, or another value a newer server states, as
+            given. A version with a value this client does not list is read as
+            `temporary` with no known expiry, so it is not pinned and has no
+            `held_until`. None when the facts state none; a saved file does not
+            keep it.
     """
 
     parts: tuple[str, ...]
@@ -146,6 +152,7 @@ class Member:
     rendering: Rendering
     pinned: bool | None = None
     held_until: date | None = None
+    retention: str | None = field(default=None, compare=False)
     # Whether the version came through the `/v2` data path, so its ref member
     # is a `VersionRefMember`.
     _v2: bool = field(default=False, repr=False)

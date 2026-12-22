@@ -654,12 +654,16 @@ class NextRequest:
     Attributes:
         method: The HTTP method, such as `GET`.
         href: The path or URL to send it to, such as `/v2`.
-        body: The JSON body to send, when it takes one.
+        body: The JSON body to send as it is, when the request is ready to send.
+        body_schema: The name of the request schema the caller writes the body
+            to, such as `DatasetCreateRequest`, when the request is a template.
+            A POST or PATCH holds exactly one of `body` and `body_schema`.
     """
 
     method: str
     href: str
     body: Mapping[str, Any] | None = field(default=None, compare=False)
+    body_schema: str | None = field(default=None, compare=False)
 
     @override
     def __repr__(self) -> str:
