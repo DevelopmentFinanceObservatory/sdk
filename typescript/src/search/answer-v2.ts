@@ -822,11 +822,12 @@ function datasetId(value: unknown, pointer: string): string {
 }
 
 function warningOf(item: Record<string, unknown>): Record<string, unknown> {
+  const about = isRecord(item["dataset"]) ? text(item["dataset"]["id"]) : null;
   return {
     code: text(item["code"]) ?? "",
     severity: text(item["severity"]) ?? "",
     message: text(item["detail"]) ?? "",
-    ...(isRecord(item["dataset"]) ? { spec_id: item["dataset"]["id"] } : {}),
+    ...(about === null ? {} : { spec_id: about }),
     ...(isRecord(item["params"]) ? { params: item["params"] } : {}),
   };
 }

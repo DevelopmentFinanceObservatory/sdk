@@ -180,23 +180,24 @@ def test_loose_match_keeps_its_params() -> None:
 
 def test_a_warning_names_the_dataset_it_is_about() -> None:
     body = json.loads((V2_DATA / "search-codes.json").read_text())
-    about = {"id": "spec_" + "a" * 64, "href": "/v2/datasets/spec_" + "a" * 64}
-    named = {"code": "date_coverage_partial", "severity": "info", "detail": "Cut."}
-    for part in body["parts"]:
-        part["warnings"] = [{**named, "dataset": about}, named]
+    about = {"id": "spec_" + "a" * 32, "href": "/v2/datasets/spec_" + "a" * 32}
+    named = {"code": "date_coverage_partial", "severity": "warn", "detail": "Cut."}
+    unread = {**named, "dataset": {**about, "id": 7}}
+    for holder in (body, *body["parts"]):
+        holder["warnings"] = [{**named, "dataset": about}, named, unread]
     answer = answer_from_v2_body(
         body,
         question=None,
         source=_source,
         codes=["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"],
     )
-    for part in answer.parts:
-        assert [each.spec_id for each in part.warnings] == [about["id"], None]
+    for holder in (answer, *answer.parts):
+        assert [each.spec_id for each in holder.warnings] == [about["id"], None, None]
     gaps = saved_gaps(answer.gaps)
     assert gaps
     for gap in gaps:
         saved = gap.part.raw["warnings"]
-        assert [each.get("spec_id") for each in saved] == [about["id"], None]
+        assert [each.get("spec_id") for each in saved] == [about["id"], None, None]
 
 
 def test_an_answer_that_could_not_read_the_years_sent_is_refused() -> None:
