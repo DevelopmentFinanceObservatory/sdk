@@ -4,23 +4,25 @@
  * one.
  */
 import { isRecord, objects, strings, text } from "./json.ts";
-import { parsedInputOf, partFacts } from "./parse.ts";
+import { parsedInputOf, partFacts, warningsOf } from "./parse.ts";
 import type { CandidatesPart, DefinitePart, NoDataPart } from "./parts.ts";
 import type { Candidate, Option } from "../search/answer.ts";
-import type { Assumption } from "../wire.ts";
+import type { Assumption, Notice } from "../wire.ts";
 
 const NO_ASSUMPTIONS: readonly Assumption[] = Object.freeze([]);
 
-/** Each reading of a candidates part, with what Search assumed for it. */
+/** Each reading of a candidates part, with what Search assumed for it and warns of it. */
 export function candidatesOf(part: CandidatesPart): Candidate[] {
   const { readingAssumptions } = partFacts(part);
-  // Only a part read from a `/v2` answer holds `reasons`, by `spec_id`.
-  const reasons = part.candidates["reasons"];
-  return part.candidates.specs.map((spec) =>
+  // Only a part read from a `/v2` answer holds `reasons`, by `spec_id`, and `warnings`, one list
+  // per spec in order.
+  const { reasons, warnings } = part.candidates;
+  return part.candidates.specs.map((spec, index) =>
     candidateFrom(
       spec,
       readingAssumptions.get(spec.spec_id) ?? NO_ASSUMPTIONS,
       isRecord(reasons) ? text(reasons[spec.spec_id]) : null,
+      warningsOf(Array.isArray(warnings) ? warnings[index] : undefined),
     ),
   );
 }
@@ -32,6 +34,7 @@ function candidateFrom(
   spec: DefinitePart["spec"],
   assumptions: readonly Assumption[],
   reason: string | null,
+  warnings: readonly Notice[],
 ): Candidate {
   const { resolved } = spec;
   const tokens = objects(resolved.sentence_plan);
@@ -59,6 +62,7 @@ function candidateFrom(
     unit: unit ?? null,
     assumptions,
     reason,
+    warnings,
   });
 }
 

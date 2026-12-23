@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `Candidate.warnings` holds the warnings a `/v2` answer states on one reading alone, such as `observations_withdrawn`. `print(answer)` and the `IncompleteAnswerError` message show each one above `info` under its reading, and a saved Dataset keeps them in `missing`.
 - `Alternative.settled_by` (`settledBy` in TypeScript) says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); None or null where the server leaves it out. `dfo.types` exports `SettledBy`.
 - The generated Python wire module adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
 - The public `dfo.types.DepartureCode` includes `official_donors_read`.

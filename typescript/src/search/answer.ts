@@ -116,6 +116,9 @@ export type Candidate = {
   /** Why an answer from `/v2/search/resolve` offers the reading, such as `nominated`; null when
    *  it gives no reason, and for a `/api/v1` answer. */
   readonly reason: string | null;
+  /** The warnings an answer from `/v2/search/resolve` states on this reading alone, such as
+   *  `observations_withdrawn` for one shown without its figures; empty for a `/api/v1` answer. */
+  readonly warnings: readonly Notice[];
 };
 
 /** One way to settle a part that awaits a choice of place or source. */

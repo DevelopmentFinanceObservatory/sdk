@@ -16,6 +16,7 @@ from typing import Any, Protocol
 
 from dfo._core.text import single_line
 from dfo._core.types import (
+    Candidate,
     DefinitePart,
     Gap,
     Notice,
@@ -26,8 +27,6 @@ from dfo._core.types import (
 )
 from dfo._datasets.progress import progress_mode
 from dfo._search.structured import asked_code
-
-_SHOWN_SEVERITIES = frozenset({"warn", "degraded"})
 
 _DECLINED_REASONS = {
     "out_of_scope": (
@@ -84,7 +83,7 @@ def answered(parts: Sequence[Part], gaps: Iterable[Gap]) -> frozenset[int]:
 def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     """How the answered parts differ from the question, as `(code, line)` pairs.
 
-    Lists each computation Search did not run, each `warn` and `degraded` warning
+    Lists each computation Search did not run, each warning above `info`
     of the answer and its answered parts and, with `departures`, each departure.
     Search's sentence already closes with the departures, so the display leaves
     them out. `info` warnings stay hidden.
@@ -215,8 +214,16 @@ def _notebook_display() -> Any:
 
 def _add_notices(found: dict[str, str], notices: Sequence[Notice]) -> None:
     for notice in notices:
-        if notice.severity in _SHOWN_SEVERITIES and notice.message:
-            found.setdefault(f"Note: {notice.message}", notice.code)
+        if (line := _note(notice)) is not None:
+            found.setdefault(line, notice.code)
+
+
+def _note(notice: Notice) -> str | None:
+    """The line that shows a warning, None for an `info` one. A severity this
+    client does not know reads as `warn`."""
+    if notice.severity != "info" and notice.message:
+        return f"Note: {notice.message}"
+    return None
 
 
 def _quote(text: str | None) -> str:
@@ -245,10 +252,11 @@ def _incomplete(
             lines.append(f"  answered {name}: {part.sentence or ''}".rstrip())
             continue
         lines.append(f"  missing  {name}: {gap.message}")
-        lines.extend(
-            f"    [{number}] {option_line(choice)}"
-            for number, choice in enumerate(gap.options)
-        )
+        for number, choice in enumerate(gap.options):
+            lines.append(f"    [{number}] {option_line(choice)}")
+            if isinstance(choice, Candidate):
+                notes = map(_note, choice.warnings)
+                lines.extend(f"        {note}" for note in notes if note is not None)
     several = len(waiting(answer.gaps)) > 1
     lines.extend(
         f"  Choose: {call}.fetch()"

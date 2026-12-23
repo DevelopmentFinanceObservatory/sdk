@@ -763,6 +763,8 @@ function partOf(value: unknown, pointer: string): Part {
           reasons: Object.fromEntries(
             candidates.map((item, index) => [ids[index]!, item["reason"]]),
           ),
+          // One list per spec, in the order of `specs`, so two of one dataset keep their own.
+          warnings: candidates.map((item) => objects(item["warnings"]).map(warningOf)),
         },
         reading_assumptions: Object.fromEntries(
           candidates.map((item, index) => [

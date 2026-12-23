@@ -277,14 +277,20 @@ def _year_span(window: object, pointer: str) -> tuple[int, int] | None:
 
 
 def parse_candidate(
-    spec: object, pointer: str = "", /, *, reading_assumptions: Wire | None = None
+    spec: object,
+    pointer: str = "",
+    /,
+    *,
+    reading_assumptions: Wire | None = None,
+    warnings: object = None,
 ) -> Candidate:
     """One reading of a candidates part, from its full spec.
 
     The label is the sentence's heading segment, and the unit is the byline's unit
     slot, so a label, unit and source read together say what the sentence says.
     `reading_assumptions` is the part's map of each reading's assumptions by
-    `spec_id`.
+    `spec_id`, and `warnings` the list of its own warnings, which only a gap
+    saved from a `/v2` answer holds.
 
     Raises:
         ContractError: `spec_id`, `definition`, `resolved` or `definition.identity`
@@ -322,6 +328,7 @@ def parse_candidate(
         unit=unit,
         raw=spec,
         assumptions=parse_assumptions((reading_assumptions or {}).get(parsed.spec_id)),
+        warnings=parse_notices(warnings),
     )
 
 
@@ -535,12 +542,16 @@ def _candidates(part: Wire, pointer: str) -> CandidatesPart:
     )
     specs = candidate_set["specs"]
     reading_assumptions = _object(part.get("reading_assumptions"))
+    saved = _object(part["candidates"]).get("warnings")
+    # One list per spec, in the order of `specs`.
+    warnings = saved if isinstance(saved, list) else []
     return CandidatesPart(
         candidates=tuple(
             parse_candidate(
                 spec,
                 f"{pointer}/candidates/specs/{index}",
                 reading_assumptions=reading_assumptions,
+                warnings=warnings[index] if index < len(warnings) else None,
             )
             for index, spec in enumerate(specs)
         ),

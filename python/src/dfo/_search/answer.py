@@ -583,8 +583,8 @@ class AsyncAnswer:
 
         Each distinct spec builds once, and readings whose narrowed builds name
         one spec become one member; several members stack into one long table
-        with a `part` column. Departures, skipped computations and Search's `warn`
-        and `degraded` warnings arrive as one `SearchWarning`. `window`,
+        with a `part` column. Departures, skipped computations and Search's
+        warnings above `info` arrive as one `SearchWarning`. `window`,
         `entities` and `facets` narrow every reading as `fetch` narrows one spec.
 
         `currency` converts every reading in one Search request before the

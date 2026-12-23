@@ -930,7 +930,7 @@ export async function finish(
 /**
  * Issues Search's warnings about a converted reading once it is built, before its download: the warnings of the
  * resubmit that gave the built reading its sentence when there was one, else the conversion's.
- * Only `warn` and `degraded` warnings are issued, each code once, and a code the member's
+ * Only warnings above `info` are issued, each code once, and a code the member's
  * manifest already issued is skipped. Under strict the first raises.
  *
  * @throws {SearchWarning} `strict` is true and a warning is left to issue.
@@ -949,7 +949,7 @@ function noteConversion(
       .map(({ code }) => code),
   );
   for (const { code, severity, message } of warnings) {
-    if ((severity !== "warn" && severity !== "degraded") || issued.has(code)) continue;
+    if (severity === "info" || issued.has(code)) continue;
     issued.add(code);
     const warning = new SearchWarning(code, `${converted.label}: ${message}`, traceId);
     if (strict) throw warning;
