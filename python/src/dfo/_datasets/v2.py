@@ -8,18 +8,19 @@ come from the version request (`POST /v2/datasets/{id}/versions`) sends the body
 is nearer. It names no `format`, so a stored or just-built version answers with
 its facts. It answers in one of three ways:
 
-- 200 or 201 carries the version's facts, whose `files.parquet.href` names the
-  rows URL of the canonical Parquet;
+- 200 or 201 carries the version's facts. Their canonical Parquet is the
+  `files.frame` entry when they list one, else `files.parquet`, and its `href`
+  names the rows URL;
 - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with
   `Prefer: wait=N` until it succeeds or fails. A succeeded job's `result.href`
   names the exact version, whose facts the fetch reads there, and the version
   request is never sent again. A failed job raises its problem;
 - a problem raises.
 
-The rows URL (`GET .../versions/{cv}/data?format=parquet`) answers 302 to a
+The rows URL (`GET .../versions/{cv}/data?format=`) answers 302 to a
 signed URL, which `AsyncTransport.download` fetches with no client header when
-it is on the storage host. The file must hash to the facts'
-`files.parquet.sha256`. `dataset_from_versions` makes the `Dataset` from the
+it is on the storage host. The file must hash to that entry's
+`sha256`. `dataset_from_versions` makes the `Dataset` from the
 facts and the file. `fetch_versions` fetches several versions, one after
 another under one deadline, into one Dataset of a member each. A 308 from any of these routes is followed with the same method
 and body, at most `_MOVES_MAX` times. `served_identity` reads the version the
@@ -91,9 +92,6 @@ from dfo._datasets.version_facts import (
 from dfo._generated.error_map import ACTIONS
 from dfo._http.hooks import async_offload
 from dfo._http.transport import AsyncTransport
-
-# The file a `/v2` fetch downloads: the canonical Parquet.
-_FORMAT = "parquet"
 
 # The longest `Prefer: wait` the contract takes, in seconds.
 WAIT_MAX_S = 60
@@ -248,21 +246,25 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
-def _parquet(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
-    """The rows URL and SHA-256 hex of the facts' canonical Parquet.
+def _canonical(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+    """The rows URL and SHA-256 hex of the facts' canonical Parquet: the `frame`
+    file when the facts list one, where `parquet` has names and extra columns,
+    else the `parquet` file.
 
     Raises:
-        ContractError: The facts list no Parquet file with an `href` and a
-            `sha256` (`contract_violation`).
+        ContractError: That entry has no `href` or no `sha256`
+            (`contract_violation`).
     """
-    entry = _object_at(facts.get("files")).get(_FORMAT)
-    href = _object_at(entry).get("href")
-    sha256 = _object_at(entry).get("sha256")
+    files = _object_at(facts.get("files"))
+    file_format = "frame" if "frame" in files else "parquet"
+    entry = _object_at(files.get(file_format))
+    href = entry.get("href")
+    sha256 = entry.get("sha256")
     if not isinstance(href, str) or not isinstance(sha256, str):
         raise client_error(
             CONTRACT_VIOLATION,
             "The version's facts list no Parquet file with an href and a sha256 "
-            "at /files/parquet",
+            f"at /files/{file_format}",
             trace_id=trace_id_of(response),
         )
     return href, sha256
@@ -760,7 +762,7 @@ async def _member(
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    href, sha256 = _parquet(facts, response)
+    href, sha256 = _canonical(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     try:
         data = await _rows(transport, transport.origin_url(href), deadline)
@@ -775,7 +777,7 @@ async def _member(
         rebuilt = served_identity(response, facts)
         if rebuilt.version != served.version:
             raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
-        href, sha256 = _parquet(facts, response)
+        href, sha256 = _canonical(facts, response)
         data = await _rows(transport, transport.origin_url(href), deadline)
     fetched_at = fetch_time()
     digest = await async_offload(sha256_digest, data)

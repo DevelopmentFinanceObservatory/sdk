@@ -518,6 +518,29 @@ describe("a /v2 fetch", () => {
     assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
   });
 
+  for (const form of ["parquet only", "a named parquet", "a pending parquet"]) {
+    test(`reads the canonical file the facts list, with ${form}`, async () => {
+      const body = facts();
+      const canonical = (body["files"] as { parquet: { href: string } }).parquet;
+      let rows = ROWS;
+      let reply = json(body);
+      if (form !== "parquet only") {
+        rows = ROWS.replace("format=parquet", "format=frame");
+        const named =
+          form === "a named parquet"
+            ? { ...canonical, bytes: 5, sha256: "a".repeat(64) }
+            : { href: canonical.href, state: "pending" };
+        const frame = { ...canonical, href: canonical.href.replace("=parquet", "=frame") };
+        const listed = json({ ...body, files: { frame, parquet: named } });
+        reply = () => offContract("the pinned contract lists no `frame` file", listed());
+      }
+      const { fetch, seen } = mockFetch(reply, signedRedirect, file());
+      const data = await fetchVersion(transportOf(fetch), DATASET);
+      assert.equal(calls(seen)[1], `GET ${rows}`);
+      await assertVersion(data);
+    });
+  }
+
   test("refuses a file that misses its digest", async () => {
     const { fetch } = mockFetch(json(facts()), signedRedirect, file(new Uint8Array([1, 2, 3])));
     const error = await rejection(fetchVersion(transportOf(fetch), DATASET));

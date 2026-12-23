@@ -577,6 +577,28 @@ def test_rows_redirect_to_another_host_requests_nothing() -> None:
     assert calls(server) == [f"POST {VERSIONS}", f"GET {ROWS}?format=parquet"]
 
 
+@pytest.mark.off_contract(
+    "the pinned contract lists no `frame` file",
+    paths=(f"POST /v2/datasets/{DATASET}/versions",),
+)
+@pytest.mark.parametrize("form", ["parquet_only", "named_parquet", "pending_parquet"])
+def test_the_canonical_file_is_the_one_the_facts_list(form: str) -> None:
+    body = facts()
+    canonical = body["files"]["parquet"]
+    href = canonical["href"]
+    if form != "parquet_only":
+        href = href.replace("format=parquet", "format=frame")
+        named: dict[str, Any] = {"href": canonical["href"], "state": "pending"}
+        if form == "named_parquet":
+            named |= {"bytes": 5, "sha256": "a" * 64, "state": "stored"}
+        body["files"] = {"frame": {**canonical, "href": href}, "parquet": named}
+    server = Server(json_response(200, body), redirect(), parquet(FILE))
+    with make(server) as transport:
+        data = fetch_version(transport, DATASET)
+    assert str(server.requests[1].url) == f"{ORIGIN}{href}"
+    assert_version(data)
+
+
 def test_a_file_that_misses_its_digest_raises() -> None:
     server = Server(json_response(200, facts()), redirect(), parquet(b"other"))
     with make(server) as transport:

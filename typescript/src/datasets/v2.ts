@@ -9,8 +9,8 @@
  * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
  * just-built version answers with its facts. It answers in one of three ways:
  *
- * - 200 or 201 carries the version's facts, whose `files.parquet.href` names the rows URL of
- *   the canonical Parquet;
+ * - 200 or 201 carries the version's facts. Their canonical Parquet is the `files.frame` entry
+ *   when they list one, else `files.parquet`, and its `href` names the rows URL;
  * - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with `Prefer: wait=N` until
  *   it succeeds or fails. A succeeded job's `result.href` names the exact version, whose facts
  *   the fetch reads there, and the version request is never sent again. A failed job raises its
@@ -18,8 +18,8 @@
  * - a problem raises.
  *
  * The rows URL answers 302 to a signed URL, which `Transport.fetchSigned` fetches with no client
- * header when it is on the storage host. The file must hash to the facts'
- * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
+ * header when it is on the storage host. The file must hash to that
+ * entry's `sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
  * `fetchVersions` fetches several versions, one after another under one deadline, into one
  * Dataset of a member each. A 308 from any of these routes is followed with the same method and
  * body, at most `MOVES_MAX` times. `servedIdentity` reads the version the facts must name from the
@@ -306,15 +306,19 @@ export function servedIdentity(
   return { dataset, version };
 }
 
-/** The rows URL and SHA-256 hex of the facts' canonical Parquet. */
-function parquetOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
-  const entry = objectAt(objectAt(facts["files"])["parquet"]);
+/**
+ * The rows URL and SHA-256 hex of the facts' canonical Parquet: the `frame` file when the facts
+ * list one, where `parquet` has names and extra columns, else the `parquet` file.
+ */
+function canonicalOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
+  const files = objectAt(facts["files"]);
+  const format = "frame" in files ? "frame" : "parquet";
+  const entry = objectAt(files[format]);
   const href = entry["href"];
   const sha256 = entry["sha256"];
   if (typeof href !== "string" || typeof sha256 !== "string") {
     throw clientError("contract_violation", {
-      detail:
-        "The version's facts list no Parquet file with an href and a sha256 at /files/parquet.",
+      detail: `The version's facts list no Parquet file with an href and a sha256 at /files/${format}.`,
       traceId: traceIdOf(sent.response.headers),
     });
   }
@@ -867,7 +871,7 @@ async function memberOf(
   movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  let { href, sha256 } = parquetOf(facts, sent);
+  let { href, sha256 } = canonicalOf(facts, sent);
   noteWarnings(
     transport,
     { manifest: factsManifest(facts), traceId: traceIdOf(sent.response.headers) },
@@ -886,7 +890,7 @@ async function memberOf(
     if (rebuilt.version !== served.version) {
       throw rebuiltElsewhere(rebuild.expired, served, rebuilt.version);
     }
-    ({ href, sha256 } = parquetOf(facts, rebuiltSent));
+    ({ href, sha256 } = canonicalOf(facts, rebuiltSent));
     data = await rows(transport, transport.originUrl(href), call);
   }
   const digest = await digestOf(data);
