@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- A `/v2` fetch downloads a version's canonical Parquet from the `frame` file when the version's facts list one, and from the `parquet` file otherwise. `fileUrl` links the same file for a Parquet member in the frame layout.
 - In v2 mode a `share(..., { replace })` or `snapshot` whose `PATCH` answers 204, the change stored with no component in the reply, reads the page and returns it. An error from that read says DFO stored the change. `Transport.request` takes `noContent`, which returns a 204 with a null body.
 - In v2 mode a card title longer than 120 characters throws `InvalidRequestError` (`invalid_argument`) before any request. `share` with `latest: true` of a card whose title is longer, as a card moved from v1 can have, throws the same before any write, because the live copy it would make cannot take the title. `share` with `latest: false` shows such a card.
 - In v2 mode `share` with `latest: false` and one card over 2 MiB, which the page's read leaves as its id, links that slot to the drawing the create named. A second such card, or cards that together pass 2 MiB, makes the read answer 422 `select_limit_exceeded`, and the error names the page. `snapshot(page)` of an existing live page leaves such a slot out of `dataUrls`.

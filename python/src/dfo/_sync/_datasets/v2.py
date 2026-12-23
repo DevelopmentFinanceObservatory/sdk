@@ -9,18 +9,19 @@ come from the version request (`POST /v2/datasets/{id}/versions`) sends the body
 is nearer. It names no `format`, so a stored or just-built version answers with
 its facts. It answers in one of three ways:
 
-- 200 or 201 carries the version's facts, whose `files.parquet.href` names the
-  rows URL of the canonical Parquet;
+- 200 or 201 carries the version's facts. Their canonical Parquet is the
+  `files.frame` entry when they list one, else `files.parquet`, and its `href`
+  names the rows URL;
 - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with
   `Prefer: wait=N` until it succeeds or fails. A succeeded job's `result.href`
   names the exact version, whose facts the fetch reads there, and the version
   request is never sent again. A failed job raises its problem;
 - a problem raises.
 
-The rows URL (`GET .../versions/{cv}/data?format=parquet`) answers 302 to a
+The rows URL (`GET .../versions/{cv}/data?format=`) answers 302 to a
 signed URL, which `Transport.download` fetches with no client header when
-it is on the storage host. The file must hash to the facts'
-`files.parquet.sha256`. `dataset_from_versions` makes the `Dataset` from the
+it is on the storage host. The file must hash to that entry's
+`sha256`. `dataset_from_versions` makes the `Dataset` from the
 facts and the file. `fetch_versions` fetches several versions, one after
 another under one deadline, into one Dataset of a member each. A 308 from any of these routes is followed with the same method
 and body, at most `_MOVES_MAX` times. `served_identity` reads the version the
@@ -78,7 +79,7 @@ from dfo._core.refusals import (
     trace_id_of,
 )
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
+from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError, Rendering
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
@@ -92,9 +93,6 @@ from dfo._generated.error_map import ACTIONS
 from dfo._http.hooks import sync_offload
 from dfo._sync._datasets.fetch import note_warnings
 from dfo._sync._http.transport import Transport
-
-# The file a `/v2` fetch downloads: the canonical Parquet.
-_FORMAT = "parquet"
 
 # The longest `Prefer: wait` the contract takes, in seconds.
 WAIT_MAX_S = 60
@@ -249,21 +247,31 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
-def _parquet(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
-    """The rows URL and SHA-256 hex of the facts' canonical Parquet.
+def _canonical_format(files: Mapping[str, Any]) -> str:
+    """The format of the file in a version's `files` that holds its canonical
+    Parquet: `frame` when listed, where `parquet` has names and extra columns,
+    else `parquet`."""
+    return "frame" if "frame" in files else "parquet"
+
+
+def _canonical(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+    """The rows URL and SHA-256 hex of the facts' canonical Parquet
+    (`_canonical_format`).
 
     Raises:
-        ContractError: The facts list no Parquet file with an `href` and a
-            `sha256` (`contract_violation`).
+        ContractError: That entry has no `href` or no `sha256`
+            (`contract_violation`).
     """
-    entry = _object_at(facts.get("files")).get(_FORMAT)
-    href = _object_at(entry).get("href")
-    sha256 = _object_at(entry).get("sha256")
+    files = _object_at(facts.get("files"))
+    file_format = _canonical_format(files)
+    entry = _object_at(files.get(file_format))
+    href = entry.get("href")
+    sha256 = entry.get("sha256")
     if not isinstance(href, str) or not isinstance(sha256, str):
         raise client_error(
             CONTRACT_VIOLATION,
             "The version's facts list no Parquet file with an href and a sha256 "
-            "at /files/parquet",
+            f"at /files/{file_format}",
             trace_id=trace_id_of(response),
         )
     return href, sha256
@@ -626,23 +634,28 @@ def version_file_url(
     base: str,
     dataset_id: str,
     version: str,
-    file_format: str,
+    rendering: Rendering,
     *,
     deadline: float | None,
 ) -> str:
-    """The URL of a stored version's file in `file_format`, under the v2 URL
-    `base`. One read of the version's facts finds the ids the server holds it
-    under, and nothing is built or kept.
+    """The URL of a stored version's file in `rendering`, under the v2 URL
+    `base`: the bundle, or the file in its format. A Parquet rendering in the
+    frame layout links the canonical Parquet (`_canonical_format`). One read of
+    the version's facts finds the ids the server holds it under, and nothing is
+    built or kept.
 
     Raises:
         NotFoundError: DFO holds no such version, or the version's facts list no
-            file in `file_format` (`not_found`).
+            such file (`not_found`).
         VersionUnavailableError: The version expired or was withdrawn.
     """
     facts, response, served = _stored_facts(
         transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
     )
     files = _object_at(facts.get("files"))
+    file_format = "bundle" if rendering.bundle else rendering.format
+    if file_format == "parquet" and rendering.layout == "frame":
+        file_format = _canonical_format(files)
     if file_format not in files:
         raise NotFoundError(
             f"{served.dataset} at {served.version} has no {file_format} file to link "
@@ -759,7 +772,7 @@ def _member(
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    href, sha256 = _parquet(facts, response)
+    href, sha256 = _canonical(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     try:
         data = _rows(transport, transport.origin_url(href), deadline)
@@ -774,7 +787,7 @@ def _member(
         rebuilt = served_identity(response, facts)
         if rebuilt.version != served.version:
             raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
-        href, sha256 = _parquet(facts, response)
+        href, sha256 = _canonical(facts, response)
         data = _rows(transport, transport.origin_url(href), deadline)
     fetched_at = fetch_time()
     digest = sync_offload(sha256_digest, data)

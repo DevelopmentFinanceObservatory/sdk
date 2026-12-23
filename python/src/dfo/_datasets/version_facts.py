@@ -107,8 +107,8 @@ def member_from_facts(
 
     Args:
         facts: The version's facts, as route 8 or route 10 served them.
-        data: The canonical Parquet's bytes, already checked against the facts'
-            `files.parquet.sha256`.
+        data: The canonical Parquet's bytes, already checked against the
+            `sha256` the facts give them.
         digest: The SHA-256 of `data`, `sha256:<hex>`.
         fetched_at: When `data` left the server.
 
@@ -175,8 +175,8 @@ def dataset_from_facts(
 
     Args:
         facts: The version's facts, as route 8 or route 10 served them.
-        data: The canonical Parquet's bytes, already checked against the facts'
-            `files.parquet.sha256`.
+        data: The canonical Parquet's bytes, already checked against the
+            `sha256` the facts give them.
         digest: The SHA-256 of `data`, `sha256:<hex>`.
         fetched_at: When `data` left the server.
         caller: The fetching client's hint name, `client` or `dfo`.

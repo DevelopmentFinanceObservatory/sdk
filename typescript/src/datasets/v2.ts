@@ -9,8 +9,8 @@
  * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
  * just-built version answers with its facts. It answers in one of three ways:
  *
- * - 200 or 201 carries the version's facts, whose `files.parquet.href` names the rows URL of
- *   the canonical Parquet;
+ * - 200 or 201 carries the version's facts. Their canonical Parquet is the `files.frame` entry
+ *   when they list one, else `files.parquet`, and its `href` names the rows URL;
  * - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with `Prefer: wait=N` until
  *   it succeeds or fails. A succeeded job's `result.href` names the exact version, whose facts
  *   the fetch reads there, and the version request is never sent again. A failed job raises its
@@ -18,8 +18,8 @@
  * - a problem raises.
  *
  * The rows URL answers 302 to a signed URL, which `Transport.fetchSigned` fetches with no client
- * header when it is on the storage host. The file must hash to the facts'
- * `files.parquet.sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
+ * header when it is on the storage host. The file must hash to that
+ * entry's `sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
  * `fetchVersions` fetches several versions, one after another under one deadline, into one
  * Dataset of a member each. A 308 from any of these routes is followed with the same method and
  * body, at most `MOVES_MAX` times. `servedIdentity` reads the version the facts must name from the
@@ -66,7 +66,7 @@ import {
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
-import type { VersionRefMember } from "../core/ref.ts";
+import type { Rendering, VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import type { Gap } from "../search/answer.ts";
@@ -306,15 +306,24 @@ export function servedIdentity(
   return { dataset, version };
 }
 
-/** The rows URL and SHA-256 hex of the facts' canonical Parquet. */
-function parquetOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
-  const entry = objectAt(objectAt(facts["files"])["parquet"]);
+/**
+ * The format of the file in a version's `files` that holds its canonical Parquet: `frame` when
+ * listed, where `parquet` has names and extra columns, else `parquet`.
+ */
+function canonicalFormat(files: Record<string, unknown>): "frame" | "parquet" {
+  return "frame" in files ? "frame" : "parquet";
+}
+
+/** The rows URL and SHA-256 hex of the facts' canonical Parquet (`canonicalFormat`). */
+function canonicalOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
+  const files = objectAt(facts["files"]);
+  const format = canonicalFormat(files);
+  const entry = objectAt(files[format]);
   const href = entry["href"];
   const sha256 = entry["sha256"];
   if (typeof href !== "string" || typeof sha256 !== "string") {
     throw clientError("contract_violation", {
-      detail:
-        "The version's facts list no Parquet file with an href and a sha256 at /files/parquet.",
+      detail: `The version's facts list no Parquet file with an href and a sha256 at /files/${format}.`,
       traceId: traceIdOf(sent.response.headers),
     });
   }
@@ -746,10 +755,12 @@ async function storedFacts(
 }
 
 /**
- * The URL of a stored version's file in `format`, under the v2 URL `base`. One read of the
- * version's facts finds the ids the server holds it under, and nothing is built or kept.
+ * The URL of a stored version's file in `rendering`, under the v2 URL `base`: the bundle, or the
+ * file in its format. A Parquet rendering in the frame layout links the canonical Parquet
+ * (`canonicalFormat`). One read of the version's facts finds the ids the server holds it under, and
+ * nothing is built or kept.
  *
- * @throws {NotFoundError} DFO holds no such version, or the version's facts list no file in `format`
+ * @throws {NotFoundError} DFO holds no such version, or the version's facts list no such file
  *   (`not_found`).
  * @throws {VersionUnavailableError} The version expired or was withdrawn.
  */
@@ -757,11 +768,14 @@ export async function versionFileUrl(
   transport: Transport,
   base: URL,
   requested: VersionRefMember,
-  format: string,
+  { bundle, format: rendered, layout }: Rendering,
   call: V2Call,
 ): Promise<string> {
   const { facts, sent, served } = await storedFacts(transport, base, requested, call);
-  const files = Object.keys(objectAt(facts["files"]));
+  const listed = objectAt(facts["files"]);
+  const files = Object.keys(listed);
+  let format: string = bundle ? "bundle" : rendered;
+  if (format === "parquet" && layout === "frame") format = canonicalFormat(listed);
   if (!files.includes(format)) {
     throw new NotFoundError({
       code: serverCode("not_found"),
@@ -867,7 +881,7 @@ async function memberOf(
   movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  let { href, sha256 } = parquetOf(facts, sent);
+  let { href, sha256 } = canonicalOf(facts, sent);
   noteWarnings(
     transport,
     { manifest: factsManifest(facts), traceId: traceIdOf(sent.response.headers) },
@@ -886,7 +900,7 @@ async function memberOf(
     if (rebuilt.version !== served.version) {
       throw rebuiltElsewhere(rebuild.expired, served, rebuilt.version);
     }
-    ({ href, sha256 } = parquetOf(facts, rebuiltSent));
+    ({ href, sha256 } = canonicalOf(facts, rebuiltSent));
     data = await rows(transport, transport.originUrl(href), call);
   }
   const digest = await digestOf(data);

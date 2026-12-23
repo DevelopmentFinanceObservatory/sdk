@@ -396,8 +396,9 @@ export class Client {
    * rendering the member was built in, so it serves the same table. The call reads the version's
    * manifest once to check the version is pinned.
    *
-   * With `componentApi: "v2"` the URL is the version's file under `/v2`, in the member's format. The
-   * call reads the version once and keeps nothing. The link works for as long as DFO holds the
+   * With `componentApi: "v2"` the URL is the version's file under `/v2`, in the member's format. A
+   * Parquet member in the frame layout links the version's canonical Parquet, the `frame` file
+   * where the version lists one. The call reads the version once and keeps nothing. The link works for as long as DFO holds the
    * version, and answers 410 once the version expires. `client.pin(data)` or `client.cite(data)`
    * makes the version permanent, and the link with it.
    *
