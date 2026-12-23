@@ -79,7 +79,7 @@ from dfo._core.refusals import (
     trace_id_of,
 )
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError
+from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError, Rendering
 from dfo._datasets.build import check_strict, response_json
 from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import Dataset, FetchedMember, fetch_time
@@ -247,17 +247,23 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
+def _canonical_format(files: Mapping[str, Any]) -> str:
+    """The format of the file in a version's `files` that holds its canonical
+    Parquet: `frame` when listed, where `parquet` has names and extra columns,
+    else `parquet`."""
+    return "frame" if "frame" in files else "parquet"
+
+
 def _canonical(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
-    """The rows URL and SHA-256 hex of the facts' canonical Parquet: the `frame`
-    file when the facts list one, where `parquet` has names and extra columns,
-    else the `parquet` file.
+    """The rows URL and SHA-256 hex of the facts' canonical Parquet
+    (`_canonical_format`).
 
     Raises:
         ContractError: That entry has no `href` or no `sha256`
             (`contract_violation`).
     """
     files = _object_at(facts.get("files"))
-    file_format = "frame" if "frame" in files else "parquet"
+    file_format = _canonical_format(files)
     entry = _object_at(files.get(file_format))
     href = entry.get("href")
     sha256 = entry.get("sha256")
@@ -628,23 +634,28 @@ def version_file_url(
     base: str,
     dataset_id: str,
     version: str,
-    file_format: str,
+    rendering: Rendering,
     *,
     deadline: float | None,
 ) -> str:
-    """The URL of a stored version's file in `file_format`, under the v2 URL
-    `base`. One read of the version's facts finds the ids the server holds it
-    under, and nothing is built or kept.
+    """The URL of a stored version's file in `rendering`, under the v2 URL
+    `base`: the bundle, or the file in its format. A Parquet rendering in the
+    frame layout links the canonical Parquet (`_canonical_format`). One read of
+    the version's facts finds the ids the server holds it under, and nothing is
+    built or kept.
 
     Raises:
         NotFoundError: DFO holds no such version, or the version's facts list no
-            file in `file_format` (`not_found`).
+            such file (`not_found`).
         VersionUnavailableError: The version expired or was withdrawn.
     """
     facts, response, served = _stored_facts(
         transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
     )
     files = _object_at(facts.get("files"))
+    file_format = "bundle" if rendering.bundle else rendering.format
+    if file_format == "parquet" and rendering.layout == "frame":
+        file_format = _canonical_format(files)
     if file_format not in files:
         raise NotFoundError(
             f"{served.dataset} at {served.version} has no {file_format} file to link "

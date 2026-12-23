@@ -66,7 +66,7 @@ import {
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
-import type { VersionRefMember } from "../core/ref.ts";
+import type { Rendering, VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import type { Gap } from "../search/answer.ts";
@@ -307,12 +307,17 @@ export function servedIdentity(
 }
 
 /**
- * The rows URL and SHA-256 hex of the facts' canonical Parquet: the `frame` file when the facts
- * list one, where `parquet` has names and extra columns, else the `parquet` file.
+ * The format of the file in a version's `files` that holds its canonical Parquet: `frame` when
+ * listed, where `parquet` has names and extra columns, else `parquet`.
  */
+function canonicalFormat(files: Record<string, unknown>): "frame" | "parquet" {
+  return "frame" in files ? "frame" : "parquet";
+}
+
+/** The rows URL and SHA-256 hex of the facts' canonical Parquet (`canonicalFormat`). */
 function canonicalOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
   const files = objectAt(facts["files"]);
-  const format = "frame" in files ? "frame" : "parquet";
+  const format = canonicalFormat(files);
   const entry = objectAt(files[format]);
   const href = entry["href"];
   const sha256 = entry["sha256"];
@@ -750,10 +755,12 @@ async function storedFacts(
 }
 
 /**
- * The URL of a stored version's file in `format`, under the v2 URL `base`. One read of the
- * version's facts finds the ids the server holds it under, and nothing is built or kept.
+ * The URL of a stored version's file in `rendering`, under the v2 URL `base`: the bundle, or the
+ * file in its format. A Parquet rendering in the frame layout links the canonical Parquet
+ * (`canonicalFormat`). One read of the version's facts finds the ids the server holds it under, and
+ * nothing is built or kept.
  *
- * @throws {NotFoundError} DFO holds no such version, or the version's facts list no file in `format`
+ * @throws {NotFoundError} DFO holds no such version, or the version's facts list no such file
  *   (`not_found`).
  * @throws {VersionUnavailableError} The version expired or was withdrawn.
  */
@@ -761,11 +768,14 @@ export async function versionFileUrl(
   transport: Transport,
   base: URL,
   requested: VersionRefMember,
-  format: string,
+  { bundle, format: rendered, layout }: Rendering,
   call: V2Call,
 ): Promise<string> {
   const { facts, sent, served } = await storedFacts(transport, base, requested, call);
-  const files = Object.keys(objectAt(facts["files"]));
+  const listed = objectAt(facts["files"]);
+  const files = Object.keys(listed);
+  let format: string = bundle ? "bundle" : rendered;
+  if (format === "parquet" && layout === "frame") format = canonicalFormat(listed);
   if (!files.includes(format)) {
     throw new NotFoundError({
       code: serverCode("not_found"),

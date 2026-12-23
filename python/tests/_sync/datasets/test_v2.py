@@ -577,11 +577,20 @@ def test_rows_redirect_to_another_host_requests_nothing() -> None:
     assert calls(server) == [f"POST {VERSIONS}", f"GET {ROWS}?format=parquet"]
 
 
-@pytest.mark.off_contract(
+_LISTS_FRAME = pytest.mark.off_contract(
     "the pinned contract lists no `frame` file",
     paths=(f"POST /v2/datasets/{DATASET}/versions",),
 )
-@pytest.mark.parametrize("form", ["parquet_only", "named_parquet", "pending_parquet"])
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "parquet_only",
+        pytest.param("named_parquet", marks=_LISTS_FRAME),
+        pytest.param("pending_parquet", marks=_LISTS_FRAME),
+    ],
+)
 def test_the_canonical_file_is_the_one_the_facts_list(form: str) -> None:
     body = facts()
     canonical = body["files"]["parquet"]

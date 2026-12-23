@@ -789,18 +789,29 @@ const files = {
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 
-for (const format of ["parquet", "csv"] as const) {
+for (const { format, layout, listed, linked } of [
+  { format: "parquet", layout: "frame", listed: false, linked: "parquet" },
+  { format: "csv", layout: "frame", listed: false, linked: "csv" },
+  { format: "parquet", layout: "frame", listed: true, linked: "frame" },
+  { format: "parquet", layout: undefined, listed: true, linked: "parquet" },
+  { format: "csv", layout: "frame", listed: true, linked: "csv" },
+] as const) {
   for (const moved of [false, true]) {
-    test(`fileUrl links the ${format} file of a ${moved ? "moved" : "held"} version and writes nothing`, async () => {
+    test(`fileUrl links the ${linked} file of a ${moved ? "moved" : "held"} version for a ${layout ?? "long"} ${format} member${listed ? " when frame is listed" : ""}`, async () => {
       const server = new PageServer();
       const dataset = moved ? `spec_${"9".repeat(32)}` : member.spec.spec_id;
       const id = moved ? latest : member.contentVersion;
       const path = `/v2/datasets/${dataset}/versions/${id}`;
+      const held = listed ? { ...files, frame: { href: "f", state: "pending" } } : files;
+      const reply = () => Response.json(versionFacts(dataset, id, { files: held }));
       server.versions.set(memberPath, moves(path));
-      server.versions.set(path, () => Response.json(versionFacts(dataset, id, { files })));
-      const reading = { ...member, rendering: { ...member.rendering, format } };
-      const url = await server.client().fileUrl(reading);
-      assert.equal(url, `${site}${path}/data?format=${format}`);
+      server.versions.set(
+        path,
+        listed ? () => offContract("the pinned contract lists no `frame` file", reply()) : reply,
+      );
+      const rendering = { format, bundle: false, ...(layout === undefined ? {} : { layout }) };
+      const url = await server.client().fileUrl({ ...member, rendering });
+      assert.equal(url, `${site}${path}/data?format=${linked}`);
       assert.deepEqual(server.writes, []);
       assert.equal(server.bodies.size, 0);
     });

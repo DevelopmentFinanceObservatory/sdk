@@ -861,21 +861,38 @@ async def test_unshare_by_url_withdraws_the_page_alone() -> None:
     assert server.pages == [] and server.writes.count("DELETE card") == 0
 
 
-def facts(dataset_id: str, version: str) -> httpx2.Response:
+def facts(dataset_id: str, version: str, *more: str) -> httpx2.Response:
     files = {
-        "csv": {"href": "c", "state": "pending"},
-        "parquet": {"href": "p", "state": "pending"},
+        name: {"href": name, "state": "pending"} for name in ("csv", "parquet", *more)
     }
     return httpx2.Response(200, json=version_facts(dataset_id, version, files=files))
 
 
-@pytest.mark.parametrize("file_format", ["parquet", "csv"])
+_FRAME_LISTED = pytest.mark.off_contract(
+    "the pinned contract lists no `frame` file", paths=("GET /v2/datasets/*",)
+)
+
+
+@pytest.mark.parametrize(
+    ("file_format", "layout", "listed", "linked"),
+    [
+        ("parquet", "frame", (), "parquet"),
+        ("csv", "frame", (), "csv"),
+        pytest.param("parquet", "frame", ("frame",), "frame", marks=_FRAME_LISTED),
+        pytest.param("parquet", None, ("frame",), "parquet", marks=_FRAME_LISTED),
+        pytest.param("csv", "frame", ("frame",), "csv", marks=_FRAME_LISTED),
+    ],
+)
 @pytest.mark.parametrize("moved", [False, True])
 async def test_file_url_links_the_version_and_writes_nothing(
-    file_format: str, moved: bool
+    file_format: str,
+    layout: str | None,
+    listed: tuple[str, ...],
+    linked: str,
+    moved: bool,
 ) -> None:
     (member,) = dataset().members
-    rendering = dataclasses.replace(member.rendering, format=file_format)
+    rendering = dataclasses.replace(member.rendering, format=file_format, layout=layout)
     member = dataclasses.replace(member, rendering=rendering)
     asked = f"/v2/datasets/{member.spec.spec_id}/versions/{member.content_version}"
     kept = f"spec_{'9' * 32}"
@@ -883,13 +900,13 @@ async def test_file_url_links_the_version_and_writes_nothing(
     server = PageServer()
     server.versions[asked] = httpx2.Response(308, headers={"Location": path})
     server.versions[path] = (
-        facts(kept, LATEST)
+        facts(kept, LATEST, *listed)
         if moved
-        else facts(member.spec.spec_id, member.content_version)
+        else facts(member.spec.spec_id, member.content_version, *listed)
     )
     async with server.client() as api:
         url = await api.file_url(member)
-    assert url == f"{SITE}{path}/data?format={file_format}"
+    assert url == f"{SITE}{path}/data?format={linked}"
     assert server.writes == [] and server.bodies == {}
 
 

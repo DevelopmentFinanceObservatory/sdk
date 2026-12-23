@@ -153,7 +153,9 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
     """The URL of a pinned member's file, in the rendering it was built in.
 
     With `component_api="v2"`, the URL of the version's file in the member's
-    format, for as long as DFO holds the version.
+    format, for as long as DFO holds the version. A Parquet member in the frame
+    layout links the version's canonical Parquet, the `frame` file where the
+    version lists one.
 
     Raises:
         VersionNotPinnedError: The version is not pinned (`version_not_pinned`),
@@ -171,13 +173,12 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version
     if transport.component_base_url is not None:
-        rendering = reading.rendering
         return await version_file_url(
             transport,
             transport.component_base_url,
             spec_id,
             content_version,
-            "bundle" if rendering.bundle else rendering.format,
+            reading.rendering,
             deadline=transport.deadline(transport.timeout),
         )
     manifest, trace_id = await stored_manifest(
