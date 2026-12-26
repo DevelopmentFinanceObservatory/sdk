@@ -15,7 +15,6 @@ print(answer)
 data = answer.fetch()
 df = data.to_pandas()
 
-growth = dfo.analysis.growth(data, window=(2015, 2024))
 share = dfo.share(dfo.cards.line(data, title="German ODA to Nigeria"), latest=True)
 print(share.url)
 ```
@@ -23,14 +22,14 @@ print(share.url)
 ```text
 Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
-https://developmentfinance.org/s/k3Qx8vTa
+https://developmentfinance.org/s/comp_00000000000000000000000001
 ```
 
-`dfo.analysis.growth` computes the change from 2015 to 2024 on DFO, as a fraction where 0.25 is a 25% rise. `dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data.
+`dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data.
 
 The package imports as `dfo` and needs Python 3.12 or later. It works without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
 
-The code blocks on this page run in order, as cells of one notebook.
+The default API base is `https://developmentfinance.org/v2`. To use the legacy API while it is available, call `dfo.configure(data_api="v1")` or pass a base URL ending in `/api/v1`. Legacy recipe replay and old saved refs require the legacy data API. For v2 refs, fetch the exact versions with `dfo.fetch(data.ref)`.
 
 ## Ask a question and read the answer
 
@@ -308,7 +307,7 @@ uv run ty check
 
 ## Publish components through v2
 
-Set `component_api="v2"` on `Client` or `dfo.configure`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. `cite` needs an account key: a guest's call raises `AuthenticationError`. In this mode `pin` also creates a citation, which makes the version permanent. `file_url` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+Cards and shares use the v2 component routes by default. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. `cite` needs an account key: a guest's call raises `AuthenticationError`. In this mode `pin` also creates a citation, which makes the version permanent. `file_url` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
 `snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
@@ -334,4 +333,4 @@ A sign-in changes the caller, and a key sent before it is new after it. When a g
 
 `data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
 
-A client without this option raises `invalid_argument` for a `comp_` page before any request, and the message names `component_api="v2"`.
+A client configured with `component_api="v1"` rejects a `comp_` page before any request. Use `component_api="v1"` for an unmapped legacy share while the old service is available.

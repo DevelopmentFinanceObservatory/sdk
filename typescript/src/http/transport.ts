@@ -164,14 +164,13 @@ export type TransportOptions = {
   readCredentialsFile?: CredentialsFileReader;
   /** Observes each long build as its polling starts. The contract replay reads its record. */
   onLongBuild?: (build: LongBuild) => void;
-  /** `v2` sends a dataset fetch by id through the `/v2` data path, and `v1` keeps it on
-   *  `/api/v1`. Unset, `DFO_DATA_API` from `env`, else `v1`. */
+  /** The dataset API. Unset, reads `DFO_DATA_API`, then uses v2 unless a legacy base path is configured. */
   dataApi?: DataApi | undefined;
   /** The URL `/v2` paths resolve under when `dataApi` is `v2`, on the base URL's origin. Unset,
    *  `DFO_V2_BASE_URL` from `env`, else the base URL's origin followed by `/v2`. */
   v2BaseUrl?: string | undefined;
-  /** `v2` posts `search` to `/v2/search/resolve`, and needs `dataApi` `v2`; `v1` keeps it on
-   *  `/api/v1`. Unset, `DFO_SEARCH_API` from `env`, else `v1`. */
+  /** `v2` posts `search` to `/v2/search/resolve` and requires `dataApi: "v2"`.
+   *  Unset, reads `DFO_SEARCH_API` and follows the client's API version by default. */
   searchApi?: SearchApi | undefined;
   componentApi?: DataApi | undefined;
   graphApi?: DataApi | undefined;
@@ -297,7 +296,7 @@ const AUTHORITY = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/;
  */
 /**
  * The URL `/v2` paths resolve under, or null for the `/api/v1` data path. `dataApi` left out
- * reads `DFO_DATA_API`, else takes `v1`. Under `v2` the URL is `v2BaseUrl`, else
+ * reads `DFO_DATA_API`, else uses `/v2` unless the configured base ends in `/api` or `/api/v1`. Under `v2` the URL is `v2BaseUrl`, else
  * `DFO_V2_BASE_URL`, else the base URL's origin followed by `/v2`. It must be on the base URL's
  * origin, so the key goes only where `baseUrl` sends it.
  *
@@ -309,9 +308,10 @@ function resolveV2BaseUrl(
   { dataApi, v2BaseUrl }: Pick<TransportOptions, "dataApi" | "v2BaseUrl">,
   baseUrl: URL,
   env: EnvReader,
+  legacyBase: boolean,
 ): URL | null {
-  const chosen: unknown = dataApi ?? env(DATA_API_VARIABLE);
-  if (chosen === undefined || chosen === "v1") return null;
+  const chosen: unknown = dataApi ?? (env(DATA_API_VARIABLE) || (legacyBase ? "v1" : "v2"));
+  if (chosen === "v1") return null;
   if (chosen !== "v2") {
     const name = dataApi === undefined ? DATA_API_VARIABLE : "dataApi";
     throw clientError("invalid_argument", {
@@ -319,7 +319,9 @@ function resolveV2BaseUrl(
     });
   }
   const url = resolveBaseUrl(
-    v2BaseUrl ?? env(V2_BASE_URL_VARIABLE) ?? `${baseUrl.origin}/v2`,
+    v2BaseUrl ??
+      env(V2_BASE_URL_VARIABLE) ??
+      (/\/v2\/*$/.test(baseUrl.pathname) ? baseUrl.href : `${baseUrl.origin}/v2`),
     "argument",
   );
   if (url.origin !== baseUrl.origin) {
@@ -337,10 +339,12 @@ function usesV2(
   option: DataApi | undefined,
   surface: "component" | "graph",
   env: EnvReader,
+  nativeData: boolean,
 ): boolean {
   const variable = `DFO_${surface.toUpperCase()}_API`;
   const chosen = option ?? env(variable);
-  if (chosen === undefined || chosen === "" || chosen === "v1") return false;
+  if (chosen === undefined || chosen === "") return nativeData;
+  if (chosen === "v1") return false;
   if (chosen === "v2") return true;
   const name = option === undefined ? variable : `${surface}Api`;
   throw clientError("invalid_argument", { detail: `${name} is "v1" or "v2".` });
@@ -348,7 +352,7 @@ function usesV2(
 
 /**
  * Whether `search` posts to `/v2/search/resolve`. `searchApi` left out reads `DFO_SEARCH_API`,
- * else takes `v1`. `v2` needs the `/v2` data path, so `v2BaseUrl` is the one `resolveV2BaseUrl`
+ * else uses the data API version. `v2` needs the `/v2` data path, so `v2BaseUrl` is the one `resolveV2BaseUrl`
  * gave, null when the client's data path is `/api/v1`.
  *
  * @throws {InvalidRequestError} `searchApi` or `DFO_SEARCH_API` is neither `v1` nor `v2`, or is
@@ -358,10 +362,12 @@ function resolveSearchApi(
   searchApi: SearchApi | undefined,
   v2BaseUrl: URL | null,
   env: EnvReader,
+  nativeDefault: boolean,
 ): boolean {
   const chosen: unknown = searchApi ?? env(SEARCH_API_VARIABLE);
   const name = searchApi === undefined ? SEARCH_API_VARIABLE : "searchApi";
-  if (chosen === undefined || chosen === "" || chosen === "v1") return false;
+  if (chosen === undefined || chosen === "") return nativeDefault;
+  if (chosen === "v1") return false;
   if (chosen !== "v2") {
     throw clientError("invalid_argument", {
       detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
@@ -1028,10 +1034,13 @@ export class Transport {
         options.baseUrl ?? fromEnv ?? DEFAULT_BASE_URL,
         this.baseUrlSource,
       );
-      this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, options.env ?? readProcessEnv);
       const environment = options.env ?? readProcessEnv;
-      const useComponents = usesV2(options.componentApi, "component", environment);
-      const useGraph = usesV2(options.graphApi, "graph", environment);
+      const legacyBase =
+        this.baseUrlSource !== "default" && /\/api(?:\/v1)?\/*$/.test(this.baseUrl.pathname);
+      this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, environment, legacyBase);
+      const nativeDefault = this.v2BaseUrl !== null && !legacyBase;
+      const useComponents = usesV2(options.componentApi, "component", environment, nativeDefault);
+      const useGraph = usesV2(options.graphApi, "graph", environment, nativeDefault);
       const surfaceUrl =
         useComponents || useGraph
           ? (this.v2BaseUrl ??
@@ -1039,6 +1048,7 @@ export class Transport {
               { dataApi: "v2", v2BaseUrl: options.v2BaseUrl },
               this.baseUrl,
               environment,
+              legacyBase,
             ))
           : null;
       this.componentBaseUrl = useComponents ? surfaceUrl : null;
@@ -1046,8 +1056,16 @@ export class Transport {
       this.searchV2 = resolveSearchApi(
         options.searchApi,
         this.v2BaseUrl,
-        options.env ?? readProcessEnv,
+        environment,
+        nativeDefault,
       );
+      if (
+        this.v2BaseUrl !== null &&
+        (this.baseUrl.pathname === "/" ||
+          trimTrailingSlashes(this.baseUrl.pathname) === this.v2BaseUrl.pathname)
+      ) {
+        this.baseUrl = new URL("/api/v1", this.baseUrl.origin);
+      }
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
       this.baseUrl = sharing.baseUrl;
@@ -1235,32 +1253,85 @@ export class Transport {
    *   or resolves outside the base URL's path (`invalid_argument`).
    */
   url(target: Target, query?: RequestOptions["query"]): URL {
-    let url: URL;
-    if (target.path === undefined) {
-      url = new URL(target.url, this.baseUrl.origin);
-    } else {
-      const base = trimTrailingSlashes(this.baseUrl.pathname);
-      const fault = controlFault(target.path);
-      if (fault !== null) {
-        throw clientError("invalid_argument", { detail: `The path holds ${fault}.` });
-      }
-      if (hasDotSegment(target.path.split(/[?#]/)[0] ?? "")) {
-        throw clientError("invalid_argument", {
-          detail: "The path holds a . or .. segment, which would leave the API's base path.",
-        });
-      }
-      url = new URL(`${base}/${target.path.replace(/^\//, "")}`, this.baseUrl.origin);
-      // A backstop for what the checks above miss, which keeps the URL under the base path.
-      if (url.origin !== this.baseUrl.origin || !url.pathname.startsWith(`${base}/`)) {
-        throw clientError("invalid_argument", {
-          detail: `The path ${JSON.stringify(target.path)} leaves the API's base path ${base || "/"}.`,
-        });
-      }
-    }
+    const url =
+      target.path === undefined
+        ? new URL(target.url, this.baseUrl.origin)
+        : this.pathUrl(target.path, this.baseUrl);
+    if (target.path !== undefined) this.checkLegacy(target.path);
+    this.checkLegacyUrl(url);
     for (const [name, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(name, String(value));
     }
     return url;
+  }
+
+  /** A caller's raw request resolves under the selected data API. */
+  rawUrl(path: string): URL {
+    return this.pathUrl(path, this.v2BaseUrl ?? this.baseUrl);
+  }
+
+  private pathUrl(path: string, root: URL): URL {
+    const base = trimTrailingSlashes(root.pathname);
+    const fault = controlFault(path);
+    if (fault !== null) {
+      throw clientError("invalid_argument", { detail: `The path holds ${fault}.` });
+    }
+    if (path.startsWith("/\\")) {
+      throw clientError("invalid_argument", { detail: "The path starts with an authority." });
+    }
+    if (hasDotSegment(path.split(/[?#]/)[0] ?? "")) {
+      throw clientError("invalid_argument", {
+        detail: "The path holds a . or .. segment, which would leave the API's base path.",
+      });
+    }
+    const url = new URL(`${base}/${path.replace(/^\//, "")}`, root.origin);
+    if (url.origin !== root.origin || !url.pathname.startsWith(`${base}/`)) {
+      throw clientError("invalid_argument", {
+        detail: `The path ${JSON.stringify(path)} leaves the API's base path ${base || "/"}.`,
+      });
+    }
+    return url;
+  }
+
+  private checkLegacy(path: string, fromServer = false): void {
+    const surface = path.split(/[/?#]/).filter(Boolean)[0];
+    const option =
+      surface === "presentation"
+        ? "component"
+        : surface === "search" || surface === "graph"
+          ? surface
+          : "data";
+    const native = {
+      component: this.componentBaseUrl !== null,
+      search: this.searchV2,
+      graph: this.graphBaseUrl !== null,
+      data: this.v2BaseUrl !== null,
+    }[option];
+    if (native) {
+      if (fromServer) {
+        throw clientError("contract_violation", {
+          detail: "The v2 response names a legacy API route.",
+        });
+      }
+      throw clientError("invalid_argument", {
+        detail: `This operation needs the legacy API. Set ${option}Api: "v1" to use it.`,
+      });
+    }
+  }
+
+  private checkLegacyUrl(url: URL): void {
+    if (url.origin !== this.baseUrl.origin) return;
+    let path: string;
+    try {
+      path = decodeURIComponent(url.pathname);
+    } catch (cause) {
+      throw clientError("contract_violation", {
+        detail: "The API URL has invalid percent encoding.",
+        cause,
+      });
+    }
+    const legacy = /^\/api(?:\/v1)?(?=\/|$)/.exec(path);
+    if (legacy !== null) this.checkLegacy(path.slice(legacy[0].length), true);
   }
 
   /** Sends a request and parses its JSON body, raising a `DfoError` for a refusal and
@@ -1419,6 +1490,7 @@ export class Transport {
           `is neither the API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
+    this.checkLegacyUrl(target);
     return target;
   }
 
@@ -1472,6 +1544,7 @@ export class Transport {
           `API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
+    this.checkLegacyUrl(ended);
     if (!follow && url.origin === this.baseUrl.origin) {
       this.#warnFromHeaders(response.headers, url, key);
     }
@@ -1555,6 +1628,7 @@ export class Transport {
                 "which is not the origin it was sent to.",
             });
           }
+          this.checkLegacyUrl(ended);
           this.#warnFromHeaders(response.headers, url, key);
           // Only a refusal's body is null, so a 2xx or redirect always has one.
           if (

@@ -44,9 +44,9 @@ import type { HeaderProvider, RawResponse } from "./http/transport.ts";
 import type { WarningHandler } from "./core/warnings.ts";
 
 export type ClientOptions = {
-  /** The API's base URL; a relative one, such as `/api/v1`, resolves against the page. Without
+  /** The API's base URL; a relative one, such as `/v2`, resolves against the page. Without
    *  one the client reads `DFO_BASE_URL` where the platform has a process environment, then uses
-   *  the public API, `https://developmentfinance.org/api/v1`. `String(client)` shows a base URL
+   *  the public API, `https://developmentfinance.org/v2`. `String(client)` shows a base URL
    *  other than the public API's, and names `DFO_BASE_URL` when it came from there. */
   baseUrl?: string;
   /** The key: a string, an `ApiKey`, or a function returning one; `false` for anonymous use.
@@ -85,22 +85,17 @@ export type ClientOptions = {
   onWarning?: WarningHandler;
   /** Sends a secret key from a browser page or worker, where every visitor can read it. */
   dangerouslyAllowBrowser?: boolean;
-  /** `"v2"` makes `fetch` of a dataset id, a `spec_` or `ops_` string, go through the `/v2` data
-   *  path and return the same `Dataset` a `/api/v1` fetch with `layout: "frame"` returns. Every
-   *  other target keeps the `/api/v1` path. Unset, the client reads `DFO_DATA_API`, else takes
-   *  `"v1"`. */
+  /** The dataset API. Unset, reads `DFO_DATA_API`, then uses v2 unless a legacy base path is configured. */
   dataApi?: "v1" | "v2";
-  /** The URL `/v2` paths resolve under when `dataApi` is `"v2"`, on the base URL's origin, such
-   *  as `https://developmentfinance.org/v2`. Unset, the client reads `DFO_V2_BASE_URL`, else
-   *  takes the base URL's origin followed by `/v2`. */
+  /** The v2 root, on the same origin as `baseUrl`. Unset, reads `DFO_V2_BASE_URL`,
+   *  then uses the base URL's origin followed by `/v2`. */
   v2BaseUrl?: string;
-  /** `"v2"` makes `search` post to `/v2/search/resolve` and read the `/v2` answer into the same
-   *  `Answer`, whose definite parts name dataset ids in `answer.datasets`. It needs `dataApi:
-   *  "v2"`. Unset, the client reads `DFO_SEARCH_API`, else takes `"v1"`. */
+  /** `"v2"` sends Search requests to `/v2/search/resolve` and requires `dataApi: "v2"`.
+   *  Unset, reads `DFO_SEARCH_API`, then follows the client's API version. */
   searchApi?: "v1" | "v2";
-  /** Use the v2 component routes for cards and shares. Defaults to DFO_COMPONENT_API or v1. */
+  /** Selects the component API. Unset, reads `DFO_COMPONENT_API`, then follows the client's API version. */
   componentApi?: "v1" | "v2";
-  /** Use the v2 node routes for graph lookups. Defaults to DFO_GRAPH_API or v1. */
+  /** Selects the graph API. Unset, reads `DFO_GRAPH_API`, then follows the client's API version. */
   graphApi?: "v1" | "v2";
 };
 
@@ -205,7 +200,7 @@ export class Client {
 
   /** The API's base URL, less any trailing slashes. */
   get baseUrl(): string {
-    return trimTrailingSlashes(this.#transport.baseUrl.href);
+    return trimTrailingSlashes((this.#transport.v2BaseUrl ?? this.#transport.baseUrl).href);
   }
 
   /** The client as `<Client https://…>`, naming its base URL, with `(from DFO_BASE_URL)` when
@@ -547,12 +542,11 @@ export class Client {
         detail: `${JSON.stringify(path)} is not a path on the API at ${this.baseUrl}.`,
       });
     }
-    // Refuses a path that leaves the base URL's path before any request.
-    transport.url({ path });
+    const url = transport.rawUrl(path);
     try {
       return await transport.requestRaw({
         method: method.toUpperCase(),
-        path,
+        url: url.href,
         deadline: transport.callDeadline(timeout),
         ...present({ query: params, json, signal }),
       });

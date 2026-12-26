@@ -44,14 +44,7 @@
  * deadline, the client's `timeout`, bounds the whole call.
  */
 
-import {
-  LegacyShareNotMappedError,
-  historyV2,
-  shareV2,
-  shownFrameV2,
-  snapshotV2,
-  withdrawV2,
-} from "./components.ts";
+import { historyV2, shareV2, shownFrameV2, snapshotV2, withdrawV2 } from "./components.ts";
 import {
   asOfMoment,
   Card,
@@ -276,18 +269,12 @@ export async function history(
   wait?: Wait,
 ): Promise<readonly Served[]> {
   if (transport.componentBaseUrl !== null) {
-    try {
-      return await historyV2(transport, target, wait?.deadline ?? transport.callDeadline());
-    } catch (error) {
-      if (!(error instanceof LegacyShareNotMappedError)) throw error;
-    }
+    return historyV2(transport, target, wait?.deadline ?? transport.callDeadline());
   }
   shareIdOf(target);
-  if (transport.componentBaseUrl === null) {
-    warnV1("history", "component", (warning) => {
-      transport.warn(warning);
-    });
-  }
+  warnV1("history", "component", (warning) => {
+    transport.warn(warning);
+  });
   const served: Served[] = [];
   for await (const page of historyPages(transport, target, wait)) served.push(...page);
   return Object.freeze(served);
@@ -332,21 +319,15 @@ export async function shownFrame(
   wait: Wait,
 ): Promise<ShownFrame> {
   if (transport.componentBaseUrl !== null) {
-    try {
-      return await shownFrameV2(transport, target, slot, asOf, wait.deadline);
-    } catch (error) {
-      if (!(error instanceof LegacyShareNotMappedError)) throw error;
-    }
+    return shownFrameV2(transport, target, slot, asOf, wait.deadline);
   }
   const shareId = shareIdOf(target);
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? undefined : asOfMoment(asOf);
   const read = `${SHARES_PATH}/${shareId}`;
-  if (transport.componentBaseUrl === null) {
-    warnV1("shownFrame", "component", (warning) => {
-      transport.warn(warning);
-    });
-  }
+  warnV1("shownFrame", "component", (warning) => {
+    transport.warn(warning);
+  });
   const shared = await transport.request({ path: read, ...within(wait) });
   const { count, live } = describing(shared.traceId, () =>
     readSlotCount(shared.body, `GET ${read}`),

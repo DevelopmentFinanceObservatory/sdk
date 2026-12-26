@@ -424,6 +424,7 @@ def fetch_version(
     version: str | None = None,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
+    deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, or the exact `version`, through the
     `/v2` data path.
@@ -438,6 +439,7 @@ def fetch_version(
             `DataWarning` in place of issuing each, as a `/api/v1` fetch does.
         timeout: The longest the fetch takes, in seconds, waits on the build
             and the download included; None waits as long as the build takes.
+        deadline: The deadline of a call that already selected the version.
 
     Returns:
         The version as a Dataset of one member in the frame layout, made by
@@ -458,7 +460,11 @@ def fetch_version(
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
     return fetch_versions(
-        transport, [(dataset_id, version)], strict=strict, timeout=timeout
+        transport,
+        [(dataset_id, version)],
+        strict=strict,
+        timeout=timeout,
+        deadline=deadline,
     )
 
 
@@ -468,6 +474,7 @@ def fetch_versions(
     *,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
+    deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch several dataset versions through the `/v2` data path, one after
     another, into one Dataset of a member each, in the order given.
@@ -479,6 +486,7 @@ def fetch_versions(
         strict: As for `fetch_version`.
         timeout: The longest the whole fetch takes, in seconds, every version
             included; None waits as long as the builds take.
+        deadline: The deadline of a call that already selected the versions.
 
     Returns:
         The versions as one Dataset in the frame layout. Several versions stack
@@ -501,7 +509,8 @@ def fetch_versions(
             INVALID_ARGUMENT,
             'A /v2 fetch needs a client built with data_api="v2"',
         )
-    deadline = transport.deadline(transport.call_timeout(timeout))
+    if deadline is CLIENT_TIMEOUT:
+        deadline = transport.deadline(transport.call_timeout(timeout))
     # Members keyed by the version the server served, so requests it moved to
     # one version make one member, which answers each and downloads its file once.
     members: dict[tuple[str, str], tuple[FetchedMember, tuple[str, str | None]]] = {}

@@ -140,10 +140,11 @@ export async function fileUrl(
 ): Promise<string> {
   const reading = readingOf(member);
   const { spec_id: specId } = reading.spec;
-  if (transport.componentBaseUrl !== null) {
+  const base = transport.v2BaseUrl ?? transport.componentBaseUrl;
+  if (base !== null) {
     return versionFileUrl(
       transport,
-      transport.componentBaseUrl,
+      base,
       { dataset: specId, version: reading.contentVersion },
       reading.rendering,
       { deadline: transport.callDeadline() },

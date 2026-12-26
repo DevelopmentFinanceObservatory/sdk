@@ -155,10 +155,16 @@ export async function fetchDataset(
     checkOptions(FETCH_OPTIONS, options);
   const narrowing = narrowingOf({ window, entities, facets });
   const conversion = { currency, priceBasis, baseYear };
+  const datasetId =
+    typeof target === "string"
+      ? target
+      : isRecord(target) && "spec_id" in target
+        ? checkedSpec(target).spec_id
+        : null;
   if (
-    typeof target === "string" &&
     transport.v2BaseUrl !== null &&
-    (SPEC_ID.test(target) || OPS_ID.test(target))
+    datasetId !== null &&
+    (SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))
   ) {
     const given = [
       ...givenOptions(narrowing, rest, conversion),
@@ -172,7 +178,7 @@ export async function fetchDataset(
         `A /v2 fetch of a dataset id takes strict, timeout and signal alone, not ${given.join(", ")}.`,
       );
     }
-    return fetchV2Version(transport, target, {
+    return fetchV2Version(transport, datasetId, {
       strict: rest.strict,
       timeout: rest.timeout,
       signal: rest.signal,
@@ -373,6 +379,14 @@ async function fetchShown(
   options: CallOptions,
   wait: Wait,
 ): Promise<Dataset> {
+  if (transport.v2BaseUrl !== null) {
+    return fetchV2Version(transport, shown.specId, {
+      version: shown.contentVersion,
+      strict: options.strict,
+      deadline: wait.deadline,
+      signal: options.signal,
+    });
+  }
   if (OPS_ID.test(shown.specId)) {
     return fetchComputedFrame(
       transport,

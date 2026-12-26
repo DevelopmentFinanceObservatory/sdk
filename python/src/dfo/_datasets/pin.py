@@ -172,10 +172,11 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
     """
     reading = _reading(member, transport.caller)
     spec_id, content_version = reading.spec.spec_id, reading.content_version
-    if transport.component_base_url is not None:
+    base = transport.v2_base_url or transport.component_base_url
+    if base is not None:
         return await version_file_url(
             transport,
-            transport.component_base_url,
+            base,
             spec_id,
             content_version,
             reading.rendering,

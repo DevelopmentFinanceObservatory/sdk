@@ -62,7 +62,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, NoReturn, Self
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import httpcore2
 import httpx2
@@ -261,6 +261,13 @@ class BaseUrl:
     source: BaseUrlSource
     in_clear: bool
 
+    @property
+    def legacy(self) -> bool:
+        """Whether the caller configured a legacy base path."""
+        return self.source != "default" and urlsplit(self.url).path.endswith(
+            ("/api", "/api/v1")
+        )
+
 
 def resolve_base_url(
     base_url: str | None, *, env: Mapping[str, str] | None = None
@@ -305,7 +312,8 @@ def resolve_v2_base_url(
 ) -> str | None:
     """The URL `/v2` paths resolve under, or None for the `/api/v1` data path.
 
-    `data_api` left out reads a non-empty `DFO_DATA_API`, else takes `v1`. Under
+    `data_api` left out reads a non-empty `DFO_DATA_API`, else uses v2 unless
+    the configured base ends in `/api` or `/api/v1`. Under
     `v2` the URL is `v2_base_url`, else a non-empty `DFO_V2_BASE_URL`, else the
     origin of `base` followed by `/v2`. The URL must be on the origin of `base`,
     so the key goes only where `base_url` sends it.
@@ -317,12 +325,17 @@ def resolve_v2_base_url(
     """
     variables = os.environ if env is None else env
     chosen = data_api if data_api is not None else variables.get(DATA_API_VARIABLE)
-    if chosen in (None, "", "v1"):
+    if not chosen:
+        chosen = "v1" if base.legacy else "v2"
+    if chosen == "v1":
         return None
     if chosen != "v2":
         name = "data_api" if data_api is not None else DATA_API_VARIABLE
         raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
-    url = v2_base_url or variables.get(V2_BASE_URL_VARIABLE) or f"{base.origin}/v2"
+    default_v2 = (
+        base.url if urlsplit(base.url).path.endswith("/v2") else f"{base.origin}/v2"
+    )
+    url = v2_base_url or variables.get(V2_BASE_URL_VARIABLE) or default_v2
     checked, origin = _split_base_url(url, "argument")
     if origin != base.origin:
         raise client_error(
@@ -337,11 +350,12 @@ def resolve_search_api(
     search_api: SearchApi | None,
     *,
     v2_base_url: str | None,
+    native_default: bool,
     env: Mapping[str, str] | None = None,
 ) -> bool:
     """Whether `search` posts to `/v2/search/resolve`.
 
-    `search_api` left out reads a non-empty `DFO_SEARCH_API`, else takes `v1`.
+    `search_api` left out reads a non-empty `DFO_SEARCH_API`, else uses the data API version.
     `v2` needs the `/v2` data path, so `v2_base_url` is the one
     `resolve_v2_base_url` gave, None when the client's data path is `/api/v1`.
 
@@ -355,7 +369,9 @@ def resolve_search_api(
         search_api if search_api is not None else variables.get(SEARCH_API_VARIABLE)
     )
     name = "search_api" if search_api is not None else SEARCH_API_VARIABLE
-    if chosen in (None, "", "v1"):
+    if chosen in (None, ""):
+        return native_default
+    if chosen == "v1":
         return False
     if chosen != "v2":
         raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
@@ -368,10 +384,12 @@ def resolve_search_api(
     return True
 
 
-def _surface_v2(option: str | None, surface: str) -> bool:
+def _surface_v2(option: str | None, surface: str, native_data: bool) -> bool:
     variable = f"DFO_{surface.upper()}_API"
     chosen = option if option is not None else os.environ.get(variable)
-    if chosen in (None, "", "v1"):
+    if chosen in (None, ""):
+        return native_data
+    if chosen == "v1":
         return False
     if chosen == "v2":
         return True
@@ -1113,14 +1131,14 @@ class Transport:
                 `dfo` for the default client behind `dfo.fetch`.
             data_api: `v2` sends a dataset fetch by id through the `/v2` data
                 path, and `v1` keeps it on `/api/v1`. Left out reads
-                `DFO_DATA_API`, then takes `v1`.
+                `DFO_DATA_API`, then uses v2 unless a legacy base path is configured.
             v2_base_url: The URL `/v2` paths resolve under when `data_api` is
                 `v2`, on the base URL's origin. Left out reads
                 `DFO_V2_BASE_URL`, then takes the base URL's origin followed
                 by `/v2`.
             search_api: `v2` sends `search` to `/v2/search/resolve`, and needs
                 `data_api` `v2`; `v1` keeps it on `/api/v1`. Left out reads
-                `DFO_SEARCH_API`, then takes `v1`.
+                `DFO_SEARCH_API`, then follows the client's API version.
 
         Raises:
             InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
@@ -1141,9 +1159,16 @@ class Transport:
         self._base_url_source = resolved.source
         self._in_clear = resolved.in_clear
         self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
-        self._search_v2 = resolve_search_api(search_api, v2_base_url=self._v2_base_url)
-        use_components = _surface_v2(component_api, "component")
-        use_graph = _surface_v2(graph_api, "graph")
+        if self._v2_base_url is not None and (
+            resolved.url in (resolved.origin, self._v2_base_url)
+        ):
+            self._base_url = f"{resolved.origin}/api/v1"
+        native_default = self._v2_base_url is not None and not resolved.legacy
+        self._search_v2 = resolve_search_api(
+            search_api, v2_base_url=self._v2_base_url, native_default=native_default
+        )
+        use_components = _surface_v2(component_api, "component", native_default)
+        use_graph = _surface_v2(graph_api, "graph", native_default)
         surface_url = (
             self._v2_base_url or resolve_v2_base_url("v2", v2_base_url, base=resolved)
             if use_components or use_graph
@@ -1361,8 +1386,27 @@ class Transport:
                     "fetch a signed URL with download()",
                     builtin=ValueError,
                 )
+            self._check_legacy_url(parts.path)
             return target
-        if not target.startswith("/"):
+        url = self._path_url(target, self._base_url)
+        self._check_legacy(parts.path)
+        return url
+
+    def raw_url(self, target: str) -> str:
+        """Resolve a caller's raw request under the selected data API."""
+        return self._path_url(target, self._v2_base_url or self._base_url)
+
+    @staticmethod
+    def _path_url(target: str, base: str) -> str:
+        if fault := control_fault(target):
+            raise client_error(INVALID_ARGUMENT, f"The request path holds {fault}")
+        parts = urlsplit(target)
+        if (
+            not target.startswith("/")
+            or target.startswith(("//", "/\\"))
+            or parts.scheme
+            or parts.netloc
+        ):
             raise client_error(
                 INVALID_ARGUMENT,
                 f"A request path starts with '/': {target!r}",
@@ -1375,7 +1419,32 @@ class Transport:
                 "would leave the API's base path",
                 builtin=ValueError,
             )
-        return self._base_url + target
+        return base + target
+
+    def _check_legacy(self, path: str, *, from_server: bool = False) -> None:
+        surface = path.lstrip("/").split("/", 1)[0]
+        if surface == "presentation":
+            option, native = "component", self.component_base_url is not None
+        elif surface == "search":
+            option, native = "search", self._search_v2
+        elif surface == "graph":
+            option, native = "graph", self.graph_base_url is not None
+        else:
+            option, native = "data", self._v2_base_url is not None
+        if native:
+            if from_server:
+                raise client_error(
+                    CONTRACT_VIOLATION, "The v2 response names a legacy API route"
+                )
+            raise client_error(
+                INVALID_ARGUMENT,
+                f'This operation needs the legacy API. Set {option}_api="v1" to use it',
+            )
+
+    def _check_legacy_url(self, path: str) -> None:
+        path = unquote(path)
+        if match := re.match(r"/api(?:/v1)?(?=/|$)", path):
+            self._check_legacy(path[match.end() :], from_server=True)
 
     def _attempt_bounds(
         self, timeout: float | None, deadline: float | None
@@ -1872,6 +1941,8 @@ class Transport:
             )
         _refuse_offline("the signed download")
         on_api = origin == self._origin
+        if on_api:
+            self._check_legacy_url(urlsplit(url).path)
         limit, attempt_end, bound = self._attempt_bounds(
             self._download_timeout, deadline
         )

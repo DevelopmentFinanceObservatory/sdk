@@ -149,26 +149,23 @@ class Client:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
-            data_api: `"v2"` makes `fetch` of a dataset id, a `spec_` or
-                `ops_` string, go through the `/v2` data path and return the
-                same `Dataset` a `/api/v1` fetch with `layout="frame"` returns.
-                Every other target keeps the `/api/v1` path.
-                None reads a non-empty `DFO_DATA_API`, else takes `"v1"`.
-            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
-                `"v2"`, on the base URL's origin, such as
-                `https://developmentfinance.org/v2`. None reads a non-empty
-                `DFO_V2_BASE_URL`, else takes the base URL's origin followed
-                by `/v2`.
-            search_api: `"v2"` makes `search` post to `/v2/search/resolve`
-                and read the `/v2` answer into the same `Answer`, whose
-                definite parts name dataset ids. It needs `data_api="v2"`.
-                None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
-            component_api: `"v2"` uses the component routes for cards and shares.
-                None uses `DFO_COMPONENT_API`, defaulting to `"v1"`.
-            graph_api: `"v2"` reads the StatVar table from the node routes. They
-                serve no typed lookups, so `lookup.resolve` and `lookup.node`
-                refuse a client built with it.
-                None uses `DFO_GRAPH_API`, defaulting to `"v1"`.
+            data_api: `"v2"` fetches datasets through `/v2` and returns
+                the canonical frame. `"v1"` uses the legacy routes. None
+                reads `DFO_DATA_API`, then uses v2 unless a legacy base path
+                is configured.
+            v2_base_url: The URL `/v2` paths resolve under, on the base URL's
+                origin. None reads `DFO_V2_BASE_URL`, then takes the base
+                URL's origin followed by `/v2`.
+            search_api: `"v2"` sends Search requests to `/v2/search/resolve`
+                and requires `data_api="v2"`. None reads `DFO_SEARCH_API`,
+                then follows the client's API version.
+            component_api: `"v2"` uses the component routes for cards and
+                shares. None reads `DFO_COMPONENT_API`, then follows the
+                client's API version.
+            graph_api: `"v2"` reads the StatVar table from the node routes.
+                `lookup.resolve` and `lookup.node` require legacy Graph.
+                None reads `DFO_GRAPH_API`, then follows the client's API
+                version.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -224,13 +221,14 @@ class Client:
     @property
     def base_url(self) -> str:
         """The API's base URL, without a trailing slash."""
-        return self._session.transport.base_url
+        transport = self._session.transport
+        return transport.v2_base_url or transport.base_url
 
     def __repr__(self) -> str:
         transport = self._session.transport
         source = transport.base_url_source
         origin = " (from DFO_BASE_URL)" if source == "environment" else ""
-        return f"<{type(self).__name__} {transport.base_url}{origin}>"
+        return f"<{type(self).__name__} {self.base_url}{origin}>"
 
     def with_options(
         self,
@@ -903,9 +901,10 @@ class Client:
                 f"request takes a path under the base URL, such as "
                 f"'/datasets/capabilities', not {path!r}",
             )
+        transport = self._session.transport
         try:
-            response = self._session.transport.request(
-                method, path, params=params, json=json
+            response = transport.request(
+                method, transport.raw_url(path), params=params, json=json
             )
         except DfoError as error:
             if (refusal := caller_refusal(error)) is error:

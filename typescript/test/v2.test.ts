@@ -235,6 +235,24 @@ const unkept = (members: Dataset["members"]) =>
   );
 
 describe("a /v2 fetch", () => {
+  for (const asSpec of [false, true]) {
+    test(`a default client fetches a dataset through /v2 (Spec: ${asSpec})`, async () => {
+      const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file(), json(facts()));
+      const client = clientOver(transportOf(fetch, { baseUrl: ORIGIN, dataApi: undefined }));
+      const data = await (asSpec
+        ? client.fetch({ ...POSTED, spec_id: DATASET })
+        : client.fetch(DATASET));
+      assert.equal(await client.fileUrl(data.members[0]!), ROWS);
+      assert.deepEqual(calls(seen), [
+        `POST ${VERSIONS}`,
+        `GET ${ROWS}`,
+        `GET ${SIGNED}`,
+        `GET ${VERSION_URL}`,
+      ]);
+      await assertVersion(data);
+    });
+  }
+
   for (const status of [200, 201]) {
     test(`follows ${status} facts to the canonical Parquet`, async () => {
       const { fetch, seen } = mockFetch(json(facts(), status), signedRedirect, file());
@@ -507,16 +525,18 @@ describe("a /v2 fetch", () => {
     assert.equal(data.members[0]!.spec.spec_id, DATASET);
   });
 
-  test("a rows 302 to another host is refused before any request", async () => {
-    const { fetch, seen } = mockFetch(
-      json(facts()),
-      moved("https://elsewhere.example/object", 302),
-      file(),
-    );
-    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
-    assert.equal(error.code, "contract_violation");
-    assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
-  });
+  for (const location of [
+    "https://elsewhere.example/object",
+    "/api/v1/files/legacy",
+    "/%61pi/v1/files/legacy",
+  ]) {
+    test(`a rows 302 to ${location} is refused before downloading`, async () => {
+      const { fetch, seen } = mockFetch(json(facts()), moved(location, 302), file());
+      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+      assert.equal(error.code, "contract_violation");
+      assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
+    });
+  }
 
   for (const form of ["parquet only", "a named parquet", "a pending parquet"]) {
     test(`reads the canonical file the facts list, with ${form}`, async () => {
@@ -1266,7 +1286,12 @@ describe("every DatasetRef the contract accepts", async () => {
       const client = clientOver(transportOf(fetch));
       if (!ref.members.every(isVersionMember)) {
         const error = await rejection(client.fetch(ref));
-        assert.ok(seen.length > 0, String(error));
+        assert.equal(error.code, "invalid_argument");
+        assert.equal(seen.length, 0);
+        const legacyServer = versionServer();
+        const legacy = clientOver(transportOf(legacyServer.fetch, { dataApi: "v1" }));
+        const refusal = await rejection(legacy.fetch(ref));
+        assert.ok(legacyServer.seen.length > 0, String(refusal));
         return;
       }
       const data = await client.fetch(ref);

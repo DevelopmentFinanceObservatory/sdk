@@ -31,7 +31,7 @@ const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
 
 /** A transport with no environment and no credentials file, so only `apiKey` supplies a key. */
 const transport = (options: TransportOptions): Transport =>
-  new Transport({ env: envFrom({}), readCredentialsFile: () => null, ...options });
+  new Transport({ env: envFrom({}), readCredentialsFile: () => null, dataApi: "v1", ...options });
 
 describe("requests to the API", () => {
   test("go under the base URL's path and carry the key, User-Agent and X-DFO-Client", async () => {

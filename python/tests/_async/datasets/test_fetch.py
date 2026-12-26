@@ -1556,7 +1556,11 @@ async def test_a_files_route_serving_the_file_reads_past_the_attempt_timeout(
     monkeypatch.setenv("NO_PROXY", "*")
     with trickling_server(chunks=6, every=0.1) as origin:
         async with AsyncTransport(
-            api_key=False, base_url=origin, attempt_timeout=0.3, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=0.3,
+            max_retries=0,
         ) as transport:
             data = await fetch_module.download(
                 transport, "/files/a", sha256_digest(bytes(range(6))), deadline=None

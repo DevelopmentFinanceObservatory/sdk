@@ -386,7 +386,11 @@ def test_a_files_route_body_reads_past_the_attempt_timeout_while_bytes_arrive(
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.3)
     with trickling_server(chunks=6, every=0.1) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=0.3, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=0.3,
+            max_retries=0,
         ) as transport:
             response = transport.request("GET", "/files/a", file=True)
     assert response.content == bytes(range(6))
@@ -400,7 +404,11 @@ def test_a_files_route_body_that_stalls_fails_retryably_at_the_stall_bound(
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.4)
     with stalling_server(first_chunk_after=0.1) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=5.0, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=5.0,
+            max_retries=0,
         ) as transport:
             start = time.monotonic()
             with pytest.raises(NetworkError) as caught:
@@ -423,6 +431,7 @@ def test_a_files_route_body_that_keeps_trickling_ends_at_its_bound(
         with Transport(
             api_key=False,
             base_url=origin,
+            data_api="v1",
             attempt_timeout=0.3 if single_attempt else 5.0,
             max_retries=0,
         ) as transport:
@@ -443,7 +452,11 @@ def test_a_body_that_stalls_after_its_first_chunk_raises_at_the_attempt_end(
     monkeypatch.setenv("NO_PROXY", "*")
     with stalling_server(first_chunk_after=0.4) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=0.6, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=0.6,
+            max_retries=0,
         ) as transport:
             start = time.monotonic()
             with pytest.raises(DfoTimeoutError) as caught:
@@ -513,7 +526,7 @@ def test_a_read_response_returns_its_connection_to_the_pool(
 ) -> None:
     monkeypatch.setenv("NO_PROXY", "*")
     with keep_alive_server() as (origin, accepted):
-        with Transport(api_key=False, base_url=origin) as transport:
+        with Transport(api_key=False, base_url=origin, data_api="v1") as transport:
             for _ in range(3):
                 transport.request("GET", "/datasets/schema")
     assert len(accepted) == 1

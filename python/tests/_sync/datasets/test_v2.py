@@ -564,10 +564,20 @@ def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
     assert got.members[0].spec.spec_id == DATASET
 
 
-def test_rows_redirect_to_another_host_requests_nothing() -> None:
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://elsewhere.example/object",
+        "/api/v1/files/legacy",
+        "/%61pi/v1/files/legacy",
+    ],
+)
+def test_rows_redirect_to_an_unallowed_route_requests_nothing(
+    location: str,
+) -> None:
     server = Server(
         json_response(200, facts()),
-        moved("https://elsewhere.example/object", 302),
+        moved(location, 302),
         parquet(FILE),
     )
     with make(server) as transport:
@@ -918,7 +928,7 @@ def _spec() -> Spec:
     )
 
 
-@pytest.mark.parametrize("data_api", [None, "v2"])
+@pytest.mark.parametrize("data_api", [None, "v1"])
 def test_a_spec_fetch_still_builds_on_api_v1(
     data_api: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -943,13 +953,30 @@ def test_a_v1_client_refuses_a_dataset_id_without_a_request() -> None:
     assert server.requests == []
 
 
-def test_a_v2_client_fetches_a_dataset_id_through_v2() -> None:
-    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
-    transport = make(server)
+@pytest.mark.parametrize("as_spec", [False, True])
+def test_a_client_fetches_a_dataset_through_v2_by_default(as_spec: bool) -> None:
+    server = Server(
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+        json_response(200, facts()),
+    )
+    transport = make(server, base_url=ORIGIN, data_api=None)
+    target = (
+        Spec(DATASET, posted_spec()["definition"], "A sentence.")
+        if as_spec
+        else DATASET
+    )
     client = Client._over(Session(transport, Cache(None, enabled=False)))
     with client:
-        got = client.fetch(DATASET)
-    assert calls(server)[0] == f"POST {VERSIONS}"
+        got = client.fetch(target)
+        assert client.file_url(got.members[0]) == f"{ROWS}?format=parquet"
+    assert calls(server) == [
+        f"POST {VERSIONS}",
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+        f"GET {VERSION_URL}",
+    ]
     assert_version(got)
 
 
@@ -1257,17 +1284,22 @@ REF_VECTORS = sorted(
 
 @pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
 def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
-    """A ref the contract accepts is fetched, not refused before a request: a ref
-    of versions to a Dataset of each version in the ref's order, and any other
-    ref as far as the server's refusal of the versions it names."""
+    """Native refs read exact versions. Legacy refs require the legacy adapter."""
     ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
     server = VersionServer()
     with v2_client(server) as client:
-        if not all(isinstance(m, VersionRefMember) for m in ref.members):
-            with pytest.raises(DfoError) as caught:
+        if all(isinstance(m, VersionRefMember) for m in ref.members):
+            data = client.fetch(ref)
+        else:
+            with pytest.raises(InvalidRequestError) as caught:
                 client.fetch(ref)
-            assert server.requests, caught.value
+            assert caught.value.code == "invalid_argument"
+            assert server.requests == []
+            transport = make(server, data_api="v1")
+            with Client._over(Session(transport, None)) as legacy:
+                with pytest.raises(DfoError) as refused:
+                    legacy.fetch(ref)
+            assert server.requests, refused.value
             return
-        data = client.fetch(ref)
     assert data.ref == ref
     assert load(data.to_bytes()).ref == ref

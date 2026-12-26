@@ -584,6 +584,8 @@ export type FetchVersionsOptions = {
   strict?: boolean | undefined;
   /** The longest the whole fetch takes, in milliseconds, every version included. */
   timeout?: number | undefined;
+  /** The existing call deadline when another read selected these versions. */
+  deadline?: number | undefined;
   signal?: AbortSignal | undefined;
 };
 
@@ -602,7 +604,14 @@ export type FetchVersionsOptions = {
 export async function fetchVersions(
   transport: Transport,
   versions: readonly { dataset: string; version?: string | undefined }[],
-  { strict = false, timeout, signal, missing, question }: FetchVersionsOptions & Answered = {},
+  {
+    strict = false,
+    timeout,
+    deadline,
+    signal,
+    missing,
+    question,
+  }: FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
   if (versions.length === 0) {
     throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
@@ -614,7 +623,7 @@ export async function fetchVersions(
       detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
     });
   }
-  const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+  const call: V2Call = { deadline: deadline ?? transport.callDeadline(timeout), signal };
   // Members keyed by the version the server served, so requests it moved to one version make one
   // member, which answers each and downloads its file once.
   const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();

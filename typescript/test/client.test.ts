@@ -705,8 +705,8 @@ describe("DFO_BASE_URL", () => {
 
   test("leaves the public API, which String(client) names, when unset", () => {
     const dfo = over({ env: envFrom({}) });
-    assert.equal(dfo.baseUrl, "https://developmentfinance.org/api/v1");
-    assert.equal(String(dfo), "<Client https://developmentfinance.org/api/v1>");
+    assert.equal(dfo.baseUrl, "https://developmentfinance.org/v2");
+    assert.equal(String(dfo), "<Client https://developmentfinance.org/v2>");
   });
 
   test("is read from process.env by default", () => {

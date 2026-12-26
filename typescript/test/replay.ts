@@ -345,6 +345,7 @@ export function replay(
   };
   const transport = new Transport({
     baseUrl: base.href,
+    dataApi: "v1",
     apiKey: REPLAY_KEY,
     env: envFrom({}),
     readCredentialsFile: () => null,

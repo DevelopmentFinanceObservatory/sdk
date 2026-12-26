@@ -280,6 +280,7 @@ def _client(
     if flavour == "async":
         transport = AsyncTransport(
             base_url=base_url,
+            data_api="v1",
             api_key=KEY,
             headers={REPLAY_HEADER: "1"},
             http_transport=httpx2.MockTransport(handler),
@@ -289,6 +290,7 @@ def _client(
         return AsyncClient._over(AsyncSession(transport, None))
     sync = Transport(
         base_url=base_url,
+        data_api="v1",
         api_key=KEY,
         headers={REPLAY_HEADER: "1"},
         http_transport=httpx2.MockTransport(handler),

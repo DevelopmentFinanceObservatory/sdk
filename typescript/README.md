@@ -25,7 +25,7 @@ Germany's gross disbursements to Nigeria for official development assistance, 19
   Fetch: answer.fetch()
 65 time_period, financingProvider_label, financingRecipient_label, value
 65
-https://developmentfinance.org/s/k3Qx8vTa
+https://developmentfinance.org/s/comp_00000000000000000000000001
 ```
 
 ```ts
@@ -41,7 +41,6 @@ console.log(data.rowCount, data.columns.slice(0, 4).join(", "));
 const table = await toArrow(data);
 console.log(table.numRows);
 
-const growth = await client.analysis.growth(data, { window: [2015, 2024] });
 const chart = await client.cards.line(data, { title: "German ODA to Nigeria" });
 const share = await client.share(chart, { latest: true });
 console.log(share.url);
@@ -49,7 +48,7 @@ console.log(share.url);
 
 `String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `stat_var` comes last, and `part` comes first when several members stack; readings that narrow to one spec share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration.
 
-`client.analysis.growth` computes the change from 2015 to 2024 on DFO, as a fraction where 0.25 is a 25% rise. `client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. [Compute a figure on DFO](docs/compute.md) covers every operation and recipes, and [Cards and shares](docs/shares.md) covers cards, write tokens, snapshots, and what a share showed on a date.
+`client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. [Compute a figure on DFO](docs/compute.md) covers every operation and recipes, and [Cards and shares](docs/shares.md) covers cards, write tokens, snapshots, and what a share showed on a date.
 
 ## Choose a reading
 
@@ -406,7 +405,7 @@ The client reads the whole list as one Parquet file of about 5 MB in one request
 
 ## Publish components through v2
 
-Set `componentApi: "v2"` on `Client`, or set `DFO_COMPONENT_API=v2`, when the gateway serves the v2 component routes. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. `cite` needs an account key: a guest's call rejects with `AuthenticationError`. In this mode `pin` also creates a citation, which makes the version permanent. `fileUrl` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+Cards and shares use the v2 component routes by default. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shownFrame(share, {asOf})` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. `cite` needs an account key: a guest's call rejects with `AuthenticationError`. In this mode `pin` also creates a citation, which makes the version permanent. `fileUrl` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
 `snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
@@ -432,7 +431,7 @@ A sign-in changes the caller, and a key sent before it is new after it. When a g
 
 `dataUrls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `client.fetch(share, { slot: n })`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
 
-A client without this option rejects with `invalid_argument` for a `comp_` page before any request, and the message names `componentApi: "v2"`.
+A client configured with `componentApi: "v1"` rejects a `comp_` page before any request. Use `componentApi: "v1"` for an unmapped legacy share while the old service is available.
 
 ## Errors
 
@@ -489,11 +488,11 @@ A page shows data a data step built, with no server code, by reading a pinned re
 
 For questions a reader asks, run the client on your server and keep the key there. [Answer a question from a page](docs/web-apps.md#answer-a-question-from-a-page) builds a route that streams build progress as NDJSON, stops under the platform's time limit, and joins the build when the page posts again.
 
-A page on any origin reads the StatVar table and share slot data directly. Pages on DFO origins, `localhost:3000` and `localhost:8787` also read dataset manifests and files, and pages on `developmentfinance.org` search and build. For a route its origin cannot call, a page calls your server route, or a proxy of the API on its own origin with `new Client({ baseUrl: "/api/v1" })`. [The routes a page may call](docs/web-apps.md#the-routes-a-page-may-call) lists which origins reach each route. The website issues secret `dfo_k_` keys only, and in a browser page or worker the client refuses one, which every visitor could read, with an `InvalidRequestError` (`invalid_argument`).
+A page on any origin reads the StatVar table and share slot data directly. Pages on DFO origins, `localhost:3000` and `localhost:8787` also read dataset manifests and files, and pages on `developmentfinance.org` search and build. For a route its origin cannot call, a page calls your server route, or a proxy of the API on its own origin with `new Client({ baseUrl: "/v2" })`. [The routes a page may call](docs/web-apps.md#the-routes-a-page-may-call) lists which origins reach each route. The website issues secret `dfo_k_` keys only, and in a browser page or worker the client refuses one, which every visitor could read, with an `InvalidRequestError` (`invalid_argument`).
 
 ## Keys and base URL
 
-`new Client()` takes the first key it finds: the `apiKey` option, the `DFO_API_KEY` environment variable, then the credentials file that the Python client's `dfo auth login` writes, read on Node only. It reads the base URL from the `baseUrl` option, then `DFO_BASE_URL`, and defaults to `https://developmentfinance.org/api/v1`. [Settings](docs/settings.md) lists every option and environment variable, with its default and which wins.
+`new Client()` takes the first key it finds: the `apiKey` option, the `DFO_API_KEY` environment variable, then the credentials file that the Python client's `dfo auth login` writes, read on Node only. It reads the base URL from the `baseUrl` option, then `DFO_BASE_URL`, and defaults to `https://developmentfinance.org/v2`. To use the legacy API while it is available, set `dataApi: "v1"` or pass a base URL ending in `/api/v1`. Legacy recipe replay and old saved refs require the legacy data API. For v2 refs, fetch the exact versions with `client.fetch(data.ref)`. [Settings](docs/settings.md) lists every option and environment variable, with its default and which wins.
 
 Warnings go to `onWarning`, which by default passes each one to `process.emitWarning`, or to `console.warn` where the platform has no `process.emitWarning`. A `SearchWarning` says how the data differs from the question, a `DataWarning` that the data falls short of what was asked, such as an empty result, and a `SeriesLeftOutWarning` that an operation dropped series. The examples on this page issue none. `strict: true` on a fetch throws the first warning instead, and an `onWarning` of your own sends each one to your logs.
 
