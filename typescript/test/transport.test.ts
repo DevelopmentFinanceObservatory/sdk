@@ -2089,7 +2089,7 @@ describe("server text", () => {
     [
       "refusal_without_code",
       () => new Response("Not Found", { status: 404 }),
-      "HTTP 404 with no refusal code. POST https://api.example/search/resolve matched no " +
+      "HTTP 404 with no refusal code. POST https://api.example/api/v1/search/resolve matched no " +
         "route; check baseUrl [refusal_without_code]",
       "HTTP 404 with no refusal code.",
     ],

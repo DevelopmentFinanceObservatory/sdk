@@ -1159,10 +1159,6 @@ class Transport:
         self._base_url_source = resolved.source
         self._in_clear = resolved.in_clear
         self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
-        if self._v2_base_url is not None and (
-            resolved.url in (resolved.origin, self._v2_base_url)
-        ):
-            self._base_url = f"{resolved.origin}/api/v1"
         native_default = self._v2_base_url is not None and not resolved.legacy
         self._search_v2 = resolve_search_api(
             search_api, v2_base_url=self._v2_base_url, native_default=native_default
@@ -1176,6 +1172,23 @@ class Transport:
         )
         self.component_base_url: str | None = surface_url if use_components else None
         self.graph_base_url: str | None = surface_url if use_graph else None
+        base_path = urlsplit(resolved.url).path
+        if base_path in ("", "/v2"):
+            self._base_url = f"{resolved.origin}/api/v1"
+        elif self._v2_base_url is None or not all(
+            (self._search_v2, use_components, use_graph)
+        ):
+            v2_setting = v2_base_url or os.environ.get(V2_BASE_URL_VARIABLE)
+            configured_v2 = (
+                same_origin_url(v2_setting, resolved.origin) if v2_setting else None
+            )
+            if base_path.endswith("/v2") or (
+                configured_v2 and urlsplit(configured_v2).path.rstrip("/") == base_path
+            ):
+                raise client_error(
+                    BASE_URL_INVALID,
+                    "Legacy operations need a legacy base_url when the v2 API has a custom mount",
+                )
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout

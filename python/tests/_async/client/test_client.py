@@ -186,6 +186,43 @@ async def test_with_options_shares_the_connections_and_only_the_owner_closes() -
     assert len(server.requests) == 1
 
 
+@pytest.mark.parametrize(
+    ("path", "legacy_path"),
+    [("", "/api/v1"), ("/v2/", "/api/v1"), ("/proxy/legacy", "/proxy/legacy")],
+)
+async def test_explicit_v1_uses_its_legacy_base(path: str, legacy_path: str) -> None:
+    origin = "https://api.example.org:8443"
+    server = Server(json_response(200, {"ok": True}))
+    transport = AsyncTransport(
+        base_url=origin + path,
+        data_api="v1",
+        api_key=False,
+        max_retries=0,
+        http_transport=httpx2.MockTransport(server),
+    )
+    async with AsyncClient._over(Session(transport, None)) as client:
+        await client.request("GET", "/datasets/capabilities")
+        assert client.base_url == origin + legacy_path
+    assert server.calls() == [f"GET {origin}{legacy_path}/datasets/capabilities"]
+
+
+@pytest.mark.parametrize(
+    ("base_url", "v2_base_url"),
+    [
+        (f"{ORIGIN}/proxy/v2", None),
+        (f"{ORIGIN}/proxy/native", f"{ORIGIN}/proxy/native/"),
+    ],
+)
+def test_explicit_v1_refuses_a_custom_v2_base(
+    base_url: str, v2_base_url: str | None
+) -> None:
+    with pytest.raises(InvalidRequestError) as caught:
+        AsyncTransport(
+            base_url=base_url, v2_base_url=v2_base_url, data_api="v1", api_key=False
+        )
+    assert caught.value.code == "base_url_invalid"
+
+
 async def test_request_returns_the_raw_response_and_raises_a_refusal() -> None:
     server = Server(
         json_response(200, {"versions": []}, {"x-dfo-trace-id": "t1"}),

@@ -200,8 +200,12 @@ class Exchanges:
     """
 
     def __init__(self, record: Mapping[str, Any], base_url: str) -> None:
-        self.base_url = base_url.rstrip("/")
         self.origin = _origin(base_url)
+        self.base_url = (
+            f"{self.origin}/api/v1"
+            if base_url.rstrip("/") in (self.origin, f"{self.origin}/v2")
+            else base_url.rstrip("/")
+        )
         self.recorded_origin = _recorded_origin(record)
         self.pending = list(record["exchanges"])
         # Each request the client made, as its method, URL and body.

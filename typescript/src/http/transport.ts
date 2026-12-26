@@ -1059,12 +1059,20 @@ export class Transport {
         environment,
         nativeDefault,
       );
-      if (
-        this.v2BaseUrl !== null &&
-        (this.baseUrl.pathname === "/" ||
-          trimTrailingSlashes(this.baseUrl.pathname) === this.v2BaseUrl.pathname)
-      ) {
+      const basePath = trimTrailingSlashes(this.baseUrl.pathname);
+      if (basePath === "" || basePath === "/v2") {
         this.baseUrl = new URL("/api/v1", this.baseUrl.origin);
+      } else if (this.v2BaseUrl === null || !this.searchV2 || !useComponents || !useGraph) {
+        const v2Setting = options.v2BaseUrl ?? environment(V2_BASE_URL_VARIABLE);
+        const configuredV2 = v2Setting === undefined ? null : onOrigin(v2Setting, this.baseUrl);
+        if (
+          basePath.endsWith("/v2") ||
+          (configuredV2 instanceof URL && trimTrailingSlashes(configuredV2.pathname) === basePath)
+        ) {
+          throw clientError("base_url_invalid", {
+            detail: "Legacy operations need a legacy baseUrl when the v2 API has a custom mount.",
+          });
+        }
       }
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
