@@ -1,11 +1,11 @@
 # Settings
 
-`new Client(options)` takes every setting the client has. The key, the base URL, the call timeout and the retry count can also come from six environment variables, `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE_URL`, `DFO_TIMEOUT` and `DFO_MAX_RETRIES`, read when the client is built where the platform has a process environment, such as Node, Deno with `--allow-env`, or Bun. An option given to the constructor always wins over a variable and leaves it unread, and an empty variable reads as unset.
+`new Client(options)` takes every setting the client has. The client reads environment variables when built on platforms with a process environment, such as Node, Deno with `--allow-env`, or Bun. An option given to the constructor always wins over a variable and leaves it unread, and an empty variable reads as unset.
 
 | Option                    | Environment variable                     | Default                                                   |
 | ------------------------- | ---------------------------------------- | --------------------------------------------------------- |
 | `apiKey`                  | `DFO_API_KEY`, then the credentials file | No key: anonymous use                                     |
-| `baseUrl`                 | `DFO_BASE_URL`                           | `https://developmentfinance.org/api/v1`                   |
+| `baseUrl`                 | `DFO_BASE_URL`                           | `https://developmentfinance.org/v2`                   |
 | `timeout`                 | `DFO_TIMEOUT`, in seconds                | Each call's own: `search` 60 s, `fetch` and the rest none |
 | `attemptTimeout`          | none                                     | 30 s                                                      |
 | `maxRetries`              | `DFO_MAX_RETRIES`                        | 2                                                         |
@@ -28,7 +28,9 @@ In a browser page or worker the client refuses a secret `dfo_k_` key unless `dan
 
 ## Base URL
 
-`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it. While the legacy API is available, `dataApi: "v1"` selects it explicitly.
+`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it. While the legacy API is available, `dataApi: "v1"` or `DFO_DATA_API=v1` selects it. With v1 selected, a standard `/v2` base switches to `/api/v1` on the same origin. A root-mounted legacy proxy keeps its configured root.
+
+`searchApi`, `graphApi`, and `componentApi` can override the version for their surfaces through `DFO_SEARCH_API`, `DFO_GRAPH_API`, and `DFO_COMPONENT_API`. By default they follow the dataset API, with an explicit legacy base retaining the legacy surface defaults. V2 Search requires v2 datasets. Use `v2BaseUrl` or `DFO_V2_BASE_URL` for a custom v2 mount on the same origin.
 
 ## Time limits and retries
 

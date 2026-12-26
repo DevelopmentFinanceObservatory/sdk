@@ -344,7 +344,8 @@ describe("lookups read tolerantly", () => {
 
 describe("request", () => {
   for (const [path, legacyPath] of [
-    ["", "/api/v1"],
+    ["", ""],
+    ["/", ""],
     ["/v2/", "/api/v1"],
     ["/proxy/legacy", "/proxy/legacy"],
   ] as const) {

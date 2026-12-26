@@ -185,7 +185,7 @@ def test_with_options_shares_the_connections_and_only_the_owner_closes() -> None
 
 @pytest.mark.parametrize(
     ("path", "legacy_path"),
-    [("", "/api/v1"), ("/v2/", "/api/v1"), ("/proxy/legacy", "/proxy/legacy")],
+    [("", ""), ("/", ""), ("/v2/", "/api/v1"), ("/proxy/legacy", "/proxy/legacy")],
 )
 def test_explicit_v1_uses_its_legacy_base(path: str, legacy_path: str) -> None:
     origin = "https://api.example.org:8443"

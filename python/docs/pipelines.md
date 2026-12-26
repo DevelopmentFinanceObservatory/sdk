@@ -4,7 +4,7 @@ A pipeline asks for the same readings on every run, keeps what it got, checks fo
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
-The blocks on this page run in order, as cells of one notebook.
+The blocks on this page run in order, as cells of one notebook. This example uses the legacy API to combine several readings in one fetch. On v2, fetch each dataset in `answer.datasets` separately.
 
 ## Find the readings by series code
 
@@ -18,6 +18,7 @@ Kenya's external debt service owed to multilateral creditors, external debt serv
 ```python
 import dfo
 
+dfo.configure(data_api="v1")
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "DT.TDS.PBND.CD"]
 
 answer = dfo.search(
@@ -69,7 +70,7 @@ Path("debt-service.ref.json").write_text(ref.to_json())
 data = dfo.pin(dfo.fetch(ref))
 ```
 
-`dfo.pin` returns the dataset with its versions pinned. Any caller may pin, with or without a key. It cannot be undone, sends one request per member, and each new pin counts against a daily allowance. A repeat pin of a version already pinned costs nothing. `ref.to_json()` writes a format the TypeScript client reads with `DatasetRef.fromJSON`.
+`dfo.pin` returns the dataset with its versions pinned. Any caller may pin, with or without a key on the legacy API. It cannot be undone, sends one request per member, and each new pin counts against a daily allowance. A repeat pin of a version already pinned costs nothing. `ref.to_json()` writes a format the TypeScript client reads with `DatasetRef.fromJSON`.
 
 ## Refresh
 
@@ -115,7 +116,7 @@ The link serves the member's version as Parquet, in the rendering the member was
 
 `file_url` reads the version's manifest once. An unpinned version raises `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.held_until` is the date DFO stops guaranteeing it. Run `dfo.pin(data)`, then ask again. A member of a derived dataset from `dfo.analysis` raises `invalid_argument`.
 
-With `component_api="v2"`, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `file_url` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `dfo.pin(data)` or `dfo.cite(data)` before you commit it. Either makes the version permanent. An expired version raises `VersionUnavailableError`.
+With the v2 data API, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `file_url` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `dfo.pin(data)` or `dfo.cite(data)` before you commit it. Either makes the version permanent and requires an account key. An expired version raises `VersionUnavailableError`.
 
 The link serves a plain Parquet file, which pyarrow reads. `dfo.load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `dfo.fetch(ref)` gives the same version as a Dataset with its provenance.
 

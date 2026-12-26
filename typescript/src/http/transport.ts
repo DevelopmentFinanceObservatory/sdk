@@ -1060,9 +1060,12 @@ export class Transport {
         nativeDefault,
       );
       const basePath = trimTrailingSlashes(this.baseUrl.pathname);
-      if (basePath === "" || basePath === "/v2") {
+      if (basePath === "/v2" || (basePath === "" && this.v2BaseUrl !== null)) {
         this.baseUrl = new URL("/api/v1", this.baseUrl.origin);
-      } else if (this.v2BaseUrl === null || !this.searchV2 || !useComponents || !useGraph) {
+      } else if (
+        basePath &&
+        (this.v2BaseUrl === null || !this.searchV2 || !useComponents || !useGraph)
+      ) {
         const v2Setting = options.v2BaseUrl ?? environment(V2_BASE_URL_VARIABLE);
         const configuredV2 = v2Setting === undefined ? null : onOrigin(v2Setting, this.baseUrl);
         if (

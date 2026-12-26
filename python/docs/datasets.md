@@ -2,11 +2,11 @@
 
 `dfo.fetch` builds a table and returns a `Dataset`: the rows, Search's sentence for them, the citation, and a ref that names the exact version you received.
 
-The blocks on this page run in order, as cells of one notebook.
+The blocks on this page run in order, as cells of one notebook. Examples using the `legacy` client require the v1 API to be mounted.
 
 ## Fetch a spec, narrowed
 
-`answer.fetch()` builds every reading in an answer. `dfo.fetch(spec)` builds one of them, and narrows it on the server first, so a fetch of three years waits for three years of rows:
+The legacy API accepts fetch options to narrow an existing spec. With v2, put the years and places in the question before fetching the dataset.
 
 ```text
 <Dataset Gross disbursements to Ethiopia from Germany and France for official development assistance, 2020 to 2022. Current US dollars · OECD DAC2a.
@@ -26,10 +26,11 @@ The blocks on this page run in order, as cells of one notebook.
 ```python
 import dfo
 
-answer = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022")
+legacy = dfo.Client(data_api="v1")
+answer = legacy.search("ODA to Ethiopia from each donor, 2015 to 2022")
 spec = answer.specs[0]
 
-data = dfo.fetch(
+data = legacy.fetch(
     spec,
     window=(2020, 2022),
     entities={"origin": ["country/DEU", "country/FRA"]},
@@ -70,7 +71,7 @@ ConversionCurrency(EUR "euros", current 2015-2022, constant 2015-2022, base 1973
 ```python
 import dfo
 
-answer = dfo.search("bilateral ODA from Germany to Kenya 2015 to 2022")
+answer = legacy.search("bilateral ODA from Germany to Kenya 2015 to 2022")
 offer = answer.specs[0].unit_conversion
 print(next(c for c in offer.currencies if c.code == "EUR"))
 
@@ -116,10 +117,10 @@ A provider or recipient column in DFO data can hold group totals beside their me
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
 
-donors = dfo.fetch(spec).to_pandas()
-with_totals = dfo.fetch(spec, party_totals=True).to_pandas()
+donors = legacy.fetch(spec).to_pandas()
+with_totals = legacy.fetch(spec, party_totals=True).to_pandas()
 
 print(f"{len(donors)} rows, {donors['value'].sum() / 1e9:.2f} billion dollars")
 print(
@@ -165,8 +166,8 @@ The rows sort by the leading columns other than `value` and `time_period`, then 
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-data = dfo.fetch(spec)
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+data = legacy.fetch(spec)
 print(data.to_arrow().schema.names)
 ```
 
@@ -253,9 +254,10 @@ cv_534dd4c2bf9bdafc837d51a3ba4bcf3e
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-cut = dfo.fetch(spec)
-plain = dfo.fetch(spec, party_totals=True)
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+cut = legacy.fetch(spec)
+plain = legacy.fetch(spec, party_totals=True)
+cut.save("ethiopia.legacy.parquet")
 print(cut.members[0].content_version)
 print(plain.members[0].content_version)
 ```
@@ -264,7 +266,7 @@ print(plain.members[0].content_version)
 
 ### Read the newest stored version
 
-With the legacy API, `latest="stored"` reads the version DFO stores as the newest of each member's spec, in the member's rendering. For data fetched through v2, [check whether DFO holds newer data](#check-whether-dfo-holds-newer-data).
+Use `ethiopia.legacy.parquet` from the preceding example. With the legacy API, `latest="stored"` reads the version DFO stores as the newest of each member's spec, in the member's rendering. For data fetched through v2, [check whether DFO holds newer data](#check-whether-dfo-holds-newer-data).
 
 ```python
 import dfo

@@ -1173,10 +1173,11 @@ class Transport:
         self.component_base_url: str | None = surface_url if use_components else None
         self.graph_base_url: str | None = surface_url if use_graph else None
         base_path = urlsplit(resolved.url).path
-        if base_path in ("", "/v2"):
+        if base_path == "/v2" or (not base_path and self._v2_base_url is not None):
             self._base_url = f"{resolved.origin}/api/v1"
-        elif self._v2_base_url is None or not all(
-            (self._search_v2, use_components, use_graph)
+        elif base_path and (
+            self._v2_base_url is None
+            or not all((self._search_v2, use_components, use_graph))
         ):
             v2_setting = v2_base_url or os.environ.get(V2_BASE_URL_VARIABLE)
             configured_v2 = (

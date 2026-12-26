@@ -22,6 +22,12 @@ The client arguments go to `dfo.Client`, `dfo.AsyncClient`, and `dfo.configure`,
 
 The client reads `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE_URL`, `DFO_TIMEOUT`, `DFO_MAX_RETRIES`, and the cache variables when it is built, and `DFO_OFFLINE` and `DFO_PROGRESS` on each call. A client reads a variable only for an argument left out, so `dfo.Client(timeout=60)` leaves `DFO_TIMEOUT` unread, and an invalid value in a variable it reads raises when it is built. `dfo.configure` builds a client at once, and the client behind `dfo.search` and `dfo.fetch` is built at the first call, so `import dfo` reads no variable. `with_options` reads none.
 
+## API versions
+
+The public API defaults to v2. While the legacy API is available, pass `data_api="v1"` or set `DFO_DATA_API=v1` to select it. With v1 selected, a standard `/v2` base switches to `/api/v1` on the same origin. A root-mounted legacy proxy keeps its configured root.
+
+`search_api`, `graph_api`, and `component_api` can override the version for their surfaces through `DFO_SEARCH_API`, `DFO_GRAPH_API`, and `DFO_COMPONENT_API`. By default they follow the dataset API, with an explicit legacy base retaining the legacy surface defaults. V2 Search requires v2 datasets. Use `v2_base_url` or `DFO_V2_BASE_URL` for a custom v2 mount on the same origin.
+
 ## Timeouts
 
 Two options bound how long the client waits:

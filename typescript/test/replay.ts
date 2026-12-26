@@ -273,10 +273,7 @@ export function replay(
   remaining: () => Exchange[];
   urls: string[];
 } {
-  const configuredBase = new URL(options.baseUrl ?? REPLAY_BASE_URL);
-  const base = ["", "/v2"].includes(configuredBase.pathname.replace(/\/+$/, ""))
-    ? new URL("/api/v1", configuredBase.origin)
-    : configuredBase;
+  const base = new URL(options.baseUrl ?? REPLAY_BASE_URL);
   const recorded =
     record.exchanges.length === 0 ? base.origin : new URL(recordedBaseUrl(record)).origin;
   const onReplayOrigin = (text: string): string =>
@@ -347,7 +344,7 @@ export function replay(
     return new Response(body, { status: response.status, headers });
   };
   const transport = new Transport({
-    baseUrl: configuredBase.href,
+    baseUrl: base.href,
     dataApi: "v1",
     apiKey: REPLAY_KEY,
     env: envFrom({}),

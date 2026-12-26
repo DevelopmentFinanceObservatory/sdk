@@ -4,7 +4,7 @@ A pipeline asks for the same readings on every run, keeps what it got, checks fo
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
-The examples on this page form one program. Each block after the first continues it.
+The examples on this page form one program. They use the legacy API to combine several readings in one fetch. On v2, fetch each dataset in `answer.datasets` separately.
 
 ## Find the readings by series code
 
@@ -19,7 +19,7 @@ Kenya's external debt service owed to multilateral creditors, external debt serv
 import { Client, DatasetRef, Dataset, Provenance, load } from "@developmentfinance/client";
 import { readFile, writeFile } from "node:fs/promises";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "DT.TDS.PBND.CD"];
 
 const answer = await client.search({
@@ -69,7 +69,7 @@ await writeFile("debt-service.ref.json", JSON.stringify(ref));
 const pinned = await client.pin(await client.fetch(ref));
 ```
 
-`client.pin` returns the dataset with its versions pinned. Any caller may pin, with or without a key. It cannot be undone, sends one request per member, and each new pin counts against a daily allowance. A repeat pin of a version already pinned costs nothing. `JSON.stringify(ref)` writes a format the Python client reads with `DatasetRef.from_json`.
+`client.pin` returns the dataset with its versions pinned. Any caller may pin, with or without a key on the legacy API. It cannot be undone, sends one request per member, and each new pin counts against a daily allowance. A repeat pin of a version already pinned costs nothing. `JSON.stringify(ref)` writes a format the Python client reads with `DatasetRef.from_json`.
 
 ## Refresh
 
@@ -116,7 +116,7 @@ The link serves the member's version as Parquet, in the rendering the member was
 
 `fileUrl` reads the version's manifest once. An unpinned version throws `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.heldUntil` is the `Date` DFO stops guaranteeing it. Run `client.pin(data)`, then ask again. A member of a derived dataset from `client.analysis` throws `invalid_argument`.
 
-With `componentApi: "v2"`, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `fileUrl` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `client.pin(data)` or `client.cite(data)` before you commit it. Either makes the version permanent. An expired version throws `VersionUnavailableError`.
+With the v2 data API, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `fileUrl` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `client.pin(data)` or `client.cite(data)` before you commit it. Either makes the version permanent and requires an account key. An expired version throws `VersionUnavailableError`.
 
 The link serves a plain Parquet file, which a Parquet reader such as hyparquet reads. `load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `client.fetch(ref)` gives the same version as a Dataset with its provenance.
 
