@@ -9,7 +9,7 @@ The client arguments go to `dfo.Client`, `dfo.AsyncClient`, and `dfo.configure`,
 | API key          | `api_key=`                                 | `DFO_API_KEY`                             | The credentials file, then a Colab secret named `DFO_API_KEY`, else anonymous    |
 | Credentials file | none                                       | `DFO_CREDENTIALS_FILE`                    | `~/.config/dfo/credentials.toml`, or `%APPDATA%\dfo\credentials.toml` on Windows |
 | Profile          | none                                       | `DFO_PROFILE`                             | `default`                                                                        |
-| Base URL         | `base_url=`                                | `DFO_BASE_URL`                            | `https://developmentfinance.org/api/v1`                                          |
+| Base URL         | `base_url=`                                | `DFO_BASE_URL`                            | `https://developmentfinance.org/v2`                                          |
 | Headers          | `headers=`                                 | none                                      | None                                                                             |
 | Header provider  | `header_provider=`                         | none                                      | None                                                                             |
 | Call timeout     | `timeout=` on the client, and on each call | `DFO_TIMEOUT`, in seconds                 | None, so `search` waits 60 s and every other call as long as the server takes    |

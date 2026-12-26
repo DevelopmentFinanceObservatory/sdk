@@ -28,7 +28,7 @@ In a browser page or worker the client refuses a secret `dfo_k_` key unless `dan
 
 ## Base URL
 
-`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API. In a page, a relative `baseUrl` such as `/api/v1` resolves against the page. `String(client)` shows a base URL other than the public API's, and says `(from DFO_BASE_URL)` when that variable set it.
+`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it. While the legacy API is available, `dataApi: "v1"` selects it explicitly.
 
 ## Time limits and retries
 

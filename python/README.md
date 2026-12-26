@@ -112,11 +112,12 @@ To vary a reading you already have without a new search, pass its spec to `dfo.f
 ```
 
 ```python
-spec = dfo.search("ODA from Germany to Nigeria").specs[0]
+legacy = dfo.Client(data_api="v1")
+spec = legacy.search("ODA from Germany to Nigeria").specs[0]
 print(spec.roles)
 # {'destination': ('country/NGA',), 'origin': ('country/DEU',)}
 
-data = dfo.fetch(
+data = legacy.fetch(
     spec,
     window=(2015, 2022),
     entities={"destination": ["country/KEN", "country/GHA"]},
@@ -124,21 +125,22 @@ data = dfo.fetch(
 print(data)
 ```
 
-[Look up a place code](#look-up-a-place-code) finds the code for a name. [Datasets and versions](docs/datasets.md) covers `facets` and the frame layout.
+The fetch options above require the legacy data API. For v2, put the years and places in the question. [Look up a place code](#look-up-a-place-code) finds the code for a name. [Datasets and versions](docs/datasets.md) covers `facets` and the frame layout.
 
 ## Keep group and total rows
 
-A table of flows leaves out the rows for groups and totals, such as "DAC countries" or "official donors (DAC)", so a sum over it counts each donor once. Pass `party_totals=True` to keep them. For ODA to Ethiopia in 2022, the default table has 95 rows, one per donor, and the full one has 110:
+With the legacy data API, a table of flows leaves out the rows for groups and totals, such as "DAC countries" or "official donors (DAC)", so a sum over it counts each donor once. Pass `party_totals=True` to keep them. For ODA to Ethiopia in 2022, the default table has 95 rows, one per donor, and the full one has 110:
 
 ```python
-answer = dfo.search("ODA to Ethiopia in 2022 by donor")
+legacy = dfo.Client(data_api="v1")
+answer = legacy.search("ODA to Ethiopia in 2022 by donor")
 print(
     answer
 )  # Note: No provider was named, so the answer covers every provider with data.
 
 spec = answer.specs[0]
-by_donor = dfo.fetch(spec)
-with_totals = dfo.fetch(spec, party_totals=True)
+by_donor = legacy.fetch(spec)
+with_totals = legacy.fetch(spec, party_totals=True)
 
 print(len(by_donor), len(with_totals))  # 95 110
 print(with_totals.to_pandas()["financingProvider_kind"].value_counts())
@@ -202,12 +204,13 @@ Answer JSON that comes back from a browser can carry any reading, and its build 
 
 ## Look up a place code
 
-Set `graph_api="v2"` on `Client` or `dfo.configure`, or set `DFO_GRAPH_API=v2`, when the gateway serves the v2 Graph routes. `lookup.stat_vars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they raise `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graph_api`; their notice says the SDK has no v2 form of them yet.
+`lookup.stat_vars` uses v2 Graph by default and sends the SDK key only to the API's origin. Typed name and node lookups require `graph_api="v1"` while legacy Graph is available. The example uses a legacy client for those lookups and catalogue counts.
 
 `dfo.lookup.resolve` turns names into the codes `entities` takes, and `entities` takes its matches too, as in `entities={"destination": dfo.lookup.resolve("Nigeria")}`. A match that did not resolve raises `InvalidRequestError` before any request. It returns one `Match` per name, which prints what the name resolved to. A name that matches several places lists them, and a misspelt name names the nearest:
 
 ```python
-for match in dfo.lookup.resolve("Nigeria", "Congo", "Germny"):
+legacy = dfo.Client(data_api="v1")
+for match in legacy.lookup.resolve("Nigeria", "Congo", "Germny"):
     print(match)
 ```
 

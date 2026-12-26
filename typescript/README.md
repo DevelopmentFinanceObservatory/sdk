@@ -119,7 +119,7 @@ Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · 
 
 ## Narrow a fetch
 
-`client.fetch(spec, options)` builds one of the answer's readings, `answer.specs[0]` here, with a narrower window, other places, or a fixed facet:
+For v2, put the years and places in the question. With the legacy data API, `client.fetch(spec, options)` builds one of the answer's readings, `answer.specs[0]` here, with a narrower window, other places, or a fixed facet:
 
 ```text
 { destination: [ 'country/NGA' ], origin: [ 'country/DEU' ] }
@@ -133,7 +133,7 @@ Germany's gross disbursements to Ghana for official development assistance, 1960
 import { Client } from "@developmentfinance/client";
 import { specRoles } from "@developmentfinance/client/types";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const answer = await client.search("ODA from Germany to Nigeria");
 const [spec] = answer.specs;
 if (spec === undefined) throw new Error(`Search found nothing to fetch:\n${answer}`);
@@ -347,7 +347,7 @@ An answer that carries series codes holds them, one per part. An answer to a sea
 
 ## Look up names and codes
 
-Set `graphApi: "v2"` on `Client`, or set `DFO_GRAPH_API=v2`, when the gateway serves the v2 Graph routes. `lookup.statVars` downloads its table from a signed location through them, using the SDK key only on the gateway. `lookup.resolve` and `lookup.node` do not run with the option: they reject with `InvalidRequestError` (`invalid_argument`) before any request, because the v2 graph routes serve thin nodes and not typed results. Call them on a client built without `graphApi`; their notice says the SDK has no v2 form of them yet.
+`lookup.statVars` uses v2 Graph by default and sends the SDK key only to the API's origin. Typed name and node lookups require `graphApi: "v1"` while legacy Graph is available. The first example uses a legacy client for those lookups and catalogue counts.
 
 `client.lookup` resolves names to graph nodes, reads a node by its id, explains a server code, lists what Search holds data on, and lists the StatVars it serves. Each result prints as one line:
 
@@ -365,7 +365,7 @@ ODA to Nigeria since 2015
 ```ts
 import { Client } from "@developmentfinance/client";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 for (const match of await client.lookup.resolve(["Kenya", "Congo", "Germny"])) {
   console.log(`${match}`);
 }
@@ -392,7 +392,7 @@ console.log(catalogue.examples[0]);
 `statVars` lists every StatVar DFO Search serves, about 208,000, the set the catalogue counts as `indicators`. It returns a `StatVars` whose `items` hold one `StatVar` each, in dcid order, with its `dcid`, `name`, the origin groups serving it in `origins` (`dfo`, `data_commons` or `un`), the Datasets holding it in `datasets`, and their sources in `sources`. `origin`, `source` and `dataset` narrow the list, and combine:
 
 ```ts
-const statVars = await client.lookup.statVars();
+const statVars = await new Client().lookup.statVars();
 console.log(`${statVars}`);
 const debt = statVars.items.filter((statVar) => /debt service/i.test(statVar.name ?? ""));
 console.log(debt.length, `${debt[0]}`);
