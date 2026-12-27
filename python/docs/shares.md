@@ -4,7 +4,7 @@
 
 Cards and shares are public. Anyone with a share's link sees its page and can download the data behind each card from its data URLs, with no key. Share only data you would publish.
 
-The blocks on this page run in order, as cells of one notebook.
+The blocks on this page run in order, as cells of one notebook. The examples draw figures DFO computes, which are part of the legacy API, so they select it with `data_api="v1"`.
 
 ## Make cards and publish a share
 
@@ -20,6 +20,8 @@ https://developmentfinance.org/embed/7NHGA70g
 
 ```python
 import dfo
+
+dfo.configure(data_api="v1")
 
 aid = dfo.search("ODA from Germany to Kenya, 2018 to 2023").fetch()
 people = dfo.search("Kenya population, 2018 to 2023").fetch()
@@ -175,6 +177,8 @@ A site that shows DFO cards can refresh them from a CI job. Make the share once 
 import os
 
 import dfo
+
+dfo.configure(data_api="v1")
 
 aid = dfo.search("ODA from Germany to Kenya, 2018 to 2023").fetch()
 people = dfo.search("Kenya population, 2018 to 2023").fetch()

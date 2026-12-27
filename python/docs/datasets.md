@@ -2,11 +2,11 @@
 
 `dfo.fetch` builds a table and returns a `Dataset`: the rows, Search's sentence for them, the citation, and a ref that names the exact version you received.
 
-The blocks on this page run in order, as cells of one notebook.
+The blocks on this page run in order, as cells of one notebook. Examples using the `legacy` client require the v1 API to be mounted.
 
 ## Fetch a spec, narrowed
 
-`answer.fetch()` builds every reading in an answer. `dfo.fetch(spec)` builds one of them, and narrows it on the server first, so a fetch of three years waits for three years of rows:
+The legacy API accepts fetch options to narrow an existing spec. With v2, put the years and places in the question before fetching the dataset.
 
 ```text
 <Dataset Gross disbursements to Ethiopia from Germany and France for official development assistance, 2020 to 2022. Current US dollars · OECD DAC2a.
@@ -26,10 +26,11 @@ The blocks on this page run in order, as cells of one notebook.
 ```python
 import dfo
 
-answer = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022")
+legacy = dfo.Client(data_api="v1")
+answer = legacy.search("ODA to Ethiopia from each donor, 2015 to 2022")
 spec = answer.specs[0]
 
-data = dfo.fetch(
+data = legacy.fetch(
     spec,
     window=(2020, 2022),
     entities={"origin": ["country/DEU", "country/FRA"]},
@@ -70,7 +71,7 @@ ConversionCurrency(EUR "euros", current 2015-2022, constant 2015-2022, base 1973
 ```python
 import dfo
 
-answer = dfo.search("bilateral ODA from Germany to Kenya 2015 to 2022")
+answer = legacy.search("bilateral ODA from Germany to Kenya 2015 to 2022")
 offer = answer.specs[0].unit_conversion
 print(next(c for c in offer.currencies if c.code == "EUR"))
 
@@ -116,10 +117,10 @@ A provider or recipient column in DFO data can hold group totals beside their me
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
 
-donors = dfo.fetch(spec).to_pandas()
-with_totals = dfo.fetch(spec, party_totals=True).to_pandas()
+donors = legacy.fetch(spec).to_pandas()
+with_totals = legacy.fetch(spec, party_totals=True).to_pandas()
 
 print(f"{len(donors)} rows, {donors['value'].sum() / 1e9:.2f} billion dollars")
 print(
@@ -158,6 +159,8 @@ A table without a column skips its slot. Where a table has no label column, the 
 
 The rows sort by the leading columns other than `value` and `time_period`, then by the columns that vary, then by `time_period`, so the years of each series read together. Each member of a dataset keeps its own rows, in the order of its members. Text sorts by Unicode code point and an empty cell sorts last. The ref and the digest name the file the server wrote, before the client reordered it.
 
+A v2 table holds the party, unit, method, source and variable names in its `_label` columns, and leaves out the columns the client splits from the variable, such as `crsPurpose_label`. The list below is a table from the legacy API:
+
 ```text
 ['time_period', 'financingProvider_label', 'financingRecipient_label', 'value', 'unit_label', 'dac2aAidType_label', 'provenance_label', 'financingProvider', 'financingProvider_kind', 'financingRecipient', 'financingRecipient_kind', 'dac2aAidType', 'unit', 'currency', 'price_basis', 'base_year', 'measurementMethod', 'measurementMethod_label', 'provenance', 'stat_var']
 ```
@@ -165,14 +168,14 @@ The rows sort by the leading columns other than `value` and `time_period`, then 
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-data = dfo.fetch(spec)
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+data = legacy.fetch(spec)
 print(data.to_arrow().schema.names)
 ```
 
 ## Get the pipeline frame
 
-`layout="frame"` returns the table the pipeline wrote, with code columns only:
+With the legacy API, `layout="frame"` returns the table the pipeline wrote, with code columns only. A v2 dataset has the rows of this table, with the `_label` columns beside the codes:
 
 ```text
 frame 95
@@ -182,8 +185,8 @@ frame 95
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-frame = dfo.fetch(spec, layout="frame")
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+frame = legacy.fetch(spec, layout="frame")
 print(frame.layout_version, len(frame))
 print(frame.to_arrow().schema.names)
 ```
@@ -253,9 +256,10 @@ cv_534dd4c2bf9bdafc837d51a3ba4bcf3e
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-cut = dfo.fetch(spec)
-plain = dfo.fetch(spec, party_totals=True)
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+cut = legacy.fetch(spec)
+plain = legacy.fetch(spec, party_totals=True)
+cut.save("ethiopia.legacy.parquet")
 print(cut.members[0].content_version)
 print(plain.members[0].content_version)
 ```
@@ -264,13 +268,14 @@ print(plain.members[0].content_version)
 
 ### Read the newest stored version
 
-`dfo.fetch(ref, latest="stored")` reads the version DFO stores as the newest of each member's spec, in the member's rendering, and builds nothing when DFO holds one it can serve:
+Use `ethiopia.legacy.parquet` from the preceding example. With the legacy API, `latest="stored"` reads the version DFO stores as the newest of each member's spec, in the member's rendering. For data fetched through v2, [check whether DFO holds newer data](#check-whether-dfo-holds-newer-data).
 
 ```python
 import dfo
 
-saved = dfo.load("ethiopia.parquet")
-data = dfo.fetch(saved.ref, latest="stored")
+saved = dfo.load("ethiopia.legacy.parquet")
+with dfo.Client(data_api="v1") as client:
+    data = client.fetch(saved.ref, latest="stored")
 print(data.freshness, len(data))
 ```
 
@@ -286,30 +291,32 @@ The fetch sends two GETs per member: the spec's manifest at `GET /datasets/{spec
 
 ### Check whether DFO holds newer data
 
-`dfo.stored_versions(targets)` asks, in one request, which version a `latest="stored"` read of each spec would serve now. A build saves the answer beside what it built, and a later run reads again only when DFO holds something newer:
+For data fetched through v2, read `GET /v2/datasets/{id}` and compare `latest_version.id` with the version in the saved ref. A null `latest_version` means the dataset has no stored version to switch to. This check starts no build.
 
-<!-- docs-check: skip: reads ethiopia.heads.json, the check an earlier build saved, which no block on this page writes -->
+<!-- docs-check: skip: reads a dataset saved by an earlier build -->
 
 ```python
-from pathlib import Path
-
 import dfo
+from dfo.types import VersionRefMember
 
 saved = dfo.load("ethiopia.parquet")
-built = dfo.StoredVersions.from_json(Path("ethiopia.heads.json").read_text())
+(built,) = saved.ref.members
+if not isinstance(built, VersionRefMember):
+    raise ValueError("This check requires a dataset fetched through v2")
 
-now = dfo.stored_versions([saved.ref])
-if now.changed_since(built):
-    data = dfo.fetch(saved.ref, latest="stored")
-    data.save("ethiopia.parquet")
-    Path("ethiopia.heads.json").write_text(now.to_json())
+with dfo.Client() as client:
+    reply = client.request("GET", f"/datasets/{built.dataset}")
+    if reply.status_code != 200:
+        raise ValueError(f"Dataset metadata answered {reply.status_code}")
+    latest = reply.json()["latest_version"]
+    if latest is not None and latest["id"] != built.version:
+        ref = dfo.DatasetRef(
+            (VersionRefMember(dataset=built.dataset, version=latest["id"]),)
+        )
+        client.fetch(ref).save("ethiopia.parquet")
 ```
 
-The check takes Specs, DatasetRefs, Datasets and Recipes. A Spec names its own spec, a ref or a Dataset each dataset member's spec and the datasets behind each frame DFO computed, and a recipe each dataset it starts from. It sends one `GET /datasets/heads` naming each spec once, sorted, at most 64. A recipe that starts from a frame DFO computed raises `InvalidRequestError` before any request, since such a frame has no stored head; check the ref it came from instead.
-
-`now.heads` maps each spec id to its stored version, or None when a stored read would not serve one: no version stored, a version too old to serve, a revoked version, or a spec DFO has not registered. `now.changed_since(built)` lists the spec ids whose version differs from the one `built` records, a None on either side included. Save the check taken before the build's reads, and take one again after them; when the two differ, read again, so the saved check names the versions the build read.
-
-The check is read-only. DFO learns of newer source data from stored reads and imports, so a reading nobody fetched stays on its old version until someone reads it. Shared caches may answer a repeated check for up to five minutes.
+For a ref with several datasets, check each dataset's metadata. Fetch the version the check found to keep the read tied to that version even if another build finishes in the meantime.
 
 ### When a version is gone
 
@@ -345,7 +352,7 @@ print(len(data))
 - `from_cache` and `fetched_at`: whether the fetch read any file from the cache, and when the data left the server, as a UTC `datetime` or None when the cache recorded no time. [The cache](cache.md#tell-a-cache-hit-from-a-download) shows the display line.
 - `question`: the question the data answers, when it came from `answer.fetch()`, else None.
 - `freshness`: how new the versions are, `current`, `pending` or `stale`, for a dataset `dfo.fetch(ref, latest="stored")` or `dfo.fetch(recipe, latest="stored")` read, else None. The saved file leaves it out.
-- `layout_version`: the column set, or `frame` for the pipeline frame that `layout="frame"` returns for one reading.
+- `layout_version`: the column set, or `frame` for a v2 dataset and for the pipeline frame that `layout="frame"` returns for one reading.
 
 The saved file keeps the provenance in the Parquet key-value metadata, under these keys. Each value is UTF-8 text, and a key marked optional is left out when the dataset has no value for it:
 

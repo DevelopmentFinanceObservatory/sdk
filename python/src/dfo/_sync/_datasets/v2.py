@@ -9,9 +9,8 @@ come from the version request (`POST /v2/datasets/{id}/versions`) sends the body
 is nearer. It names no `format`, so a stored or just-built version answers with
 its facts. It answers in one of three ways:
 
-- 200 or 201 carries the version's facts. Their canonical Parquet is the
-  `files.frame` entry when they list one, else `files.parquet`, and its `href`
-  names the rows URL;
+- 200 or 201 carries the version's facts, whose `files.parquet` has the rows with
+  the names of their codes, and an `href` that names the rows URL;
 - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with
   `Prefer: wait=N` until it succeeds or fails. A succeeded job's `result.href`
   names the exact version, whose facts the fetch reads there, and the version
@@ -247,23 +246,24 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
-def _canonical_format(files: Mapping[str, Any]) -> str:
-    """The format of the file in a version's `files` that holds its canonical
-    Parquet: `frame` when listed, where `parquet` has names and extra columns,
-    else `parquet`."""
-    return "frame" if "frame" in files else "parquet"
+def _parquet_format(files: Mapping[str, Any]) -> str:
+    """The format of the Parquet file in a version's `files` to read: `parquet`,
+    whose columns name the codes, or `frame`, the same rows without names, for a
+    version kept from `/api/v1` whose `parquet` is not written yet."""
+    if "frame" in files and "sha256" not in _object_at(files.get("parquet")):
+        return "frame"
+    return "parquet"
 
 
-def _canonical(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
-    """The rows URL and SHA-256 hex of the facts' canonical Parquet
-    (`_canonical_format`).
+def _rows_file(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+    """The rows URL and SHA-256 hex of the facts' Parquet file (`_parquet_format`).
 
     Raises:
         ContractError: That entry has no `href` or no `sha256`
             (`contract_violation`).
     """
     files = _object_at(facts.get("files"))
-    file_format = _canonical_format(files)
+    file_format = _parquet_format(files)
     entry = _object_at(files.get(file_format))
     href = entry.get("href")
     sha256 = entry.get("sha256")
@@ -424,6 +424,7 @@ def fetch_version(
     version: str | None = None,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
+    deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, or the exact `version`, through the
     `/v2` data path.
@@ -438,6 +439,7 @@ def fetch_version(
             `DataWarning` in place of issuing each, as a `/api/v1` fetch does.
         timeout: The longest the fetch takes, in seconds, waits on the build
             and the download included; None waits as long as the build takes.
+        deadline: The deadline of a call that already selected the version.
 
     Returns:
         The version as a Dataset of one member in the frame layout, made by
@@ -458,7 +460,11 @@ def fetch_version(
         DataWarning: Under `strict`, the facts' first warning above `info`.
     """
     return fetch_versions(
-        transport, [(dataset_id, version)], strict=strict, timeout=timeout
+        transport,
+        [(dataset_id, version)],
+        strict=strict,
+        timeout=timeout,
+        deadline=deadline,
     )
 
 
@@ -468,6 +474,7 @@ def fetch_versions(
     *,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
+    deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch several dataset versions through the `/v2` data path, one after
     another, into one Dataset of a member each, in the order given.
@@ -479,6 +486,7 @@ def fetch_versions(
         strict: As for `fetch_version`.
         timeout: The longest the whole fetch takes, in seconds, every version
             included; None waits as long as the builds take.
+        deadline: The deadline of a call that already selected the versions.
 
     Returns:
         The versions as one Dataset in the frame layout. Several versions stack
@@ -501,7 +509,8 @@ def fetch_versions(
             INVALID_ARGUMENT,
             'A /v2 fetch needs a client built with data_api="v2"',
         )
-    deadline = transport.deadline(transport.call_timeout(timeout))
+    if deadline is CLIENT_TIMEOUT:
+        deadline = transport.deadline(transport.call_timeout(timeout))
     # Members keyed by the version the server served, so requests it moved to
     # one version make one member, which answers each and downloads its file once.
     members: dict[tuple[str, str], tuple[FetchedMember, tuple[str, str | None]]] = {}
@@ -640,7 +649,7 @@ def version_file_url(
 ) -> str:
     """The URL of a stored version's file in `rendering`, under the v2 URL
     `base`: the bundle, or the file in its format. A Parquet rendering in the
-    frame layout links the canonical Parquet (`_canonical_format`). One read of
+    frame layout links the file a fetch reads (`_parquet_format`). One read of
     the version's facts finds the ids the server holds it under, and nothing is
     built or kept.
 
@@ -655,7 +664,7 @@ def version_file_url(
     files = _object_at(facts.get("files"))
     file_format = "bundle" if rendering.bundle else rendering.format
     if file_format == "parquet" and rendering.layout == "frame":
-        file_format = _canonical_format(files)
+        file_format = _parquet_format(files)
     if file_format not in files:
         raise NotFoundError(
             f"{served.dataset} at {served.version} has no {file_format} file to link "
@@ -763,7 +772,7 @@ def _member(
     strict: bool,
     deadline: float | None,
 ) -> FetchedMember:
-    """The member of a version's facts and the canonical Parquet they name,
+    """The member of a version's facts and the Parquet file they name,
     recording `moved_from`, the requested exact versions the server moved to
     this one, when there are any. A file read that answers `410 version_expired`
     rebuilds the version once, as `_version_facts` does, and reads the rebuilt
@@ -772,7 +781,7 @@ def _member(
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    href, sha256 = _canonical(facts, response)
+    href, sha256 = _rows_file(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     try:
         data = _rows(transport, transport.origin_url(href), deadline)
@@ -787,7 +796,7 @@ def _member(
         rebuilt = served_identity(response, facts)
         if rebuilt.version != served.version:
             raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
-        href, sha256 = _canonical(facts, response)
+        href, sha256 = _rows_file(facts, response)
         data = _rows(transport, transport.origin_url(href), deadline)
     fetched_at = fetch_time()
     digest = sync_offload(sha256_digest, data)

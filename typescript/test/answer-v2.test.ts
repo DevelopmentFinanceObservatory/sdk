@@ -604,14 +604,17 @@ describe("the v2 answer shows the v1 answer's facts", () => {
 });
 
 /** A context whose transport records that a request was attempted, and fails it. */
-function fetching(): { context: AnswerContext; reached: () => boolean } {
+function fetching(dataApi: "v1" | "v2" = "v2"): { context: AnswerContext; reached: () => boolean } {
   let reached = false;
   return {
     context: {
-      transport: transportOf(() => {
-        reached = true;
-        throw new Error("a confirmation test sends no request");
-      }),
+      transport: transportOf(
+        () => {
+          reached = true;
+          throw new Error("a confirmation test sends no request");
+        },
+        { dataApi, searchApi: dataApi },
+      ),
     },
     reached: () => reached,
   };
@@ -650,6 +653,11 @@ async function confirmations(
       return keys;
     }
     if (error instanceof DeclinedError) return keys;
+    if (answer.datasets.length > 1 && error instanceof InvalidRequestError && !reached()) {
+      assert.equal(error.code, "invalid_argument");
+      assert.match(error.detail, /datasets, and fetch reads one/);
+      return keys;
+    }
     assert.ok(reached(), `fetch refused before any request: ${String(error)}`);
     return keys;
   }
@@ -668,11 +676,13 @@ describe("the v2 answer asks the v1 answer's confirmations", () => {
   // keys `may_differ` licenses on each side.
   for (const row of ROWS) {
     test(row.v2, async () => {
-      const { context, reached } = fetching();
-      const [v1, v2] = await pairOf(row, context);
+      const legacy = fetching("v1");
+      const native = fetching();
+      const [v1] = await pairOf(row, legacy.context);
+      const [, v2] = await pairOf(row, native.context);
       const codes = await codesOf(row);
-      const left = await confirmations(v1, codes, reached);
-      const right = await confirmations(v2, codes, reached);
+      const left = await confirmations(v1, codes, legacy.reached);
+      const right = await confirmations(v2, codes, native.reached);
       const licensed = EQUALITY.may_differ[row.v2!] ?? [];
       left.forEach((a, index) => {
         const b = right[index]!;
@@ -749,10 +759,15 @@ describe("searchApi", () => {
 });
 
 describe("client.search with searchApi v2", () => {
-  test("a question posts to /v2/search/resolve and reads the answer", async () => {
+  test("a question posts to /v2/search/resolve by default and reads the answer", async () => {
     const body = await v2Of("search-oda-deu-ken.json");
     const { fetch, seen } = mockFetch(json(body));
-    const answer = await clientOver(transportOf(fetch)).search(String(body["question"]));
+    const transport = transportOf(fetch, {
+      baseUrl: ORIGIN,
+      dataApi: undefined,
+      searchApi: undefined,
+    });
+    const answer = await clientOver(transport).search(String(body["question"]));
     assert.deepEqual(
       seen.map((r) => [r.method, r.url]),
       [["POST", RESOLVE_V2]],

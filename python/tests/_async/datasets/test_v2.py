@@ -39,6 +39,7 @@ from dfo._core.refusals import error_class as error_class_for
 from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
+from dfo._datasets.cards import AsyncCards
 from dfo._datasets.dataset import Dataset, Provenance
 from dfo._datasets.fetch import Session
 from dfo._datasets.resolve import fetch
@@ -99,6 +100,22 @@ def canonical_parquet() -> bytes:
 
 
 FILE = canonical_parquet()
+
+
+def named_parquet() -> bytes:
+    """The rows of `canonical_parquet` as the `parquet` file states them: names
+    beside the codes, and `stat_var` without its `dcid:` prefix."""
+    table = pq.read_table(io.BytesIO(FILE)).drop_columns("stat_var")
+    for column, cell in {
+        "stat_var": "Amount_FinancialFlow_Gross_Disbursement",
+        "financingProvider_label": "Germany",
+        "financingRecipient_label": "Nigeria",
+        "unit_label": "US dollars",
+    }.items():
+        table = table.append_column(column, pa.array([cell] * table.num_rows))
+    sink = io.BytesIO()
+    pq.write_table(table, sink)
+    return sink.getvalue()
 
 
 class Timeline:
@@ -566,10 +583,20 @@ async def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
     assert got.members[0].spec.spec_id == DATASET
 
 
-async def test_rows_redirect_to_another_host_requests_nothing() -> None:
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://elsewhere.example/object",
+        "/api/v1/files/legacy",
+        "/%61pi/v1/files/legacy",
+    ],
+)
+async def test_rows_redirect_to_an_unallowed_route_requests_nothing(
+    location: str,
+) -> None:
     server = Server(
         json_response(200, facts()),
-        moved("https://elsewhere.example/object", 302),
+        moved(location, 302),
         parquet(FILE),
     )
     async with make(server) as transport:
@@ -585,28 +612,71 @@ _LISTS_FRAME = pytest.mark.off_contract(
 )
 
 
-@pytest.mark.parametrize(
-    "form",
-    [
-        "parquet_only",
-        pytest.param("named_parquet", marks=_LISTS_FRAME),
-        pytest.param("pending_parquet", marks=_LISTS_FRAME),
-    ],
-)
-async def test_the_canonical_file_is_the_one_the_facts_list(form: str) -> None:
-    body = facts()
-    canonical = body["files"]["parquet"]
-    href = canonical["href"]
-    if form != "parquet_only":
-        href = href.replace("format=parquet", "format=frame")
-        named: dict[str, Any] = {"href": canonical["href"], "state": "pending"}
-        if form == "named_parquet":
-            named |= {"bytes": 5, "sha256": "a" * 64, "state": "stored"}
-        body["files"] = {"frame": {**canonical, "href": href}, "parquet": named}
+def _with_frame(body: dict[str, Any]) -> dict[str, Any]:
+    """`body` listing a stored `frame` file beside its `parquet` file."""
+    frame = facts()["files"]["parquet"]
+    frame["href"] = frame["href"].replace("format=parquet", "format=frame")
+    return {**body, "files": {**body["files"], "frame": frame}}
+
+
+@_LISTS_FRAME
+async def test_a_fetch_reads_the_names_the_parquet_file_states() -> None:
+    named = named_parquet()
+    server = Server(
+        json_response(200, _with_frame(facts(named))), redirect(), parquet(named)
+    )
+    async with make(server) as transport:
+        data = await fetch_version(transport, DATASET)
+    assert calls(server)[:2] == [f"POST {VERSIONS}", f"GET {ROWS}?format=parquet"]
+    table = data.to_arrow()
+    assert table.schema.names[:5] == [
+        "time_period",
+        "financingProvider_label",
+        "financingRecipient_label",
+        "value",
+        "unit_label",
+    ]
+    assert table["financingProvider_label"].to_pylist() == ["Germany"] * 4
+
+
+@_LISTS_FRAME
+async def test_a_version_with_no_parquet_written_reads_its_frame() -> None:
+    body = _with_frame(facts())
+    href = body["files"]["parquet"]["href"]
+    body["files"]["parquet"] = {"href": href, "state": "pending"}
     server = Server(json_response(200, body), redirect(), parquet(FILE))
     async with make(server) as transport:
         data = await fetch_version(transport, DATASET)
-    assert str(server.requests[1].url) == f"{ORIGIN}{href}"
+    assert calls(server)[1] == f"GET {ROWS}?format=frame"
+    assert_version(data)
+
+
+async def test_a_v1_card_of_a_v2_dataset_names_variables_as_its_frame_does() -> None:
+    named = named_parquet()
+    server = Server(
+        json_response(200, facts(named)),
+        redirect(),
+        parquet(named),
+        json_response(400, {"code": "intent_invalid", "detail": "No."}),
+    )
+    async with make(server, component_api="v1") as transport:
+        data = await fetch_version(transport, DATASET)
+        with pytest.raises(DfoError):
+            await AsyncCards(transport).line(data)
+    assert json.loads(server.requests[-1].content)["intent"]["select"] == {
+        "stat_var": "dcid:Amount_FinancialFlow_Gross_Disbursement"
+    }
+
+
+async def test_a_v2_mount_under_api_serves_v2_calls() -> None:
+    body = json.loads(json.dumps(facts()).replace("/v2/", "/api/v2/"))
+    server = Server(json_response(200, body), redirect(), parquet(FILE))
+    async with make(server, base_url=f"{ORIGIN}/api/v2", data_api=None) as transport:
+        data = await fetch_version(transport, DATASET)
+    assert calls(server)[:2] == [
+        url.replace("/v2/", "/api/v2/")
+        for url in (f"POST {VERSIONS}", f"GET {ROWS}?format=parquet")
+    ]
     assert_version(data)
 
 
@@ -922,7 +992,7 @@ def _spec() -> Spec:
     )
 
 
-@pytest.mark.parametrize("data_api", [None, "v2"])
+@pytest.mark.parametrize("data_api", [None, "v1"])
 async def test_a_spec_fetch_still_builds_on_api_v1(
     data_api: str | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -947,13 +1017,30 @@ async def test_a_v1_client_refuses_a_dataset_id_without_a_request() -> None:
     assert server.requests == []
 
 
-async def test_a_v2_client_fetches_a_dataset_id_through_v2() -> None:
-    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
-    transport = make(server)
+@pytest.mark.parametrize("as_spec", [False, True])
+async def test_a_client_fetches_a_dataset_through_v2_by_default(as_spec: bool) -> None:
+    server = Server(
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+        json_response(200, facts()),
+    )
+    transport = make(server, base_url=ORIGIN, data_api=None)
+    target = (
+        Spec(DATASET, posted_spec()["definition"], "A sentence.")
+        if as_spec
+        else DATASET
+    )
     client = AsyncClient._over(Session(transport, Cache(None, enabled=False)))
     async with client:
-        got = await client.fetch(DATASET)
-    assert calls(server)[0] == f"POST {VERSIONS}"
+        got = await client.fetch(target)
+        assert await client.file_url(got.members[0]) == f"{ROWS}?format=parquet"
+    assert calls(server) == [
+        f"POST {VERSIONS}",
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+        f"GET {VERSION_URL}",
+    ]
     assert_version(got)
 
 
@@ -1263,17 +1350,22 @@ REF_VECTORS = sorted(
 
 @pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
 async def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
-    """A ref the contract accepts is fetched, not refused before a request: a ref
-    of versions to a Dataset of each version in the ref's order, and any other
-    ref as far as the server's refusal of the versions it names."""
+    """Native refs read exact versions. Legacy refs require the legacy adapter."""
     ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
     server = VersionServer()
     async with v2_client(server) as client:
-        if not all(isinstance(m, VersionRefMember) for m in ref.members):
-            with pytest.raises(DfoError) as caught:
+        if all(isinstance(m, VersionRefMember) for m in ref.members):
+            data = await client.fetch(ref)
+        else:
+            with pytest.raises(InvalidRequestError) as caught:
                 await client.fetch(ref)
-            assert server.requests, caught.value
+            assert caught.value.code == "invalid_argument"
+            assert server.requests == []
+            transport = make(server, data_api="v1")
+            async with AsyncClient._over(Session(transport, None)) as legacy:
+                with pytest.raises(DfoError) as refused:
+                    await legacy.fetch(ref)
+            assert server.requests, refused.value
             return
-        data = await client.fetch(ref)
     assert data.ref == ref
     assert load(data.to_bytes()).ref == ref

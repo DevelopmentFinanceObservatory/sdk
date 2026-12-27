@@ -148,26 +148,23 @@ class AsyncClient:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
-            data_api: `"v2"` makes `fetch` of a dataset id, a `spec_` or
-                `ops_` string, go through the `/v2` data path and return the
-                same `Dataset` a `/api/v1` fetch with `layout="frame"` returns.
-                Every other target keeps the `/api/v1` path.
-                None reads a non-empty `DFO_DATA_API`, else takes `"v1"`.
-            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
-                `"v2"`, on the base URL's origin, such as
-                `https://developmentfinance.org/v2`. None reads a non-empty
-                `DFO_V2_BASE_URL`, else takes the base URL's origin followed
-                by `/v2`.
-            search_api: `"v2"` makes `search` post to `/v2/search/resolve`
-                and read the `/v2` answer into the same `Answer`, whose
-                definite parts name dataset ids. It needs `data_api="v2"`.
-                None reads a non-empty `DFO_SEARCH_API`, else takes `"v1"`.
-            component_api: `"v2"` uses the component routes for cards and shares.
-                None uses `DFO_COMPONENT_API`, defaulting to `"v1"`.
-            graph_api: `"v2"` reads the StatVar table from the node routes. They
-                serve no typed lookups, so `lookup.resolve` and `lookup.node`
-                refuse a client built with it.
-                None uses `DFO_GRAPH_API`, defaulting to `"v1"`.
+            data_api: `"v2"` fetches datasets through `/v2`, each whole and
+                in the frame layout. `"v1"` uses the legacy routes. None
+                reads `DFO_DATA_API`, then uses v2 unless a legacy base path
+                is configured.
+            v2_base_url: The URL `/v2` paths resolve under, on the base URL's
+                origin. None reads `DFO_V2_BASE_URL`, then takes the base
+                URL's origin followed by `/v2`.
+            search_api: `"v2"` sends Search requests to `/v2/search/resolve`
+                and requires `data_api="v2"`. None reads `DFO_SEARCH_API`,
+                then follows the client's API version.
+            component_api: `"v2"` uses the component routes for cards and
+                shares. None reads `DFO_COMPONENT_API`, then follows the
+                client's API version.
+            graph_api: `"v2"` reads the StatVar table from the node routes.
+                `lookup.resolve` and `lookup.node` require legacy Graph.
+                None reads `DFO_GRAPH_API`, then follows the client's API
+                version.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -223,13 +220,14 @@ class AsyncClient:
     @property
     def base_url(self) -> str:
         """The API's base URL, without a trailing slash."""
-        return self._session.transport.base_url
+        transport = self._session.transport
+        return transport.v2_base_url or transport.base_url
 
     def __repr__(self) -> str:
         transport = self._session.transport
         source = transport.base_url_source
         origin = " (from DFO_BASE_URL)" if source == "environment" else ""
-        return f"<{type(self).__name__} {transport.base_url}{origin}>"
+        return f"<{type(self).__name__} {self.base_url}{origin}>"
 
     def with_options(
         self,
@@ -473,7 +471,8 @@ class AsyncClient:
         A client built with `data_api="v2"` fetches a dataset id, a `spec_` id
         of either identity version or an `ops_` id, through the `/v2` data
         path: the version request with `Prefer: wait`, the job it hands back
-        when the build outlasts the wait, and the version's canonical Parquet.
+        when the build outlasts the wait, and the version's Parquet file, whose
+        `_label` columns name the codes.
         It returns a Dataset of one member in the frame layout, made from the
         version's facts and the Parquet, and takes `strict` and `timeout`
         alone. A
@@ -650,8 +649,7 @@ class AsyncClient:
 
         With `component_api="v2"` the URL is the version's file under `/v2`, in
         the member's format. A Parquet member in the frame layout links the
-        version's canonical Parquet, the `frame` file where the version lists
-        one. The call reads the version once and keeps nothing.
+        Parquet file a fetch reads. The call reads the version once and keeps nothing.
         The link works for as long as DFO holds the version, and answers 410
         once the version expires. `client.pin(data)` or `client.cite(data)`
         makes the version permanent, and the link with it.
@@ -904,9 +902,10 @@ class AsyncClient:
                 f"request takes a path under the base URL, such as "
                 f"'/datasets/capabilities', not {path!r}",
             )
+        transport = self._session.transport
         try:
-            response = await self._session.transport.request(
-                method, path, params=params, json=json
+            response = await transport.request(
+                method, transport.raw_url(path), params=params, json=json
             )
         except DfoError as error:
             if (refusal := caller_refusal(error)) is error:

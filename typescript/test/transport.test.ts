@@ -25,13 +25,14 @@ import type { TransportOptions } from "../src/http/transport.ts";
 import { VERSION } from "../src/version.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { contractJson, json, mockFetch, problem, recordingSleep } from "./support.ts";
+import { offContract } from "./served.ts";
 import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
 
 /** A transport with no environment and no credentials file, so only `apiKey` supplies a key. */
 const transport = (options: TransportOptions): Transport =>
-  new Transport({ env: envFrom({}), readCredentialsFile: () => null, ...options });
+  new Transport({ env: envFrom({}), readCredentialsFile: () => null, dataApi: "v1", ...options });
 
 describe("requests to the API", () => {
   test("go under the base URL's path and carry the key, User-Agent and X-DFO-Client", async () => {
@@ -2103,6 +2104,23 @@ describe("server text", () => {
       assert.equal(error.code, code);
       assert.equal(error.message, message);
       assert.equal(error.detail, detail);
+    });
+  }
+
+  for (const [name, answer, namesV1] of [
+    ["text", () => new Response("Not Found", { status: 404 }), true],
+    ["codeless", json({ detail: "Not Found" }, 404), true],
+    ["v1", problem({ code: "not_found", status: 404, detail: noRoute }), true],
+    ["v2", problem({ code: "not_found", status: 404, action: "stop", detail: noRoute }), false],
+  ] as const) {
+    test(`a ${name} 404 under /v2 ${namesV1 ? "names" : "leaves out"} the v1 setting`, async () => {
+      const { fetch } = mockFetch(() => offContract("a server that does not serve /v2", answer()));
+      const sent = transport({ baseUrl: "https://api.example/v2", dataApi: "v2", fetch });
+      const error = await sent
+        .request({ url: `${sent.v2BaseUrl!.href}/datasets/spec_1` })
+        .catch((value: unknown) => value);
+      assert.ok(error instanceof NotFoundError);
+      assert.equal(error.message.includes('dataApi: "v1"'), namesV1);
     });
   }
 });

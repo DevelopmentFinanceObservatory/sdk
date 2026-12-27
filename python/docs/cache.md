@@ -1,6 +1,8 @@
 # Use the cache and work offline
 
-The client keeps every file it downloads on disk, keyed by its SHA-256 digest, beside the manifest that describes it. A fetch of a ref reads the versions it names from disk when the cache holds them, without a request. A fetch of a spec asks the server for the newest version, and reads the file from disk when that version is already there. With `DFO_OFFLINE=1` the client works from the cache alone.
+For offline access to a v2 dataset, save it with `data.save(path)` and reopen it with `dfo.load(path)`. The fetch cache below applies to the legacy data API while it is available.
+
+The legacy client keeps each file it downloads on disk, keyed by its SHA-256 digest, beside the manifest that describes it. A fetch of a ref reads the versions it names from disk when the cache holds them, without a request. A fetch of a spec asks the server for the newest version, and reads the file from disk when that version is already there. With `DFO_OFFLINE=1` the client works from the cache alone.
 
 ## Work offline
 
@@ -24,22 +26,23 @@ import dfo
 from dfo.errors import NetworkError
 from dfo.types import Member
 
-data = dfo.search(
+legacy = dfo.Client(data_api="v1")
+data = legacy.search(
     "ODA disbursements from Germany to Nigeria for basic health care"
 ).fetch()
 data.save("health.parquet")
 
 os.environ["DFO_OFFLINE"] = "1"
 try:
-    saved = dfo.fetch(dfo.load("health.parquet").ref)
+    saved = legacy.fetch(dfo.load("health.parquet").ref)
     print(saved)
 
     member = data.members[0]
     assert isinstance(member, Member)  # a search fetches dataset members
-    newest = dfo.fetch(member.spec)
+    newest = legacy.fetch(member.spec)
     print(newest.stale, newest.ref == data.ref)
 
-    dfo.search("GDP of Kenya")
+    legacy.search("GDP of Kenya")
 except NetworkError as error:
     print(error)
 finally:
@@ -99,12 +102,12 @@ Pass `cache_dir` to give a client its own cache, or `cache=False` to fetch witho
 ```python
 import dfo
 
-with dfo.Client(cache_dir="./dfo-cache") as client:
+with dfo.Client(data_api="v1", cache_dir="./dfo-cache") as client:
     data = client.search(
         "ODA disbursements from Germany to Nigeria for basic health care"
     ).fetch()
 
-with dfo.Client(cache=False) as client:  # reads and writes nothing on disk
+with dfo.Client(data_api="v1", cache=False) as client:
     data = client.search(
         "ODA disbursements from Germany to Nigeria for basic health care"
     ).fetch()

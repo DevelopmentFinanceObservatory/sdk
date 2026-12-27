@@ -503,43 +503,56 @@ test("a stale v2 delete supplies the strong validator and surfaces the conflict"
   assert.deepEqual(methods, ["GET", "DELETE"]);
 });
 
-test("an unmapped legacy share falls back only for reads", async () => {
-  const paths: string[] = [];
-  const warned: string[] = [];
-  forgetEmittedWarnings();
-  const sdk = gateway(
-    (request) => {
-      const path = new URL(request.url).pathname;
-      paths.push(path);
-      if (path.startsWith("/v2/")) return v2Problem("not_found");
-      if (path.endsWith("/history")) return Response.json({ served: [] });
-      if (path.endsWith("/slots/1"))
-        return Response.json({
-          resolved_payload: {
-            provenance: { inputs: [{ spec_id: dataset, content_version: earlier }] },
-          },
-        });
-      return Response.json({ mode: "snapshot", slots: [{}] });
-    },
-    {
-      componentApi: "v2",
-      onWarning: (warning: DfoWarning) => {
-        if (warning instanceof DfoDeprecationWarning) warned.push(warning.message);
+for (const legacyMode of [false, true]) {
+  test(`an unmapped old share uses only its selected API (legacy: ${legacyMode})`, async () => {
+    const paths: string[] = [];
+    const warned: string[] = [];
+    forgetEmittedWarnings();
+    const sdk = gateway(
+      (request) => {
+        const path = new URL(request.url).pathname;
+        paths.push(path);
+        if (path.startsWith("/v2/")) return v2Problem("not_found");
+        if (path.endsWith("/history")) return Response.json({ served: [] });
+        if (path.endsWith("/slots/1"))
+          return Response.json({
+            resolved_payload: {
+              provenance: { inputs: [{ spec_id: dataset, content_version: earlier }] },
+            },
+          });
+        return Response.json({ mode: "snapshot", slots: [{}] });
       },
-    },
-  );
+      {
+        componentApi: legacyMode ? "v1" : undefined,
+        baseUrl: legacyMode ? `${base}/api/v1` : base,
+        onWarning: (warning: DfoWarning) => {
+          if (warning instanceof DfoDeprecationWarning) warned.push(warning.message);
+        },
+      },
+    );
 
-  assert.deepEqual(await sdk.history(old), []);
-  assert.equal((await sdk.shownFrame(old)).contentVersion, earlier);
-  assert.deepEqual(warned, []);
-  await assert.rejects(
-    () => sdk.unshare(old),
-    (error) => error instanceof DfoError && error.code === "not_found",
-  );
-  const alias = "/v2/components/lBm1RKBw";
-  const legacy = "/api/v1/presentation/shares/lBm1RKBw";
-  assert.deepEqual(paths, [alias, `${legacy}/history`, alias, legacy, `${legacy}/slots/1`, alias]);
-});
+    const alias = "/v2/components/lBm1RKBw";
+    const legacy = "/api/v1/presentation/shares/lBm1RKBw";
+    if (legacyMode) {
+      assert.deepEqual(await sdk.history(old), []);
+      assert.equal((await sdk.shownFrame(old)).contentVersion, earlier);
+      assert.deepEqual(paths, [`${legacy}/history`, legacy, `${legacy}/slots/1`]);
+    } else {
+      for (const call of [
+        () => sdk.history(old),
+        () => sdk.shownFrame(old),
+        () => sdk.unshare(old),
+      ]) {
+        await assert.rejects(
+          call,
+          (error) => error instanceof DfoError && error.code === "not_found",
+        );
+      }
+      assert.deepEqual(paths, [alias, alias, alias]);
+      assert.deepEqual(warned, []);
+    }
+  });
+}
 
 for (const redirected of [false, true]) {
   test(`legacy reads preserve ${redirected ? "a missing canonical target" : "withdrawal"}`, async () => {
@@ -729,7 +742,12 @@ test("card windows, filters and comparisons use the baked intent, and the series
     window: [latestYear(-9), latestYear()],
     select: { recipient: ["country/KEN"] },
   });
-  await sdk.cards.stat(ref, { year: 2020, compareTo: 2010, change: "percent" });
+  await sdk.cards.stat(ref, {
+    year: 2020,
+    compareTo: 2010,
+    change: "percent",
+    select: { stat_var: ["Count_Person", "dcid:Count_Household"] },
+  });
   assert.deepEqual([line.title, line.series, line.seriesCut], [null, undefined, undefined]);
   assert(!String(line).includes("series"));
   assert.deepEqual(sent[0]?.select, {
@@ -745,6 +763,7 @@ test("card windows, filters and comparisons use the baked intent, and the series
     intent: {
       window: { start: "2010", end: "2020" },
       change: { basis: ["2010", "2020"], derivation: "percent_change" },
+      select: { stat_var: ["dcid:Count_Person", "dcid:Count_Household"] },
     },
   });
 });

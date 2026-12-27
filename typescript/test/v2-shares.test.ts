@@ -786,6 +786,19 @@ const files = {
   csv: { href: "c", state: "pending" },
   parquet: { href: "p", state: "pending" },
 };
+test("a default share fetch reads the exact drawn v2 version", async () => {
+  const server = new PageServer();
+  const client = server.client({ baseUrl: site, componentApi: undefined });
+  const page = await client.share(await client.cards.line(stored), { latest: false });
+  const drawn = await client.shownFrame(page);
+  const path = `/v2/datasets/${drawn.specId}/versions/${drawn.contentVersion}`;
+  server.versions.set(path, () => v2Problem("version_withdrawn"));
+  server.calls = [];
+  const refusal = await failure(client.fetch(page));
+  assert.equal(refusal.code, "version_withdrawn");
+  assert.deepEqual(server.calls, ["GET expand", "GET version"]);
+});
+
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 

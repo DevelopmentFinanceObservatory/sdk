@@ -68,7 +68,9 @@ def test_a_header_providers_own_timeout_error_passes_through() -> None:
 
 def test_a_client_closed_mid_request_raises_a_network_error_naming_the_close() -> None:
     async def main(url: str) -> NetworkError:
-        transport = AsyncTransport(base_url=url, api_key=False, max_retries=2)
+        transport = AsyncTransport(
+            base_url=url, api_key=False, data_api="v1", max_retries=2
+        )
         sent = asyncio.create_task(transport.request("GET", "/datasets/schema"))
         await asyncio.sleep(TIMEOUT)
         await transport.aclose()

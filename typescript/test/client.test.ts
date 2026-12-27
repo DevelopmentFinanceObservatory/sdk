@@ -343,6 +343,39 @@ describe("lookups read tolerantly", () => {
 });
 
 describe("request", () => {
+  for (const [path, legacyPath] of [
+    ["", ""],
+    ["/", ""],
+    ["/v2/", "/api/v1"],
+    ["/proxy/legacy", "/proxy/legacy"],
+  ] as const) {
+    test(`explicit v1 uses its legacy base from ${path || "/"}`, async () => {
+      const origin = "https://api.example.org:8443";
+      const { fetch, seen } = mockFetch(json({ ok: true }));
+      const sdk = client(fetch, { baseUrl: origin + path, dataApi: "v1", maxRetries: 0 });
+      await sdk.request("GET", "/datasets/capabilities");
+      assert.equal(sdk.baseUrl, origin + legacyPath);
+      assert.deepEqual(
+        seen.map(({ url }) => url),
+        [origin + legacyPath + "/datasets/capabilities"],
+      );
+    });
+  }
+
+  for (const [baseUrl, v2BaseUrl] of [
+    ["https://api.example.org/proxy/v2", undefined],
+    ["https://api.example.org/proxy/native", "https://api.example.org/proxy/native/"],
+  ] as const) {
+    test(`explicit v1 refuses the custom v2 base ${baseUrl}`, () => {
+      const { fetch, seen } = mockFetch();
+      assert.throws(
+        () => new Transport({ baseUrl, v2BaseUrl, dataApi: "v1", apiKey: false, fetch }),
+        { code: "base_url_invalid" },
+      );
+      assert.deepEqual(seen, []);
+    });
+  }
+
   test("sends the client's key and headers and returns the body", async () => {
     const { fetch, seen } = mockFetch(json({ ok: true }));
     const response = await client(fetch, { headers: { "x-team": "data" } }).request(
@@ -705,8 +738,8 @@ describe("DFO_BASE_URL", () => {
 
   test("leaves the public API, which String(client) names, when unset", () => {
     const dfo = over({ env: envFrom({}) });
-    assert.equal(dfo.baseUrl, "https://developmentfinance.org/api/v1");
-    assert.equal(String(dfo), "<Client https://developmentfinance.org/api/v1>");
+    assert.equal(dfo.baseUrl, "https://developmentfinance.org/v2");
+    assert.equal(String(dfo), "<Client https://developmentfinance.org/v2>");
   });
 
   test("is read from process.env by default", () => {

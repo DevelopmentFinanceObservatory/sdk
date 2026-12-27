@@ -55,10 +55,6 @@ _PRECISE = {"Accept-Encoding": "identity"}
 _TITLE_LIMIT = 120  # the most characters a create takes in a title
 
 
-class LegacyShareNotMappedError(Exception):
-    """The v2 alias lookup has no mapping for this old share."""
-
-
 def _base(transport: Transport) -> str:
     if transport.component_base_url is None:
         raise client_error(
@@ -101,30 +97,19 @@ def _get(
     *,
     deadline: float | None,
     expand: bool = False,
-    legacy_read: bool = False,
     revision: int | None = None,
 ) -> tuple[Mapping[str, Any], httpx2.Response]:
     prefix = f"{_base(transport)}/components/"
     params = ({"expand": "items"} if expand else {}) | (
         {"revision": revision} if revision else {}
     )
-    try:
-        response = transport.request(
-            "GET",
-            prefix + component_id,
-            params=params,
-            headers=_PRECISE,
-            deadline=deadline,
-        )
-    except DfoError as error:
-        if (
-            legacy_read
-            and re.fullmatch(r"[A-Za-z0-9]{8}", component_id)
-            and error.status == 404
-            and error.code == "not_found"
-        ):
-            raise LegacyShareNotMappedError from error
-        raise
+    response = transport.request(
+        "GET",
+        prefix + component_id,
+        params=params,
+        headers=_PRECISE,
+        deadline=deadline,
+    )
     if response.status_code == 308:
         location = response.headers.get("location")
         if not location:
@@ -183,8 +168,8 @@ def stored_version(ref: DatasetRef) -> tuple[str, str]:
         raise client_error(
             INVALID_ARGUMENT,
             f"A v2 card or citation names a dataset version, and {dataset} at "
-            f"{version} is data DFO computed. A client without "
-            'component_api="v2" makes cards of computed data, and '
+            f"{version} is data DFO computed. A client with "
+            'component_api="v1" makes cards of computed data, and '
             "data.save(path) keeps its rows",
         )
     return dataset, version
@@ -990,7 +975,6 @@ def history_v2(
         transport,
         _target_id(transport, target),
         expand=True,
-        legacy_read=True,
         deadline=deadline,
     )
     revisions = {
@@ -1057,7 +1041,6 @@ def shown_frame_v2(
         transport,
         _target_id(transport, target),
         expand=True,
-        legacy_read=True,
         deadline=deadline,
     )
     # A live page can draw another frame later, whichever revision `as_of` reads.

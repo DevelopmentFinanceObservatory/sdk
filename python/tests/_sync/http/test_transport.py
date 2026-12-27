@@ -386,7 +386,11 @@ def test_a_files_route_body_reads_past_the_attempt_timeout_while_bytes_arrive(
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.3)
     with trickling_server(chunks=6, every=0.1) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=0.3, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=0.3,
+            max_retries=0,
         ) as transport:
             response = transport.request("GET", "/files/a", file=True)
     assert response.content == bytes(range(6))
@@ -400,7 +404,11 @@ def test_a_files_route_body_that_stalls_fails_retryably_at_the_stall_bound(
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.4)
     with stalling_server(first_chunk_after=0.1) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=5.0, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=5.0,
+            max_retries=0,
         ) as transport:
             start = time.monotonic()
             with pytest.raises(NetworkError) as caught:
@@ -423,6 +431,7 @@ def test_a_files_route_body_that_keeps_trickling_ends_at_its_bound(
         with Transport(
             api_key=False,
             base_url=origin,
+            data_api="v1",
             attempt_timeout=0.3 if single_attempt else 5.0,
             max_retries=0,
         ) as transport:
@@ -443,7 +452,11 @@ def test_a_body_that_stalls_after_its_first_chunk_raises_at_the_attempt_end(
     monkeypatch.setenv("NO_PROXY", "*")
     with stalling_server(first_chunk_after=0.4) as origin:
         with Transport(
-            api_key=False, base_url=origin, attempt_timeout=0.6, max_retries=0
+            api_key=False,
+            base_url=origin,
+            data_api="v1",
+            attempt_timeout=0.6,
+            max_retries=0,
         ) as transport:
             start = time.monotonic()
             with pytest.raises(DfoTimeoutError) as caught:
@@ -513,7 +526,7 @@ def test_a_read_response_returns_its_connection_to_the_pool(
 ) -> None:
     monkeypatch.setenv("NO_PROXY", "*")
     with keep_alive_server() as (origin, accepted):
-        with Transport(api_key=False, base_url=origin) as transport:
+        with Transport(api_key=False, base_url=origin, data_api="v1") as transport:
             for _ in range(3):
                 transport.request("GET", "/datasets/schema")
     assert len(accepted) == 1
@@ -1126,6 +1139,31 @@ def test_only_a_404_without_a_code_names_the_request_as_unmatched(
     assert caught.value.code == code
     assert (named in str(caught.value)) == (code == "refusal_without_code")
     assert named not in (caught.value.detail or "")
+
+
+@pytest.mark.parametrize(
+    ("response", "names_v1"),
+    [
+        (httpx2.Response(404, text="<html>gone</html>"), True),
+        (httpx2.Response(404, json={"detail": "Not Found"}), True),
+        (problem(404, code="not_found", detail="No route exists for the path."), True),
+        (
+            problem(404, code="not_found", action="stop", detail="No such dataset."),
+            False,
+        ),
+    ],
+    ids=["not-json", "no-code", "v1-problem", "v2-problem"],
+)
+@pytest.mark.off_contract(
+    "a server that does not serve /v2", paths=("GET /v2/datasets/*",)
+)
+def test_a_404_from_a_server_without_v2_names_the_v1_setting(
+    response: httpx2.Response, names_v1: bool
+) -> None:
+    with make(Recorder(response), base_url="https://api.example.org/v2") as sent:
+        with pytest.raises(NotFoundError) as caught:
+            sent.request("GET", f"{sent.v2_base_url}/datasets/spec_1")
+    assert ('data_api="v1"' in str(caught.value)) == names_v1
 
 
 @pytest.mark.parametrize(

@@ -155,8 +155,16 @@ function selected(select: CardSelection | undefined): Record<string, unknown> {
     throw clientError("invalid_argument", {
       detail: "select maps frame columns to non-empty values.",
     });
-  return Object.keys(select).length > 0 ? { select } : {};
+  if (Object.keys(select).length === 0) return {};
+  const named = select[STAT_VAR];
+  if (named === undefined) return { select };
+  const refs = typeof named === "string" ? variableRef(named) : named.map(variableRef);
+  return { select: { ...select, [STAT_VAR]: refs } };
 }
+
+/** `variable` as a card's `select` names it, `dcid:` first. The rows of a `/v2` fetch name it
+ *  without the prefix. */
+const variableRef = (variable: string): string => `dcid:${variable.replace(/^dcid:/, "")}`;
 
 /** The ref of the one version `data` holds. */
 function oneVersion(data: unknown): DatasetRef {
@@ -199,7 +207,7 @@ async function variables(
   let found: string[];
   if (data instanceof Dataset && data.columns.includes(STAT_VAR)) {
     const values = await columnValues(datasetTable(data), STAT_VAR);
-    found = values.filter((value): value is string => typeof value === "string");
+    found = values.filter((value): value is string => typeof value === "string").map(variableRef);
   } else {
     const path = `/presentation/frames/${frame.spec_id}/${frame.content_version}`;
     const response = await transport.request({ path, query: { dimension: STAT_VAR }, deadline });

@@ -910,6 +910,20 @@ async def test_file_url_links_the_version_and_writes_nothing(
     assert server.writes == [] and server.bodies == {}
 
 
+async def test_a_default_share_fetch_reads_the_exact_drawn_v2_version() -> None:
+    server = PageServer()
+    async with server.client(base_url=SITE, component_api=None) as api:
+        page = await api.share(await api.cards.line(dataset()), latest=False)
+        drawn = await api.shown_frame(page)
+        path = f"/v2/datasets/{drawn.spec_id}/versions/{drawn.content_version}"
+        server.versions[path] = problem("version_withdrawn")
+        server.calls.clear()
+        with pytest.raises(DfoError) as refused:
+            await api.fetch(page)
+        assert refused.value.code == "version_withdrawn"
+        assert server.calls == ["GET expand", "GET version"]
+
+
 async def test_file_url_refuses_a_format_the_version_does_not_hold() -> None:
     (member,) = dataset().members
     rendering = dataclasses.replace(member.rendering, bundle=True)

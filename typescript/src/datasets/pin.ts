@@ -121,8 +121,7 @@ async function pinMember(transport: Transport, member: Member, deadline: number)
 /**
  * The URL of a pinned member's file, in the rendering it was built in. With
  * `componentApi: "v2"`, the URL of the version's file in the member's format, for as long as DFO
- * holds the version. A Parquet member in the frame layout links the version's canonical Parquet,
- * the `frame` file where the version lists one.
+ * holds the version. A Parquet member in the frame layout links the Parquet file a fetch reads.
  *
  * @throws {VersionNotPinnedError} The version is not pinned (`version_not_pinned`), with
  *   `heldUntil` naming when DFO stops guaranteeing it. Not thrown with `componentApi: "v2"`.
@@ -140,10 +139,11 @@ export async function fileUrl(
 ): Promise<string> {
   const reading = readingOf(member);
   const { spec_id: specId } = reading.spec;
-  if (transport.componentBaseUrl !== null) {
+  const base = transport.v2BaseUrl ?? transport.componentBaseUrl;
+  if (base !== null) {
     return versionFileUrl(
       transport,
-      transport.componentBaseUrl,
+      base,
       { dataset: specId, version: reading.contentVersion },
       reading.rendering,
       { deadline: transport.callDeadline() },

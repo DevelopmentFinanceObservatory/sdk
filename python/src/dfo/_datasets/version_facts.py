@@ -1,11 +1,11 @@
-"""A `Dataset` from the facts of a `/v2` version and its canonical Parquet.
+"""A `Dataset` from the facts of a `/v2` version and its Parquet file.
 
 A `/v2` version serves its facts (route 8 or route 10 of the `/v2` contract) and a
-canonical Parquet file: the frame as DFO stores it, one column per axis, node ids
-and codes, no label column. That file is the rows a `/api/v1` fetch with
-`layout="frame"` holds, so the Dataset is the frame layout, with the columns and
-cell types of a v1 frame. The CSV holds the same rows with label and code columns
-after them, every cell as text, so it reproduces neither v1 layout.
+Parquet file: the rows of the frame a `/api/v1` fetch with `layout="frame"` holds,
+one column per axis, with the names of their codes beside them, such as
+`financingProvider_label` and `unit_label`. The Dataset is the frame layout, so
+`time_period` is text. Every column but `value`, and the two amounts of a share,
+is text, and `stat_var` has no `dcid:` prefix.
 
 `member_from_facts` reads the facts into the manifest members `build_dataset`
 reads, so a `/v2` Dataset is made by the code that makes a `/api/v1` one, and
@@ -34,7 +34,7 @@ from dfo._core.types import CONTENT_VERSION, SPEC_ID, Spec
 from dfo._datasets.build import rendering_for
 from dfo._datasets.dataset import Dataset, FetchedMember, build_dataset
 
-# The Dataset's layout: the canonical Parquet is the pipeline frame.
+# The Dataset's layout: the Parquet file has the rows of the pipeline frame.
 LAYOUT = "frame"
 
 
@@ -103,11 +103,11 @@ def member_from_facts(
     fetched_at: datetime,
 ) -> FetchedMember:
     """The member `build_dataset` reads for one `/v2` version: its facts and its
-    canonical Parquet.
+    Parquet file.
 
     Args:
         facts: The version's facts, as route 8 or route 10 served them.
-        data: The canonical Parquet's bytes, already checked against the
+        data: The Parquet file's bytes, already checked against the
             `sha256` the facts give them.
         digest: The SHA-256 of `data`, `sha256:<hex>`.
         fetched_at: When `data` left the server.
@@ -171,11 +171,11 @@ def dataset_from_facts(
     fetched_at: datetime,
     caller: str = "dfo",
 ) -> Dataset:
-    """The Dataset of one `/v2` version: its facts and its canonical Parquet.
+    """The Dataset of one `/v2` version: its facts and its Parquet file.
 
     Args:
         facts: The version's facts, as route 8 or route 10 served them.
-        data: The canonical Parquet's bytes, already checked against the
+        data: The Parquet file's bytes, already checked against the
             `sha256` the facts give them.
         digest: The SHA-256 of `data`, `sha256:<hex>`.
         fetched_at: When `data` left the server.

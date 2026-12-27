@@ -140,9 +140,9 @@ def _check_dcid(dcid: object) -> None:
 
 
 def _refuse_v2_graph(method: str) -> NoReturn:
-    """Refuse a typed lookup on a client built with `graph_api="v2"`: the v2 graph
-    routes serve thin nodes, not the typed results `lookup.resolve` and
-    `lookup.node` return.
+    """Refuse a typed lookup on a client that uses the v2 graph routes, the default:
+    they serve thin nodes, not the typed results `lookup.resolve` and `lookup.node`
+    return.
 
     Raises:
         InvalidRequestError: Always (`invalid_argument`); no request is sent.
@@ -150,9 +150,9 @@ def _refuse_v2_graph(method: str) -> NoReturn:
     assert f"lookup.{method}" in NO_V2_FORM  # the table the v1 notice reads
     raise client_error(
         INVALID_ARGUMENT,
-        f'lookup.{method} does not run with graph_api="v2": the v2 graph routes do '
-        "not serve typed lookups. Use a client built without graph_api, which "
-        'reads them from /graph; lookup.stat_vars keeps graph_api="v2".',
+        f"lookup.{method} needs the v1 graph routes, since the v2 ones do not serve "
+        'typed lookups. Build the client with graph_api="v1", or set '
+        "DFO_GRAPH_API=v1; its other calls keep their API",
     )
 
 

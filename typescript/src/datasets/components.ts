@@ -45,8 +45,6 @@ type Component = Record<string, unknown> & { id: string; kind: string; revision:
 
 export type ComponentCitation = { readonly text: string; readonly url: string };
 
-export class LegacyShareNotMappedError extends Error {}
-
 function base(transport: Transport): string {
   if (transport.componentBaseUrl === null)
     throw clientError("invalid_argument", {
@@ -92,30 +90,17 @@ function written(body: unknown): Component {
 async function get(
   transport: Transport,
   id: string,
-  options: { deadline: number; expand?: boolean; legacyRead?: boolean; revision?: number },
+  options: { deadline: number; expand?: boolean; revision?: number },
 ): Promise<{ body: Component; response: JsonResponse }> {
   const prefix = `${base(transport)}/components/`;
   const { deadline } = options;
-  let response: JsonResponse;
-  try {
-    response = await transport.request({
-      url: prefix + id,
-      headers: EDITABLE,
-      returnRedirect: true,
-      query: { expand: options.expand ? "items" : undefined, revision: options.revision },
-      deadline,
-    });
-  } catch (error) {
-    if (
-      options.legacyRead &&
-      /^[A-Za-z0-9]{8}$/.test(id) &&
-      error instanceof DfoError &&
-      error.status === 404 &&
-      error.code === "not_found"
-    )
-      throw new LegacyShareNotMappedError(undefined, { cause: error });
-    throw error;
-  }
+  let response = await transport.request({
+    url: prefix + id,
+    headers: EDITABLE,
+    returnRedirect: true,
+    query: { expand: options.expand ? "items" : undefined, revision: options.revision },
+    deadline,
+  });
   if (response.status === 0) {
     response = await transport.request({
       url: prefix + id,
@@ -180,7 +165,7 @@ export function storedVersion(ref: DatasetRef): readonly [string, string] {
     throw clientError("invalid_argument", {
       detail:
         `A v2 card or citation names a dataset version, and ${dataset} at ${version} is data DFO ` +
-        'computed. A client without componentApi: "v2" makes cards of computed data, and ' +
+        'computed. A client with componentApi: "v1" makes cards of computed data, and ' +
         "data.toBytes() keeps its rows.",
     });
   }
@@ -906,7 +891,6 @@ export async function historyV2(
 ): Promise<readonly Served[]> {
   const { body } = await get(transport, targetId(target), {
     expand: true,
-    legacyRead: true,
     deadline,
   });
   const revisions = new Map<number, Date>();
@@ -984,7 +968,6 @@ export async function shownFrameV2(
   const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
   let { body: page } = await get(transport, targetId(target), {
     expand: true,
-    legacyRead: true,
     deadline,
   });
   // A live page can draw another frame later, whichever revision `asOf` reads.

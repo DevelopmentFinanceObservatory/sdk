@@ -60,6 +60,7 @@ describe("base-url", async () => {
       const build = () =>
         new Transport({
           apiKey: false,
+          dataApi: "v1",
           env: envFrom(vector.env),
           ...(vector.base_url === undefined ? {} : { baseUrl: vector.base_url }),
         });
@@ -507,6 +508,7 @@ describe("client-identity", async () => {
       const send = async () =>
         new Transport({
           apiKey: false,
+          dataApi: "v1",
           env: envFrom({}),
           readCredentialsFile: () => null,
           fetch,

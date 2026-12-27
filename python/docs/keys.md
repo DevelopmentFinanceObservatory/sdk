@@ -47,7 +47,7 @@ dfo auth status
 
 ```text
 Key dfo_k_***Qjsd from /home/amina/.config/dfo/credentials.toml, profile 'default'.
-Requests go to https://developmentfinance.org/api/v1, the public API, the default while DFO_BASE_URL is unset.
+Requests go to https://developmentfinance.org/v2, the public API.
 ```
 
 Without a key it says so and names the file `dfo auth login` writes:
@@ -55,7 +55,7 @@ Without a key it says so and names the file `dfo auth login` writes:
 ```text
 No key: requests are anonymous.
 Run `dfo auth login` to store one in /home/amina/.config/dfo/credentials.toml.
-Requests go to https://developmentfinance.org/api/v1, the public API, the default while DFO_BASE_URL is unset.
+Requests go to https://developmentfinance.org/v2, the public API.
 ```
 
 ## Point the client at another API

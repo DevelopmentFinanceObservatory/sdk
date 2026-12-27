@@ -18,7 +18,7 @@ from dfo._config.paths import credentials_path
 from dfo._core.codes import CREDENTIALS_FILE_INVALID, KEY_EMPTY
 from dfo._core.errors import DfoError, client_error
 from dfo._datasets.cache import cache_path
-from dfo._http.transport import resolve_base_url
+from dfo._sync._http.transport import Transport
 
 _PROMPT = "Paste your DFO API key: "
 
@@ -83,7 +83,9 @@ def _auth_status(_: argparse.Namespace) -> None:
         InvalidRequestError: `DFO_BASE_URL` is not a valid base URL
             (`base_url_invalid`).
     """
-    base_url = resolve_base_url(None)
+    with Transport(api_key=False) as transport:
+        base_url = transport.v2_base_url or transport.base_url
+        source = transport.base_url_source
     resolved = resolve_key()
     if resolved.key is None:
         print("No key: requests are anonymous.")
@@ -96,16 +98,10 @@ def _auth_status(_: argparse.Namespace) -> None:
             "colab": "the Colab secret DFO_API_KEY",
         }[resolved.source]
         print(f"Key {mask(resolved.key.reveal())} from {where}.")
-    if base_url.source == "environment":
-        print(
-            f"Requests go to {base_url.url}, from the DFO_BASE_URL environment "
-            "variable."
-        )
+    if source == "environment":
+        print(f"Requests go to {base_url}, from the DFO_BASE_URL environment variable.")
     else:
-        print(
-            f"Requests go to {base_url.url}, the public API, the default while "
-            "DFO_BASE_URL is unset."
-        )
+        print(f"Requests go to {base_url}, the public API.")
 
 
 def _cache_clear(_: argparse.Namespace) -> None:

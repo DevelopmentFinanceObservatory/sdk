@@ -594,19 +594,19 @@ def test_search_api_v2_needs_data_api_v2(monkeypatch: pytest.MonkeyPatch) -> Non
     ).search_v2
 
 
-def _client(handler: Callable[[httpx2.Request], httpx2.Response]) -> AsyncClient:
+def _client(
+    handler: Callable[[httpx2.Request], httpx2.Response], **options: Any
+) -> AsyncClient:
     transport = AsyncTransport(
         api_key=KEY,
-        base_url=BASE,
-        data_api="v2",
-        search_api="v2",
+        **{"base_url": BASE, "data_api": "v2", "search_api": "v2", **options},
         max_retries=0,
         http_transport=httpx2.MockTransport(handler),
     )
     return AsyncClient._over(Session(transport, Cache(None, enabled=False)))
 
 
-async def test_a_question_posts_to_v2_and_reads_the_answer() -> None:
+async def test_a_question_posts_to_v2_by_default_and_reads_the_answer() -> None:
     body = json.loads((V2_DATA / "search-oda-deu-ken.json").read_text())
     sent: list[httpx2.Request] = []
 
@@ -614,7 +614,8 @@ async def test_a_question_posts_to_v2_and_reads_the_answer() -> None:
         sent.append(request)
         return json_response(200, body)
 
-    answer = await _client(handler).search(body["question"])
+    async with _client(handler, base_url=ORIGIN, data_api=None, search_api=None) as api:
+        answer = await api.search(body["question"])
     assert [(r.method, str(r.url)) for r in sent] == [("POST", RESOLVE_V2)]
     assert json.loads(sent[0].content) == {"question": body["question"]}
     assert answer.datasets == (body["parts"][0]["dataset"]["id"],)

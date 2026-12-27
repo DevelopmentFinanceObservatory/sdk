@@ -8,7 +8,6 @@ import pytest
 from dfo._client import cli as _cli
 from dfo._config.credentials import read_profiles
 from dfo._config.paths import cache_directory
-from dfo._http.transport import DEFAULT_BASE_URL
 
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 
@@ -86,28 +85,40 @@ def test_status_names_the_source_and_masks_the_key(
 
 
 @pytest.mark.parametrize(
-    ("env", "status"),
-    [(None, 0), ("https://dev.example.org/api", 0), ("dev.example.org/api", 1)],
-    ids=["unset", "set", "invalid"],
+    ("base_url", "data_api", "expected"),
+    [
+        (None, None, "https://developmentfinance.org/v2"),
+        (None, "v1", "https://developmentfinance.org/api/v1"),
+        ("https://dev.example.org/api", None, "https://dev.example.org/api"),
+        ("https://dev.example.org/v2", "v1", "https://dev.example.org/api/v1"),
+        ("https://dev.example.org/", "v1", "https://dev.example.org"),
+        ("dev.example.org/api", None, None),
+    ],
 )
 def test_status_names_where_requests_go(
     credentials: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    env: str | None,
-    status: int,
+    *,
+    base_url: str | None,
+    data_api: str | None,
+    expected: str | None,
 ) -> None:
-    if env is not None:
-        monkeypatch.setenv("DFO_BASE_URL", env)
-    assert _cli.main(["auth", "status"]) == status
+    if base_url is not None:
+        monkeypatch.setenv("DFO_BASE_URL", base_url)
+    if data_api is not None:
+        monkeypatch.setenv("DFO_DATA_API", data_api)
+    assert _cli.main(["auth", "status"]) == (0 if expected else 1)
     captured = capsys.readouterr()
-    assert ("https://dev.example.org/api" in captured.out) is (
-        status == 0 and env is not None
-    )
-    assert (f"Requests go to {DEFAULT_BASE_URL}, the public API" in captured.out) is (
-        env is None
-    )
-    assert ("DFO_BASE_URL" in captured.err) is (status == 1)
+    if expected:
+        source = (
+            "from the DFO_BASE_URL environment variable"
+            if base_url
+            else "the public API"
+        )
+        assert f"Requests go to {expected}, {source}" in captured.out
+    else:
+        assert "DFO_BASE_URL" in captured.err
 
 
 def test_status_reports_a_broken_file(

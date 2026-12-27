@@ -4,7 +4,7 @@
 
 Cards and shares are public. Anyone with a share's link sees its page and can download the data behind each card from its data URLs, with no key. Share only data you would publish.
 
-The examples on this page form one program. Each block after the first continues it.
+The examples on this page form one program. Each block after the first continues it. The examples draw figures DFO computes, which are part of the legacy API, so they select it with `dataApi: "v1"`.
 
 ## Make cards and publish a share
 
@@ -21,7 +21,7 @@ https://developmentfinance.org/embed/7NHGA70g
 ```ts
 import { Client, latestYear } from "@developmentfinance/client";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const aid = await (await client.search("ODA from Germany to Kenya, 2018 to 2023")).fetch();
 const people = await (await client.search("Kenya population, 2018 to 2023")).fetch();
 const perPerson = await client.analysis.quotientOf(aid, people, { on: { destination: "place" } });
@@ -171,7 +171,7 @@ A site that shows DFO cards can refresh them from a CI job. Make the share once 
 ```ts
 import { Client } from "@developmentfinance/client";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const aid = await (await client.search("ODA from Germany to Kenya, 2018 to 2023")).fetch();
 const people = await (await client.search("Kenya population, 2018 to 2023")).fetch();
 const perPerson = await client.analysis.quotientOf(aid, people, { on: { destination: "place" } });

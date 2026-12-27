@@ -33,8 +33,8 @@ NOT_STRONG = pytest.mark.off_contract(
 
 def client(handler, **options) -> AsyncClient:
     transport = AsyncTransport(
-        base_url=BASE,
         **{
+            "base_url": BASE,
             "api_key": "fixture-key",
             "http_transport": httpx2.MockTransport(handler),
             "max_retries": 0,
@@ -460,7 +460,8 @@ async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
     assert calls == ["GET", "DELETE"]
 
 
-async def test_unmapped_old_share_reads_fall_back_without_retrying_mutations():
+@pytest.mark.parametrize("legacy_mode", [False, True])
+async def test_unmapped_old_share_uses_only_its_selected_api(legacy_mode):
     paths = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
@@ -484,24 +485,26 @@ async def test_unmapped_old_share_reads_fall_back_without_retrying_mutations():
             )
         return httpx2.Response(200, json={"mode": "snapshot", "slots": [{}]})
 
-    async with client(reply, component_api="v2") as api:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", DfoDeprecationWarning)
-            assert await api.history(OLD) == ()
-            assert (await api.shown_frame(OLD)).content_version == EARLIER
-        with pytest.raises(DfoError) as error:
-            await api.unshare(OLD)
-        assert error.value.code == "not_found"
     alias = "/v2/components/lBm1RKBw"
     legacy = "/api/v1/presentation/shares/lBm1RKBw"
-    assert paths == [
-        alias,
-        f"{legacy}/history",
-        alias,
-        legacy,
-        f"{legacy}/slots/1",
-        alias,
-    ]
+    options = (
+        {"component_api": "v1"}
+        if legacy_mode
+        else {"base_url": "https://developmentfinance.org"}
+    )
+    async with client(reply, **options) as api:
+        if legacy_mode:
+            assert await api.history(OLD) == ()
+            assert (await api.shown_frame(OLD)).content_version == EARLIER
+            assert paths == [f"{legacy}/history", legacy, f"{legacy}/slots/1"]
+        else:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", DfoDeprecationWarning)
+                for call in (api.history, api.shown_frame, api.unshare):
+                    with pytest.raises(DfoError) as error:
+                        await call(OLD)
+                    assert error.value.code == "not_found"
+            assert paths == [alias, alias, alias]
 
 
 @pytest.mark.parametrize("redirected", [False, True])
@@ -707,7 +710,13 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
             window=(latest_year(-9), latest_year()),
             select={"recipient": ["country/KEN"]},
         )
-        await api.cards.stat(data, year=2020, compare_to=2010, change="percent")
+        await api.cards.stat(
+            data,
+            year=2020,
+            compare_to=2010,
+            change="percent",
+            select={"stat_var": "Count_Person"},
+        )
     assert (line.title, line.series, line.series_cut) == (None, None, None)
     assert "series" not in repr(line)
     assert seen[0]["select"]["intent"] == {
@@ -721,6 +730,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
     assert seen[1]["select"]["intent"] == {
         "window": {"start": "2010", "end": "2020"},
         "change": {"basis": ["2010", "2020"], "derivation": "percent_change"},
+        "select": {"stat_var": "dcid:Count_Person"},
     }
 
 

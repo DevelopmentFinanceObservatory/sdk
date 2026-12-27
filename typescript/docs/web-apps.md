@@ -8,14 +8,14 @@ Every example on this page runs in Node as written, apart from the lines that ne
 
 Build the data once, in a data step you run by hand or on a schedule, and commit what the page reads. The choice follows what the page shows:
 
-- A page that opens on numbers frozen when the site was built commits a pinned ref and reads it with `client.fetch(ref)`.
-- A page that shows the newest data on each view commits a ref and reads it with `client.fetch(ref, { latest: "stored" })`, or commits a live share's data URL and reads it with `fetch`.
+- A page that opens on numbers frozen when the site was built commits an exact ref and reads it with `client.fetch(ref)`. Pin the version with an account key if it must remain available indefinitely.
+- A page that shows newer data can check the dataset's v2 metadata before reading a new version, or read a live share's data URL.
 - A page on `developmentfinance.org` that shows a figure computed on the newest data commits a recipe's readings and runs it with `client.fetch(recipe, { latest: "stored" })`.
 - A page that must make no DFO request at all ships the saved file in its own assets.
 
 ### The routes a page may call
 
-Browsers reach the API through `https://developmentfinance.org/api/v1`, the client's default base URL, where the website's gateway answers. Pages on `developmentfinance.org`, `www.developmentfinance.org`, and `preview.developmentfinance.org`, the prototype previews on `one-org.workers.dev`, and `http://localhost:3000` and `http://localhost:8787` may read the datasets routes below. The gateway answers their preflight and labels each answer with `Access-Control-Allow-Origin`. Share slot data answers any origin.
+The client defaults to `https://developmentfinance.org/v2`. The table below describes the legacy browser routes while they are mounted. Select them with `dataApi: "v1"`. Pages on `developmentfinance.org`, `www.developmentfinance.org`, and `preview.developmentfinance.org`, the prototype previews on `one-org.workers.dev`, and `http://localhost:3000` and `http://localhost:8787` may read the datasets routes below. The gateway answers their preflight and labels each answer with `Access-Control-Allow-Origin`. Share slot data answers any origin.
 
 For a file, the API answers with a redirect to a signed storage address. The gateway follows that redirect itself and answers 200 with the file's bytes, so a page makes one request for the file, to the gateway.
 
@@ -35,7 +35,7 @@ For a file, the API answers with a redirect to a signed storage address. The gat
 
 ### Open on a frozen snapshot
 
-The data step searches, builds, pins the versions, and writes the ref as JSON beside the page's code:
+The data step searches, builds, and writes the exact ref as JSON beside the page's code. It can run anonymously.
 
 ```ts
 // fetch-data.mts, run with node
@@ -44,20 +44,33 @@ import { mkdir, writeFile } from "node:fs/promises";
 
 const client = new Client();
 const answer = await client.search("ODA from Germany to Kenya, 2015 to 2024");
-const data = await client.pin(await answer.fetch());
+const data = await answer.fetch();
 
 await mkdir("data", { recursive: true });
 await writeFile("data/kenya-oda.ref.json", JSON.stringify(data.ref));
 ```
 
-`client.pin` keeps the versions fetchable with no time limit, and any caller may pin, with or without a key. DFO holds an unpinned version for about 30 days, and a ref to it stops reading after that, so a page commits a pinned ref. The ref is about 1.3 KB of JSON: each member's spec, content version, and file digest.
+A v2 ref names the dataset and its exact version. DFO's retention policy applies to that version. To keep a v2 version available permanently, set `DFO_API_KEY` to a signed-in account key on the server and run this optional step with the ref from a v2 build. V2 pinning creates a citation, which requires an account.
+
+<!-- docs-check: skip: permanent v2 pinning creates a citation and requires an account key -->
+
+```ts
+import { Client, DatasetRef } from "@developmentfinance/client";
+import { readFile } from "node:fs/promises";
+
+const client = new Client({ dataApi: "v2", componentApi: "v2" });
+const ref = DatasetRef.fromJSON(await readFile("data/kenya-oda.ref.json", "utf8"));
+await client.pin(await client.fetch(ref));
+```
+
+A site can also [ship the Parquet file](#ship-the-file-with-the-site) and keep the rows independently of API retention.
 
 The page reads the ref and gets the dataset with its provenance:
 
 ```text
 Germany's net disbursements (bilateral flows) to Kenya for official development assistance, 2015 to 2024. Current US dollars · OECD DAC2a.
 OECD DAC2A (2026), via the Development Finance Observatory
-10 rows, pinned
+10 rows, held
 ```
 
 ```ts
@@ -74,22 +87,34 @@ console.log(data.citation.text);
 console.log(`${rows.length} rows, ${data.pinned ? "pinned" : "held"}`);
 ```
 
-`client.fetch(ref)` sends two GETs per member, for the version's manifest and for the file the ref's digest names. It makes no Search call and no build. `data.sentence`, `data.citation`, and `data.provenance` hold what the data step got, so the page's source line comes from `data.citation.text`. The file's bytes never change under its digest, which is why the gateway's answer for a pinned file lets a shared cache keep it for a year.
+`client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.text`.
 
 With a bundler that splits dynamic imports, a page that fetches a ref and calls `toRows` loads about 84 KB gzip of the client, and the Parquet writer's 16 KB gzip only when it calls `toBytes`. Those figures are for `esbuild --bundle --splitting --format=esm --minify --platform=browser`.
 
-To move the page to newer data, run the data step again with `client.fetch(DatasetRef.fromJSON(committed), { latest: true })`, pin the result, and commit the new ref when `sameData` says the numbers moved. [Refresh](pipelines.md#refresh) covers the loop.
+To move the page to newer data, run the data step again with `client.fetch(DatasetRef.fromJSON(committed), { latest: true })`, and commit the new ref when `sameData` says the numbers moved. Pin it with an account key if it needs permanent retention. [Refresh](pipelines.md#refresh) covers the loop.
 
 ### Show the latest data on view
 
-A page that commits a ref, as in [Open on a frozen snapshot](#open-on-a-frozen-snapshot), reads the newest version DFO stores of the same readings with `latest: "stored"`:
+A page that commits a legacy ref can read the newest stored version through the legacy API with `latest: "stored"`. For a v2 ref, [check the dataset's latest version](#check-for-newer-data-than-the-build).
+
+Save the legacy ref once in your data step. This example requires the v1 API to be mounted.
+
+```ts
+import { Client } from "@developmentfinance/client";
+import { mkdir, writeFile } from "node:fs/promises";
+
+const legacy = new Client({ dataApi: "v1" });
+const built = await (await legacy.search("ODA from Germany to Kenya, 2015 to 2024")).fetch();
+await mkdir("data", { recursive: true });
+await writeFile("data/kenya-oda.legacy.ref.json", JSON.stringify(built.ref));
+```
 
 ```ts
 // In the page
 import { Client, DatasetRef } from "@developmentfinance/client";
-import committed from "./data/kenya-oda.ref.json" with { type: "json" };
+import committed from "./data/kenya-oda.legacy.ref.json" with { type: "json" };
 
-const client = new Client({ apiKey: false });
+const client = new Client({ apiKey: false, dataApi: "v1" });
 const data = await client.fetch(DatasetRef.fromJSON(committed), { latest: "stored" });
 const rows = await data.toRows();
 
@@ -112,9 +137,9 @@ The gateway sends no CORS headers on the operation route, so on a page served fr
 import { Client, DatasetRef } from "@developmentfinance/client";
 import type { Dataset } from "@developmentfinance/client";
 import { isDfoError } from "@developmentfinance/client/errors";
-import committed from "./data/kenya-oda.ref.json" with { type: "json" };
+import committed from "./data/kenya-oda.legacy.ref.json" with { type: "json" };
 
-const client = new Client({ apiKey: false });
+const client = new Client({ apiKey: false, dataApi: "v1" });
 const ref = DatasetRef.fromJSON(committed);
 let data: Dataset;
 try {
@@ -136,7 +161,7 @@ A page on `developmentfinance.org` runs a recipe on the newest version DFO store
 import { Client, DatasetRef, recipe } from "@developmentfinance/client";
 import committed from "./data/donors.ref.json" with { type: "json" };
 
-const client = new Client({ apiKey: false });
+const client = new Client({ apiKey: false, dataApi: "v1" });
 const largest = recipe(DatasetRef.fromJSON(committed)).rank({
   by: "origin",
   per: "destination",
@@ -156,51 +181,34 @@ The fetch posts the recipe with `latest: "stored"` and `include: ["manifest"]`, 
 
 The gateway answers no preflight on the analysis route, so a page on another origin, a preview on `one-org.workers.dev` included, cannot run a recipe. Such a page shows the figures its data step committed, and calls the recipe from your own server route when it needs newer ones.
 
-A live share shows the newest data of a card instead, with no client on the page. Make one once, in a data step, and commit its data URL:
+A live share shows the newest data of a card. Create one on the server, then publish its CSV URL.
 
-<!-- docs-check: skip: makes a share, which spends the daily share allowance; Cards and shares runs the same calls -->
+<!-- docs-check: skip: publishes a live share and spends the daily share allowance -->
 
 ```ts
-// make-share.mts, run once with node
 import { Client } from "@developmentfinance/client";
 
-const client = new Client();
+const client = new Client({ dataApi: "v2", searchApi: "v2", componentApi: "v2" });
 const answer = await client.search("ODA from Germany to Kenya, 2015 to 2024");
 const card = await client.cards.table(await answer.fetch(), { title: "German aid to Kenya" });
 const share = await client.share(card, { latest: true });
 
 console.log(share.dataUrls[0]);
-console.log(share.writeToken);
 ```
 
-Commit the data URL in the page's code. Keep the write token on a server or as a CI secret, since anyone with it can change the share or take it down ([Keep the write token](shares.md#keep-the-write-token)).
+Paste the printed URL into the page. It names the slot under `/s/{component}/data.csv`.
 
-The page reads the URL with a plain `fetch`, and types the body with `ShareSlotDataResponse` from `@developmentfinance/client/wire`:
-
-<!-- docs-check: skip: needs a live share's data URL -->
+<!-- docs-check: skip: needs the live share's CSV URL from the publishing step -->
 
 ```ts
-// In the page
-import type { ShareSlotDataResponse } from "@developmentfinance/client/wire";
-
-const KENYA_ODA = "https://developmentfinance.org/api/v1/presentation/shares/7NHGA70g/slots/1/data";
-
-const response = await fetch(KENYA_ODA);
-if (!response.ok) throw new Error(`DFO answered ${response.status} for ${KENYA_ODA}`);
-const slot = (await response.json()) as ShareSlotDataResponse;
-
-console.log(slot.freshness, slot.frame.content_version, slot.rows.length);
+const dataUrl = "<paste the CSV URL printed by the publishing step>";
+const response = await fetch(dataUrl);
+if (!response.ok) throw new Error(`DFO answered ${response.status}`);
+const csv = await response.text();
+console.log(csv);
 ```
 
-`slot.rows` holds one object per row, keyed by the columns of the card's data file. DFO checks a live slot for newer data on a read that comes 15 minutes or more after its last check, or sooner after a `pending` one, and `slot.freshness` says what the rows are:
-
-- `current`: the newest data DFO found at its last check.
-- `pending`: newer data is building, and the rows are the last check's, so a view does not wait on a build.
-- `stale`: DFO could not check, or the card cannot be drawn on the newer data, and the rows are older.
-
-A live slot answers with a strong `ETag` and `Cache-Control: no-cache`, so the browser revalidates each read, and DFO answers 304 with no body until the next check falls due. The `x-dfo-freshness` header repeats the freshness. A snapshot share's slot data caches for 5 minutes. A live share holds at most 20 data cards, and each new share counts against a daily allowance.
-
-`client.fetch(share)` returns a slot as a `Dataset`, through the manifest, the file, and a Search call for its sentence. That suits a data step, and is slower on a page than the data URL.
+A client can also read a share's exact drawn version into a `Dataset` with `client.fetch(share)`.
 
 ### Ship the file with the site
 
@@ -236,46 +244,35 @@ Each reading is one binary file in the repository, and new data reaches the page
 
 ### Check for newer data than the build
 
-A page built from saved data can ask, in one request, whether DFO holds newer versions than the build read, and read again only then. The build records `client.storedVersions` for the readings it saved:
+Save the dataset's exact ref alongside the build. For a dataset fetched through v2, `GET /v2/datasets/{id}` reports the version DFO currently stores in `latest_version`. Read that metadata first, then fetch the exact reported version only if it differs from the built ref. A null `latest_version` means DFO has no stored version to switch to. The check itself starts no build.
+
+This example reads the ref saved for one dataset. Run it on the server if the page's origin cannot call the API directly.
+
+<!-- docs-check: skip: reads the native ref shipped by the site's build -->
 
 ```ts
-// fetch-data.mts
 import { Client, DatasetRef } from "@developmentfinance/client";
-import { readFile, writeFile } from "node:fs/promises";
-
-const client = new Client();
-const ref = DatasetRef.fromJSON(await readFile("data/kenya-oda.ref.json", "utf8"));
-const check = await client.storedVersions([ref]);
-const data = await client.fetch(ref, { latest: "stored" });
-
-await data.save("public/data/kenya-oda.parquet");
-await writeFile("public/data/kenya-oda.heads.json", JSON.stringify(check));
-```
-
-The page checks the same readings and fetches only the ones that moved:
-
-<!-- docs-check: skip: imports the heads file the build saves under public/data, which only the served page reads as ./data; the previous block runs the same check -->
-
-```ts
-// In the page
-import { Client, DatasetRef, StoredVersions } from "@developmentfinance/client";
+import { isVersionMember } from "@developmentfinance/client/types";
 import committed from "./data/kenya-oda.ref.json" with { type: "json" };
-import heads from "./data/kenya-oda.heads.json" with { type: "json" };
 
 const client = new Client({ apiKey: false });
 const ref = DatasetRef.fromJSON(committed);
-const now = await client.storedVersions([ref], { signal: AbortSignal.timeout(5_000) });
-if (now.changedSince(StoredVersions.fromJSON(heads)).length > 0) {
-  const data = await client.fetch(ref, { latest: "stored" });
-  console.log(data.freshness, (await data.toRows()).length);
+const [built] = ref.members;
+if (ref.members.length !== 1 || built === undefined || !isVersionMember(built)) {
+  throw new Error("This check requires a single dataset fetched through v2.");
+}
+const reply = await client.request("GET", `/datasets/${encodeURIComponent(built.dataset)}`, {
+  signal: AbortSignal.timeout(5_000),
+});
+if (reply.status !== 200) throw new Error(`Dataset metadata answered ${reply.status}.`);
+const { latest_version: latest } = reply.json() as { latest_version: { id: string } | null };
+if (latest !== null && latest.id !== built.version) {
+  const data = await client.fetch(new DatasetRef([{ dataset: built.dataset, version: latest.id }]));
+  console.log((await data.toRows()).length);
 }
 ```
 
-`client.storedVersions(targets)` takes specs, DatasetRefs, Datasets and Recipes. A spec names its own spec, a ref or a Dataset each dataset member's spec and the datasets behind each frame DFO computed, and a recipe each dataset it starts from. It sends one `GET /api/v1/datasets/heads` naming each spec once, sorted, at most 64, so every page that checks the same readings shares one cache entry. A recipe that starts from a frame DFO computed throws `InvalidRequestError` before any request, since such a frame has no stored head.
-
-`now.heads` maps each spec id to its stored version, or null when a stored read would not serve one: no version stored, a version too old to serve, a revoked version, or a spec DFO has not registered. `now.changedSince(built)` lists the spec ids whose version differs from the one `built` records, a null on either side included. A build that takes the check before its reads and again after them, and reads again when the two differ, saves a check that names the versions it read.
-
-The check is read-only. DFO learns of newer source data from stored reads and imports, so the page's check notices what other readers and imports moved. Shared caches may answer a repeated check for up to five minutes.
+For several datasets, check each dataset's metadata. A published version can change after the check. Fetching the reported ID keeps the read tied to the version the check found.
 
 ## Answer a question from a page
 
@@ -522,7 +519,7 @@ A page on `developmentfinance.org` calls the API with no key, and can re-fetch a
 ```ts
 import { Client, unitConversion } from "@developmentfinance/client";
 
-const client = new Client({ apiKey: false });
+const client = new Client({ apiKey: false, dataApi: "v1" });
 const answer = await client.search("bilateral ODA from Germany to Kenya 2015 to 2022");
 
 const offer = unitConversion(answer.specs[0]!);
@@ -554,7 +551,7 @@ A series no recipe converts throws `InvalidRequestError` (`recipe_not_declared`)
 
 The route's `new Client()` reads `DFO_API_KEY` from the server's environment. Set it as a server-side variable on your host. Do not put it under a prefix the framework copies into the page bundle, such as Next.js's `NEXT_PUBLIC_`, because every visitor can read the bundle.
 
-Search, builds, and the other routes that spend a key answer browsers on `developmentfinance.org` alone. A page on another origin calls your own server route, such as the one above, or a proxy of the API on the page's origin with `new Client({ baseUrl: "/api/v1" })`. [The routes a page may call](#the-routes-a-page-may-call) lists the reads a page makes directly.
+Search, builds, and the other routes that spend a key answer browsers on `developmentfinance.org` alone. A page on another origin calls your own server route, such as the one above, or a proxy of the API on the page's origin with `new Client({ baseUrl: "/v2" })`. [The routes a page may call](#the-routes-a-page-may-call) lists the reads a page makes directly.
 
 The website issues secret `dfo_k_` keys only, so a page sends no key. Pages on `developmentfinance.org` search and build directly, and a page on another origin searches and builds through your server route or a same-origin proxy. In a browser page or worker, `new Client()` throws an `InvalidRequestError` (`invalid_argument`) for a secret `dfo_k_` key from `apiKey`, and the first request rejects with it for one in `headers` or from `headerProvider`. No request leaves. `dangerouslyAllowBrowser: true` turns that check off, for a page only you can open.
 

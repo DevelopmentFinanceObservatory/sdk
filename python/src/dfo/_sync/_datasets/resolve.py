@@ -267,10 +267,11 @@ def fetch(  # noqa: PLR0911
             (`contract_violation`); the cache drops it.
         DfoError: The server refused a request.
     """
+    dataset_id = target.spec_id if isinstance(target, Spec) else target
     if (
-        isinstance(target, str)
+        isinstance(dataset_id, str)
         and transport.v2_base_url is not None
-        and (SPEC_ID.fullmatch(target) or OPS_ID.fullmatch(target))
+        and (SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id))
     ):
         given = _given(
             window=window,
@@ -296,7 +297,7 @@ def fetch(  # noqa: PLR0911
                 "A /v2 fetch of a dataset id takes strict and timeout alone, "
                 f"not {', '.join(given)}",
             )
-        return fetch_version(transport, target, strict=strict, timeout=timeout)
+        return fetch_version(transport, dataset_id, strict=strict, timeout=timeout)
     if not isinstance(latest, bool) and latest != _STORED:
         raise client_error(
             INVALID_ARGUMENT,
@@ -559,7 +560,15 @@ def _fetch_shown(
         )
     deadline = transport.deadline(timeout)
     shown = shown_frame(transport, target, slot=slot, as_of=as_of, deadline=deadline)
-    if matches(OPS_ID, shown.spec_id):
+    if transport.v2_base_url is not None:
+        dataset = fetch_version(
+            transport,
+            shown.spec_id,
+            version=shown.content_version,
+            strict=strict,
+            deadline=deadline,
+        )
+    elif matches(OPS_ID, shown.spec_id):
         dataset = fetch_computed_frame(
             transport,
             shown.spec_id,

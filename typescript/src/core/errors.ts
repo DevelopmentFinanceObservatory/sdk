@@ -366,9 +366,8 @@ export function faultField(
 /** A server refusal's message: its detail, cut to `MESSAGE_TEXT_MAX` characters after the
  *  client's own `lead`, if any, naming the field its problem document names (see `faultField`)
  *  unless the field is empty or the detail names it already, as in
- *  `Field required at /input/definition`. With `unmatched`, the request of a 404 with no
- *  refusal code, which matched no route, the message names that request, as in
- *  `Not found. GET https://… matched no route; check baseUrl`. The error's constructor adds the
+ *  `Field required at /input/definition`. `unmatched` is what a 404 that matched no route adds, as
+ *  in `Not found. GET https://… matched no route; check baseUrl`. The error's constructor adds the
  *  bracket that names the code. */
 export function refusalMessage(
   detail: string,
@@ -380,9 +379,7 @@ export function refusalMessage(
     typeof pointer === "string" && pointer !== "" && !detail.includes(pointer)
       ? `${shown.replace(/\.$/, "")} at ${capped(pointer)}`
       : shown;
-  return unmatched === undefined
-    ? at
-    : `${at.replace(/\.$/, "")}. ${unmatched} matched no route; check baseUrl`;
+  return unmatched === undefined ? at : `${at.replace(/\.$/, "")}. ${unmatched}`;
 }
 
 /**

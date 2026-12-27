@@ -173,7 +173,7 @@ import dfo
 from dfo.errors import NotFoundError
 
 try:
-    dfo.lookup.node("country/XYZ")
+    dfo.Client(data_api="v1").lookup.node("country/XYZ")
 except NotFoundError as error:
     print(error)
     print(error.code, error.status, error.trace_id)

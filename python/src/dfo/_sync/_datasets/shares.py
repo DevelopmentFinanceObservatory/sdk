@@ -80,7 +80,6 @@ from dfo._datasets.publication import (
     write_token_of,
 )
 from dfo._sync._datasets.components import (
-    LegacyShareNotMappedError,
     history_v2,
     share_v2,
     shown_frame_v2,
@@ -238,13 +237,9 @@ def history(
             page (`contract_violation`).
     """
     if transport.component_base_url is not None:
-        try:
-            return history_v2(transport, target, deadline=deadline)
-        except LegacyShareNotMappedError:
-            pass
+        return history_v2(transport, target, deadline=deadline)
     share_id_of(target, transport.caller)
-    if transport.component_base_url is None:
-        warn_v1("history", "component")
+    warn_v1("history", "component")
     return tuple(
         [
             served
@@ -296,18 +291,14 @@ def shown_frame(
             `as_of` it showed no card at that moment (`not_found`).
     """
     if transport.component_base_url is not None:
-        try:
-            return shown_frame_v2(
-                transport, target, slot=slot, as_of=as_of, deadline=deadline
-            )
-        except LegacyShareNotMappedError:
-            pass
+        return shown_frame_v2(
+            transport, target, slot=slot, as_of=as_of, deadline=deadline
+        )
     share_id = share_id_of(target, transport.caller)
     check_slot(slot)
     asked = None if as_of is None else as_of_moment(as_of)
     path = f"{SHARES_PATH}/{share_id}"
-    if transport.component_base_url is None:
-        warn_v1("shown_frame", "component")
+    warn_v1("shown_frame", "component")
     response = transport.request("GET", path, deadline=deadline)
     reply = response_json(response)
     with describing(trace_id_of(response, reply)):

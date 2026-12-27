@@ -9,8 +9,8 @@
  * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
  * just-built version answers with its facts. It answers in one of three ways:
  *
- * - 200 or 201 carries the version's facts. Their canonical Parquet is the `files.frame` entry
- *   when they list one, else `files.parquet`, and its `href` names the rows URL;
+ * - 200 or 201 carries the version's facts, whose `files.parquet` has the rows with the names of
+ *   their codes, and an `href` that names the rows URL;
  * - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with `Prefer: wait=N` until
  *   it succeeds or fails. A succeeded job's `result.href` names the exact version, whose facts
  *   the fetch reads there, and the version request is never sent again. A failed job raises its
@@ -77,7 +77,7 @@ import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fe
 export const WAIT_MAX_S = 60;
 /** The most 308 moves one request follows. */
 const MOVES_MAX = 5;
-/** The Dataset's layout: the canonical Parquet is the pipeline frame. */
+/** The Dataset's layout: the Parquet file has the rows of the pipeline frame. */
 const LAYOUT = "frame";
 
 type ErrorClass = new (options: ConstructorParameters<typeof DfoError>[0]) => DfoError;
@@ -307,17 +307,18 @@ export function servedIdentity(
 }
 
 /**
- * The format of the file in a version's `files` that holds its canonical Parquet: `frame` when
- * listed, where `parquet` has names and extra columns, else `parquet`.
+ * The format of the Parquet file in a version's `files` to read: `parquet`, whose columns name the
+ * codes, or `frame`, the same rows without names, for a version kept from `/api/v1` whose
+ * `parquet` is not written yet.
  */
-function canonicalFormat(files: Record<string, unknown>): "frame" | "parquet" {
-  return "frame" in files ? "frame" : "parquet";
+function parquetFormat(files: Record<string, unknown>): "frame" | "parquet" {
+  return "frame" in files && !("sha256" in objectAt(files["parquet"])) ? "frame" : "parquet";
 }
 
-/** The rows URL and SHA-256 hex of the facts' canonical Parquet (`canonicalFormat`). */
-function canonicalOf(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
+/** The rows URL and SHA-256 hex of the facts' Parquet file (`parquetFormat`). */
+function rowsFile(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
   const files = objectAt(facts["files"]);
-  const format = canonicalFormat(files);
+  const format = parquetFormat(files);
   const entry = objectAt(files[format]);
   const href = entry["href"];
   const sha256 = entry["sha256"];
@@ -476,11 +477,11 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
 }
 
 /**
- * The member `Dataset.create` reads for one `/v2` version: its facts and its canonical Parquet,
- * the frame as DFO stores it, one column per axis with node ids and codes and no label column.
- * That file holds the rows a `/api/v1` fetch with `layout: "frame"` holds, so the Dataset is the
- * frame layout. The CSV holds the same rows with label and code columns after them, every cell
- * as text, so it reproduces neither v1 layout.
+ * The member `Dataset.create` reads for one `/v2` version: its facts and its Parquet file. That
+ * file holds the rows a `/api/v1` fetch with `layout: "frame"` holds, one column per axis, with the
+ * names of their codes beside them, such as `financingProvider_label` and `unit_label`. The
+ * Dataset is the frame layout, so `time_period` is text. Every column but `value`, and the two
+ * amounts of a share, is text, and `stat_var` has no `dcid:` prefix.
  *
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
  * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
@@ -524,7 +525,7 @@ export function memberFromFacts(
 }
 
 /**
- * The Dataset of one `/v2` version: its facts and its canonical Parquet, read by
+ * The Dataset of one `/v2` version: its facts and its Parquet file, read by
  * `memberFromFacts`.
  *
  * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
@@ -584,6 +585,8 @@ export type FetchVersionsOptions = {
   strict?: boolean | undefined;
   /** The longest the whole fetch takes, in milliseconds, every version included. */
   timeout?: number | undefined;
+  /** The existing call deadline when another read selected these versions. */
+  deadline?: number | undefined;
   signal?: AbortSignal | undefined;
 };
 
@@ -602,7 +605,14 @@ export type FetchVersionsOptions = {
 export async function fetchVersions(
   transport: Transport,
   versions: readonly { dataset: string; version?: string | undefined }[],
-  { strict = false, timeout, signal, missing, question }: FetchVersionsOptions & Answered = {},
+  {
+    strict = false,
+    timeout,
+    deadline,
+    signal,
+    missing,
+    question,
+  }: FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
   if (versions.length === 0) {
     throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
@@ -614,7 +624,7 @@ export async function fetchVersions(
       detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
     });
   }
-  const call: V2Call = { deadline: transport.callDeadline(timeout), signal };
+  const call: V2Call = { deadline: deadline ?? transport.callDeadline(timeout), signal };
   // Members keyed by the version the server served, so requests it moved to one version make one
   // member, which answers each and downloads its file once.
   const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
@@ -756,8 +766,8 @@ async function storedFacts(
 
 /**
  * The URL of a stored version's file in `rendering`, under the v2 URL `base`: the bundle, or the
- * file in its format. A Parquet rendering in the frame layout links the canonical Parquet
- * (`canonicalFormat`). One read of the version's facts finds the ids the server holds it under, and
+ * file in its format. A Parquet rendering in the frame layout links the file a fetch
+ * reads (`parquetFormat`). One read of the version's facts finds the ids the server holds it under, and
  * nothing is built or kept.
  *
  * @throws {NotFoundError} DFO holds no such version, or the version's facts list no such file
@@ -775,7 +785,7 @@ export async function versionFileUrl(
   const listed = objectAt(facts["files"]);
   const files = Object.keys(listed);
   let format: string = bundle ? "bundle" : rendered;
-  if (format === "parquet" && layout === "frame") format = canonicalFormat(listed);
+  if (format === "parquet" && layout === "frame") format = parquetFormat(listed);
   if (!files.includes(format)) {
     throw new NotFoundError({
       code: serverCode("not_found"),
@@ -867,7 +877,7 @@ function rebuiltElsewhere(
 }
 
 /**
- * The member of a version's facts and the canonical Parquet they name, recording `movedFrom`, the
+ * The member of a version's facts and the Parquet file they name, recording `movedFrom`, the
  * requested exact versions the server moved to this one, when there are any. A file read that
  * answers `410 version_expired` rebuilds the version once, as `versionFacts` does, and reads the
  * rebuilt file.
@@ -881,7 +891,7 @@ async function memberOf(
   movedFrom: readonly VersionRefMember[],
   { strict, call }: { strict: boolean; call: V2Call },
 ): Promise<FetchedMember> {
-  let { href, sha256 } = canonicalOf(facts, sent);
+  let { href, sha256 } = rowsFile(facts, sent);
   noteWarnings(
     transport,
     { manifest: factsManifest(facts), traceId: traceIdOf(sent.response.headers) },
@@ -900,7 +910,7 @@ async function memberOf(
     if (rebuilt.version !== served.version) {
       throw rebuiltElsewhere(rebuild.expired, served, rebuilt.version);
     }
-    ({ href, sha256 } = canonicalOf(facts, rebuiltSent));
+    ({ href, sha256 } = rowsFile(facts, rebuiltSent));
     data = await rows(transport, transport.originUrl(href), call);
   }
   const digest = await digestOf(data);

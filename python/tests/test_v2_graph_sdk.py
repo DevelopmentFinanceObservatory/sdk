@@ -7,11 +7,12 @@ import httpx2
 import pytest
 
 from dfo._search import lookups
-from dfo.errors import InvalidRequestError
+from dfo.errors import InvalidRequestError, ServerError
 from tests._stat_vars import table_bytes
 from tests.test_v2_publication import client
 
 pytestmark = pytest.mark.anyio
+SITE = "https://developmentfinance.org/v2"
 
 
 async def test_the_signed_statvar_download_keeps_the_api_key_on_the_gateway():
@@ -43,19 +44,27 @@ async def test_the_signed_statvar_download_keeps_the_api_key_on_the_gateway():
     ],
     ids=["resolve", "node"],
 )
-async def test_typed_lookups_refuse_a_graph_api_v2_client_before_any_request(call):
+@pytest.mark.parametrize("options", [{"graph_api": "v2"}, {"base_url": SITE}])
+async def test_typed_lookups_refuse_v2_graph_and_name_the_setting_that_works(
+    call, options
+):
     sent = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         sent.append(request)
         return httpx2.Response(500)
 
-    async with client(reply, graph_api="v2") as api:
+    async with client(reply, **options) as api:
         with pytest.raises(InvalidRequestError) as error:
             await call(api.lookup)
     assert error.value.code == "invalid_argument"
-    assert 'graph_api="v2"' in str(error.value)
+    assert 'graph_api="v1"' in str(error.value)
     assert sent == []
+
+    async with client(reply, **options | {"graph_api": "v1"}) as api:
+        with pytest.raises(ServerError):
+            await call(api.lookup)
+    assert [request.url.path.startswith("/api/v1/graph/") for request in sent] == [True]
 
 
 async def test_the_statvar_table_survives_a_dropped_download_and_is_decoded_once(

@@ -2,7 +2,7 @@
 
 `client.analysis` runs DFO's operations, such as a growth rate, a ranking, or aid per person, on the server and returns the result as a `Dataset`. DFO keeps that result as a derived version with a ref of its own, so you can fetch it again, compute it again on newer data, or draw it as a card.
 
-The examples on this page form one program. Each block after the first continues it.
+The examples on this page form one program. Each block after the first continues it. The analysis routes are part of the legacy API, so the examples select it with `dataApi: "v1"`.
 
 ## Compute a figure
 
@@ -23,7 +23,7 @@ Each method of `client.analysis` takes the data to work on and returns the resul
 import { Client, DatasetRef, latestYear, recipe } from "@developmentfinance/client";
 import { SeriesLeftOutWarning } from "@developmentfinance/client/errors";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const aid = await (
   await client.search("ODA from Germany to Kenya, Ghana and Nigeria, 2018 to 2023")
 ).fetch();
