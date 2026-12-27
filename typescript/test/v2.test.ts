@@ -30,6 +30,7 @@ import type { DfoWarning } from "../src/core/warnings.ts";
 import { Cards } from "../src/datasets/cards.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
+import { StoredVersions } from "../src/datasets/stored-versions.ts";
 import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
@@ -1363,4 +1364,138 @@ describe("every DatasetRef the contract accepts", async () => {
       assert.ok((await Dataset.fromBytes(await data.toBytes())).ref.equals(ref));
     });
   }
+});
+
+describe("a stored-versions check on /v2", () => {
+  const SAME = `spec_${"a".repeat(32)}`;
+  const EMPTY = `spec_${"b".repeat(32)}`;
+  const NEWER = `cv_${"2".repeat(32)}`;
+  const spec = (specId: string): Spec => ({ spec_id: specId, definition: {} });
+
+  /** The dataset `GET /v2/datasets/{id}` answers, at its latest `version`. */
+  const datasetBody = (dataset: string, version: string | null) => ({
+    id: dataset,
+    kind: "base",
+    latest_version:
+      version === null
+        ? null
+        : {
+            id: version,
+            built_at: "2026-12-12T11:30:00Z",
+            retention: "permanent",
+            href: `/v2/datasets/${dataset}/versions/${version}`,
+          },
+    links: { versions: `/v2/datasets/${dataset}/versions` },
+  });
+
+  /** A fetch that answers each dataset read by its id, whatever the order. */
+  const byId = (answer: (id: string) => Response | Promise<Response>) => {
+    const asked: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input) => {
+      const url = String(input instanceof Request ? input.url : input);
+      asked.push(url);
+      return answer(url.slice(url.lastIndexOf("/") + 1));
+    };
+    return { fetch, asked };
+  };
+
+  test("reads each latest version", async () => {
+    const replies: Record<string, () => Response> = {
+      [DATASET]: json(datasetBody(DATASET, NEWER)),
+      [SAME]: json(datasetBody(SAME, VERSION)),
+      [EMPTY]: json(datasetBody(EMPTY, null)),
+      [OLD_ID]: moved(`/v2/datasets/${DATASET}`, 308),
+    };
+    const { fetch, asked } = byId((id) => replies[id]!());
+    const ids = [DATASET, SAME, EMPTY, OLD_ID];
+    const client = clientOver(transportOf(fetch, { baseUrl: ORIGIN, dataApi: undefined }));
+    const found = await client.storedVersions(ids.map(spec));
+    assert.equal(found.dataApi, "v2");
+    const heads = { [DATASET]: NEWER, [SAME]: VERSION, [EMPTY]: null, [OLD_ID]: NEWER };
+    assert.deepEqual({ ...found.heads }, heads);
+    const built = StoredVersions.fromJSON({
+      format_version: 2,
+      heads: Object.entries({ ...heads, [DATASET]: VERSION }).map(([spec_id, content_version]) => ({
+        spec_id,
+        content_version,
+      })),
+    });
+    assert.deepEqual(found.changedSince(built), [DATASET]);
+    assert.deepEqual(asked.sort(), [...ids, DATASET].map((id) => `${V2}/datasets/${id}`).sort());
+  });
+
+  test("raises for a dataset DFO does not know", async () => {
+    const next = [
+      { method: "POST", href: "/v2/search/resolve", body: { question: "Aid to Kenya" } },
+    ];
+    const { fetch } = byId((id) =>
+      id === DATASET ? v2Problem("dataset_unknown", { next }) : json(datasetBody(id, VERSION))(),
+    );
+    const error = await rejection(
+      clientOver(transportOf(fetch)).storedVersions([spec(SAME), spec(DATASET)]),
+    );
+    assert.ok(error instanceof NotFoundError);
+    assert.equal(error.code, "dataset_unknown");
+    assert.ok(error.message.includes(DATASET));
+    assert.deepEqual(error.problem?.["next"], next);
+  });
+
+  for (const changes of [{ id: OLD_ID }, { latest_version: {} }, { latest_version: "none" }]) {
+    test(`refuses ${JSON.stringify(changes)}`, async () => {
+      const body = { ...datasetBody(DATASET, VERSION), ...changes };
+      const { fetch } = byId(() =>
+        offContract("a dataset the client refuses as malformed", json(body)()),
+      );
+      const error = await rejection(clientOver(transportOf(fetch)).storedVersions([spec(DATASET)]));
+      assert.ok(error instanceof DfoError);
+      assert.equal(error.code, "contract_violation");
+    });
+  }
+
+  test("reads at most 8 at once, and stops at the first failure", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `spec_${String(i).padStart(32, "0")}`);
+    let running = 0;
+    let most = 0;
+    const slowly = async (reply: Response): Promise<Response> => {
+      most = Math.max(most, (running += 1));
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      running -= 1;
+      return reply;
+    };
+    const all = byId((id) => slowly(json(datasetBody(id, VERSION))()));
+    await clientOver(transportOf(all.fetch)).storedVersions(ids.map(spec));
+    assert.equal(all.asked.length, 20);
+    assert.equal(most, 8);
+
+    const failing = byId((id) =>
+      id === ids[0] ? v2Problem("dataset_unknown") : slowly(json(datasetBody(id, VERSION))()),
+    );
+    await rejection(clientOver(transportOf(failing.fetch)).storedVersions(ids.map(spec)));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(failing.asked.length < 20);
+  });
+
+  test("shares one timeout between its reads", async () => {
+    let now = 0;
+    const { fetch } = byId((id) => {
+      now += 2_000;
+      return json(datasetBody(id, VERSION))();
+    });
+    const ids = Array.from({ length: 12 }, (_, i) => `spec_${String(i).padStart(32, "0")}`);
+    const client = clientOver(transportOf(fetch, { now: () => now }));
+    const error = await rejection(client.storedVersions(ids.map(spec), { timeout: 5_000 }));
+    assert.ok(error instanceof DfoTimeoutError);
+  });
+
+  test("a v1 client sends one heads request", async () => {
+    const { fetch, seen } = mockFetch(
+      json({ heads: [{ spec_id: OLD_ID, content_version: VERSION }] }),
+    );
+    const found = await clientOver(transportOf(fetch, { dataApi: "v1" })).storedVersions([
+      spec(OLD_ID),
+    ]);
+    assert.deepEqual(calls(seen), [`GET ${BASE}/datasets/heads?spec_id=${OLD_ID}`]);
+    assert.equal(found.dataApi, "v1");
+    assert.deepEqual({ ...found.heads }, { [OLD_ID]: VERSION });
+  });
 });

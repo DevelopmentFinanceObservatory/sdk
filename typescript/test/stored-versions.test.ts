@@ -8,7 +8,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { ContractError, InvalidRequestError } from "../src/core/errors.ts";
-import { DatasetRef, FormatError } from "../src/core/ref.ts";
+import { DatasetRef, FormatError, memberVersion } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
 import { recipe, recipeOverTree } from "../src/datasets/recipe.ts";
@@ -94,6 +94,33 @@ describe("changedSince names each spec whose head differs", () => {
   });
 });
 
+test("a v2 check saves its API and compares with no v1 check", () => {
+  const record = {
+    format_version: 2,
+    heads: [
+      { spec_id: OPS, content_version: null },
+      { spec_id: A, content_version: V1 },
+    ],
+  };
+  const found = StoredVersions.fromJSON(record);
+  assert.equal(found.dataApi, "v2");
+  assert.deepEqual(JSON.parse(JSON.stringify(found)), record);
+  assert.deepEqual(found.changedSince(StoredVersions.fromJSON(JSON.stringify(found))), []);
+
+  const v1 = check({ [A]: V1 });
+  const v2 = StoredVersions.fromJSON({ ...v1.toJSON(), format_version: 2 });
+  assert.ok(!v1.equals(v2));
+  for (const [now, built] of [
+    [v1, v2],
+    [v2, v1],
+  ] as const) {
+    assert.throws(
+      () => now.changedSince(built),
+      (error) => error instanceof InvalidRequestError && error.code === "invalid_argument",
+    );
+  }
+});
+
 describe("fromJSON refuses a record that breaks the format", () => {
   const saved = (changes: Record<string, unknown>) => ({
     format_version: 1,
@@ -104,7 +131,7 @@ describe("fromJSON refuses a record that breaks the format", () => {
     ...changes,
   });
   const cases: [Record<string, unknown>, string][] = [
-    [saved({ format_version: 2 }), "/format_version"],
+    [saved({ format_version: 3 }), "/format_version"],
     [saved({ heads: [] }), "/heads"],
     [saved({ extra: 1 }), "/extra"],
     [saved({ heads: [{ spec_id: A }] }), "/heads/0/content_version"],
@@ -190,6 +217,14 @@ test("a derived member names its roots", async () => {
   assert.deepEqual(specIds([await exampleRef("ref-derived-member")]), [
     "spec_cb5baa4161de718f18583060674dbca6",
   ]);
+});
+
+test("a v2 check names a computed frame itself", async () => {
+  const ref = await exampleRef("ref-derived-member");
+  assert.deepEqual(
+    specIds([ref, spec(OPS)], "v2"),
+    [memberVersion(ref.members[0]!)[0], OPS].sort(),
+  );
 });
 
 test("a check names 64 specs and refuses 65", () => {

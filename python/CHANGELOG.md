@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `stored_versions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once from `AsyncClient` and one after another from `Client`. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `data_api="v1"` it sends the same single request as before.
+
+### Changed
+
+- `StoredVersions.data_api` says which API a check read. `to_json()` writes a `/v2` check as format 2, which clients before this release refuse, and a `/api/v1` check as format 1, as before. `changed_since` raises `InvalidRequestError` (`invalid_argument`) when one check read `/api/v1` and the other `/v2`, since their versions do not compare.
+
 ## [0.12.0]
 
 ### Added

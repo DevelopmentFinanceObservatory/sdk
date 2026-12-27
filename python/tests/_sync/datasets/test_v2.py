@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import re
+from collections.abc import Callable
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -40,6 +41,7 @@ from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.bundle import load
 from dfo._datasets.cache import Cache, sha256_digest
 from dfo._datasets.dataset import Dataset, Provenance
+from dfo._datasets.stored_versions import StoredVersions
 from dfo._datasets.version_facts import facts_manifest
 from dfo._sync._client.client import Client
 from dfo._sync._datasets.cards import Cards
@@ -140,7 +142,9 @@ def plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def make(
-    handler: Server, timeline: Timeline | None = None, **options: Any
+    handler: Callable[[httpx2.Request], httpx2.Response],
+    timeline: Timeline | None = None,
+    **options: Any,
 ) -> Transport:
     timeline = timeline or Timeline()
     options.setdefault("api_key", "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe")
@@ -1057,7 +1061,9 @@ def test_a_v2_fetch_of_a_dataset_id_refuses_other_options(
     assert server.requests == []
 
 
-def v2_client(server: Server, **options: Any) -> Client:
+def v2_client(
+    server: Callable[[httpx2.Request], httpx2.Response], **options: Any
+) -> Client:
     return Client._over(Session(make(server, **options), Cache(None, enabled=False)))
 
 
@@ -1363,3 +1369,123 @@ def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
             return
     assert data.ref == ref
     assert load(data.to_bytes()).ref == ref
+
+
+class Datasets:
+    """Serves dataset reads by path, whatever their order."""
+
+    def __init__(self, **replies: httpx2.Response) -> None:
+        self.replies = replies
+        self.requests: list[httpx2.Request] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.requests.append(request)
+        return self.replies[request.url.path.rsplit("/", 1)[-1]]
+
+
+def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
+    """The dataset `GET /v2/datasets/{id}` answers, at its latest `version`."""
+    href = f"/v2/datasets/{dataset}/versions"
+    latest = version and {
+        "id": version,
+        "built_at": "2026-12-12T11:30:00Z",
+        "retention": "permanent",
+        "href": f"{href}/{version}",
+    }
+    return {
+        "id": dataset,
+        "kind": "base",
+        "latest_version": latest,
+        "links": {"versions": href},
+    }
+
+
+def test_a_check_reads_each_latest_version_on_v2() -> None:
+    same, empty = "spec_" + "a" * 32, "spec_" + "b" * 32
+    newer = "cv_" + "2" * 32
+    server = Datasets(
+        **{
+            DATASET: json_response(200, dataset_body(DATASET, newer)),
+            same: json_response(200, dataset_body(same, VERSION)),
+            empty: json_response(200, dataset_body(empty, None)),
+            OLD_ID: moved(f"/v2/datasets/{DATASET}", 308),
+        }
+    )
+    ids = [DATASET, same, empty, OLD_ID]
+    with v2_client(server, base_url=ORIGIN, data_api=None) as client:
+        found = client.stored_versions([Spec(name, {}) for name in ids])
+    assert found.data_api == "v2"
+    assert found.heads == {DATASET: newer, same: VERSION, empty: None, OLD_ID: newer}
+    built = StoredVersions(
+        {DATASET: VERSION, same: VERSION, empty: None, OLD_ID: newer}, "v2"
+    )
+    assert found.changed_since(built) == [DATASET]
+    assert sorted(f"{r.method} {r.url}" for r in server.requests) == sorted(
+        f"GET {V2}/datasets/{name}" for name in [*ids, DATASET]
+    )
+
+
+def test_a_check_raises_for_a_dataset_v2_does_not_know() -> None:
+    known = "spec_" + "a" * 32
+    entry = {
+        "method": "POST",
+        "href": "/v2/search/resolve",
+        "body": {"question": "Aid to Kenya"},
+    }
+    refusal = problem_body("dataset_unknown", next=[entry])
+    server = Datasets(
+        **{
+            known: json_response(200, dataset_body(known, VERSION)),
+            DATASET: json_response(
+                404, refusal, {"content-type": "application/problem+json"}
+            ),
+        }
+    )
+    with v2_client(server) as client:
+        with pytest.raises(NotFoundError) as caught:
+            client.stored_versions([Spec(known, {}), Spec(DATASET, {})])
+    assert caught.value.code == "dataset_unknown"
+    assert DATASET in str(caught.value)
+    assert caught.value.problem is not None
+    assert caught.value.problem["next"] == [entry]
+
+
+@pytest.mark.off_contract(
+    "a dataset the client refuses as malformed", paths=(f"GET /v2/datasets/{DATASET}",)
+)
+@pytest.mark.parametrize(
+    "changes",
+    [{"id": OLD_ID}, {"latest_version": {}}, {"latest_version": "none"}],
+)
+def test_a_check_refuses_a_dataset_it_cannot_read(
+    changes: dict[str, Any],
+) -> None:
+    body = {**dataset_body(DATASET, VERSION), **changes}
+    with v2_client(Server(json_response(200, body))) as client:
+        with pytest.raises(DfoError) as caught:
+            client.stored_versions([Spec(DATASET, {})])
+    assert caught.value.code == "contract_violation"
+
+
+def test_every_read_of_a_check_shares_one_timeout() -> None:
+    timeline = Timeline()
+
+    def slow(request: httpx2.Request) -> httpx2.Response:
+        timeline.now += 2
+        name = request.url.path.rsplit("/", 1)[-1]
+        return json_response(200, dataset_body(name, VERSION))
+
+    targets = [Spec(f"spec_{index:032x}", {}) for index in range(12)]
+    with v2_client(slow, timeline=timeline) as client:
+        with pytest.raises(DfoTimeoutError):
+            client.stored_versions(targets, timeout=5)
+
+
+def test_a_v1_check_sends_one_heads_request() -> None:
+    server = Server(
+        json_response(200, {"heads": [{"spec_id": OLD_ID, "content_version": VERSION}]})
+    )
+    with v2_client(server, data_api="v1") as client:
+        found = client.stored_versions([Spec(OLD_ID, {})])
+    assert calls(server) == [f"GET {BASE}/datasets/heads?spec_id={OLD_ID}"]
+    assert (found.data_api, found.heads) == ("v1", {OLD_ID: VERSION})

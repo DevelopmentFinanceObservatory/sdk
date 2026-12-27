@@ -70,6 +70,7 @@ from dfo._core.errors import (
     client_error,
     recast,
     status_class,
+    with_hint,
 )
 from dfo._core.refs import OPS_ID, VersionRefMember
 from dfo._core.refusals import (
@@ -89,12 +90,15 @@ from dfo._datasets.version_facts import (
     member_from_facts,
 )
 from dfo._generated.error_map import ACTIONS
-from dfo._http.hooks import sync_offload
+from dfo._http.hooks import sync_each, sync_offload
 from dfo._sync._datasets.fetch import note_warnings
 from dfo._sync._http.transport import Transport
 
 # The longest `Prefer: wait` the contract takes, in seconds.
 WAIT_MAX_S = 60
+
+# The most datasets a stored-versions check reads at once.
+_CHECKS_AT_ONCE = 8
 
 # The most 308 moves one request follows.
 _MOVES_MAX = 5
@@ -636,6 +640,73 @@ def _stored_facts(
         raise _unexpected(response)
     facts = _object(response)
     return facts, response, served_identity(response, facts)
+
+
+# The dataset id a dataset route's path names: `.../datasets/{id}`.
+_DATASET_PATH = re.compile(r"/datasets/([^/]+)$")
+
+
+def latest_versions(
+    transport: Transport, dataset_ids: Sequence[str], *, deadline: float | None
+) -> dict[str, str | None]:
+    """The latest version of each dataset, by the id asked, or None for a dataset
+    with no version yet. Each is one `GET /v2/datasets/{id}`, at most
+    `_CHECKS_AT_ONCE` at a time, under one `deadline`. Nothing is built. An old id
+    is followed to its dataset, as a fetch follows it.
+
+    Raises:
+        DfoError: A dataset could not be read, such as an id DFO does not know
+            (`NotFoundError`). The message names the id, and `problem` holds the
+            refusal with its `next`.
+        ContractError: An answer names another dataset than its path, or holds no
+            readable `latest_version` (`contract_violation`).
+    """
+
+    def read(dataset_id: str) -> str | None:
+        try:
+            return _latest_version(transport, dataset_id, deadline)
+        except DfoError as error:
+            raise with_hint(
+                error, f"The check was reading the latest version of {dataset_id}."
+            ) from error
+
+    versions = sync_each(dataset_ids, read, limit=_CHECKS_AT_ONCE)
+    return dict(zip(dataset_ids, versions, strict=True))
+
+
+def _latest_version(
+    transport: Transport, dataset_id: str, deadline: float | None
+) -> str | None:
+    response = _send(
+        transport,
+        "GET",
+        f"{transport.v2_base_url}/datasets/{dataset_id}",
+        deadline=deadline,
+    )
+    if response.status_code != 200:
+        raise _unexpected(response)
+    body = _object(response)
+    path = response.request.url.path
+    named = _DATASET_PATH.search(path)
+    if named is None or body.get("id") != named[1]:
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"{path} answered the dataset {body.get('id')!r}, which its path does "
+            "not name",
+            trace_id=trace_id_of(response),
+        )
+    latest = body.get("latest_version")
+    if latest is None and "latest_version" in body:
+        return None
+    version = _object_at(latest).get("id")
+    if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
+        raise client_error(
+            CONTRACT_VIOLATION,
+            f"{path} answered a latest_version that is neither null nor a version "
+            "with a cv_ id",
+            trace_id=trace_id_of(response),
+        )
+    return version
 
 
 def version_file_url(

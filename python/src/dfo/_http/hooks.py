@@ -8,7 +8,8 @@ sync one. Async sources run disk reads, writes, hashing and Parquet decoding
 through `async_offload`, which runs them on a worker thread; their sync twins
 call `sync_offload`, which runs them in place. `async_within` bounds an
 awaited call by a number of seconds; its twin `sync_within` makes the call on
-the caller's thread without a bound. `KeyedLock` serves `async with`
+the caller's thread without a bound. `async_each` awaits one call per item, a
+few at once; its twin `sync_each` makes them one after another. `KeyedLock` serves `async with`
 in an async source and `with` in its sync twin, and `event_loop` names the loop
 an async httpx2 client sends on.
 """
@@ -17,7 +18,7 @@ import asyncio
 import os
 import threading
 import time
-from collections.abc import Awaitable, Callable, Hashable, Mapping
+from collections.abc import Awaitable, Callable, Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,6 +81,39 @@ def sync_within[R](seconds: float | None, call: Callable[[], R]) -> R:
     leaves the bound to `call()` itself.
     """
     return call()
+
+
+async def async_each[T, R](
+    items: Sequence[T], call: Callable[[T], Awaitable[R]], /, *, limit: int
+) -> list[R]:
+    """Await `call(item)` for each item, at most `limit` at once, and return the
+    results in the items' order. The first call to fail cancels the others, and
+    its error raises as it is, outside an `ExceptionGroup`."""
+    results: dict[int, R] = {}
+    pending = iter(enumerate(items))
+
+    async def work() -> None:
+        for index, item in pending:
+            results[index] = await call(item)
+
+    failure: BaseException | None = None
+    try:
+        async with asyncio.TaskGroup() as group:
+            for _ in range(min(limit, len(items))):
+                group.create_task(work())
+    except BaseExceptionGroup as failed:
+        failure = failed.exceptions[0]
+    if failure is not None:
+        raise failure
+    return [results[index] for index in range(len(items))]
+
+
+def sync_each[T, R](
+    items: Sequence[T], call: Callable[[T], R], /, *, limit: int
+) -> list[R]:
+    """Make `call(item)` for each item on the caller's thread, one after another,
+    which is within any `limit`, and return the results."""
+    return [call(item) for item in items]
 
 
 def event_loop(client: httpx2.AsyncClient | httpx2.Client, /) -> object | None:

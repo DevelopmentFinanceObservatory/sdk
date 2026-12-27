@@ -1,12 +1,15 @@
 /**
- * Stored versions: the version a `latest: "stored"` read of each spec serves now.
+ * Stored versions: the version DFO holds of each dataset now.
  *
- * `storedVersions` asks `GET /datasets/heads` once for every spec its targets name: a spec's
- * own; for a ref, or a Dataset by its ref, each dataset member's and each derived member's
- * roots'; for a recipe, each
- * root's. It sends each id once, sorted by code point, so two checks of the same specs send the
- * same URL and share an edge cache entry. `StoredVersions.toJSON()` writes the saved form
- * `stored-versions.schema.json` gives, which `StoredVersions.fromJSON` reads back.
+ * `specIds` gives the ids a check names, each once, sorted by code point: a spec's own; for a ref,
+ * or a Dataset by its ref, each member's; for a recipe, each root's. `/api/v1` holds no head for a
+ * frame DFO computed, so there a derived member names its roots' ids. On `/v2` a computed frame is
+ * a dataset with versions of its own, and its id is asked about directly.
+ *
+ * On `/api/v1` one `GET /datasets/heads` answers for every spec, and `readHeads` reads it. On
+ * `/v2`, `latestVersions` reads each dataset at `GET /v2/datasets/{id}`. Both make a
+ * `StoredVersions`, whose `toJSON()` writes the saved form and `StoredVersions.fromJSON` reads it
+ * back. Format 1 holds a check of `/api/v1`, and format 2 a check of `/v2`.
  */
 import { clientError } from "../core/errors.ts";
 import type { DfoError, InvalidRequestError } from "../core/errors.ts";
@@ -30,6 +33,7 @@ import type { Transport } from "../http/transport.ts";
 import { Dataset } from "./dataset.ts";
 import type { Wait } from "./operation.ts";
 import { Recipe, recipeRoots } from "./recipe.ts";
+import { latestVersions } from "./v2.ts";
 
 /** The route that answers each spec's stored head. */
 export const HEADS_PATH = "/datasets/heads";
@@ -37,18 +41,23 @@ export const HEADS_PATH = "/datasets/heads";
 /** The most specs one check names, as `GET /datasets/heads` takes them. */
 export const MAX_SPECS = 64;
 
-/** The format of the record `StoredVersions.toJSON()` returns. */
-const FORMAT_VERSION = 1;
+/** The API a check read. */
+type DataApi = "v1" | "v2";
+
+/** The format of the record `StoredVersions.toJSON()` returns for a check of each API. A `/v2`
+ *  check's ids can be `ops_` ids too. */
+const FORMATS = { v1: 1, v2: 2 } as const;
 
 const ROUTE = `GET ${HEADS_PATH}`;
 
 /** What a stored-versions check reads spec ids from. */
 export type StoredTarget = Spec | DatasetRef | Dataset | Recipe;
 
-/** The record `StoredVersions.toJSON()` returns, in the format `stored-versions.schema.json`
- *  gives, which Python's `StoredVersions.to_json` writes too. */
+/** The record `StoredVersions.toJSON()` returns, which Python's `StoredVersions.to_json` writes
+ *  too. */
 export type StoredVersionsJson = {
-  format_version: 1;
+  /** 1 for a check of `/api/v1`, 2 for a check of `/v2`. */
+  format_version: 1 | 2;
   /** One head per spec, sorted by `spec_id`. */
   heads: { spec_id: string; content_version: string | null }[];
 };
@@ -62,27 +71,36 @@ export type StoredVersionsOptions = {
   readonly timeout?: number;
 };
 
-let storedVersionsOf: (heads: Record<string, string | null>) => StoredVersions;
+let storedVersionsOf: (heads: Record<string, string | null>, dataApi: DataApi) => StoredVersions;
 
 /**
- * The version a `latest: "stored"` read of each spec would serve from its stored head when the
- * check ran, or null when that read would not serve from the head: no head, a head whose import
- * was replaced, a head too old to serve, a revoked version, or a spec DFO has not registered.
+ * The version DFO held of each dataset when the check ran.
+ *
+ * In a check of `/v2` it is the dataset's latest version, or null when the dataset has no version
+ * yet. In a check of `/api/v1` it is the version a `latest: "stored"` read of the spec would serve
+ * from its stored head, or null when that read would not serve from the head: no head, a head
+ * whose import was replaced, a head too old to serve, a revoked version, or a spec DFO has not
+ * registered.
  *
  * `client.storedVersions(targets)` returns one. Save `JSON.stringify(check)` beside what you
  * built from the data, check again later, and read again the specs `changedSince` names.
  */
 export class StoredVersions {
-  /** Each spec id the check named, sorted, with its stored version (`cv_…`) or null. */
+  /** Each id the check named, sorted, with its version (`cv_…`) or null. An old id that DFO moved
+   *  to its `/v2` dataset keeps the id the check named. */
   readonly heads: Readonly<Record<string, string | null>>;
+  /** The API the check read. The two hold separate versions, so `changedSince` compares checks of
+   *  one API. */
+  readonly dataApi: "v1" | "v2";
 
   static {
-    storedVersionsOf = (heads) => new StoredVersions(heads);
+    storedVersionsOf = (heads, dataApi) => new StoredVersions(heads, dataApi);
   }
 
-  private constructor(heads: Record<string, string | null>) {
+  private constructor(heads: Record<string, string | null>, dataApi: DataApi) {
     const sorted = Object.keys(heads).sort(compareCodePoints);
     this.heads = Object.freeze(Object.fromEntries(sorted.map((id) => [id, heads[id] ?? null])));
+    this.dataApi = dataApi;
     Object.freeze(this);
   }
 
@@ -91,7 +109,8 @@ export class StoredVersions {
    * version, a version where `built` holds null or the reverse, or a spec `built` does not list.
    * A spec null in both has not changed.
    *
-   * @throws {InvalidRequestError} `built` is not a `StoredVersions` (`invalid_argument`).
+   * @throws {InvalidRequestError} `built` is not a `StoredVersions`, or one of the two checks read
+   *   `/api/v1` and the other `/v2`, whose versions do not compare (`invalid_argument`).
    */
   changedSince(built: StoredVersions): string[] {
     if (!(built instanceof StoredVersions)) {
@@ -101,6 +120,12 @@ export class StoredVersions {
           "changedSince takes a StoredVersions" +
           (saved ? "; read saved JSON with StoredVersions.fromJSON first." : "."),
       });
+    }
+    if (built.dataApi !== this.dataApi) {
+      throw refusal(
+        `This check read the ${this.dataApi} API and the earlier one the ${built.dataApi} API, ` +
+          "whose versions do not compare; read the data again and save a new check with it.",
+      );
     }
     const before = built.heads;
     return Object.entries(this.heads)
@@ -112,7 +137,7 @@ export class StoredVersions {
    *  `StoredVersions.fromJSON` reads back in any DFO client. */
   toJSON(): StoredVersionsJson {
     return {
-      format_version: FORMAT_VERSION,
+      format_version: FORMATS[this.dataApi],
       heads: Object.entries(this.heads).map(([spec_id, content_version]) => ({
         spec_id,
         content_version,
@@ -120,8 +145,8 @@ export class StoredVersions {
     };
   }
 
-  /** Whether `other` is a `StoredVersions` holding the same heads, as Python's `==` compares
-   *  two. */
+  /** Whether `other` is a `StoredVersions` of the same API holding the same heads, as
+   *  Python's `==` compares two. */
   equals(other: unknown): boolean {
     return (
       other instanceof StoredVersions &&
@@ -136,8 +161,8 @@ export class StoredVersions {
    *
    * @throws {FormatError} The value is neither JSON text nor a JSON object, comes from a later
    *   format version, holds a key the format does not name, lists no head or more than 64, names
-   *   a spec twice, or holds a spec id or version that is neither `spec_…` nor `cv_…`
-   *   (`format_invalid`), with the pointer of the fault.
+   *   a spec twice, or holds a version that is not `cv_…` or an id that is not `spec_…`, or
+   *   `ops_…` in format 2 (`format_invalid`), with the pointer of the fault.
    */
   static fromJSON(value: unknown): StoredVersions {
     let parsed: unknown = value;
@@ -150,9 +175,14 @@ export class StoredVersions {
     }
     const record = objectAt(parsed, "");
     closedKeys(record, "", ["format_version", "heads"]);
-    if (record["format_version"] !== FORMAT_VERSION) {
-      throw invalid("/format_version", `not ${FORMAT_VERSION}; a later client reads it`);
+    const format = record["format_version"];
+    if (format !== FORMATS.v1 && format !== FORMATS.v2) {
+      throw invalid(
+        "/format_version",
+        `not ${FORMATS.v1} or ${FORMATS.v2}; a later client reads it`,
+      );
     }
+    const dataApi = format === FORMATS.v2 ? "v2" : "v1";
     const entries = record["heads"];
     if (!Array.isArray(entries) || entries.length < 1 || entries.length > MAX_SPECS) {
       throw invalid("/heads", `not a list of 1 to ${MAX_SPECS} heads`);
@@ -164,7 +194,7 @@ export class StoredVersions {
       closedKeys(head, pointer, ["spec_id", "content_version"]);
       const specId = head["spec_id"];
       const version = head["content_version"];
-      if (typeof specId !== "string" || !SPEC_ID.test(specId)) {
+      if (!isDatasetId(specId, dataApi)) {
         throw invalid(`${pointer}/spec_id`, "not a spec id");
       }
       if (Object.hasOwn(heads, specId)) {
@@ -175,7 +205,7 @@ export class StoredVersions {
       }
       heads[specId] = version;
     }
-    return storedVersionsOf(heads);
+    return storedVersionsOf(heads, dataApi);
   }
 
   /** The number of specs and of those with a stored version, as
@@ -203,11 +233,18 @@ function closedKeys(value: Record<string, unknown>, pointer: string, keys: reado
   }
 }
 
+/** Whether a check of `dataApi` can name `value`: a spec id, or on `/v2` a computed frame's id
+ *  too. */
+const isDatasetId = (value: unknown, dataApi: DataApi): value is string =>
+  typeof value === "string" && (SPEC_ID.test(value) || (dataApi === "v2" && OPS_ID.test(value)));
+
 /**
- * Asks DFO, in one request, for the version a `latest: "stored"` read of each spec `targets`
- * names would serve now.
+ * Asks DFO which version it holds now of each dataset `targets` names: the latest version on a
+ * `/v2` client, one request a dataset, and on a `/api/v1` client, in one request, the version a
+ * `latest: "stored"` read of each spec would serve.
  *
  * @throws {InvalidRequestError} As `specIds` throws; no request is sent.
+ * @throws {DfoError} As `latestVersions` throws.
  * @throws {ContractError} As `readHeads` throws.
  */
 export async function storedVersions(
@@ -215,6 +252,14 @@ export async function storedVersions(
   targets: unknown,
   { deadline, signal }: Wait,
 ): Promise<StoredVersions> {
+  const base = transport.v2BaseUrl;
+  if (base !== null) {
+    const latest = await latestVersions(transport, base, specIds(targets, "v2"), {
+      deadline,
+      signal,
+    });
+    return storedVersionsOf(latest, "v2");
+  }
   const asked = specIds(targets);
   const query = new URLSearchParams(asked.map((specId) => ["spec_id", specId]));
   const { body, traceId } = await transport.request({
@@ -226,14 +271,14 @@ export async function storedVersions(
 }
 
 /**
- * The spec ids a check of `targets` names, each once, sorted by code point.
+ * The ids a check of `targets` on `dataApi` names, each once, sorted by code point.
  *
  * @throws {InvalidRequestError} `targets` is not an array of specs, DatasetRefs, Datasets and
- *   Recipes, names no spec or more than `MAX_SPECS`, or a recipe root reads a frame DFO
- *   computed, which holds no stored head (`invalid_argument`); a Dataset names no version, as a
- *   website bundle opened from a folder does not (`ref_unavailable`).
+ *   Recipes, names no spec or more than `MAX_SPECS`, or a recipe root reads, on `/api/v1`, a frame
+ *   DFO computed, which holds no stored head there (`invalid_argument`); a Dataset names no
+ *   version, as a website bundle opened from a folder does not (`ref_unavailable`).
  */
-export function specIds(targets: unknown): string[] {
+export function specIds(targets: unknown, dataApi: DataApi = "v1"): string[] {
   if (!Array.isArray(targets)) {
     throw refusal(
       targets instanceof DatasetRef ||
@@ -247,7 +292,7 @@ export function specIds(targets: unknown): string[] {
   }
   const found = new Set<string>();
   for (const target of targets as unknown[]) {
-    for (const specId of idsOf(target)) found.add(specId);
+    for (const specId of idsOf(target, dataApi)) found.add(specId);
   }
   if (found.size === 0) {
     throw refusal("storedVersions names no spec; pass the specs, refs or recipes to check.");
@@ -269,31 +314,31 @@ const isSpec = (value: unknown): value is Spec =>
 const shown = (value: unknown): string =>
   value === null ? "null" : typeof value === "object" ? value.constructor.name : typeof value;
 
-/** The spec ids one target reads. */
-function idsOf(target: unknown): string[] {
-  if (target instanceof DatasetRef) return refIds(target);
-  if (target instanceof Dataset) return refIds(target.ref);
+/** The ids one target reads on `dataApi`. */
+function idsOf(target: unknown, dataApi: DataApi): string[] {
+  if (target instanceof DatasetRef) return refIds(target, dataApi);
+  if (target instanceof Dataset) return refIds(target.ref, dataApi);
   if (target instanceof Recipe) {
     return recipeRoots(target).flatMap((node) =>
       Object.hasOwn(node, "ref")
-        ? refIds(loadRef(node["ref"], "/ref"))
-        : [storedId(node["spec_id"], `The recipe ${String(target)}`)],
+        ? refIds(loadRef(node["ref"], "/ref"), dataApi)
+        : [storedId(node["spec_id"], `The recipe ${String(target)}`, dataApi)],
     );
   }
-  if (isSpec(target)) return [storedId(target.spec_id, "A spec")];
+  if (isSpec(target)) return [storedId(target.spec_id, "A spec", dataApi)];
   throw refusal(
     `storedVersions takes specs, DatasetRefs, Datasets and Recipes, not ${shown(target)}.`,
   );
 }
 
 /**
- * `specId` when it names a spec, which holds a stored head.
+ * `specId` when a check of `dataApi` can name it.
  *
- * @throws {InvalidRequestError} `specId` names a frame DFO computed, or is not a spec id
- *   (`invalid_argument`).
+ * @throws {InvalidRequestError} `specId` names, on `/api/v1`, a frame DFO computed, or is not a
+ *   spec id (`invalid_argument`).
  */
-function storedId(specId: unknown, reader: string): string {
-  if (typeof specId === "string" && SPEC_ID.test(specId)) return specId;
+function storedId(specId: unknown, reader: string, dataApi: DataApi): string {
+  if (isDatasetId(specId, dataApi)) return specId;
   if (typeof specId === "string" && OPS_ID.test(specId)) {
     throw refusal(
       `${reader} reads ${specId}, a frame DFO computed, which holds no stored head; check the ` +
@@ -304,9 +349,11 @@ function storedId(specId: unknown, reader: string): string {
   throw refusal(`${reader} reads ${shownId}, which is not a spec id (spec_…).`);
 }
 
-function refIds(ref: DatasetRef): string[] {
+function refIds(ref: DatasetRef, dataApi: DataApi): string[] {
   return ref.members.flatMap((member) =>
-    isDerived(member) ? member.roots.map((root) => root.specId) : [memberVersion(member)[0]],
+    isDerived(member) && dataApi === "v1"
+      ? member.roots.map((root) => root.specId)
+      : [memberVersion(member)[0]],
   );
 }
 
@@ -352,7 +399,7 @@ export function readHeads(
     }
     const missing = asked.filter((specId) => !Object.hasOwn(heads, specId));
     if (missing.length > 0) throw violation("/heads", `leaves out ${missing.join(", ")}`);
-    return storedVersionsOf(heads);
+    return storedVersionsOf(heads, "v1");
   });
 }
 

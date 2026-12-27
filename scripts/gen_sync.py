@@ -97,6 +97,7 @@ SUBS: tuple[tuple[str, str], ...] = (
     ("async_sleep", "sync_sleep"),
     ("async_offload", "sync_offload"),
     ("async_within", "sync_within"),
+    ("async_each", "sync_each"),
     ("async_interrupt_note", "sync_interrupt_note"),
     ("aclose", "close"),
     ("aread", "read"),

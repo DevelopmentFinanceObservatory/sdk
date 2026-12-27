@@ -63,6 +63,7 @@ import {
   ServerError,
   DfoTimeoutError,
   VersionUnavailableError,
+  withHint,
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
 import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
@@ -75,6 +76,8 @@ import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fe
 
 /** The longest `Prefer: wait` the contract takes, in seconds. */
 export const WAIT_MAX_S = 60;
+/** The most datasets a stored-versions check reads at once. */
+const CHECKS_AT_ONCE = 8;
 /** The most 308 moves one request follows. */
 const MOVES_MAX = 5;
 /** The Dataset's layout: the Parquet file has the rows of the pipeline frame. */
@@ -762,6 +765,83 @@ async function storedFacts(
   const sent = await send(transport, "GET", url, call);
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
   return servedFacts(sent);
+}
+
+/** The dataset id a dataset route's path names: `.../datasets/{id}`. */
+const DATASET_PATH = /\/datasets\/([^/]+)$/;
+
+/**
+ * The latest version of each dataset, by the id asked, or null for a dataset with no version yet.
+ * Each is one `GET /v2/datasets/{id}`, at most `CHECKS_AT_ONCE` at a time, under one deadline.
+ * Nothing is built. An old id is followed to its dataset, as a fetch follows it. The first read to
+ * fail aborts the others.
+ *
+ * @throws {DfoError} A dataset could not be read, such as an id DFO does not know
+ *   (`NotFoundError`). The message names the id, and `problem` holds the refusal with its `next`.
+ * @throws {ContractError} An answer names another dataset than its path, or holds no readable
+ *   `latest_version` (`contract_violation`).
+ */
+export async function latestVersions(
+  transport: Transport,
+  base: URL,
+  datasetIds: readonly string[],
+  { deadline, signal }: V2Call,
+): Promise<Record<string, string | null>> {
+  const stop = new AbortController();
+  const call: V2Call = {
+    deadline,
+    signal: signal === undefined ? stop.signal : AbortSignal.any([signal, stop.signal]),
+  };
+  const versions: Record<string, string | null> = {};
+  const pending = datasetIds.values();
+  const work = async (): Promise<void> => {
+    for (const datasetId of pending) {
+      try {
+        versions[datasetId] = await latestVersion(transport, base, datasetId, call);
+      } catch (error) {
+        throw error instanceof DfoError
+          ? withHint(error, `The check was reading the latest version of ${datasetId}.`, {
+              cause: error,
+            })
+          : error;
+      }
+    }
+  };
+  try {
+    await Promise.all(Array.from({ length: CHECKS_AT_ONCE }, work));
+  } catch (error) {
+    stop.abort();
+    throw error;
+  }
+  return versions;
+}
+
+async function latestVersion(
+  transport: Transport,
+  base: URL,
+  datasetId: string,
+  call: V2Call,
+): Promise<string | null> {
+  const sent = await send(transport, "GET", new URL(`${base.href}/datasets/${datasetId}`), call);
+  if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  const body = objectOf(sent);
+  const path = sent.url.pathname;
+  const violation = (fault: string): DfoError =>
+    clientError("contract_violation", {
+      detail: `${path} answered ${fault}.`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  const named = DATASET_PATH.exec(path);
+  if (named === null || body["id"] !== named[1]) {
+    throw violation(`the dataset ${JSON.stringify(body["id"])}, which its path does not name`);
+  }
+  const latest = body["latest_version"];
+  if (latest === null) return null;
+  const version = objectAt(latest)["id"];
+  if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
+    throw violation("a latest_version that is neither null nor a version with a cv_ id");
+  }
+  return version;
 }
 
 /**
