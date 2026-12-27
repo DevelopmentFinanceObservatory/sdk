@@ -159,6 +159,8 @@ A table without a column skips its slot. Where a table has no label column, the 
 
 The rows sort by the leading columns other than `value` and `time_period`, then by the columns that vary, then by `time_period`, so the years of each series read together. Each member of a dataset keeps its own rows, in the order of its members. Text sorts by Unicode code point and an empty cell sorts last. The ref and the digest name the file the server wrote, before the client reordered it.
 
+A v2 table holds the party, unit, method, source and variable names in its `_label` columns, and leaves out the columns the client splits from the variable, such as `crsPurpose_label`. The list below is a table from the legacy API:
+
 ```text
 ['time_period', 'financingProvider_label', 'financingRecipient_label', 'value', 'unit_label', 'dac2aAidType_label', 'provenance_label', 'financingProvider', 'financingProvider_kind', 'financingRecipient', 'financingRecipient_kind', 'dac2aAidType', 'unit', 'currency', 'price_basis', 'base_year', 'measurementMethod', 'measurementMethod_label', 'provenance', 'stat_var']
 ```
@@ -173,7 +175,7 @@ print(data.to_arrow().schema.names)
 
 ## Get the pipeline frame
 
-`layout="frame"` returns the table the pipeline wrote, with code columns only:
+With the legacy API, `layout="frame"` returns the table the pipeline wrote, with code columns only. A v2 dataset has the rows of this table, with the `_label` columns beside the codes:
 
 ```text
 frame 95
@@ -183,8 +185,8 @@ frame 95
 ```python
 import dfo
 
-spec = dfo.search("ODA to Ethiopia from each donor in 2022").specs[0]
-frame = dfo.fetch(spec, layout="frame")
+spec = legacy.search("ODA to Ethiopia from each donor in 2022").specs[0]
+frame = legacy.fetch(spec, layout="frame")
 print(frame.layout_version, len(frame))
 print(frame.to_arrow().schema.names)
 ```
@@ -350,7 +352,7 @@ print(len(data))
 - `from_cache` and `fetched_at`: whether the fetch read any file from the cache, and when the data left the server, as a UTC `datetime` or None when the cache recorded no time. [The cache](cache.md#tell-a-cache-hit-from-a-download) shows the display line.
 - `question`: the question the data answers, when it came from `answer.fetch()`, else None.
 - `freshness`: how new the versions are, `current`, `pending` or `stale`, for a dataset `dfo.fetch(ref, latest="stored")` or `dfo.fetch(recipe, latest="stored")` read, else None. The saved file leaves it out.
-- `layout_version`: the column set, or `frame` for the pipeline frame that `layout="frame"` returns for one reading.
+- `layout_version`: the column set, or `frame` for a v2 dataset and for the pipeline frame that `layout="frame"` returns for one reading.
 
 The saved file keeps the provenance in the Parquet key-value metadata, under these keys. Each value is UTF-8 text, and a key marked optional is left out when the dataset has no value for it:
 

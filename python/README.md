@@ -29,7 +29,7 @@ https://developmentfinance.org/s/comp_00000000000000000000000001
 
 The package imports as `dfo` and needs Python 3.12 or later. It works without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
 
-The default API base is `https://developmentfinance.org/v2`. To use the legacy API while it is available, call `dfo.configure(data_api="v1")` or pass a base URL ending in `/api/v1`. Legacy recipe replay and old saved refs require the legacy data API. For v2 refs, fetch the exact versions with `dfo.fetch(data.ref)`.
+The default API base is `https://developmentfinance.org/v2`. To use the legacy API while it is available, call `dfo.configure(data_api="v1")` or pass a base URL ending in `/api/v1`. Legacy recipe replay and old saved refs require the legacy data API. For v2 refs, fetch the exact versions with `dfo.fetch(data.ref)`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script written for an earlier release has to change.
 
 ## Ask a question and read the answer
 
@@ -62,7 +62,7 @@ df = data.to_pandas()
 print(df.iloc[:, :4].tail())
 ```
 
-The `_label` columns of names come first, covering the year, the parties, the value, and its unit. The other columns follow, codes included, with those that tell the rows apart before those that hold one value throughout, and `stat_var` last. The years of each series read in order. `len(data)` is the row count, `data.to_polars()` gives a polars frame, and `pyarrow.table(data)` gives an Arrow table. While a build runs on the server, `fetch` shows its progress in a terminal or notebook. [Long builds](docs/long-builds.md) covers waiting, timeouts, and Ctrl-C.
+The `_label` columns of names come first, covering the year, the parties, the value, and its unit. The other columns follow, codes included, with those that tell the rows apart before those that hold one value throughout, and `stat_var` last. `time_period` holds text, such as `"2022"`. The years of each series read in order. `len(data)` is the row count, `data.to_polars()` gives a polars frame, and `pyarrow.table(data)` gives an Arrow table. While a build runs on the server, `fetch` shows its progress in a terminal or notebook. [Long builds](docs/long-builds.md) covers waiting, timeouts, and Ctrl-C.
 
 ## Choose a reading
 
@@ -155,7 +155,7 @@ whole total     2
 Name: count, dtype: int64
 ```
 
-`financingProvider_kind` tells the rows apart: `official` and `private` for one donor, `total` for a group, and `whole total` for the source's figure across every donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(spec)` fetches the reading you have already read, and issues no `SearchWarning`.
+On v2 a table also leaves out these rows, the column that tells them apart is `financingProvider_party_kind`, and keeping them needs the legacy data API. Here `financingProvider_kind` tells the rows apart: `official` and `private` for one donor, `total` for a group, and `whole total` for the source's figure across every donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(spec)` fetches the reading you have already read, and issues no `SearchWarning`.
 
 ## Save the data and load it later
 
@@ -220,7 +220,7 @@ Congo -> ambiguous: Congo [DRC]  country/COD | Congo [Republic]  country/COG
 Germny -> not found; nearest: Germany  country/DEU
 ```
 
-`match.entity.dcid` holds the code of a resolved name, `match.candidates` the places an ambiguous one could mean, and `match.near_matches` the nearest spellings. `match.raw` keeps the server's result. `resolve` also takes `kinds`, such as `["country"]`, to limit the node kinds a name may match, `code_system` with `kinds=["code"]` to match one code system's codes, such as `CRSPurposeCodeEnum`, and `expand_members=True` to inline each group's members. `dfo.lookup.node("country/NGA")` returns one place, with the regions it belongs to in `node.raw`, and `as_of=` reads the graph on a past date. `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes from an error, and `dfo.lookup.catalogue()` lists what Search holds data on, with example questions. The result types live in `dfo.types`.
+`match.entity.dcid` holds the code of a resolved name, `match.candidates` the places an ambiguous one could mean, and `match.near_matches` the nearest spellings. `match.raw` keeps the server's result. `resolve` also takes `kinds`, such as `["country"]`, to limit the node kinds a name may match, `code_system` with `kinds=["code"]` to match one code system's codes, such as `CRSPurposeCodeEnum`, and `expand_members=True` to inline each group's members. `legacy.lookup.node("country/NGA")` returns one place, with the regions it belongs to in `node.raw`, and `as_of=` reads the graph on a past date. `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes from an error, and `legacy.lookup.catalogue()` lists what Search holds data on, with example questions. The result types live in `dfo.types`.
 
 ## List every StatVar
 

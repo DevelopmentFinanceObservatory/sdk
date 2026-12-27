@@ -233,7 +233,7 @@ Global Fund                              2.120871e+08
 Name: value, dtype: float64
 ```
 
-The table leaves out group and total rows, such as "DAC countries", so the ranking compares single donors. `fetch(party_totals=True)` keeps them, with `financingProvider_kind` set to `total` or `whole total`.
+The table leaves out group and total rows, such as "DAC countries", so the ranking compares single donors. A client built with `data_api="v1"` keeps them with `fetch(party_totals=True)`, and marks them `total` or `whole total` in `financingProvider_kind`.
 
 `fetch(strict=True)` raises the `SearchWarning` where `fetch` would issue it, and does the same for the dataset's own warnings. Use it where a reading that differs from the question should stop the run:
 
@@ -284,10 +284,11 @@ Search declined the question: it asks for an argument and names no data to show.
 
 `print(answer)` shows the same two lines. A catalogue answer's next line names `dfo.lookup.catalogue()` too.
 
-`dfo.lookup.catalogue()` returns what Search holds data on, with counts and example questions. `place=` scopes it to one country:
+`dfo.lookup.catalogue()` returns what Search holds data on, with counts and example questions. `place=` scopes it to one country. It needs a client built with `search_api="v1"` or `data_api="v1"`:
 
 ```python
-catalogue = dfo.lookup.catalogue(place="country/KEN")
+legacy = dfo.Client(data_api="v1")
+catalogue = legacy.lookup.catalogue(place="country/KEN")
 print(catalogue)
 for question in catalogue.examples[:3]:
     print(question)

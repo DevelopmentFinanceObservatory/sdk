@@ -2,7 +2,7 @@
 
 `dfo.analysis` runs DFO's operations, such as a growth rate, a ranking, or aid per person, on the server and returns the result as a `Dataset`. DFO keeps that result as a derived version with a ref of its own, so you can fetch it again, compute it again on newer data, save it, or draw it as a card.
 
-The blocks on this page run in order, as cells of one notebook.
+The blocks on this page run in order, as cells of one notebook. The analysis routes are part of the legacy API, so the examples select it with `data_api="v1"`.
 
 ## Compute a figure
 
@@ -27,6 +27,8 @@ Each function in `dfo.analysis` takes the data to work on and returns the result
 
 ```python
 import dfo
+
+dfo.configure(data_api="v1")
 
 aid = dfo.search("ODA from Germany to Kenya, Ghana and Nigeria, 2018 to 2023").fetch()
 people = dfo.search("Kenya population, 2015 to 2024").fetch()

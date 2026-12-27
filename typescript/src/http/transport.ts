@@ -1330,6 +1330,15 @@ export class Transport {
     }
   }
 
+  /** Whether `path` is under the base path of the `/v2` routes, which can itself be under
+   *  `/api`. */
+  #servesV2(path: string): boolean {
+    return [this.v2BaseUrl, this.componentBaseUrl, this.graphBaseUrl].some((base) => {
+      const mount = trimTrailingSlashes(base?.pathname ?? "");
+      return mount !== "" && path.startsWith(`${mount}/`);
+    });
+  }
+
   private checkLegacyUrl(url: URL): void {
     if (url.origin !== this.baseUrl.origin) return;
     let path: string;
@@ -1341,6 +1350,7 @@ export class Transport {
         cause,
       });
     }
+    if (this.#servesV2(path)) return;
     const legacy = /^\/api(?:\/v1)?(?=\/|$)/.exec(path);
     if (legacy !== null) this.checkLegacy(path.slice(legacy[0].length), true);
   }
@@ -1993,7 +2003,8 @@ export class Transport {
    * The error a refusal stands for, read from its problem document when it carries one, as
    * `problemError` builds it. The body is read whatever its media type, and the key sent reads
    * as `[redacted]` in it. A 404 with no refusal code matched no route and names the request in
-   * the message, since the base URL is the likely fault; a 404 with a code answered from a route. A body that passed
+   * the message, since the base URL is the likely fault, and so does a 404 from a server with no
+   * `/v2` routes, with `dataApi: "v1"` as the setting that reads it. A body that passed
    * `JSON_BODY_MAX_BYTES`, read as null, raises `refusal_without_code`, of the class and
    * retryable flag its status gives.
    */
@@ -2019,10 +2030,19 @@ export class Transport {
       traceId: traceIdOf(response.headers, undefined, sent.key),
       untold: `HTTP ${status}`,
       retryAfterMs: retryAfterMs(response.headers) ?? null,
-      unmatched: (code) =>
-        status === 404 && code === "refusal_without_code"
-          ? `${sent.method} ${sent.url.href}`
-          : undefined,
+      unmatched: (code) => {
+        if (status !== 404) return undefined;
+        const route = `${sent.method} ${sent.url.href} matched no route`;
+        // Every /v2 problem has an action, so a 404 without one is from a server with no /v2.
+        const noV2 = !isRecord(body) || !("action" in body);
+        if (noV2 && this.v2BaseUrl !== null && this.#servesV2(sent.url.pathname)) {
+          return (
+            `${route}, so the server may not serve /v2; set dataApi: "v1" to use /api/v1, ` +
+            "or check baseUrl"
+          );
+        }
+        return code === "refusal_without_code" ? `${route}; check baseUrl` : undefined;
+      },
       cause,
     });
   }
@@ -2051,7 +2071,7 @@ export class Transport {
       /** The code of a document that carries none; else `refusal_without_code`. */
       fallbackCode?: "operation_failed";
       retryAfterMs?: number | null;
-      /** The request a 404 with no refusal code names, given the error's code. */
+      /** What a 404 that matched no route adds to the message, given the error's code. */
       unmatched?: (code: string) => string | undefined;
       cause?: unknown;
     },

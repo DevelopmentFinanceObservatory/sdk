@@ -42,6 +42,7 @@ from dfo._datasets.cache import Cache, sha256_digest
 from dfo._datasets.dataset import Dataset, Provenance
 from dfo._datasets.version_facts import facts_manifest
 from dfo._sync._client.client import Client
+from dfo._sync._datasets.cards import Cards
 from dfo._sync._datasets.fetch import Session
 from dfo._sync._datasets.resolve import fetch
 from dfo._sync._datasets.v2 import fetch_version
@@ -99,6 +100,22 @@ def canonical_parquet() -> bytes:
 
 
 FILE = canonical_parquet()
+
+
+def named_parquet() -> bytes:
+    """The rows of `canonical_parquet` as the `parquet` file states them: names
+    beside the codes, and `stat_var` without its `dcid:` prefix."""
+    table = pq.read_table(io.BytesIO(FILE)).drop_columns("stat_var")
+    for column, cell in {
+        "stat_var": "Amount_FinancialFlow_Gross_Disbursement",
+        "financingProvider_label": "Germany",
+        "financingRecipient_label": "Nigeria",
+        "unit_label": "US dollars",
+    }.items():
+        table = table.append_column(column, pa.array([cell] * table.num_rows))
+    sink = io.BytesIO()
+    pq.write_table(table, sink)
+    return sink.getvalue()
 
 
 class Timeline:
@@ -593,28 +610,71 @@ _LISTS_FRAME = pytest.mark.off_contract(
 )
 
 
-@pytest.mark.parametrize(
-    "form",
-    [
-        "parquet_only",
-        pytest.param("named_parquet", marks=_LISTS_FRAME),
-        pytest.param("pending_parquet", marks=_LISTS_FRAME),
-    ],
-)
-def test_the_canonical_file_is_the_one_the_facts_list(form: str) -> None:
-    body = facts()
-    canonical = body["files"]["parquet"]
-    href = canonical["href"]
-    if form != "parquet_only":
-        href = href.replace("format=parquet", "format=frame")
-        named: dict[str, Any] = {"href": canonical["href"], "state": "pending"}
-        if form == "named_parquet":
-            named |= {"bytes": 5, "sha256": "a" * 64, "state": "stored"}
-        body["files"] = {"frame": {**canonical, "href": href}, "parquet": named}
+def _with_frame(body: dict[str, Any]) -> dict[str, Any]:
+    """`body` listing a stored `frame` file beside its `parquet` file."""
+    frame = facts()["files"]["parquet"]
+    frame["href"] = frame["href"].replace("format=parquet", "format=frame")
+    return {**body, "files": {**body["files"], "frame": frame}}
+
+
+@_LISTS_FRAME
+def test_a_fetch_reads_the_names_the_parquet_file_states() -> None:
+    named = named_parquet()
+    server = Server(
+        json_response(200, _with_frame(facts(named))), redirect(), parquet(named)
+    )
+    with make(server) as transport:
+        data = fetch_version(transport, DATASET)
+    assert calls(server)[:2] == [f"POST {VERSIONS}", f"GET {ROWS}?format=parquet"]
+    table = data.to_arrow()
+    assert table.schema.names[:5] == [
+        "time_period",
+        "financingProvider_label",
+        "financingRecipient_label",
+        "value",
+        "unit_label",
+    ]
+    assert table["financingProvider_label"].to_pylist() == ["Germany"] * 4
+
+
+@_LISTS_FRAME
+def test_a_version_with_no_parquet_written_reads_its_frame() -> None:
+    body = _with_frame(facts())
+    href = body["files"]["parquet"]["href"]
+    body["files"]["parquet"] = {"href": href, "state": "pending"}
     server = Server(json_response(200, body), redirect(), parquet(FILE))
     with make(server) as transport:
         data = fetch_version(transport, DATASET)
-    assert str(server.requests[1].url) == f"{ORIGIN}{href}"
+    assert calls(server)[1] == f"GET {ROWS}?format=frame"
+    assert_version(data)
+
+
+def test_a_v1_card_of_a_v2_dataset_names_variables_as_its_frame_does() -> None:
+    named = named_parquet()
+    server = Server(
+        json_response(200, facts(named)),
+        redirect(),
+        parquet(named),
+        json_response(400, {"code": "intent_invalid", "detail": "No."}),
+    )
+    with make(server, component_api="v1") as transport:
+        data = fetch_version(transport, DATASET)
+        with pytest.raises(DfoError):
+            Cards(transport).line(data)
+    assert json.loads(server.requests[-1].content)["intent"]["select"] == {
+        "stat_var": "dcid:Amount_FinancialFlow_Gross_Disbursement"
+    }
+
+
+def test_a_v2_mount_under_api_serves_v2_calls() -> None:
+    body = json.loads(json.dumps(facts()).replace("/v2/", "/api/v2/"))
+    server = Server(json_response(200, body), redirect(), parquet(FILE))
+    with make(server, base_url=f"{ORIGIN}/api/v2", data_api=None) as transport:
+        data = fetch_version(transport, DATASET)
+    assert calls(server)[:2] == [
+        url.replace("/v2/", "/api/v2/")
+        for url in (f"POST {VERSIONS}", f"GET {ROWS}?format=parquet")
+    ]
     assert_version(data)
 
 

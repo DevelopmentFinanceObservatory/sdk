@@ -1155,6 +1155,31 @@ async def test_only_a_404_without_a_code_names_the_request_as_unmatched(
 
 
 @pytest.mark.parametrize(
+    ("response", "names_v1"),
+    [
+        (httpx2.Response(404, text="<html>gone</html>"), True),
+        (httpx2.Response(404, json={"detail": "Not Found"}), True),
+        (problem(404, code="not_found", detail="No route exists for the path."), True),
+        (
+            problem(404, code="not_found", action="stop", detail="No such dataset."),
+            False,
+        ),
+    ],
+    ids=["not-json", "no-code", "v1-problem", "v2-problem"],
+)
+@pytest.mark.off_contract(
+    "a server that does not serve /v2", paths=("GET /v2/datasets/*",)
+)
+async def test_a_404_from_a_server_without_v2_names_the_v1_setting(
+    response: httpx2.Response, names_v1: bool
+) -> None:
+    async with make(Recorder(response), base_url="https://api.example.org/v2") as sent:
+        with pytest.raises(NotFoundError) as caught:
+            await sent.request("GET", f"{sent.v2_base_url}/datasets/spec_1")
+    assert ('data_api="v1"' in str(caught.value)) == names_v1
+
+
+@pytest.mark.parametrize(
     "options",
     [
         {"timeout": 0},

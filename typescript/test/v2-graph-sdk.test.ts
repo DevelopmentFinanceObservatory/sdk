@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 
 import { Client } from "../src/client.ts";
-import { InvalidRequestError } from "../src/errors.ts";
+import { InvalidRequestError, ServerError } from "../src/errors.ts";
 
 const base = "https://developmentfinance.org";
 
@@ -43,23 +43,26 @@ for (const [name, call] of [
   ["resolve", (sdk: Client) => sdk.lookup.resolve("Kenya", { kinds: ["country"] })],
   ["node", (sdk: Client) => sdk.lookup.node("country/KEN", { asOf: "2026-01-01" })],
 ] as const) {
-  test(`lookup.${name} refuses a graphApi "v2" client before any request`, async () => {
-    const sent: string[] = [];
-    const sdk = gateway(
-      (request) => {
-        sent.push(request.url);
+  for (const options of [{ graphApi: "v2" }, { baseUrl: `${base}/v2` }]) {
+    test(`lookup.${name} refuses ${JSON.stringify(options)} and names the setting that works`, async () => {
+      const sent: string[] = [];
+      const reply = (request: Request) => {
+        sent.push(new URL(request.url).pathname);
         return new Response(null, { status: 500 });
-      },
-      { graphApi: "v2" },
-    );
-    await assert.rejects(call(sdk), (error: unknown) => {
-      assert(error instanceof InvalidRequestError);
-      assert.equal(error.code, "invalid_argument");
-      assert.match(error.message, /graphApi: "v2"/);
-      return true;
+      };
+      await assert.rejects(call(gateway(reply, options)), (error: unknown) => {
+        assert(error instanceof InvalidRequestError);
+        assert.equal(error.code, "invalid_argument");
+        assert.match(error.message, /graphApi: "v1"/);
+        return true;
+      });
+      assert.deepEqual(sent, []);
+
+      await assert.rejects(call(gateway(reply, { ...options, graphApi: "v1" })), ServerError);
+      assert.equal(sent.length, 1);
+      assert.match(sent[0]!, /^\/api\/v1\/graph\//);
     });
-    assert.deepEqual(sent, []);
-  });
+  }
 }
 
 test("a dropped indicator download is asked for again at a fresh signed URL", async () => {

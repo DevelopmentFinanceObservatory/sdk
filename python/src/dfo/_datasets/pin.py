@@ -154,8 +154,7 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
 
     With `component_api="v2"`, the URL of the version's file in the member's
     format, for as long as DFO holds the version. A Parquet member in the frame
-    layout links the version's canonical Parquet, the `frame` file where the
-    version lists one.
+    layout links the Parquet file a fetch reads.
 
     Raises:
         VersionNotPinnedError: The version is not pinned (`version_not_pinned`),

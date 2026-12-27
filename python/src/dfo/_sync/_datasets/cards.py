@@ -135,6 +135,12 @@ def _one_version(data: object, caller: str) -> DatasetRef:
     return data
 
 
+def _variable_ref(variable: str) -> str:
+    """`variable` as a card's `select` names it, `dcid:` first. The rows of a
+    `/v2` fetch name it without the prefix."""
+    return f"dcid:{variable.removeprefix('dcid:')}"
+
+
 def _variables(
     transport: Transport,
     data: object,
@@ -147,7 +153,7 @@ def _variables(
     variables always sends one select."""
     if isinstance(data, Dataset) and _STAT_VAR in data._table.column_names:
         found = [
-            value
+            _variable_ref(value)
             for value in data._table.column(_STAT_VAR).unique().to_pylist()
             if isinstance(value, str)
         ]
@@ -219,13 +225,15 @@ def _selected(select: CardSelection | None) -> dict[str, Any]:
                 INVALID_ARGUMENT, "select names a non-empty frame column"
             )
         if isinstance(values, str) and values:
-            selected[key] = values
+            selected[key] = _variable_ref(values) if key == _STAT_VAR else values
         elif (
             isinstance(values, Sequence)
             and values
             and all(isinstance(value, str) and value for value in values)
         ):
-            selected[key] = list(values)
+            selected[key] = [
+                _variable_ref(value) if key == _STAT_VAR else value for value in values
+            ]
         else:
             raise client_error(
                 INVALID_ARGUMENT,

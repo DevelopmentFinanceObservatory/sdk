@@ -46,7 +46,7 @@ const share = await client.share(chart, { latest: true });
 console.log(share.url);
 ```
 
-`String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `stat_var` comes last, and `part` comes first when several members stack; readings that narrow to one spec share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration.
+`String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `time_period` holds text, such as `"2022"`. `stat_var` comes last, and `part` comes first when several members stack; readings that narrow to one spec share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration, and [Upgrade from 0.11](docs/settings.md#upgrade-from-011) for what a program written for an earlier release has to change.
 
 `client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. [Compute a figure on DFO](docs/compute.md) covers every operation and recipes, and [Cards and shares](docs/shares.md) covers cards, write tokens, snapshots, and what a share showed on a date.
 
@@ -158,7 +158,7 @@ console.log(ghana.rowCount);
 
 A narrowing that holds no data returns an empty `Dataset` under Search's no-data sentence, with an `empty_result` warning. An option the call does not take raises `InvalidRequestError` with `invalid_argument` and names the nearest one, so `party_totals` points you to `partyTotals`.
 
-Party totals change the sum. For Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
+Party totals change the sum. A v2 dataset leaves them out, and `partyTotals: true` needs the legacy data API. For Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
 
 ```text
 Gross disbursements to Ethiopia from 95 providers for official development assistance in 2022. Current US dollars · OECD DAC2a.
@@ -170,7 +170,7 @@ Gross disbursements to Ethiopia from 95 providers for official development assis
 ```ts
 import { Client } from "@developmentfinance/client";
 
-const client = new Client();
+const client = new Client({ dataApi: "v1" });
 const answer = await client.search("ODA to Ethiopia in 2022 by donor");
 console.log(String(answer));
 

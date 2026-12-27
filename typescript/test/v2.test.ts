@@ -27,6 +27,7 @@ import { DatasetRef, FormatError, isVersionMember } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
+import { Cards } from "../src/datasets/cards.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
@@ -71,6 +72,23 @@ const FILE = new Uint8Array(
         data: Array<string>(4).fill("dcid:Amount_FinancialFlow_Gross_Disbursement"),
       },
     ],
+  }),
+);
+/** The rows of `FILE` as the `parquet` file states them: names beside the codes, and `stat_var`
+ *  without its `dcid:` prefix. */
+const NAMED = new Uint8Array(
+  parquetWriteBuffer({
+    columnData: Object.entries({
+      time_period: ["2020", "2021", "2022", "2023"],
+      financingProvider: Array<string>(4).fill("country/DEU"),
+      financingRecipient: Array<string>(4).fill("country/NGA"),
+      value: [12.5, 14.0, 9.25, 11.0],
+      unit: Array<string>(4).fill("USDollar"),
+      stat_var: Array<string>(4).fill("Amount_FinancialFlow_Gross_Disbursement"),
+      financingProvider_label: Array<string>(4).fill("Germany"),
+      financingRecipient_label: Array<string>(4).fill("Nigeria"),
+      unit_label: Array<string>(4).fill("US dollars"),
+    }).map(([name, data]) => ({ name, data })),
   }),
 );
 const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
@@ -538,28 +556,74 @@ describe("a /v2 fetch", () => {
     });
   }
 
-  for (const form of ["parquet only", "a named parquet", "a pending parquet"]) {
-    test(`reads the canonical file the facts list, with ${form}`, async () => {
-      const body = facts();
-      const canonical = (body["files"] as { parquet: { href: string } }).parquet;
-      let rows = ROWS;
-      let reply = json(body);
-      if (form !== "parquet only") {
-        rows = ROWS.replace("format=parquet", "format=frame");
-        const named =
-          form === "a named parquet"
-            ? { ...canonical, bytes: 5, sha256: "a".repeat(64) }
-            : { href: canonical.href, state: "pending" };
-        const frame = { ...canonical, href: canonical.href.replace("=parquet", "=frame") };
-        const listed = json({ ...body, files: { frame, parquet: named } });
-        reply = () => offContract("the pinned contract lists no `frame` file", listed());
-      }
-      const { fetch, seen } = mockFetch(reply, signedRedirect, file());
-      const data = await fetchVersion(transportOf(fetch), DATASET);
-      assert.equal(calls(seen)[1], `GET ${rows}`);
-      await assertVersion(data);
+  /** `body` listing a stored `frame` file beside its `parquet` file. */
+  const withFrame = (body: Record<string, unknown>, parquet = {}) => {
+    const { parquet: stored } = facts()["files"] as { parquet: { href: string } };
+    const frame = { ...stored, href: stored.href.replace("=parquet", "=frame") };
+    const files = { ...(body["files"] as object), ...parquet, frame };
+    return () =>
+      offContract("the pinned contract lists no `frame` file", json({ ...body, files })());
+  };
+
+  test("reads the names the parquet file states", async () => {
+    const { fetch, seen } = mockFetch(
+      withFrame(facts({ data: NAMED })),
+      signedRedirect,
+      file(NAMED),
+    );
+    const data = await fetchVersion(transportOf(fetch), DATASET);
+    assert.equal(calls(seen)[1], `GET ${ROWS}`);
+    assert.deepEqual(data.columns.slice(0, 5), [
+      "time_period",
+      "financingProvider_label",
+      "financingRecipient_label",
+      "value",
+      "unit_label",
+    ]);
+    assert.equal((await data.toRows())[0]!["financingProvider_label"], "Germany");
+  });
+
+  test("reads the frame of a version with no parquet written", async () => {
+    const pending = { href: `/v2/datasets/${DATASET}/versions/${VERSION}/data`, state: "pending" };
+    const { fetch, seen } = mockFetch(
+      withFrame(facts(), { parquet: pending }),
+      signedRedirect,
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch), DATASET);
+    assert.equal(calls(seen)[1], `GET ${ROWS.replace("=parquet", "=frame")}`);
+    await assertVersion(data);
+  });
+
+  test("a v1 card of a v2 dataset names variables as its frame does", async () => {
+    const { fetch, seen } = mockFetch(
+      json(facts({ data: NAMED })),
+      signedRedirect,
+      file(NAMED),
+      json({ code: "intent_invalid", detail: "No." }, 400),
+    );
+    const transport = transportOf(fetch, { componentApi: "v1" });
+    const data = await fetchVersion(transport, DATASET);
+    await rejection(new Cards(transport).line(data));
+    const { intent } = JSON.parse(String(seen.at(-1)!.body)) as { intent: { select: unknown } };
+    assert.deepEqual(intent.select, { stat_var: "dcid:Amount_FinancialFlow_Gross_Disbursement" });
+  });
+
+  test("a v2 mount under /api serves v2 calls", async () => {
+    const mounted = (text: string) => text.replaceAll("/v2/", "/api/v2/");
+    const body = JSON.parse(mounted(JSON.stringify(facts()))) as Record<string, unknown>;
+    const { fetch, seen } = mockFetch(json(body), signedRedirect, file());
+    const transport = transportOf(fetch, {
+      baseUrl: new URL("/api/v2", BASE).href,
+      dataApi: undefined,
     });
-  }
+    const data = await fetchVersion(transport, DATASET);
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      mounted(`POST ${VERSIONS}`),
+      mounted(`GET ${ROWS}`),
+    ]);
+    await assertVersion(data);
+  });
 
   test("refuses a file that misses its digest", async () => {
     const { fetch } = mockFetch(json(facts()), signedRedirect, file(new Uint8Array([1, 2, 3])));

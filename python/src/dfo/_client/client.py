@@ -148,8 +148,8 @@ class AsyncClient:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
-            data_api: `"v2"` fetches datasets through `/v2` and returns
-                the canonical frame. `"v1"` uses the legacy routes. None
+            data_api: `"v2"` fetches datasets through `/v2`, each whole and
+                in the frame layout. `"v1"` uses the legacy routes. None
                 reads `DFO_DATA_API`, then uses v2 unless a legacy base path
                 is configured.
             v2_base_url: The URL `/v2` paths resolve under, on the base URL's
@@ -471,7 +471,8 @@ class AsyncClient:
         A client built with `data_api="v2"` fetches a dataset id, a `spec_` id
         of either identity version or an `ops_` id, through the `/v2` data
         path: the version request with `Prefer: wait`, the job it hands back
-        when the build outlasts the wait, and the version's canonical Parquet.
+        when the build outlasts the wait, and the version's Parquet file, whose
+        `_label` columns name the codes.
         It returns a Dataset of one member in the frame layout, made from the
         version's facts and the Parquet, and takes `strict` and `timeout`
         alone. A
@@ -648,8 +649,7 @@ class AsyncClient:
 
         With `component_api="v2"` the URL is the version's file under `/v2`, in
         the member's format. A Parquet member in the frame layout links the
-        version's canonical Parquet, the `frame` file where the version lists
-        one. The call reads the version once and keeps nothing.
+        Parquet file a fetch reads. The call reads the version once and keeps nothing.
         The link works for as long as DFO holds the version, and answers 410
         once the version expires. `client.pin(data)` or `client.cite(data)`
         makes the version permanent, and the link with it.

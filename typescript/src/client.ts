@@ -295,7 +295,7 @@ export class Client {
    * A client built with `dataApi: "v2"` fetches a dataset id, a `spec_` id of either identity
    * version or an `ops_` id, through the `/v2` data path: the version request with
    * `Prefer: wait`, the job it hands back when the build outlasts the wait, and the version's
-   * canonical Parquet. It returns a Dataset of one member in the frame layout, made from the
+   * Parquet file, whose `_label` columns name the codes. It returns a Dataset of one member in the frame layout, made from the
    * version's facts and the Parquet, and takes `strict`, `timeout` and `signal` alone. A
    * `/api/v1` client refuses a dataset id.
    *
@@ -392,9 +392,9 @@ export class Client {
    * manifest once to check the version is pinned.
    *
    * With `componentApi: "v2"` the URL is the version's file under `/v2`, in the member's format. A
-   * Parquet member in the frame layout links the version's canonical Parquet, the `frame` file
-   * where the version lists one. The call reads the version once and keeps nothing. The link works for as long as DFO holds the
-   * version, and answers 410 once the version expires. `client.pin(data)` or `client.cite(data)`
+   * Parquet member in the frame layout links the Parquet file a fetch reads. The call reads
+   * the version once and keeps nothing. The link works for as long as DFO holds the version, and
+   * answers 410 once the version expires. `client.pin(data)` or `client.cite(data)`
    * makes the version permanent, and the link with it.
    *
    * @throws {VersionNotPinnedError} The version is not pinned (`version_not_pinned`), and

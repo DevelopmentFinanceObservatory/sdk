@@ -8,9 +8,8 @@ come from the version request (`POST /v2/datasets/{id}/versions`) sends the body
 is nearer. It names no `format`, so a stored or just-built version answers with
 its facts. It answers in one of three ways:
 
-- 200 or 201 carries the version's facts. Their canonical Parquet is the
-  `files.frame` entry when they list one, else `files.parquet`, and its `href`
-  names the rows URL;
+- 200 or 201 carries the version's facts, whose `files.parquet` has the rows with
+  the names of their codes, and an `href` that names the rows URL;
 - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with
   `Prefer: wait=N` until it succeeds or fails. A succeeded job's `result.href`
   names the exact version, whose facts the fetch reads there, and the version
@@ -246,23 +245,24 @@ def _object(response: httpx2.Response) -> Mapping[str, Any]:
     return body
 
 
-def _canonical_format(files: Mapping[str, Any]) -> str:
-    """The format of the file in a version's `files` that holds its canonical
-    Parquet: `frame` when listed, where `parquet` has names and extra columns,
-    else `parquet`."""
-    return "frame" if "frame" in files else "parquet"
+def _parquet_format(files: Mapping[str, Any]) -> str:
+    """The format of the Parquet file in a version's `files` to read: `parquet`,
+    whose columns name the codes, or `frame`, the same rows without names, for a
+    version kept from `/api/v1` whose `parquet` is not written yet."""
+    if "frame" in files and "sha256" not in _object_at(files.get("parquet")):
+        return "frame"
+    return "parquet"
 
 
-def _canonical(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
-    """The rows URL and SHA-256 hex of the facts' canonical Parquet
-    (`_canonical_format`).
+def _rows_file(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+    """The rows URL and SHA-256 hex of the facts' Parquet file (`_parquet_format`).
 
     Raises:
         ContractError: That entry has no `href` or no `sha256`
             (`contract_violation`).
     """
     files = _object_at(facts.get("files"))
-    file_format = _canonical_format(files)
+    file_format = _parquet_format(files)
     entry = _object_at(files.get(file_format))
     href = entry.get("href")
     sha256 = entry.get("sha256")
@@ -648,7 +648,7 @@ async def version_file_url(
 ) -> str:
     """The URL of a stored version's file in `rendering`, under the v2 URL
     `base`: the bundle, or the file in its format. A Parquet rendering in the
-    frame layout links the canonical Parquet (`_canonical_format`). One read of
+    frame layout links the file a fetch reads (`_parquet_format`). One read of
     the version's facts finds the ids the server holds it under, and nothing is
     built or kept.
 
@@ -663,7 +663,7 @@ async def version_file_url(
     files = _object_at(facts.get("files"))
     file_format = "bundle" if rendering.bundle else rendering.format
     if file_format == "parquet" and rendering.layout == "frame":
-        file_format = _canonical_format(files)
+        file_format = _parquet_format(files)
     if file_format not in files:
         raise NotFoundError(
             f"{served.dataset} at {served.version} has no {file_format} file to link "
@@ -773,7 +773,7 @@ async def _member(
     strict: bool,
     deadline: float | None,
 ) -> FetchedMember:
-    """The member of a version's facts and the canonical Parquet they name,
+    """The member of a version's facts and the Parquet file they name,
     recording `moved_from`, the requested exact versions the server moved to
     this one, when there are any. A file read that answers `410 version_expired`
     rebuilds the version once, as `_version_facts` does, and reads the rebuilt
@@ -782,7 +782,7 @@ async def _member(
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    href, sha256 = _canonical(facts, response)
+    href, sha256 = _rows_file(facts, response)
     note_warnings(facts_manifest(facts), strict=strict, trace_id=trace_id_of(response))
     try:
         data = await _rows(transport, transport.origin_url(href), deadline)
@@ -797,7 +797,7 @@ async def _member(
         rebuilt = served_identity(response, facts)
         if rebuilt.version != served.version:
             raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
-        href, sha256 = _canonical(facts, response)
+        href, sha256 = _rows_file(facts, response)
         data = await _rows(transport, transport.origin_url(href), deadline)
     fetched_at = fetch_time()
     digest = await async_offload(sha256_digest, data)

@@ -742,7 +742,12 @@ test("card windows, filters and comparisons use the baked intent, and the series
     window: [latestYear(-9), latestYear()],
     select: { recipient: ["country/KEN"] },
   });
-  await sdk.cards.stat(ref, { year: 2020, compareTo: 2010, change: "percent" });
+  await sdk.cards.stat(ref, {
+    year: 2020,
+    compareTo: 2010,
+    change: "percent",
+    select: { stat_var: ["Count_Person", "dcid:Count_Household"] },
+  });
   assert.deepEqual([line.title, line.series, line.seriesCut], [null, undefined, undefined]);
   assert(!String(line).includes("series"));
   assert.deepEqual(sent[0]?.select, {
@@ -758,6 +763,7 @@ test("card windows, filters and comparisons use the baked intent, and the series
     intent: {
       window: { start: "2010", end: "2020" },
       change: { basis: ["2010", "2020"], derivation: "percent_change" },
+      select: { stat_var: ["dcid:Count_Person", "dcid:Count_Household"] },
     },
   });
 });

@@ -169,8 +169,8 @@ def stored_version(ref: DatasetRef) -> tuple[str, str]:
         raise client_error(
             INVALID_ARGUMENT,
             f"A v2 card or citation names a dataset version, and {dataset} at "
-            f"{version} is data DFO computed. A client without "
-            'component_api="v2" makes cards of computed data, and '
+            f"{version} is data DFO computed. A client with "
+            'component_api="v1" makes cards of computed data, and '
             "data.save(path) keeps its rows",
         )
     return dataset, version

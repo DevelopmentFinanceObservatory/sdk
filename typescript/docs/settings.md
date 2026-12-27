@@ -5,7 +5,7 @@
 | Option                    | Environment variable                     | Default                                                   |
 | ------------------------- | ---------------------------------------- | --------------------------------------------------------- |
 | `apiKey`                  | `DFO_API_KEY`, then the credentials file | No key: anonymous use                                     |
-| `baseUrl`                 | `DFO_BASE_URL`                           | `https://developmentfinance.org/v2`                   |
+| `baseUrl`                 | `DFO_BASE_URL`                           | `https://developmentfinance.org/v2`                       |
 | `timeout`                 | `DFO_TIMEOUT`, in seconds                | Each call's own: `search` 60 s, `fetch` and the rest none |
 | `attemptTimeout`          | none                                     | 30 s                                                      |
 | `maxRetries`              | `DFO_MAX_RETRIES`                        | 2                                                         |
@@ -20,9 +20,9 @@
 The client takes the first key it finds:
 
 1. The `apiKey` option: a string, an `ApiKey`, or a function that returns one, which the client calls again after a 401. `apiKey: false` sends no key and reads nothing else.
-2. `DFO_API_KEY`.
-3. The credentials file that the Python client's `dfo auth login` writes, read on Node only. `DFO_CREDENTIALS_FILE` names the file. When that is unset, it is `$XDG_CONFIG_HOME/dfo/credentials.toml` or `~/.config/dfo/credentials.toml`, and on Windows `%APPDATA%\dfo\credentials.toml`. `DFO_PROFILE` picks a profile in it, `default` when unset. A profile that `DFO_PROFILE` names and the file lacks raises `AuthenticationError` (`profile_not_found`).
-4. No key, for anonymous use.
+1. `DFO_API_KEY`.
+1. The credentials file that the Python client's `dfo auth login` writes, read on Node only. `DFO_CREDENTIALS_FILE` names the file. When that is unset, it is `$XDG_CONFIG_HOME/dfo/credentials.toml` or `~/.config/dfo/credentials.toml`, and on Windows `%APPDATA%\dfo\credentials.toml`. `DFO_PROFILE` picks a profile in it, `default` when unset. A profile that `DFO_PROFILE` names and the file lacks raises `AuthenticationError` (`profile_not_found`).
+1. No key, for anonymous use.
 
 In a browser page or worker the client refuses a secret `dfo_k_` key unless `dangerouslyAllowBrowser` is true, because every visitor can read it. A key travels only over https, or plain http to a loopback host.
 
@@ -31,6 +31,33 @@ In a browser page or worker the client refuses a secret `dfo_k_` key unless `dan
 `baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it. While the legacy API is available, `dataApi: "v1"` or `DFO_DATA_API=v1` selects it. With v1 selected, a standard `/v2` base switches to `/api/v1` on the same origin. A root-mounted legacy proxy keeps its configured root.
 
 `searchApi`, `graphApi`, and `componentApi` can override the version for their surfaces through `DFO_SEARCH_API`, `DFO_GRAPH_API`, and `DFO_COMPONENT_API`. By default they follow the dataset API, with an explicit legacy base retaining the legacy surface defaults. V2 Search requires v2 datasets. Use `v2BaseUrl` or `DFO_V2_BASE_URL` for a custom v2 mount on the same origin.
+
+## Upgrade from 0.11
+
+From 0.12 the client uses `/v2` unless you choose another version. To keep an existing script on `/api/v1` while DFO serves it, select v1 in one place, or set `DFO_DATA_API=v1`:
+
+```ts
+import { Client } from "@developmentfinance/client";
+
+const client = new Client({ dataApi: "v1" });
+```
+
+To move a script to `/v2`, change these:
+
+| The script uses                                                                                                                  | Change                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `time_period` as a number                                                                                                        | Compare text, as in `row.time_period === "2022"`.                                                                                                                         |
+| `financingProvider_kind` or `financingRecipient_kind`                                                                            | Read `financingProvider_party_kind` or `financingRecipient_party_kind`: `party` for one provider or recipient, `total` for a group, `residual` for an unallocated amount. |
+| `currency`, `price_basis` or `base_year` columns                                                                                 | Read `unit_label`.                                                                                                                                                        |
+| A column split out of the variable, such as `dac2aAidType_label`                                                                 | Read `stat_var_label`.                                                                                                                                                    |
+| `stat_var` with its `dcid:` prefix                                                                                               | Drop the prefix.                                                                                                                                                          |
+| `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress` on a fetch | Put the years, places and currency in the question, or keep `dataApi: "v1"` for that fetch.                                                                               |
+| `client.analysis` or a recipe, or fetches a ref saved from `/api/v1`                                                             | Keep `dataApi: "v1"`.                                                                                                                                                     |
+| `lookup.resolve` or `lookup.node`                                                                                                | Pass `graphApi: "v1"`.                                                                                                                                                    |
+| `lookup.catalogue`                                                                                                               | Pass `searchApi: "v1"`.                                                                                                                                                   |
+| `client.pin`, `cmp_` cards or write tokens                                                                                       | Sign in with an account key to pin, or pass `componentApi: "v1"`.                                                                                                         |
+
+The `_label` columns of the parties, the unit, the measurement method and the source keep their names. A version kept from `/api/v1` can lack them until DFO writes its named file, and its table then holds codes alone.
 
 ## Time limits and retries
 

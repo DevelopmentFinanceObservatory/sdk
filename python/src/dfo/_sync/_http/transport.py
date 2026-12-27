@@ -1455,8 +1455,17 @@ class Transport:
                 f'This operation needs the legacy API. Set {option}_api="v1" to use it',
             )
 
+    def _serves_v2(self, path: str) -> bool:
+        """Whether `path` is under the base path of the `/v2` routes, which can
+        itself be under `/api`."""
+        bases = (self._v2_base_url, self.component_base_url, self.graph_base_url)
+        mounts = [urlsplit(base).path.rstrip("/") for base in bases if base is not None]
+        return any(mount and path.startswith(f"{mount}/") for mount in mounts)
+
     def _check_legacy_url(self, path: str) -> None:
         path = unquote(path)
+        if self._serves_v2(path):
+            return
         if match := re.match(r"/api(?:/v1)?(?=/|$)", path):
             self._check_legacy(path[match.end() :], from_server=True)
 
@@ -1760,7 +1769,9 @@ class Transport:
         action is `wait_for_reset`, whatever its document says. A 401 resolves the key
         again and, when the key changed, sends once more. When that lookup fails, the
         401 raises with the failure as its cause. A 404 with no refusal code names the
-        request, since the base URL is the likely fault. A refusal's body is read as a
+        request, since the base URL is the likely fault, and so does a 404 from a
+        server with no `/v2` routes, with `data_api="v1"` as the setting that
+        reads it. A refusal's body is read as a
         problem document when it parses as a JSON object, whatever its media type, and
         its trace id falls back to the `x-dfo-trace-id` header. A refusal whose body
         passes `JSON_BODY_MAX_BYTES` raises the class of its status, retryable by its
@@ -1892,6 +1903,8 @@ class Transport:
                         retry_after=retry_after(response),
                         trace_id=trace_header(response),
                         route=f"{method} {url}",
+                        v2=self._v2_base_url is not None
+                        and self._serves_v2(urlsplit(url).path),
                         key=self._secret(),
                     )
                     landed = earlier or response.status_code >= 500

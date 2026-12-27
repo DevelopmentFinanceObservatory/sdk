@@ -710,7 +710,13 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
             window=(latest_year(-9), latest_year()),
             select={"recipient": ["country/KEN"]},
         )
-        await api.cards.stat(data, year=2020, compare_to=2010, change="percent")
+        await api.cards.stat(
+            data,
+            year=2020,
+            compare_to=2010,
+            change="percent",
+            select={"stat_var": "Count_Person"},
+        )
     assert (line.title, line.series, line.series_cut) == (None, None, None)
     assert "series" not in repr(line)
     assert seen[0]["select"]["intent"] == {
@@ -724,6 +730,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
     assert seen[1]["select"]["intent"] == {
         "window": {"start": "2010", "end": "2020"},
         "change": {"basis": ["2010", "2020"], "derivation": "percent_change"},
+        "select": {"stat_var": "dcid:Count_Person"},
     }
 
 

@@ -165,7 +165,7 @@ export function storedVersion(ref: DatasetRef): readonly [string, string] {
     throw clientError("invalid_argument", {
       detail:
         `A v2 card or citation names a dataset version, and ${dataset} at ${version} is data DFO ` +
-        'computed. A client without componentApi: "v2" makes cards of computed data, and ' +
+        'computed. A client with componentApi: "v1" makes cards of computed data, and ' +
         "data.toBytes() keeps its rows.",
     });
   }

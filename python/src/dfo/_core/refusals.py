@@ -252,6 +252,7 @@ def problem_error(
     trace_id: str | None = None,
     fallback_code: str | None = None,
     route: str | None = None,
+    v2: bool = False,
     key: str | None = None,
 ) -> DfoError:
     """Build the error for a refused response.
@@ -270,6 +271,9 @@ def problem_error(
         route: The method and URL refused. A 404 whose body carries no code
             matched no route; the message names it and points at `base_url`,
             the likely fault. A 404 with a code answered from a route.
+        v2: Whether the client chose `/v2` and `route` is under it. Every `/v2`
+            problem has an `action`, so a 404 without one came from a server
+            that does not serve `/v2`, and the message names `data_api="v1"`.
         key: The client's key, replaced by `[redacted]` wherever the server's
             text quotes it.
 
@@ -321,8 +325,14 @@ def problem_error(
         # The key goes before the cut, which could otherwise leave part of it.
         shown = capped(redacted(text or reason or f"HTTP {status}", key))
     message = _at_field(shown, pointer and capped(pointer))
-    if route is not None and status == 404 and code in (None, REFUSAL_WITHOUT_CODE):
-        message = f"{message.rstrip('.')}. {route} matched no route; check base_url"
+    if route is not None and status == 404:
+        if v2 and (problem is None or "action" not in problem):
+            message = (
+                f"{message.rstrip('.')}. {route} matched no route, so the server may "
+                'not serve /v2; set data_api="v1" to use /api/v1, or check base_url'
+            )
+        elif code in (None, REFUSAL_WITHOUT_CODE):
+            message = f"{message.rstrip('.')}. {route} matched no route; check base_url"
     message = redacted(message, key)
     error = error_class(code, status)(
         message,

@@ -9,7 +9,7 @@ The client arguments go to `dfo.Client`, `dfo.AsyncClient`, and `dfo.configure`,
 | API key          | `api_key=`                                 | `DFO_API_KEY`                             | The credentials file, then a Colab secret named `DFO_API_KEY`, else anonymous    |
 | Credentials file | none                                       | `DFO_CREDENTIALS_FILE`                    | `~/.config/dfo/credentials.toml`, or `%APPDATA%\dfo\credentials.toml` on Windows |
 | Profile          | none                                       | `DFO_PROFILE`                             | `default`                                                                        |
-| Base URL         | `base_url=`                                | `DFO_BASE_URL`                            | `https://developmentfinance.org/v2`                                          |
+| Base URL         | `base_url=`                                | `DFO_BASE_URL`                            | `https://developmentfinance.org/v2`                                              |
 | Headers          | `headers=`                                 | none                                      | None                                                                             |
 | Header provider  | `header_provider=`                         | none                                      | None                                                                             |
 | Call timeout     | `timeout=` on the client, and on each call | `DFO_TIMEOUT`, in seconds                 | None, so `search` waits 60 s and every other call as long as the server takes    |
@@ -27,6 +27,33 @@ The client reads `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE
 The public API defaults to v2. While the legacy API is available, pass `data_api="v1"` or set `DFO_DATA_API=v1` to select it. With v1 selected, a standard `/v2` base switches to `/api/v1` on the same origin. A root-mounted legacy proxy keeps its configured root.
 
 `search_api`, `graph_api`, and `component_api` can override the version for their surfaces through `DFO_SEARCH_API`, `DFO_GRAPH_API`, and `DFO_COMPONENT_API`. By default they follow the dataset API, with an explicit legacy base retaining the legacy surface defaults. V2 Search requires v2 datasets. Use `v2_base_url` or `DFO_V2_BASE_URL` for a custom v2 mount on the same origin.
+
+## Upgrade from 0.11
+
+From 0.12 the client uses `/v2` unless you choose another version. To keep an existing script on `/api/v1` while DFO serves it, select v1 in one place, or set `DFO_DATA_API=v1`:
+
+```python
+import dfo
+
+dfo.configure(data_api="v1")
+```
+
+To move a script to `/v2`, change these:
+
+| The script uses                                                                                                                  | Change                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `time_period` as a number                                                                                                        | Compare text, as in `df["time_period"] == "2022"`.                                                                                                                        |
+| `financingProvider_kind` or `financingRecipient_kind`                                                                            | Read `financingProvider_party_kind` or `financingRecipient_party_kind`: `party` for one provider or recipient, `total` for a group, `residual` for an unallocated amount. |
+| `currency`, `price_basis` or `base_year` columns                                                                                 | Read `unit_label`.                                                                                                                                                        |
+| A column split out of the variable, such as `dac2aAidType_label`                                                                 | Read `stat_var_label`.                                                                                                                                                    |
+| `stat_var` with its `dcid:` prefix                                                                                               | Drop the prefix.                                                                                                                                                          |
+| `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress` on a fetch | Put the years, places and currency in the question, or keep `data_api="v1"` for that fetch.                                                                               |
+| `dfo.analysis` or a recipe, or fetches a ref saved from `/api/v1`                                                                | Keep `data_api="v1"`.                                                                                                                                                     |
+| `lookup.resolve` or `lookup.node`                                                                                                | Pass `graph_api="v1"`.                                                                                                                                                    |
+| `lookup.catalogue`                                                                                                               | Pass `search_api="v1"`.                                                                                                                                                   |
+| `dfo.pin`, `cmp_` cards or write tokens                                                                                          | Sign in with an account key to pin, or pass `component_api="v1"`.                                                                                                         |
+
+The `_label` columns of the parties, the unit, the measurement method and the source keep their names. A version kept from `/api/v1` can lack them until DFO writes its named file, and its table then holds codes alone.
 
 ## Timeouts
 

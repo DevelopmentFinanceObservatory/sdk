@@ -167,7 +167,7 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
   deadline: transport.callDeadline(timeout),
 });
 
-/** Refuses a typed lookup on a client built with `graphApi: "v2"`: the v2 graph routes serve thin
+/** Refuses a typed lookup on a client that uses the v2 graph routes, the default: they serve thin
  *  nodes, not the typed results `resolve` and `node` return. Sends no request.
  *
  *  @throws {InvalidRequestError} Always (`invalid_argument`). */
@@ -175,9 +175,9 @@ function refuseV2Graph(method: "resolve" | "node"): never {
   if (!NO_V2_FORM.has(`lookup.${method}`)) throw new Error(`lookup.${method} has a v2 form`);
   throw clientError("invalid_argument", {
     detail:
-      `lookup.${method} does not run with graphApi: "v2": the v2 graph routes do not serve typed ` +
-      "lookups. Use a client built without graphApi, which reads them from /graph; " +
-      'lookup.statVars keeps graphApi: "v2".',
+      `lookup.${method} needs the v1 graph routes, since the v2 ones do not serve typed lookups. ` +
+      'Build the client with graphApi: "v1", or set DFO_GRAPH_API=v1; its other calls keep ' +
+      "their API.",
   });
 }
 

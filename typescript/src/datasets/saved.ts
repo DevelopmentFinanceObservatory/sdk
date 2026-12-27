@@ -58,7 +58,7 @@ export const SAVED_FORMAT_VERSION = 1;
 export const SAVED_DERIVED_FORMAT_VERSION = 2;
 export const SAVED_PER_FORMAT_VERSION = 3;
 export const SAVED_VERSION_FORMAT_VERSION = 4;
-/** The rendering of a version fetched through `/v2`: the canonical Parquet frame, every party
+/** The rendering of a version fetched through `/v2`: the rows of the Parquet frame, every party
  *  total kept. */
 const V2_RENDERING = renderingFor("frame");
 
