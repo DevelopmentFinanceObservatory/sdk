@@ -14,9 +14,9 @@ each.
 `dfo.share(cards, latest=...)` publishes cards from `dfo.cards` as a link that
 follows new data or stays fixed; `dfo.snapshot`, `dfo.unshare` and
 `dfo.history` fix it, take it down and list what it served.
-`dfo.stored_versions(targets)` asks in one request which version DFO would
-serve each spec from its stored head, a `StoredVersions` whose
-`changed_since` names the specs that moved since a build saved an earlier one.
+`dfo.stored_versions(targets)` asks which version of each dataset DFO holds
+now, a `StoredVersions` whose `changed_since` names the specs whose version
+changed since a build saved an earlier one.
 
 The task modules hold the rest: `dfo.analysis` DFO's operations and recipes,
 `dfo.cards` the charts, tables and numbers DFO draws,

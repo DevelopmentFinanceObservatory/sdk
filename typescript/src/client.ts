@@ -482,23 +482,32 @@ export class Client {
   }
 
   /**
-   * Asks DFO, in one request, which version a `latest: "stored"` read of each spec would serve
-   * now, to learn whether it holds newer data than a build recorded. A spec names its own spec;
-   * a ref, or a Dataset by its ref, each dataset member's spec and each derived member's roots;
-   * a recipe each root's. Each spec is asked once, at most 64.
+   * Asks DFO which version of each dataset it holds now, to learn whether it holds newer data than
+   * a build recorded. A spec names its own id; a ref, or a Dataset by its ref, each member's; a
+   * recipe each root's. With `dataApi: "v1"`, a derived member names its roots. Each id is asked
+   * once, at most 64.
    *
    * Save `JSON.stringify(check)` with what you built. Later, check the same targets again and
    * read again only the specs `check.changedSince(StoredVersions.fromJSON(saved))` names. The
-   * check is read-only, and DFO learns of newer source data from stored reads and imports, never
-   * from the check. Edge caches may answer a repeated check for up to five minutes. The check
-   * reads the v1 heads route (`GET /datasets/heads`) whatever `dataApi` is set to.
+   * check is read-only: it builds nothing, and DFO does not look for newer source data because of
+   * it.
+   *
+   * The check reads the API that `dataApi` selects. With `v2` it reads the latest version of each
+   * dataset (`GET /v2/datasets/{id}`), one request a dataset and at most 8 at once, and follows an
+   * old id to its `/v2` dataset. With `v1` one request (`GET /datasets/heads`) answers which
+   * version a `latest: "stored"` read of each spec would serve. Edge caches may answer a repeated
+   * check for up to one minute on `v2` and five on `v1`. A check of one API does not compare with
+   * a check of the other, and `changedSince` refuses it.
    *
    * @throws {InvalidRequestError} `targets` is not an array of specs, DatasetRefs, Datasets and
-   *   Recipes, names no spec or more than 64, or a recipe root reads a frame DFO computed, which
-   *   holds no stored head, or `options` holds a key outside `StoredVersionsOptions`
+   *   Recipes, names no spec or more than 64, or a recipe root reads, with `v1`, a frame DFO
+   *   computed, which holds no stored head there, or `options` holds a key outside `StoredVersionsOptions`
    *   (`invalid_argument`); a Dataset names no version, as a website bundle opened from a
    *   folder does not (`ref_unavailable`). No request is sent.
-   * @throws {ContractError} The answer leaves out a spec, names one the request did not, or
+   * @throws {NotFoundError} With `v2`, DFO does not know a dataset. The message names it. With
+   *   `v1` such a spec's version is null.
+   * @throws {DfoError} A dataset could not be read. One failure fails the check.
+   * @throws {ContractError} An answer leaves out a spec, names one the request did not, or
    *   holds a version this client cannot read (`contract_violation`).
    */
   storedVersions(

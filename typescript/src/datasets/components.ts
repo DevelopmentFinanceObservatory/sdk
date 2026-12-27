@@ -355,8 +355,7 @@ function datasetIdOf(source: unknown): string | undefined {
 
 /**
  * Changes one page and returns it, and adds to `left` that DFO may have changed it when the request
- * throws and may have landed. A 204 stores the change and sends no representation, so the page is
- * read after it, and an error from that read says the change is stored.
+ * throws and may have landed.
  */
 async function change(
   transport: Transport,
@@ -366,17 +365,15 @@ async function change(
   deadline: number,
 ): Promise<Component> {
   const url = pageUrl(transport, page.id);
-  let response: JsonResponse;
   try {
-    response = await transport.request({
+    const { body } = await transport.request({
       url: `${base(transport)}/components/${page.id}`,
       method: "PATCH",
       headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
       json: patch,
       deadline,
-      noContent: true,
     });
-    if (response.status !== 204) return written(response.body);
+    return written(body);
   } catch (error) {
     if (mayHaveLanded(error))
       left.push(
@@ -385,11 +382,6 @@ async function change(
       );
     throw error;
   }
-  const stored = `DFO stored the change to the page ${page.id} at ${url}.`;
-  left.push(stored);
-  const { body } = await get(transport, page.id, { deadline });
-  left.splice(left.indexOf(stored), 1);
-  return body;
 }
 
 /**
@@ -1025,13 +1017,16 @@ export async function citeVersion(
     { kind: "citation", source: { dataset, version } },
     deadline,
   );
-  const links = citation.links;
-  if (!isRecord(links) || typeof links.version !== "string")
-    return invalid("The citation reply has no permanent link.");
-  const url = transport.originUrl(links.version).href;
+  const specId = datasetIdOf(citation.source);
+  const cited = isRecord(citation.source) ? citation.source.version : undefined;
+  if (specId === undefined || typeof cited !== "string")
+    return invalid("The citation reply names no dataset version.");
+  const url = transport.originUrl(
+    `${base(transport)}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
+  ).href;
   const facts = (await transport.request({ url, deadline })).body;
-  if (!isRecord(facts) || !isRecord(citation.source) || facts.id !== citation.source.version)
-    return invalid("The citation link named another version.");
+  if (!isRecord(facts) || facts.id !== cited)
+    return invalid("The citation's facts named another version.");
   const name = typeof facts.sentence === "string" ? facts.sentence.replace(/\.$/, "") : dataset;
   const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
   const publishers = sources
@@ -1040,7 +1035,7 @@ export async function citeVersion(
     )
     .join("; ");
   return Object.freeze({
-    text: `${name} (${String(facts.id)}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
+    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
     url,
   });
 }

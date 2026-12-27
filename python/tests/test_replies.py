@@ -73,7 +73,9 @@ _READ = f"/v2/components/{COMPONENT}"
                 json=_component(source={"dataset": DATASET}),
                 headers={"ETag": etag(1)},
             ),
-            ["body_schema"],
+            # The source's own fault, then the members its `allOf` leaves
+            # unevaluated once that branch fails.
+            ["body_schema"] * 2,
         ),
         (
             "GET",
@@ -119,8 +121,13 @@ _READ = f"/v2/components/{COMPONENT}"
             httpx2.Response(200, json=version_facts(DATASET, VERSION, unknown=1)),
             ["body_schema"],
         ),
-        ("PATCH", _READ, httpx2.Response(204, headers={"ETag": etag(2)}), []),
-        ("PATCH", _READ, httpx2.Response(204), ["missing_header"]),
+        (
+            "PATCH",
+            _READ,
+            httpx2.Response(200, json=_component(), headers={"ETag": etag(2)}),
+            [],
+        ),
+        ("PATCH", _READ, httpx2.Response(200, json=_component()), ["missing_header"]),
         ("GET", "/api/v1/datasets", httpx2.Response(200, text="anything"), []),
         ("GET", "/api/v1/datasets/s/v/files/d", httpx2.Response(200, text="x"), []),
         (
@@ -197,8 +204,8 @@ _READ = f"/v2/components/{COMPONENT}"
         "prefixed-base",
         "facts",
         "facts-unknown-member",
-        "stored-204",
-        "stored-204-without-etag",
+        "stored",
+        "stored-without-etag",
         "v1",
         "v1-files-route",
         "removed-cite",
@@ -287,7 +294,7 @@ class _Handwritten(httpx2.BaseTransport):
     """A double built without `MockTransport`, as any test may write one."""
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
-        body = json.dumps(_component(source={"dataset": DATASET})).encode()
+        body = json.dumps(_component(cite={})).encode()
         headers = {**JSON, "ETag": etag(1)}
         return httpx2.Response(201, headers=headers, stream=httpx2.ByteStream(body))
 
@@ -353,9 +360,7 @@ class _Breaking(httpx2.SyncByteStream, httpx2.AsyncByteStream):
 
 
 def _off_schema() -> httpx2.Response:
-    return httpx2.Response(
-        201, json=_component(source={"dataset": DATASET}), headers={"ETag": etag(1)}
-    )
+    return httpx2.Response(201, json=_component(cite={}), headers={"ETag": etag(1)})
 
 
 # Each reply makes `_send` raise the code given, before it returns the reply.

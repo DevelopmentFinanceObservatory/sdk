@@ -599,16 +599,18 @@ describe("pin", () => {
     const { transport, seen } = makeWith(
       { componentApi: "v2" },
       () =>
-        componentReply({
-          id: `comp_${"0".repeat(26)}`,
-          kind: "source",
-          revision: 1,
-          source: {
-            ...source,
-            dataset: { id: source.dataset, href: `/v2/datasets/${source.dataset}` },
+        componentReply(
+          {
+            id: `comp_${"0".repeat(26)}`,
+            kind: "source",
+            revision: 1,
+            source: {
+              ...source,
+              dataset: { id: source.dataset, href: `/v2/datasets/${source.dataset}` },
+            },
           },
-          links: { version: `/v2/datasets/${source.dataset}/versions/${source.version}` },
-        }),
+          { status: 201 },
+        ),
       json(versionFacts(source.dataset, source.version)),
       () => v2Problem("allowance_exhausted"),
     );

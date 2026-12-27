@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
+- `stored_versions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once from `AsyncClient` and one after another from `Client`. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `data_api="v1"` it sends the same single request as before.
+
+### Changed
+
+- `StoredVersions.data_api` says which API a check read. `to_json()` writes a `/v2` check as format 2, which clients before this release refuse, and a `/api/v1` check as format 1, as before. `changed_since` raises `InvalidRequestError` (`invalid_argument`) when one check read `/api/v1` and the other `/v2`, since their versions do not compare.
+
 ## [0.12.0]
 
 ### Added
@@ -41,7 +50,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - In v2 mode a `share(..., replace=...)` or `snapshot` whose `PATCH` answers 204, the change stored with no component in the reply, reads the page and returns it. An error from that read says DFO stored the change.
 - In v2 mode a card title longer than 120 characters raises `InvalidRequestError` (`invalid_argument`) before any request. `share(..., latest=True)` of a card whose title is longer, as a card moved from v1 can have, raises the same before any write, because the live copy it would make cannot take the title. `share(..., latest=False)` shows such a card.
 - In v2 mode `share(..., latest=False)` with one card over 2 MiB, which the page's read leaves as its id, links that slot to the drawing the create named. A second such card, or cards that together pass 2 MiB, makes the read answer 422 `select_limit_exceeded`, and the error names the page. `snapshot(page)` of an existing live page leaves such a slot out of `data_urls`.
-- The contract follows apis `8c927d04c`. A `/v2` CSV built under it, and the CSV a `data_urls` link gives, name the variable in `stat_var_label`. A part's `coverage.series` can be absent, and `preview` is there only for a part that serves one series.
+- The contract follows apis `c3e4453a4`. A `/v2` CSV built under it, and the CSV a `data_urls` link gives, name the variable in `stat_var_label`. A part's `coverage.series` can be absent, and `preview` is there only for a part that serves one series.
 - `lookup.resolve` and `lookup.node` raise `InvalidRequestError` (`invalid_argument`) before any request on a client that uses the v2 graph routes, because those routes serve thin nodes and not their typed results. Build the client with `graph_api="v1"` to call them. Their v1 notice reads `The SDK has no v2 form of this method yet.`
 - `Member.retention` holds the server's retention value for a `/v2` version: `temporary`, `kept` or `permanent`. `pinned` is true for `permanent` only, and `held_until` is the version's expiry while it is `temporary`. A value the client does not list reads as `temporary` with no expiry. A saved file does not keep `retention`.
 - `NextRequest.body_schema` names the request schema of a template the caller completes, and `body` is a request ready to send. A derive is a POST to `/v2/datasets` whose `body_schema` is `DatasetCreateRequest`. `ParsedInput.parts` can be absent from a query.

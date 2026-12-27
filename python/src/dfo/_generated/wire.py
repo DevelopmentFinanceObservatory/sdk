@@ -674,6 +674,11 @@ class FramePending(TypedDict):
     retry_after_s: float
 
 
+class FrameRef(TypedDict):
+    spec_id: str
+    content_version: str
+
+
 class FrameStructuralViewResponse(TypedDict):
     dimensions: list[FrameDimensionSummary]
     period_grain: str
@@ -915,6 +920,11 @@ class MeasureAxisValue(TypedDict):
     value: GraphRef
 
 
+class MemberFigure(TypedDict):
+    member: str
+    amount: float
+
+
 class MemberItem(TypedDict):
     ref: str
     label: str | None
@@ -1024,6 +1034,8 @@ class ObservationsOmission(TypedDict):
         "observations_nothing_to_probe",
         "observations_clients_unavailable",
         "observations_no_points",
+        "observations_withdrawn",
+        "withdrawal_check_failed",
     ]
     message: str
     pairs: NotRequired[int | None]
@@ -1461,6 +1473,12 @@ class RootEntry(TypedDict):
     count: int
 
 
+class RootRead(TypedDict):
+    spec_id: str
+    content_version: str
+    base_content_version: NotRequired[str | None]
+
+
 class RootRendering(TypedDict):
     without_party_totals: NotRequired[bool]
     party_totals: NotRequired[bool]
@@ -1765,6 +1783,12 @@ class SideBinding(TypedDict):
     kind: NotRequired[Literal["side"]]
     role: str
     refs: list[str]
+
+
+class SideTotal(TypedDict):
+    role: str
+    refs: list[str]
+    year: int
 
 
 class SimpleUnit(TypedDict):
@@ -2159,6 +2183,12 @@ class YearCoverage(TypedDict):
     year: int
     series: int
     role_counts: dict[str, int]
+
+
+class YearFigures(TypedDict):
+    count: int
+    amount: float
+    largest: list[MemberFigure]
 
 
 class YearRange(TypedDict):
@@ -2828,6 +2858,27 @@ class MoveFactsModel(TypedDict):
     roles: list[RoleMoveFactsModel]
     calls: list[StatedCallModel]
     checked: NotRequired[bool]
+
+
+class OneYearGroup(TypedDict):
+    key: dict[str, str]
+    value_start: float
+    value_end: float
+    start_only: YearFigures
+    end_only: YearFigures
+
+
+class OneYearMembers(TypedDict):
+    frame: FrameRef
+    roots: list[RootRead]
+    window_start: str
+    window_end: str
+    end_is_latest: NotRequired[bool | None]
+    role: str
+    groups_compared: int
+    unit: str | dict[str, JsonValue] | None
+    groups: list[OneYearGroup]
+    groups_omitted: int
 
 
 class OperationEnvelope(TypedDict):
@@ -4464,6 +4515,7 @@ class AnalysisReady(TypedDict):
     derived_roots: NotRequired[list[RootVersion]]
     stat_vars_summed: NotRequired[list[StatVarsSummed]]
     warnings: NotRequired[list[WarningModel]]
+    one_year_members: NotRequired[list[OneYearMembers] | None]
     resolved_roots: NotRequired[list[ResolvedRootBody] | None]
     manifest: NotRequired[DerivedManifest | None]
 

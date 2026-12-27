@@ -1358,22 +1358,11 @@ export class Transport {
   /** Sends a request and parses its JSON body, raising a `DfoError` for a refusal and
    *  `ContractError` `unexpected_response` for a response with no JSON body. A redirect is never
    *  followed, so no client header reaches another host. The key sent reads as `[redacted]` in
-   *  the parsed body, as in a refusal's, so no error built from the body quotes it. With
-   *  `noContent`, a 204 returns with a null body. */
+   *  the parsed body, as in a refusal's, so no error built from the body quotes it. */
   async request(
-    options: RequestOptions & { returnRedirect?: boolean; follow?: boolean; noContent?: boolean },
+    options: RequestOptions & { returnRedirect?: boolean; follow?: boolean },
   ): Promise<JsonResponse> {
     const { response, body, key, url: sent } = await this.#send(options);
-    if (options.noContent && response.status === 204) {
-      const { status, headers } = response;
-      return {
-        status,
-        headers,
-        url: sent,
-        body: null,
-        traceId: traceIdOf(headers, undefined, key),
-      };
-    }
     if (isRedirect(response)) {
       if (options.returnRedirect) {
         return {

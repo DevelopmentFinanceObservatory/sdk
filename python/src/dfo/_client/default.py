@@ -539,17 +539,20 @@ def stored_versions(
     *,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> StoredVersions:
-    """Ask DFO, in one request, which version a `latest="stored"` read of each
-    spec would serve now, with the default client.
+    """Ask DFO which version of each dataset it holds now, with the default client:
+    its latest version on `/v2`, or with `data_api="v1"` the version a
+    `latest="stored"` read of the spec would serve.
 
     Takes `Client.stored_versions`'s arguments: Specs, DatasetRefs, Datasets and
     Recipes, at most 64 specs between them. `changed_since` on the result names the
-    specs whose stored version moved since an earlier check.
+    specs whose version changed since an earlier check of the same API.
 
     Raises:
-        InvalidRequestError: `targets` names no spec or more than 64, or a
-            recipe root reads a frame DFO computed (`invalid_argument`); no
-            request is sent.
+        InvalidRequestError: `targets` names no spec or more than 64, or, with
+            `v1`, a recipe root reads a frame DFO computed
+            (`invalid_argument`); no request is sent.
+        NotFoundError: With `v2`, DFO does not know a dataset, which the message
+            names.
         ContractError: The answer leaves out a spec or holds a version this
             client cannot read (`contract_violation`).
     """

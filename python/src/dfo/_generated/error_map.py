@@ -114,6 +114,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "derive_step_invalid": "fix_request",
     "derived_input_ordinal": "fix_request",
     "derived_input_unusable": "fix_request",
+    "derived_membership_requires_version": "fix_request",
     "directional_children_unsupported": "fix_request",
     "door_not_implemented": "report",
     "edit_changes_shape": "fix_request",
@@ -147,6 +148,9 @@ ACTIONS: Final[dict[str, Action]] = {
     "invalid_role_ref": "fix_request",
     "join_no_common_key_columns": "fix_request",
     "join_output_collision": "fix_request",
+    "left_out_group_without_members": "fix_request",
+    "left_out_member_absent": "fix_request",
+    "left_out_member_held": "fix_request",
     "licence_not_redistributable": "stop",
     "member_not_resolvable": "fix_request",
     "members_not_held": "report",
@@ -259,6 +263,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "version_expired": "take_newest_version",
     "version_replaced": "take_newest_version",
     "version_required": "fix_request",
+    "version_unknown": "check_id",
     "version_withdrawn": "take_newest_version",
     "write_refused": "request_scope",
     "write_token_invalid": "stop",
@@ -347,6 +352,7 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
 # Each code the website proxy answers itself: the HTTP status it answers with.
 PROXY_STATUSES: Final[dict[str, int]] = {
     "invalid_api_key": 401,
+    "origin_not_allowed": 403,
     "rate_limited": 429,
     "route_removed": 410,
     "transient_unavailable": 502,

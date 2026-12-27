@@ -4,7 +4,7 @@ A client asks Search what a question means (`search`), builds datasets (`fetch`)
 runs DFO's operations (`analysis`, and `fetch` of a recipe), pins versions
 (`pin`) and links to their files (`file_url`), stores cards DFO draws (`cards`),
 publishes them as links (`share`, `snapshot`, `unshare`, `history`), checks
-which stored versions DFO would serve (`stored_versions`), and looks up
+which versions DFO holds now (`stored_versions`), and looks up
 names, codes and Search's catalogue (`lookup`). `request` reaches any route the
 client does not wrap. The client owns its connection pool: `with_options`
 returns a copy that shares the pool and the cache, and only the client that
@@ -75,6 +75,7 @@ from dfo._datasets.stored_versions import (
     read_heads,
     spec_ids,
 )
+from dfo._datasets.v2 import latest_versions
 from dfo._http.hooks import AsyncHeaderProvider
 from dfo._http.transport import AsyncTransport
 from dfo._search.answer import AsyncAnswer
@@ -823,40 +824,55 @@ class AsyncClient:
         *,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> StoredVersions:
-        """Ask DFO, in one request, which version a `latest="stored"` read of
-        each spec would serve now, to learn whether it holds newer data than a
-        build recorded.
+        """Ask DFO which version of each dataset it holds now, to learn whether
+        it holds newer data than a build recorded.
 
         Save the result's `to_json()` with what you built. Later, check the
         same targets again and re-read only the specs
         `check.changed_since(StoredVersions.from_json(saved))` names. The
-        check is read-only, and DFO learns of newer source data from stored
-        reads and imports, never from the check. Edge caches may answer a
-        repeated check for up to five minutes. The check reads the v1 heads
-        route (`GET /datasets/heads`) whatever `data_api` is set to.
+        check is read-only: it builds nothing, and DFO does not look for newer
+        source data because of it.
+
+        The check reads the API that `data_api` selects. With `v2` it reads the
+        latest version of each dataset (`GET /v2/datasets/{id}`), one request a
+        dataset, and follows an old id to its `/v2` dataset. `AsyncClient` sends
+        at most 8 at once, and `Client` one after another. With `v1` one request
+        (`GET /datasets/heads`) answers which version a `latest="stored"` read
+        of each spec would serve. Edge caches may answer a repeated check for
+        up to one minute on `v2` and five on `v1`. A check of one API does not
+        compare with a check of the other, and `changed_since` refuses it.
 
         Args:
             targets: The Specs, DatasetRefs, Datasets and Recipes to check. A
-                Spec names its own spec; a ref, or a Dataset by its ref, each
-                dataset member's spec and each derived member's roots; a
-                recipe each root's. Each spec is asked once, at most 64.
-            timeout: The longest the call takes, retries included, in seconds.
+                Spec names its own id; a ref, or a Dataset by its ref, each
+                member's; a recipe each root's. With `v1`, a derived member
+                names its roots. Each id is asked once, at most 64.
+            timeout: The longest the whole call takes, every request and retry
+                included, in seconds.
                 None waits without a bound. Left out, the client's `timeout`
                 applies, else each attempt's alone.
 
         Raises:
             InvalidRequestError: `targets` is not a list of Specs, DatasetRefs,
                 Datasets and Recipes, names no spec or more than 64, or a
-                recipe root reads a frame DFO computed, which holds no stored
-                head (`invalid_argument`); a Dataset names no version, as a
-                website bundle opened from a folder does not
+                recipe root reads, with `v1`, a frame DFO computed, which holds
+                no stored head there (`invalid_argument`); a Dataset names no
+                version, as a website bundle opened from a folder does not
                 (`ref_unavailable`). No request is sent.
-            ContractError: The answer leaves out a spec, names one the request
+            NotFoundError: With `v2`, DFO does not know a dataset. The message
+                names it. With `v1` such a spec's version is None.
+            DfoError: A dataset could not be read. One failure fails the check.
+            ContractError: An answer leaves out a spec, names one the request
                 did not, or holds a version this client cannot read
                 (`contract_violation`).
         """
-        asked = spec_ids(targets)
         transport = self._session.transport
+        if transport.v2_base_url is not None:
+            asked = spec_ids(targets, data_api="v2")
+            deadline = transport.deadline(transport.call_timeout(timeout))
+            latest = await latest_versions(transport, asked, deadline=deadline)
+            return StoredVersions(latest, "v2")
+        asked = spec_ids(targets)
         response = await transport.request(
             "GET",
             HEADS_PATH,

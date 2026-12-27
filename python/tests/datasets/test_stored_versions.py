@@ -1,6 +1,7 @@
 """`StoredVersions`, its saved form, and the spec ids and answers of a check,
 beyond what the contract's `stored-versions-*` scenarios replay."""
 
+import asyncio
 import json
 from pathlib import Path
 from types import MappingProxyType
@@ -10,11 +11,12 @@ import jsonschema
 import pytest
 
 from dfo._core.errors import ContractError, InvalidRequestError
-from dfo._core.refs import DatasetRef
+from dfo._core.refs import DatasetRef, member_version
 from dfo._core.types import FormatError, Spec
 from dfo._datasets.bundle import load as load_saved
 from dfo._datasets.recipe import Recipe, _Root, recipe
 from dfo._datasets.stored_versions import StoredVersions, read_heads, spec_ids
+from dfo._http.hooks import async_each
 from tests._data import CONTRACT, DATA
 from tests.datasets.test_bundle import CSV_BUNDLE, extracted
 
@@ -109,6 +111,45 @@ def test_changed_since_names_each_spec_whose_head_differs(
     assert now.changed_since(StoredVersions(built)) == changed
 
 
+def test_a_v2_check_saves_its_api_and_compares_with_no_v1_check() -> None:
+    found = StoredVersions({A: V1, OPS: None}, "v2")
+    text = found.to_json()
+    assert json.loads(text)["format_version"] == 2
+    assert StoredVersions.from_json(text) == found
+    assert found.changed_since(StoredVersions.from_json(text)) == []
+
+    v1, v2 = StoredVersions({A: V1}), StoredVersions({A: V1}, "v2")
+    assert v1 != v2
+    for now, built in ((v1, v2), (v2, v1)):
+        with pytest.raises(InvalidRequestError) as caught:
+            now.changed_since(StoredVersions.from_json(built.to_json()))
+        assert caught.value.code == "invalid_argument"
+
+
+def test_async_each_bounds_its_calls_and_raises_the_first_failure_alone() -> None:
+    running, most, started = 0, 0, []
+
+    async def call(item: int) -> int:
+        nonlocal running, most
+        started.append(item)
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0)
+        running -= 1
+        if item == 99:
+            raise KeyError(item)
+        return item * 2
+
+    assert asyncio.run(async_each(range(9), call, limit=3)) == [
+        item * 2 for item in range(9)
+    ]
+    assert most == 3
+    started.clear()
+    with pytest.raises(KeyError):
+        asyncio.run(async_each([99, *range(9)], call, limit=3))
+    assert len(started) < 10
+
+
 def test_changed_since_refuses_saved_text() -> None:
     now = StoredVersions({A: V1})
     with pytest.raises(InvalidRequestError, match="from_json") as caught:
@@ -130,7 +171,7 @@ def _saved(**changes: Any) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("record", "pointer"),
     [
-        (_saved(format_version=2), "/format_version"),
+        (_saved(format_version=3), "/format_version"),
         (_saved(format_version=True), "/format_version"),
         (_saved(heads=[]), "/heads"),
         (_saved(extra=1), "/extra"),
@@ -202,6 +243,14 @@ def test_a_dataset_that_names_no_version_is_refused(tmp_path: Path) -> None:
 def test_a_derived_member_names_its_roots() -> None:
     ref = _example_ref("ref-derived-member")
     assert spec_ids([ref]) == ["spec_cb5baa4161de718f18583060674dbca6"]
+
+
+def test_a_v2_check_names_a_computed_frame_itself() -> None:
+    ref = _example_ref("ref-derived-member")
+    (member,) = ref.members
+    assert spec_ids([ref, _spec(OPS)], data_api="v2") == sorted(
+        [member_version(member)[0], OPS]
+    )
 
 
 def test_a_check_names_64_specs_and_refuses_65() -> None:
