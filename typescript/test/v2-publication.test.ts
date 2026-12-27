@@ -112,111 +112,6 @@ for (const validator of [tag, "", 'W/"weak"']) {
   });
 }
 
-/** A PATCH that stores its change and answers 204 with an ETag and no body. */
-const stored = (newTag: string): Response =>
-  new Response(null, { status: 204, headers: { etag: newTag } });
-
-test("a snapshot answered 204 reads the page it stored", async () => {
-  const methods: string[] = [];
-  const sdk = gateway(
-    (request) => {
-      methods.push(request.method);
-      const url = new URL(request.url);
-      if (request.method === "PATCH") return stored(etag("fixed"));
-      if (url.searchParams.get("expand") === "items") {
-        assert.equal(url.searchParams.get("revision"), "2");
-        return componentReply({
-          id: page,
-          kind: "page",
-          revision: 2,
-          live: false,
-          items: [{ id: card, kind: "line", revision: 1, drawn_on: { version: latest } }],
-        });
-      }
-      const fixed = methods.length > 1;
-      return componentReply(
-        { id: page, kind: "page", revision: fixed ? 2 : 1, items: [card], live: !fixed },
-        { tag: fixed ? etag("fixed") : tag },
-      );
-    },
-    { componentApi: "v2" },
-  );
-  const saved = await sdk.snapshot(`${base}/s/${page}`);
-  assert.deepEqual([saved.revision, saved.latest], [2, false]);
-  assert.deepEqual(methods, ["GET", "PATCH", "GET", "GET"]);
-});
-
-test("a failed read after a 204 says the change is stored", async () => {
-  const methods: string[] = [];
-  const sdk = gateway(
-    (request) => {
-      methods.push(request.method);
-      if (request.method === "PATCH") return stored(etag("fixed"));
-      if (methods.length === 1)
-        return componentReply(
-          { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { tag },
-        );
-      return v2Problem("service_unavailable");
-    },
-    { componentApi: "v2" },
-  );
-  await assert.rejects(sdk.snapshot(`${base}/s/${page}`), (error: unknown) => {
-    assert(error instanceof DfoError);
-    assert.equal(error.code, "service_unavailable");
-    assert(error.message.includes(`DFO stored the change to the page ${page}`), error.message);
-    return true;
-  });
-  assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
-});
-
-test("a replace answered 204 reads the page it stored", async () => {
-  const replacement = `comp_${"0".repeat(25)}3`;
-  const drafted = [card, replacement].values();
-  const patched: unknown[] = [];
-  const sdk = gateway(
-    async (request) => {
-      const path = new URL(request.url).pathname;
-      if (request.method === "POST") {
-        const body = (await request.json()) as { kind: string };
-        if (body.kind === "page")
-          return componentReply(
-            { id: page, kind: "page", revision: 1, items: [card], live: true },
-            { status: 201 },
-          );
-        return componentReply(
-          { id: drafted.next().value, kind: "line", revision: 1 },
-          { status: 201 },
-        );
-      }
-      if (request.method === "PATCH") {
-        patched.push(await request.json());
-        return stored(etag("replaced"));
-      }
-      if (path.endsWith(page)) {
-        const items = patched.length > 0 ? [replacement] : [card];
-        return componentReply(
-          { id: page, kind: "page", revision: patched.length + 1, items, live: true },
-          { tag },
-        );
-      }
-      return componentReply({
-        id: path.split("/").at(-1),
-        kind: "line",
-        revision: 1,
-        source: { dataset: { id: dataset } },
-      });
-    },
-    { componentApi: "v2" },
-  );
-  const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
-  const ref = DatasetRef.fromJSON(reading.ref);
-  const live = await sdk.share(await sdk.cards.line(ref), { latest: true });
-  const changed = await sdk.share(await sdk.cards.line(ref), { latest: true, replace: live });
-  assert.deepEqual(patched, [{ items: [replacement] }]);
-  assert.equal(changed.revision, 2);
-});
-
 test("a live CSV link stays with the page slot when the card changes", async () => {
   const replacement = `comp_${"0".repeat(25)}3`;
   const drafted = [card, replacement].values();
@@ -731,7 +626,6 @@ test("card windows, filters and comparisons use the baked intent, and the series
           id: card,
           revision: 1,
           ...created(body),
-          payload: { rows: [] },
         },
         { status: 201 },
       );

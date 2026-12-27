@@ -187,7 +187,9 @@ class PageServer:
         if body is not None and held not in self.withdrawn:
             if body != sent:
                 return problem("idempotency_key_reused")
-            return component_reply(self._plain(held))
+            replay = component_reply(self._stored(held))
+            replay.headers["location"] = f"/v2/components/{held}"
+            return replay
         name = f"comp_{len(self.bodies) + 1:026d}"
         self.created[key] = (sent, name)
         self.bodies[name] = {
@@ -197,7 +199,7 @@ class PageServer:
             "created_at": SINCE,
             "fixed": "snapshot" in sent,
         }
-        return component_reply(self._plain(name), 201)
+        return component_reply(self._stored(name), 201)
 
     def _answer(
         self, request: httpx2.Request, name: str, sent: dict[str, Any]
@@ -226,12 +228,18 @@ class PageServer:
     def _change(self, method: str, name: str, sent: dict[str, Any]) -> httpx2.Response:
         if method == "DELETE":
             self.withdrawn.add(name)
-            return httpx2.Response(204)
+            return component_reply({**self._stored(name), "withdrawn": True})
         body = self.bodies[name]
         body["revision"] += 1
         body["fixed"] = body["fixed"] or bool(sent.get("fix"))
         body["items"] = sent.get("items", body["items"])
-        return component_reply(self._plain(name))
+        return component_reply(self._stored(name))
+
+    def _stored(self, name: str) -> dict[str, Any]:
+        """The component as a write answers it, without the members a read adds."""
+        shown = self._plain(name)
+        shown.pop("links", None)
+        return shown
 
     def _plain(self, name: str) -> dict[str, Any]:
         body = self.bodies[name]

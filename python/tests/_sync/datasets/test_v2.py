@@ -199,7 +199,6 @@ def facts(
             }
         ],
         "files": {"parquet": parquet_file},
-        "facts_format": 1,
         "cite_as": f"https://developmentfinance.org/v/{VERSION}",
         "retention": "temporary",
         "expires_at": "2027-01-11T11:30:00Z",

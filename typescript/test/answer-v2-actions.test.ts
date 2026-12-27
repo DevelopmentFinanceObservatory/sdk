@@ -738,7 +738,6 @@ const factsOf = (dataset: string): Body => ({
       state: "stored",
     },
   },
-  facts_format: 1,
   cite_as: `https://developmentfinance.org/v/${VERSION}`,
   retention: "temporary",
   expires_at: "2027-01-11T11:30:00Z",

@@ -133,7 +133,6 @@ def version_facts(
         "series": [],
         "series_total": 1,
         "files": dict(files or {}),
-        "facts_format": 1,
         "cite_as": f"https://developmentfinance.org/v/{version}",
         "retention": "temporary",
         "expires_at": "2027-01-11T11:30:00Z",

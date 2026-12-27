@@ -16,7 +16,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx2
 
@@ -383,9 +383,6 @@ async def _change(
 ) -> Mapping[str, Any]:
     """Change one page and return it, and add to `left` that DFO may have changed
     it when the request raises and may have landed.
-
-    A 204 stores the change and sends no representation, so the page is read
-    after it, and an error from that read says the change is stored.
     """
     url = _page_url(transport, component_id)
     told = (
@@ -404,13 +401,7 @@ async def _change(
             json=dict(patch),
             deadline=deadline,
         )
-        if response.status_code != 204:
-            return _written(response)
-    stored = f"DFO stored the change to the page {component_id} at {url}."
-    left.append(stored)
-    body, _ = await _get(transport, component_id, deadline=deadline)
-    left.remove(stored)
-    return body
+        return _written(response)
 
 
 async def _replaceable(
@@ -1117,21 +1108,24 @@ async def cite_version(
         },
         deadline=deadline,
     )
-    links = require_members(
-        component.get("links"), "ComponentCitation links", (("version", "string"),)
+    source = require_members(
+        component.get("source"),
+        "ComponentSource",
+        (("dataset", "object"), ("version", "string")),
+        "/source",
     )
-    url = transport.origin_url(links["version"])
+    url = transport.origin_url(
+        f"{_base(transport)}/datasets/{quote(_dataset_id(source), safe='')}"
+        f"/versions/{quote(source['version'], safe='')}"
+    )
     facts = require_members(
         response_json(await transport.request("GET", url, deadline=deadline)),
         "VersionFacts",
         (("id", "string"),),
     )
-    cited_source = require_members(
-        component.get("source"), "ComponentCitation source", (("version", "string"),)
-    )
-    if facts["id"] != cited_source["version"]:
+    if facts["id"] != source["version"]:
         raise client_error(
-            CONTRACT_VIOLATION, "The citation link named another version"
+            CONTRACT_VIOLATION, "The citation's facts named another version"
         )
     sentence = facts.get("sentence")
     name = sentence.removesuffix(".") if isinstance(sentence, str) else dataset

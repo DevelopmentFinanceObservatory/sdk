@@ -185,15 +185,17 @@ class PageServer {
   #create(key: string, sent: Body): Response {
     if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) return problem(400, "request_invalid");
     const held = this.created.get(key);
-    if (held !== undefined && !this.withdrawn.has(held.id))
-      return held.sent === JSON.stringify(sent)
-        ? componentReply(this.#plain(held.id))
-        : problem(422, "idempotency_key_reused");
+    if (held !== undefined && !this.withdrawn.has(held.id)) {
+      if (held.sent !== JSON.stringify(sent)) return problem(422, "idempotency_key_reused");
+      const replay = componentReply(this.#stored(held.id));
+      replay.headers.set("location", `/v2/components/${held.id}`);
+      return replay;
+    }
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     this.created.set(key, { sent: JSON.stringify(sent), id });
     this.bodies.set(id, { ...sent, id, revision: 1 });
     if (sent.snapshot !== undefined) this.fixed.add(id);
-    return componentReply(this.#plain(id), { status: 201 });
+    return componentReply(this.#stored(id), { status: 201 });
   }
 
   #answer(request: Request, id: string, sent: Body, expand: boolean): Response {
@@ -212,12 +214,19 @@ class PageServer {
       return v2Problem("edit_conflict", { current: tag }, { etag: tag });
     if (request.method === "DELETE") {
       this.withdrawn.add(id);
-      return new Response(null, { status: 204 });
+      return componentReply({ ...this.#stored(id), withdrawn: true });
     }
     body.revision += 1;
     if (sent.fix) this.fixed.add(id);
     if (sent.items) body.items = sent.items;
-    return componentReply(this.#plain(id));
+    return componentReply(this.#stored(id));
+  }
+
+  /** The component as a write answers it, without the members a read adds. */
+  #stored(id: string): Record<string, unknown> {
+    const shown = this.#plain(id);
+    delete shown.links;
+    return shown;
   }
 
   #plain(id: string): Record<string, unknown> {

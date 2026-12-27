@@ -344,86 +344,6 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
     assert methods == ["GET", "PATCH", "GET"]
 
 
-def stored(new_tag: str) -> httpx2.Response:
-    return httpx2.Response(204, headers={"ETag": new_tag})
-
-
-async def test_a_snapshot_answered_204_reads_the_page_it_stored():
-    methods = []
-
-    def reply(request: httpx2.Request) -> httpx2.Response:
-        methods.append(request.method)
-        if request.method == "PATCH":
-            return stored(etag("fixed"))
-        if request.url.params.get("expand") == "items":
-            assert request.url.params.get("revision") == "2"
-            return component_reply(
-                page(2, [card(drawn_on={"version": LATEST})], live=False)
-            )
-        if methods.count("GET") == 1:
-            return component_reply(page(1, [CARD]), tag=TAG)
-        return component_reply(page(2, [CARD], live=False), tag=etag("fixed"))
-
-    async with client(reply, component_api="v2") as api:
-        saved = await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
-    assert (saved.revision, saved.latest) == (2, False)
-    assert methods == ["GET", "PATCH", "GET", "GET"]
-
-
-async def test_a_failed_read_after_a_204_says_the_change_is_stored():
-    methods = []
-
-    def reply(request: httpx2.Request) -> httpx2.Response:
-        methods.append(request.method)
-        if request.method == "PATCH":
-            return stored(etag("fixed"))
-        if len(methods) == 1:
-            return component_reply(page(1, [CARD]), tag=TAG)
-        return problem("service_unavailable")
-
-    async with client(reply, component_api="v2") as api:
-        with pytest.raises(DfoError) as exc:
-            await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
-    assert exc.value.code == "service_unavailable"
-    assert f"DFO stored the change to the page {PAGE}" in str(exc.value)
-    assert methods == ["GET", "PATCH", "GET"]
-
-
-async def test_a_replace_answered_204_reads_the_page_it_stored():
-    replacement = "comp_" + "0" * 25 + "3"
-    drafted = iter((CARD, replacement))
-    patched = []
-
-    def reply(request: httpx2.Request) -> httpx2.Response:
-        path = request.url.path
-        if request.method == "POST":
-            body = json.loads(request.read())
-            if body["kind"] == "page":
-                return component_reply(page(items=[CARD]), 201)
-            return component_reply({**card(), "id": next(drafted)}, 201)
-        if request.method == "PATCH":
-            patched.append(json.loads(request.read()))
-            return stored(etag("replaced"))
-        if path.endswith(PAGE):
-            current = page(2, [replacement]) if patched else page(items=[CARD])
-            return component_reply(current, tag=TAG)
-        return component_reply(
-            {
-                **card(),
-                "id": path.rsplit("/", 1)[-1],
-                "source": {"dataset": {"id": DATASET}},
-            }
-        )
-
-    async with client(reply, component_api="v2") as api:
-        first = await api.cards.line(dataset())
-        second = await api.cards.line(dataset())
-        live = await api.share(first, latest=True)
-        changed = await api.share(second, latest=True, replace=live)
-    assert patched == [{"items": [replacement]}]
-    assert changed.revision == 2
-
-
 async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
     methods = []
 
@@ -670,9 +590,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         assert request.url.path == "/v2/components"
         sent = json.loads(request.read())
         bodies.append(sent)
-        return component_reply(
-            {**card(), **created(sent), "links": {"version": path}}, 201
-        )
+        return component_reply({**card(), **created(sent)}, 201)
 
     async with client(reply, component_api="v2") as api:
         private = await api.keep(data)
@@ -694,14 +612,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
     def reply(request: httpx2.Request) -> httpx2.Response:
         sent = json.loads(request.read())
         seen.append(sent)
-        return component_reply(
-            {
-                **card(),
-                **created(sent),
-                "payload": {"rows": []},
-            },
-            201,
-        )
+        return component_reply({**card(), **created(sent)}, 201)
 
     data = dataset()
     async with client(reply, component_api="v2") as api:

@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
 - `storedVersions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `dataApi: "v1"` it sends the same single request as before.
 
 ### Changed
