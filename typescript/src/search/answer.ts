@@ -505,8 +505,8 @@ export class Answer {
    * ```
    *
    * An answer from `/v2/search/resolve` fetches the latest version of each of its datasets
-   * through the `/v2` data path, in the frame layout. When the call narrows, converts or keeps
-   * party totals, each dataset is first edited in one request, `POST /v2/datasets`, and every
+   * through the `/v2` data path, in the frame layout. When the call narrows, converts or
+   * states `partyTotals`, each dataset is first edited through `POST /v2/datasets`, and every
    * edit is stored before any fetch, so a refused edit builds nothing. A dropped party role
    * leaves out its group totals unless `partyTotals` keeps them. The fetch takes neither
    * `layout: "long"` nor `onProgress`.
@@ -514,7 +514,8 @@ export class Answer {
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
    *   narrowing breaks its rule, names a role a reading does not take, which names each
    *   reading's roles, or holds a `Match` that did not resolve, or a conversion option breaks
-   *   its rule, before any request (`invalid_argument`). An answer from `/v2/search/resolve`
+   *   its rule, before any request (`invalid_argument`). For an answer from
+   *   `/v2/search/resolve` the server refuses the role, once the dataset is built. An answer from `/v2/search/resolve`
    *   is asked for the `long` layout or progress, before any request (`invalid_argument`).
    * @throws {DeclinedError} Search declined the question or answered with the catalogue.
    * @throws {IncompleteAnswerError} A part has no reading and `partial` is false, or no part has
@@ -570,8 +571,7 @@ export class Answer {
   /** `fetch` for an answer from `/v2/search/resolve`: the latest version of each dataset, each
    *  first edited when the call narrows or converts it. */
   async #fetchV2(options: AnswerFetchOptions): Promise<Dataset> {
-    // `partyTotals: false` is the default, which each dataset already states.
-    const change = changeOf({ ...options, partyTotals: options.partyTotals || undefined });
+    const change = changeOf(options);
     if (this.kind !== "resolution") {
       throw clientError("answer_declined", {
         detail: declinedText(this.kind, this.reason),

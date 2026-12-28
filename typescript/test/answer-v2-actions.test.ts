@@ -685,7 +685,7 @@ const factsOf = (dataset: string): Body => ({
   coverage: { places: 1, from: 2021, to: 2022, series: 1, rows: 2 },
   series: [],
   series_total: 1,
-  citation: [],
+  citation: [{ source: `The source of ${dataset}`, level: "processed" }],
   warnings: [],
   files: {
     parquet: {
@@ -797,6 +797,10 @@ describe("fetch", () => {
       data.members.map((member) => "spec" in member && member.spec.spec_id),
       next.datasets,
     );
+    assert.deepEqual(
+      data.citation.sources.map((source) => source.label),
+      next.datasets.map((id) => `The source of ${id}`),
+    );
     assert.equal(data.question, "q");
     assert.equal(data.rowCount, 4);
   });
@@ -808,11 +812,11 @@ describe("fetch", () => {
       ...versionsAndEdits(8, edits),
     );
     assert.equal(answer.datasets.length, 2);
-    const data = await answer.fetch({ window: [2015, 2020], partyTotals: false });
+    const data = await answer.fetch({ window: [2015, 2020], partyTotals: true });
     const window = { kind: "range", from: 2015, to: 2020 };
     assert.deepEqual(
       edits,
-      answer.datasets.map((base) => ({ base, set: { window } })),
+      answer.datasets.map((base) => ({ base, set: { window, party_totals: "kept" } })),
     );
     assert.deepEqual(
       seen.slice(0, 2).map(({ method, url }) => `${method} ${url}`),

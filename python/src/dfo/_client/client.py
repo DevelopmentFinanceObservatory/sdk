@@ -397,6 +397,25 @@ class AsyncClient:
         progress: bool | None = None,
     ) -> Dataset: ...
 
+    # A dataset id, which a `/v2` client fetches.
+    @overload
+    async def fetch(
+        self,
+        target: str,
+        /,
+        *,
+        window: Window | None = None,
+        entities: Entities | None = None,
+        facets: Mapping[str, str | None] | None = None,
+        currency: str | None = None,
+        price_basis: PriceBasis | None = None,
+        base_year: int | None = None,
+        layout: Literal["frame"] | None = None,
+        party_totals: bool | None = None,
+        strict: bool = False,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> Dataset: ...
+
     # A target typed as a union takes the options every target takes.
     @overload
     async def fetch(
@@ -487,9 +506,9 @@ class AsyncClient:
         note saying so to the `KeyboardInterrupt`.
 
         Args:
-            target: A `Spec` to build, a `DatasetRef` to read back, a
-                `Recipe` from `dfo.analysis.recipe` to run, or a `Share` or the
-                URL of its page or embed, such as
+            target: A `Spec` to build, a dataset id, which a `/v2` client
+                fetches, a `DatasetRef` to read back, a `Recipe` from
+                `dfo.analysis.recipe` to run, or a `Share` or the URL of its page or embed, such as
                 `https://developmentfinance.org/s/k3Qx8vTa`.
             as_of: For a share, a date, a datetime with its time zone, a date
                 such as `"2026-10-28"` or an RFC 3339 date-time such as
@@ -500,7 +519,7 @@ class AsyncClient:
             slot: For a share, the slot to read, numbered from 1 as the share's
                 data URLs are. None reads a share of one slot, and a share of
                 several refuses it.
-            window: Narrow a spec to `"all"`, `"latest"` or
+            window: Narrow a spec or dataset to `"all"`, `"latest"` or
                 `(start_year, end_year)`.
             entities: Rebind the named roles of a spec to dcids, such as
                 `{"destination": ["country/NGA"]}`, or to the matches and
@@ -526,7 +545,9 @@ class AsyncClient:
                 role the spec leaves open. None, the default, leaves them out of
                 a spec, so a sum over the table counts each party once, and
                 reads a ref as it was fetched. A role the spec binds keeps what
-                it binds.
+                it binds. A `/v2` dataset keeps its own choice under None, and
+                one that names a recipient and says nothing of the provider, or
+                the reverse, holds the totals until False leaves them out.
             latest: True builds the newest version of each of a ref's specs,
                 in the rendering the ref holds, in place of the exact versions
                 it names, as `fetch(old.ref, latest=True)`. `"stored"` reads
@@ -547,9 +568,9 @@ class AsyncClient:
                 `DFO_PROGRESS=0`.
 
         Raises:
-            InvalidRequestError: The target is not a `Spec`, a `DatasetRef`, a
-                `Recipe`, or a `Share` or its URL, such as a spec id, and no
-                request is sent; a ref is narrowed or given another layout or
+            InvalidRequestError: The target is none of the above, or is a
+                dataset id and the client reads `/api/v1`, and no request is
+                sent; a ref is narrowed or given another layout or
                 `party_totals`; `latest` is not True, False or `"stored"`, is
                 given a spec, or `latest=True` a ref whose members differ in
                 rendering;
@@ -633,7 +654,8 @@ class AsyncClient:
                 `provider`, `recipient` and `place`; `origin` and `destination`
                 name the first two as well. None drops a role, and the edited
                 dataset holds a row for each provider or recipient, without
-                group totals unless `party_totals` is True.
+                group totals unless `party_totals` or the dataset keeps them. A
+                dataset of one variable holds the totals.
             facets: Facet axes (`provenance`, `measurementMethod`, `unit`) bound
                 to a node, or to None for the facets that declare no value.
             currency: Convert amounts to this ISO 4217 currency, such as `"EUR"`.

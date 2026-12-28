@@ -161,7 +161,9 @@ export type CallOptions = {
   /** Keep the rows of parties the code index declares totals, such as the DAC total beside its
    *  members. False by default: on each party role a reading leaves open the build leaves them
    *  out, so a sum over the rows counts each flow once, and a role the caller binds keeps what
-   *  it binds. A ref holds its own choice, and naming another raises. */
+   *  it binds. A ref holds its own choice, and naming another raises. A `/v2` dataset keeps its
+   *  own choice when this is left out, and one that names a recipient and says nothing of the
+   *  provider, or the reverse, holds the totals until false leaves them out. */
   partyTotals?: boolean;
 };
 

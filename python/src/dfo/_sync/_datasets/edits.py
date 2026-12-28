@@ -9,10 +9,12 @@ what only it can: whether a dataset takes a role, whether a dcid is a node, and
 whether it has the rates of a conversion.
 
 A role bound to dcids is closed in the same edit, since a definition binds a
-role or leaves it open. A dropped `provider` or `recipient` is opened, so that
-the rows leave out group totals, such as DAC countries beside its members,
-unless `party_totals` keeps them. `open_roles` is replaced whole, so an edit that
-drops a party first reads the dataset's definition.
+role or leaves it open. `party_totals` speaks of the open roles alone: a
+definition of aid to Kenya that says nothing of the provider holds the group
+totals, such as DAC countries, beside their members whatever it states. So a
+dropped `provider` or `recipient` is opened, and `party_totals=False` opens each
+party the dataset takes and says nothing of. `open_roles` is replaced whole, so
+both first read the dataset's definition.
 """
 
 from collections.abc import Mapping, Sequence
@@ -20,7 +22,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
-from dfo._core.errors import DfoError, client_error, with_hint
+from dfo._core.errors import (
+    DfoError,
+    InvalidRequestError,
+    client_error,
+    with_hint,
+)
 from dfo._core.refusals import trace_id_of
 from dfo._core.types import SPEC_ID, PriceBasis, Window
 from dfo._datasets.build import (
@@ -140,7 +147,9 @@ def edited_datasets(
     Raises:
         InvalidRequestError: A malformed id, or no v2 base URL
             (`invalid_argument`); no request is sent.
-        DfoError: The server refused an edit. The message names the dataset.
+        DfoError: The server refused an edit, or `party_totals=False` asks for
+            what a dataset of one variable cannot leave out. The message names
+            the dataset.
         ContractError: A response the contract does not give.
     """
     for dataset in datasets:
@@ -170,8 +179,9 @@ def _edit(
     bound = _PARTIES.intersection(members.get("roles", {}))
     clear = [f"roles.{role}" for role in change.dropped]
     parties = _PARTIES.intersection(change.dropped)
+    without_totals = members.get("party_totals") == "left_out"
     opened: list[str] | None = None
-    if parties:
+    if parties or without_totals:
         body, response = dataset_object(transport, dataset, deadline)
         definition = body.get("definition")
         if not isinstance(definition, Mapping):
@@ -180,11 +190,24 @@ def _edit(
                 f"{response.request.url.path} answered no definition to edit",
                 trace_id=trace_id_of(response),
             )
+        held = definition.get("open_roles")
+        held = set(held) if isinstance(held, list) else set[str]()
+        if without_totals:
+            named = {*_object_at(definition.get("roles")), *bound} - set(change.dropped)
+            for role in sorted(_PARTIES - named - held - parties):
+                if _takes(transport, dataset, role, deadline):
+                    parties |= {role}
         # A definition of one variable takes no open role.
         if "variable" not in _object_at(definition.get("shape")):
-            held = definition.get("open_roles")
-            held = held if isinstance(held, list) else []
-            opened = sorted((set(held) - bound) | parties)
+            opened = sorted((held - bound) | parties) if parties else None
+        elif without_totals and parties:
+            raise client_error(
+                INVALID_ARGUMENT,
+                "party_totals=False cannot leave out the group totals of "
+                f"{' and '.join(sorted(parties))} here, since a dataset of one "
+                "variable opens no role. Fetch it without party_totals, and keep "
+                "the rows whose _party_kind column is party.",
+            )
     if opened is None:
         clear += [f"open_roles.{role}" for role in sorted(bound)]
     else:
@@ -195,6 +218,26 @@ def _edit(
     if clear:
         edit["clear"] = clear
     return edit
+
+
+def _takes(
+    transport: Transport, dataset: str, role: str, deadline: float | None
+) -> bool:
+    """Whether the rows of `dataset` have the party `role`. Germany's total ODA
+    has no recipient, and a build of it with one open is refused."""
+    try:
+        _send(
+            transport,
+            "GET",
+            f"{transport.v2_base_url}{DATASETS_PATH}/{dataset}/options",
+            params={"axis": role, "page_size": "1"},
+            deadline=deadline,
+        )
+    except InvalidRequestError as error:
+        if error.code == "request_invalid":
+            return False
+        raise
+    return True
 
 
 def stored_edit(

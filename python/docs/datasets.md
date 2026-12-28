@@ -31,12 +31,12 @@ with_totals = dfo.edit(dataset, party_totals=True)
 An edit replaces what the call names and keeps the rest:
 
 - `window` takes `"all"`, `"latest"`, or a `(start_year, end_year)` pair of years from 1000 to 2200. `(2020, 2020)` is one year.
-- `entities` binds roles to place dcids, or to the matches `dfo.lookup.resolve` returns. The roles are `provider`, `recipient` and `place`, and `origin` and `destination` name the first two as well. None drops a role. A dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `party_totals=True`.
+- `entities` binds roles to place dcids, or to the matches `lookup.resolve` returns on a client built with `graph_api="v1"`. The roles are `provider`, `recipient` and `place`, and `origin` and `destination` name the first two as well. None drops a role. A dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `party_totals=True` or the dataset keeps them. A dataset of one variable holds the totals.
 - `facets` binds the `provenance`, `measurementMethod`, or `unit` axis to a ref. None picks the facets that declare no value on that axis.
 - `currency`, `price_basis` and `base_year` convert amounts, as [Fetch in another currency](#fetch-in-another-currency) describes.
-- `party_totals` keeps group totals (True) or leaves them out (False), as [Sum a column](#sum-a-column) describes.
+- `party_totals` keeps group totals (True) or leaves them out (False), as [Sum a column](#sum-a-column) describes. False opens each provider or recipient the dataset says nothing of, since only an open role can leave its totals out. A dataset of one variable opens no role, so False raises `InvalidRequestError` there.
 
-The client checks the form of each argument before any request. DFO checks the rest, such as a role the dataset does not take or a year with no exchange rate, and the error names the dataset. `answer.fetch` stores the edit of every reading before it builds any, so a refused edit builds nothing.
+The client checks the form of each argument before any request. DFO checks the rest, such as a year with no exchange rate, and the error names the dataset. A role the dataset does not take is refused when the edited dataset is built. `answer.fetch` stores the edit of every reading before it builds any, so a refused edit builds nothing.
 
 A fetch through `/v2` takes neither `layout="long"` nor `progress`. A `/v2` table has one layout, with a `_label` column of names beside each code column, and the client shows no progress for its builds.
 
@@ -139,7 +139,7 @@ A conversion that leaves some rows out, such as an entity the deflators do not c
 
 ## Sum a column
 
-A provider or recipient column in DFO data can hold group totals beside their members. "DAC countries" sits in the same column as Germany. `fetch` leaves those rows out, so a sum over `value` counts each donor once. Pass `party_totals=True` to keep the published group figures:
+A provider or recipient column in DFO data can hold group totals beside their members. "DAC countries" sits in the same column as Germany. A spec's `fetch` leaves those rows out, so a sum over `value` counts each donor once. A `/v2` dataset leaves them out where it splits the flow by that party. One that names only the other party, such as aid to Ethiopia with no word of the donor, holds them until you pass `party_totals=False`. Pass `party_totals=True` to keep the published group figures:
 
 ```text
 95 rows, 5.55 billion dollars

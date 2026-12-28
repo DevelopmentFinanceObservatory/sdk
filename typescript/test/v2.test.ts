@@ -806,7 +806,6 @@ describe("an edit of a dataset", () => {
       { set: { unit: { currency: "EUR", prices: "constant", base_year: 2022 } } },
     ],
     ["totals kept", { partyTotals: true }, { set: { party_totals: "kept" } }],
-    ["totals left out", { partyTotals: false }, { set: { party_totals: "left_out" } }],
   ];
   for (const [name, options, edit] of forms) {
     test(`sends the /v2 form of ${name}`, async () => {
@@ -852,6 +851,79 @@ describe("an edit of a dataset", () => {
       await clientOver(transportOf(fetch)).edit(DATASET, { entities: entities! });
       assert.deepEqual(calls(seen), [`GET ${V2}/datasets/${DATASET}`, `POST ${V2}/datasets`]);
       assert.deepEqual(bodyOf(seen[1]), { base: DATASET, ...(edit as object) });
+    });
+  }
+
+  // The dataset's definition, the parties it has rows for, the call's roles, and the edit, or null
+  // where the client refuses it.
+  const totals: [string, object, string[], EditOptions["entities"], object | null][] = [
+    [
+      "an unstated party",
+      { roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      {},
+      { set: { party_totals: "left_out", open_roles: ["provider"] } },
+    ],
+    [
+      "a party it does not take",
+      { roles: { provider: ["country/DEU"] } },
+      ["provider"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
+    [
+      "an open party",
+      { roles: { recipient: ["country/ETH"] }, open_roles: ["provider"] },
+      ["provider", "recipient"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
+    [
+      "a dropped party",
+      { roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      { recipient: null },
+      {
+        set: { party_totals: "left_out", open_roles: ["provider", "recipient"] },
+        clear: ["roles.recipient"],
+      },
+    ],
+    [
+      "one variable",
+      { shape: { variable: "Aid_Total" }, roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      {},
+      null,
+    ],
+  ];
+  for (const [name, definition, takes, entities, edit] of totals) {
+    test(`leaving totals out opens what a dataset says nothing of: ${name}`, async () => {
+      const read = {
+        ...dataset(DATASET),
+        definition: { identity_version: 2, shape: FLOW, ...definition },
+      };
+      const { fetch, seen } = mockFetch(
+        ...Array<(request: Seen) => Response>(4).fill((request) => {
+          if (request.method === "POST") return stored();
+          const { pathname, searchParams } = new URL(request.url);
+          if (!pathname.endsWith("/options")) return json(read)();
+          return takes.includes(searchParams.get("axis") ?? "")
+            ? json({ items: [], partial: false })()
+            : v2Problem("request_invalid");
+        }),
+      );
+      const call = clientOver(transportOf(fetch)).edit(DATASET, {
+        entities: entities!,
+        partyTotals: false,
+      });
+      const posted = () => seen.filter((request) => request.method === "POST").map(bodyOf);
+      if (edit === null) {
+        assert.equal((await rejection(call)).code, "invalid_argument");
+        assert.deepEqual(posted(), []);
+      } else {
+        await call;
+        assert.deepEqual(posted(), [{ base: DATASET, ...edit }]);
+      }
     });
   }
 

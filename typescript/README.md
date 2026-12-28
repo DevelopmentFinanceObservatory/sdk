@@ -133,7 +133,7 @@ const recent = await client.fetch(dataset, { window: [2015, 2020] });
 const ghana = await client.fetch(dataset, { entities: { recipient: ["country/GHA"] } });
 ```
 
-`client.edit(dataset, options)` takes the same `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`, stores the changed dataset, and returns its id without building it. On `/v2` the roles are `provider`, `recipient` and `place`; `origin` and `destination` name the first two as well. `null` drops a role, and a dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `partyTotals` is true. `answer.fetch` takes the same options, changes every reading, and stacks the readings in one table.
+`client.edit(dataset, options)` takes the same `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`, stores the changed dataset, and returns its id without building it. On `/v2` the roles are `provider`, `recipient` and `place`; `origin` and `destination` name the first two as well. `null` drops a role, and a dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `partyTotals` or the dataset keeps them. A dataset of one variable holds the totals. `answer.fetch` takes the same options, changes every reading, and stacks the readings in one table.
 
 A `/v2` fetch takes neither `layout: "long"` nor `onProgress`. A `/v2` table has one layout, with a `_label` column of names beside each code column, and the client reports no progress for its builds.
 
@@ -174,11 +174,11 @@ On the legacy API the options work as follows:
 
 `layout: "frame"` returns the table the pipeline wrote for one reading, with code columns and no label columns. On an answer with several readings it raises `invalid_argument`. `data.memberBytes(index)` returns one member's Parquet file as the server wrote it.
 
-`answer.fetch` takes the same `window`, `entities` and `facets` and narrows every reading, as `answer.fetch({ window: [2015, 2020] })`. A role that one reading does not take is refused before any request, with each reading's roles.
+`answer.fetch` takes the same `window`, `entities` and `facets` and narrows every reading, as `answer.fetch({ window: [2015, 2020] })`. A role that one reading does not take is refused before any request, with each reading's roles. On `/v2` the server refuses it when the edited dataset is built.
 
 A narrowing that holds no data returns an empty `Dataset` under Search's no-data sentence, with an `empty_result` warning. An option the call does not take raises `InvalidRequestError` with `invalid_argument` and names the nearest one, so `party_totals` points you to `partyTotals`.
 
-Party totals change the sum. A table leaves them out unless `partyTotals` is true. With the legacy data API, for Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
+Party totals change the sum. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out unless `partyTotals` is true. On `/v2` a dataset that names the recipient and says nothing of the donor holds the group rows its source publishes until `partyTotals: false` leaves them out. With the legacy data API, for Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
 
 ```text
 Gross disbursements to Ethiopia from 95 providers for official development assistance in 2022. Current US dollars · OECD DAC2a.

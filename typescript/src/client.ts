@@ -369,7 +369,8 @@ export class Client {
    * that changes nothing returns the id of the dataset itself. The roles of `entities` are
    * `provider`, `recipient` and `place`; `origin` and `destination` name the first two as well.
    * null drops a role, and the edited dataset holds a row for each provider or recipient, without
-   * group totals unless `partyTotals` is true.
+   * group totals unless `partyTotals` or the dataset keeps them. A dataset of one variable holds
+   * the totals.
    *
    * @param dataset - A dataset id, such as one of `answer.datasets`, or a spec that holds one.
    * @throws {InvalidRequestError} The call names no change, an option is malformed, `dataset` is

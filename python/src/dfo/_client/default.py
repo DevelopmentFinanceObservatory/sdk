@@ -321,6 +321,25 @@ def fetch(
 ) -> Dataset: ...
 
 
+# A dataset id, which a `/v2` client fetches.
+@overload
+def fetch(
+    target: str,
+    /,
+    *,
+    window: Window | None = None,
+    entities: Entities | None = None,
+    facets: Mapping[str, str | None] | None = None,
+    currency: str | None = None,
+    price_basis: PriceBasis | None = None,
+    base_year: int | None = None,
+    layout: Literal["frame"] | None = None,
+    party_totals: bool | None = None,
+    strict: bool = False,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Dataset: ...
+
+
 # A target typed as a union takes the options every target takes.
 @overload
 def fetch(

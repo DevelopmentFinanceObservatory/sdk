@@ -8,9 +8,11 @@
  * rates of a conversion.
  *
  * A role bound to dcids is closed in the same edit, since a definition binds a role or leaves it
- * open. A dropped `provider` or `recipient` is opened, so that the rows leave out group totals,
- * such as DAC countries beside its members, unless `partyTotals` keeps them. `open_roles` is
- * replaced whole, so an edit that drops a party first reads the dataset's definition.
+ * open. `party_totals` speaks of the open roles alone: a definition of aid to Kenya that says
+ * nothing of the provider holds the group totals, such as DAC countries, beside their members
+ * whatever it states. So a dropped `provider` or `recipient` is opened, and `partyTotals: false`
+ * opens each party the dataset takes and says nothing of. `open_roles` is replaced whole, so both
+ * first read the dataset's definition.
  */
 
 import { checkedConversion } from "./convert.ts";
@@ -19,7 +21,7 @@ import { dcidsOf, facetScope, invalid, mapOf, windowScope } from "./fetch.ts";
 import type { Narrowing } from "./fetch.ts";
 import { checkIds, datasetObject, objectAt, objectOf, send, unexpected } from "./v2.ts";
 import type { V2Call } from "./v2.ts";
-import { clientError, DfoError, withHint } from "../core/errors.ts";
+import { clientError, DfoError, InvalidRequestError, withHint } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { declareOptions } from "../core/options.ts";
 import { SPEC_ID } from "../core/ref.ts";
@@ -138,7 +140,8 @@ export function changeOf(
  *
  * @throws {InvalidRequestError} A malformed id, or no v2 base URL (`invalid_argument`); no
  *   request is sent.
- * @throws {DfoError} The server refused an edit. The message names the dataset.
+ * @throws {DfoError} The server refused an edit, or `partyTotals: false` asks for what a dataset
+ *   of one variable cannot leave out. The message names the dataset.
  * @throws {ContractError} A response the contract does not give.
  */
 export async function editedDatasets(
@@ -178,8 +181,9 @@ async function editOf(
   const clear = dropped.map((role) => `roles.${role}`);
   const bound = PARTIES.filter((role) => Object.hasOwn(roles, role));
   const parties = PARTIES.filter((role) => dropped.includes(role));
+  const withoutTotals = members["party_totals"] === "left_out";
   let opened: string[] | null = null;
-  if (parties.length > 0) {
+  if (parties.length > 0 || withoutTotals) {
     const sent = await datasetObject(transport, base, dataset, call);
     const definition = objectOf(sent)["definition"];
     if (!isRecord(definition)) {
@@ -189,13 +193,27 @@ async function editOf(
         traceId: traceIdOf(sent.response.headers),
       });
     }
+    const listed = definition["open_roles"];
+    const held = Array.isArray(listed) ? listed.map(String) : [];
+    if (withoutTotals) {
+      const named = Object.keys(objectAt(definition["roles"])).concat(bound, held);
+      for (const role of PARTIES) {
+        if (parties.includes(role) || (named.includes(role) && !dropped.includes(role))) continue;
+        if (await takes(transport, base, dataset, role, call)) parties.push(role);
+      }
+    }
     // A definition of one variable takes no open role.
     if (!Object.hasOwn(objectAt(definition["shape"]), "variable")) {
-      const held = definition["open_roles"];
-      const kept = (Array.isArray(held) ? held.map(String) : []).filter(
-        (role) => !bound.includes(role),
+      if (parties.length > 0) {
+        const kept = held.filter((role) => !bound.includes(role));
+        opened = [...new Set([...kept, ...parties])].sort();
+      }
+    } else if (withoutTotals && parties.length > 0) {
+      throw invalid(
+        `partyTotals: false cannot leave out the group totals of ${parties.sort().join(" and ")} ` +
+          "here, since a dataset of one variable opens no role. Fetch it without partyTotals, " +
+          "and keep the rows whose _party_kind column is party.",
       );
-      opened = [...new Set([...kept, ...parties])].sort();
     }
   }
   if (opened === null) clear.push(...bound.map((role) => `open_roles.${role}`));
@@ -205,6 +223,26 @@ async function editOf(
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(clear.length > 0 ? { clear } : {}),
   };
+}
+
+/** Whether the rows of `dataset` have the party `role`. Germany's total ODA has no recipient, and
+ *  a build of it with one open is refused. */
+async function takes(
+  transport: Transport,
+  base: URL,
+  dataset: string,
+  role: string,
+  call: V2Call,
+): Promise<boolean> {
+  const url = new URL(`${base.href}${DATASETS_V2_PATH}/${dataset}/options`);
+  url.search = new URLSearchParams({ axis: role, page_size: "1" }).toString();
+  try {
+    await send(transport, "GET", url, call);
+  } catch (error) {
+    if (error instanceof InvalidRequestError && error.code === "request_invalid") return false;
+    throw error;
+  }
+  return true;
 }
 
 /**

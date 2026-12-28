@@ -562,7 +562,7 @@ class Answer:
         base_year: int | None = None,
         strict: bool = False,
         layout: Layout | None = None,
-        party_totals: bool = False,
+        party_totals: bool | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
         progress: bool | None = None,
     ) -> Dataset:
@@ -583,8 +583,8 @@ class Answer:
 
         An answer from `/v2/search/resolve` fetches the latest version of each of
         its datasets through the `/v2` data path, in the frame layout. When the
-        call narrows, converts or keeps party totals, each dataset is first
-        edited in one request, `POST /v2/datasets`, and every edit is stored
+        call narrows, converts or states `party_totals`, each dataset is first
+        edited through `POST /v2/datasets`, and every edit is stored
         before any fetch, so a refused edit builds nothing. A dropped party role
         leaves out its group totals unless `party_totals` keeps them. The fetch
         takes neither `layout="long"` nor `progress`.
@@ -618,9 +618,12 @@ class Answer:
                 `/v2/search/resolve`.
             party_totals: Keep the rows of parties the code index declares
                 totals, such as the DAC total beside its members, on each party
-                role a reading leaves open. False, the default, leaves them out,
-                so a sum over the table counts each party once; a role a reading
-                binds keeps what it binds.
+                role a reading leaves open. False leaves them out, so a sum over
+                the table counts each party once; a role a reading binds keeps
+                what it binds. None, the default, leaves them out too, except
+                that a dataset of `/v2/search/resolve` keeps its own choice: one
+                that names a recipient and says nothing of the provider, or the
+                reverse, holds the totals until False leaves them out.
             timeout: The longest the whole build waits, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,
@@ -684,7 +687,7 @@ class Answer:
                 currency=currency,
                 price_basis=price_basis,
                 base_year=base_year,
-                party_totals=party_totals or None,
+                party_totals=party_totals,
             )
         if (hint := _search_warning(self)) is not None:
             if strict:
@@ -717,7 +720,7 @@ class Answer:
             session.transport,
             members,
             layout="long" if layout is None else layout,
-            party_totals=party_totals,
+            party_totals=False if party_totals is None else party_totals,
             strict=strict,
             timeout=session.transport.call_timeout(timeout),
             progress=progress,

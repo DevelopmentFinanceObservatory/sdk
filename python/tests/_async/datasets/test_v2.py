@@ -1284,6 +1284,7 @@ class VersionServer:
         body = facts(member_parquet(dataset), dataset=dataset)
         body["id"] = version or self.latest
         body["sentence"] = f"The rows of {dataset}."
+        body["citation"][0]["source"] = f"The source of {dataset}"
         body["files"]["parquet"]["href"] = (
             f"/v2/datasets/{dataset}/versions/{body['id']}/data?format=parquet"
         )
@@ -1514,8 +1515,14 @@ class EditServer(VersionServer):
     """A `VersionServer` that stores edits, each under the next of a run of ids,
     and answers a dataset's own read with `definition`."""
 
-    def __init__(self, definition: Mapping[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        definition: Mapping[str, Any] | None = None,
+        *,
+        takes: tuple[str, ...] = (),
+    ) -> None:
         super().__init__()
+        self.takes = takes
         self.definition = {"identity_version": 2, "shape": FLOW, **(definition or {})}
         self.edits: list[dict[str, Any]] = []
 
@@ -1536,6 +1543,11 @@ class EditServer(VersionServer):
             return json_response(
                 200, {**self.dataset(DATASET), "definition": self.definition}
             )
+        if route == f"GET /v2/datasets/{DATASET}/options":
+            self.requests.append(request)
+            if request.url.params["axis"] not in self.takes:
+                return problem_response("request_invalid")
+            return json_response(200, {"items": [], "partial": False})
         return super().__call__(request)
 
     def dataset(self, dataset: str) -> dict[str, Any]:
@@ -1586,7 +1598,6 @@ class EditServer(VersionServer):
             },
         ),
         ({"party_totals": True}, {"set": {"party_totals": "kept"}}),
-        ({"party_totals": False}, {"set": {"party_totals": "left_out"}}),
     ],
     ids=[
         "latest",
@@ -1597,7 +1608,6 @@ class EditServer(VersionServer):
         "currency",
         "constant prices",
         "totals kept",
-        "totals left out",
     ],
 )
 async def test_an_edit_sends_the_v2_form_of_a_narrowing(
@@ -1649,6 +1659,71 @@ async def test_a_dropped_party_is_left_open(
     async with v2_client(server) as client:
         await client.edit(DATASET, entities=entities)
     assert server.edits == [{"base": DATASET, **edit}]
+
+
+@pytest.mark.parametrize(
+    ("definition", "takes", "options", "edit"),
+    [
+        (
+            {"roles": {"recipient": ["country/ETH"]}},
+            ("provider", "recipient"),
+            {},
+            {"set": {"party_totals": "left_out", "open_roles": ["provider"]}},
+        ),
+        (
+            {"roles": {"provider": ["country/DEU"]}},
+            ("provider",),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
+        (
+            {"roles": {"recipient": ["country/ETH"]}, "open_roles": ["provider"]},
+            ("provider", "recipient"),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
+        (
+            {"roles": {"recipient": ["country/ETH"]}},
+            ("provider", "recipient"),
+            {"entities": {"recipient": None}},
+            {
+                "set": {
+                    "party_totals": "left_out",
+                    "open_roles": ["provider", "recipient"],
+                },
+                "clear": ["roles.recipient"],
+            },
+        ),
+    ],
+    ids=[
+        "an unstated party",
+        "a party it does not take",
+        "an open party",
+        "a dropped one",
+    ],
+)
+async def test_leaving_totals_out_opens_each_party_a_dataset_says_nothing_of(
+    definition: dict[str, Any],
+    takes: tuple[str, ...],
+    options: dict[str, Any],
+    edit: dict[str, Any],
+) -> None:
+    server = EditServer(definition, takes=takes)
+    async with v2_client(server) as client:
+        await client.edit(DATASET, party_totals=False, **options)
+    assert server.edits == [{"base": DATASET, **edit}]
+
+
+async def test_a_dataset_of_one_variable_cannot_leave_totals_out() -> None:
+    server = EditServer(
+        {"shape": {"variable": "Aid"}, "roles": {"recipient": ["country/ETH"]}},
+        takes=("provider", "recipient"),
+    )
+    async with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError, match="provider") as caught:
+            await client.fetch(DATASET, party_totals=False)
+    assert caught.value.code == "invalid_argument"
+    assert server.edits == []
 
 
 @pytest.mark.parametrize(

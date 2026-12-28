@@ -676,6 +676,7 @@ async def test_fetch_stacks_every_dataset_of_an_answer() -> None:
     data = await answer.fetch()
 
     assert tuple(member.spec.spec_id for member in data.members) == answer.datasets
+    assert data.sources == tuple(f"The source of {one}" for one in answer.datasets)
     assert data.question == "aid and debt"
     assert data.to_arrow().column("part").to_pylist() == [
         f"The rows of {dataset}." for dataset in answer.datasets for _ in range(2)
@@ -690,11 +691,12 @@ async def test_a_narrowed_fetch_edits_every_dataset_before_it_builds() -> None:
         source=v2_client(server)._current,
     )
 
-    data = await answer.fetch(window=(2015, 2020), party_totals=False)
+    data = await answer.fetch(window=(2015, 2020), party_totals=True)
 
     window = {"kind": "range", "from": 2015, "to": 2020}
     assert server.edits == [
-        {"base": dataset, "set": {"window": window}} for dataset in answer.datasets
+        {"base": dataset, "set": {"window": window, "party_totals": "kept"}}
+        for dataset in answer.datasets
     ]
     assert [request.url.path for request in server.requests[:3]] == [
         "/v2/datasets",
