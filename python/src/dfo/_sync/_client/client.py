@@ -2,6 +2,7 @@
 """The client: one connection to the DFO API, its key and its cache.
 
 A client asks Search what a question means (`search`), builds datasets (`fetch`),
+edits a dataset's definition (`edit`),
 runs DFO's operations (`analysis`, and `fetch` of a recipe), pins versions
 (`pin`) and links to their files (`file_url`), stores cards DFO draws (`cards`),
 publishes them as links (`share`, `snapshot`, `unshare`, `history`), checks
@@ -68,6 +69,7 @@ from dfo._datasets.stored_versions import (
 from dfo._http.hooks import HeaderProvider
 from dfo._sync._datasets.analysis import Analysis
 from dfo._sync._datasets.cards import Cards
+from dfo._sync._datasets.edits import change_of, edited_datasets
 from dfo._sync._datasets.fetch import Session
 from dfo._sync._datasets.pin import file_url as pinned_file_url
 from dfo._sync._datasets.pin import pin as pin_versions
@@ -476,9 +478,10 @@ class Client:
         when the build outlasts the wait, and the version's Parquet file, whose
         `_label` columns name the codes.
         It returns a Dataset of one member in the frame layout, made from the
-        version's facts and the Parquet, and takes `strict` and `timeout`
-        alone. A
-        `/api/v1` client refuses a dataset id.
+        version's facts and the Parquet. A fetch that narrows or converts the
+        dataset, or states `party_totals`, first edits it as `edit` does, and
+        fetches the dataset the edit stored. It refuses `layout="long"`,
+        `latest` and `progress`. A `/api/v1` client refuses a dataset id.
 
         A cancelled or interrupted fetch leaves its build running on the server,
         and the same fetch joins it. Ctrl-C in the synchronous client adds a
@@ -600,6 +603,82 @@ class Client:
             progress=progress,
             cache=self._session.cache,
         )
+
+    def edit(
+        self,
+        dataset: Spec | str,
+        /,
+        *,
+        window: Window | None = None,
+        entities: Entities | None = None,
+        facets: Mapping[str, str | None] | None = None,
+        currency: str | None = None,
+        price_basis: PriceBasis | None = None,
+        base_year: int | None = None,
+        party_totals: bool | None = None,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> str:
+        """Store an edit of a `/v2` dataset and return the edited dataset's id,
+        which `fetch` takes. Nothing is built.
+
+        The edit replaces what the call names and keeps the rest of the
+        dataset's definition. An edit that changes nothing returns the id of the
+        dataset itself.
+
+        Args:
+            dataset: A dataset id, such as one of `answer.datasets`, or a
+                `Spec` that holds one.
+            window: `"all"`, `"latest"` or `(start_year, end_year)`.
+            entities: Roles bound to dcids, or to what `lookup.resolve` returns,
+                such as `{"recipient": ["country/NGA"]}`. The roles are
+                `provider`, `recipient` and `place`; `origin` and `destination`
+                name the first two as well. None drops a role, and the edited
+                dataset holds a row for each provider or recipient, without
+                group totals unless `party_totals` is True.
+            facets: Facet axes (`provenance`, `measurementMethod`, `unit`) bound
+                to a node, or to None for the facets that declare no value.
+            currency: Convert amounts to this ISO 4217 currency, such as `"EUR"`.
+            price_basis: `"current"`, the default with `currency`, or
+                `"constant"`.
+            base_year: The year of constant prices.
+            party_totals: True keeps the rows of group totals, such as DAC
+                countries, on a role the dataset leaves open, and False leaves
+                them out. None keeps the dataset's own choice.
+            timeout: The longest the call takes, in seconds.
+
+        Raises:
+            InvalidRequestError: The call names no change, an argument is
+                malformed, `dataset` is not a dataset id, or the client reads
+                `/api/v1` (`invalid_argument`); no request is sent. The server
+                refused the edit, such as a dcid no node has, or a conversion it
+                has no rates for (`rate_coverage_gap`); the error's `problem`
+                holds the `cause`, and its `alternatives` the edits that serve.
+            NotFoundError: DFO does not know the dataset.
+            DfoError: The server refused a request.
+        """
+        change = change_of(
+            window=window,
+            entities=entities,
+            facets=facets,
+            currency=currency,
+            price_basis=price_basis,
+            base_year=base_year,
+            party_totals=party_totals,
+        )
+        if change is None:
+            raise client_error(
+                INVALID_ARGUMENT,
+                "An edit names what to change: window, entities, facets, currency "
+                "or party_totals",
+            )
+        transport = self._session.transport
+        (edited,) = edited_datasets(
+            transport,
+            [dataset.spec_id if isinstance(dataset, Spec) else dataset],
+            change,
+            deadline=transport.deadline(transport.call_timeout(timeout)),
+        )
+        return edited
 
     def keep(self, data: Dataset | DatasetRef, /) -> Card:
         """Keep the exact version in an unpublished source component.

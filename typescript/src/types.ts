@@ -90,6 +90,7 @@ export type {
 export { LatestYear } from "./core/periods.ts";
 export type {
   CallOptions,
+  DatasetIdFetchOptions,
   EntityGroups,
   EntityChoice,
   FetchOptions,
@@ -143,6 +144,7 @@ export type {
 export { specRoles } from "./core/roles.ts";
 export type { ConversionCurrency, UnitConversion } from "./core/conversion.ts";
 export type { Conversion } from "./datasets/convert.ts";
+export type { EditOptions } from "./datasets/edits.ts";
 export { isDatasetMember, isDerived, isVersionMember } from "./core/ref.ts";
 export type {
   DatasetRefJson,

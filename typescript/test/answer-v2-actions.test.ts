@@ -15,11 +15,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
-import { fileURLToPath } from "node:url";
 
 import Ajv2020 from "ajv/dist/2020.js";
 import { parquetWriteBuffer } from "hyparquet-writer";
-import ts from "typescript";
 
 import { clientOver } from "../src/client.ts";
 import type { Client } from "../src/client.ts";
@@ -36,7 +34,6 @@ import { isKnownPart } from "../src/core/parts.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { Answer, answerFromBody } from "../src/search/answer.ts";
 import { answerFromV2Body, replacePart } from "../src/search/answer-v2.ts";
-import { PER_DATASET_FETCH } from "../src/search/answer-text.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { json, mockFetch } from "./support.ts";
@@ -118,42 +115,6 @@ async function answerOver(
     client,
   );
   return { answer, seen, body, client };
-}
-
-/**
- * The type errors of `code` as a caller writes it, beside `client` and `answer` declared with the
- * package's types, under the repo's own compiler options. It typechecks the source tree, so it
- * takes about a second.
- */
-function compileErrors(code: string): string[] {
-  const file = fileURLToPath(new URL("./printed.ts", import.meta.url));
-  const source = [
-    'import type { Answer, Client } from "../src/index.ts";',
-    "declare const client: Client;",
-    "declare const answer: Answer;",
-    code,
-  ].join("\n");
-  const config = fileURLToPath(new URL("../tsconfig.json", import.meta.url));
-  const { options } = ts.parseJsonConfigFileContent(
-    ts.readConfigFile(config, (path) => ts.sys.readFile(path)).config as object,
-    ts.sys,
-    fileURLToPath(new URL("..", import.meta.url)),
-  );
-  const compilerOptions = { ...options, noEmit: true };
-  const host = ts.createCompilerHost(compilerOptions);
-  const readSource = host.getSourceFile.bind(host);
-  host.getSourceFile = (name, language, ...rest) =>
-    name === file
-      ? ts.createSourceFile(name, source, language)
-      : readSource(name, language, ...rest);
-  host.fileExists = (
-    (exists) => (name: string) =>
-      name === file || exists(name)
-  )(host.fileExists.bind(host));
-  const program = ts.createProgram([file], compilerOptions, host);
-  return ts
-    .getPreEmitDiagnostics(program, program.getSourceFile(file))
-    .map((each) => ts.flattenDiagnosticMessageText(each.messageText, "\n"));
 }
 
 /** The one-part answer Search gives for `{"base": id}`: search-1.json's part, naming `id`. */
@@ -335,10 +296,6 @@ describe("choose", () => {
     const next = await answer.choose("Both");
     assert.deepEqual(next.raw, reply);
     assert.equal(next.question, ask.question);
-    await assert.rejects(
-      next.fetch({ window: "latest" }),
-      (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
-    );
     assert.equal(seen.length, 1);
   });
 
@@ -460,13 +417,13 @@ async function withSources(): Promise<Body> {
 }
 
 /** Route 5's answer for a stored edit, checked against the contract. */
-function storedDataset(status = 201) {
+function storedDataset(status = 201, id = STORED) {
   const dataset = {
-    id: STORED,
+    id,
     kind: "base",
     sentence: "Germany's ODA to Kenya.",
     latest_version: null,
-    links: { versions: `/v2/datasets/${STORED}/versions` },
+    links: { versions: `/v2/datasets/${id}/versions` },
   };
   conforms("Dataset", dataset);
   return json(dataset, status);
@@ -750,6 +707,23 @@ const parquet = [
   () => new Response(FILE.slice(), { status: 200 }),
 ] as const;
 
+const editedId = (n: number): string => `spec_8e41${String(n).padStart(28, "0")}`;
+
+/** Handlers for up to `count` requests in any order: each version and file, and each edit, the
+ *  nth stored as the dataset `editedId(n)`, whose body `edits` keeps. */
+const versionsAndEdits = (count: number, edits: unknown[] = []) =>
+  Array<(request: Seen) => Response>(count).fill((request) => {
+    if (request.url === DATASETS_V2) {
+      const body: unknown = JSON.parse(String(request.body));
+      conforms("DatasetCreateRequest", body);
+      edits.push(body);
+      return storedDataset(201, editedId(edits.length))();
+    }
+    const built = /\/datasets\/([^/]+)\/versions$/.exec(request.url);
+    if (built !== null) return json(factsOf(built[1]!), 201)();
+    return request.url === SIGNED ? parquet[1]() : parquet[0]();
+  });
+
 describe("fetch", () => {
   test("fetches the one dataset's latest version through the /v2 data path", async () => {
     const fixture = await v2Of("search-debt-stock-ken.json");
@@ -796,85 +770,58 @@ describe("fetch", () => {
     assert.deepEqual(readBack(provenance.missing), readBack(dataset.missing));
   });
 
-  test("an answer naming several datasets names the fetch of each", async () => {
-    const fixture = await v2Of("search-codes.json");
-    const { fetch, seen } = mockFetch();
-    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, null, null, [
-      "DT.TDS.MLAT.CD",
-      "DT.TDS.BLAT.CD",
-      "XX.NOPE.CD",
-    ]);
-    assert.equal(
-      String(answer).split("\n").at(-1),
-      `  Or take each answered dataset: ${PER_DATASET_FETCH}`,
-    );
-    await assert.rejects(answer.fetch({ partial: true }), (error: unknown) => {
-      assert.ok(error instanceof InvalidRequestError);
-      assert.ok(error.message.includes(PER_DATASET_FETCH));
-      return true;
-    });
-    assert.equal(seen.length, 0);
-  });
-
-  // The /v2 data path reads a dataset whole, so a fetch that narrows, converts or asks the long
-  // layout sends nothing, to /api/v1 or /v2, and a narrowing or conversion names the edit route.
-  for (const [options, edit] of [
-    [{ window: [2015, 2020] as [number, number] }, true],
-    [{ entities: { destination: ["country/NGA"] } }, true],
-    [{ facets: { unit: null } }, true],
-    [{ currency: "EUR" }, true],
-    [{ layout: "long" as const }, false],
-    [{ partyTotals: true }, false],
-    [{ onProgress: () => undefined }, false],
-  ] as const) {
+  for (const options of [{ layout: "long" as const }, { onProgress: () => undefined }]) {
     test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
       const { answer, seen } = await answerOver("search-oda-deu-ken.json");
-      await assert.rejects(answer.fetch(options), (error: unknown) => {
-        assert.ok(error instanceof InvalidRequestError);
-        assert.equal(error.code, "invalid_argument");
-        assert.equal(error.message.includes("POST /v2/datasets"), edit);
-        return true;
-      });
+      await assert.rejects(
+        answer.fetch(options),
+        (error: unknown) =>
+          error instanceof InvalidRequestError && error.code === "invalid_argument",
+      );
       assert.equal(seen.length, 0);
     });
   }
 
-  test("several datasets are refused before any request", async () => {
-    const { answer, seen } = await answerOver("probe-resubmit-candidate-chosen.json");
-    assert.equal(answer.datasets.length, 2);
-    await assert.rejects(answer.fetch(), (error: unknown) => {
-      assert.ok(error instanceof InvalidRequestError);
-      assert.equal(error.code, "invalid_argument");
-      assert.ok(error.message.includes(PER_DATASET_FETCH));
-      return true;
-    });
-    assert.equal(seen.length, 0);
-  });
-
-  test("an answer a choice settled refuses a fetch of both datasets", async () => {
+  test("stacks every dataset of an answer, one a choice settled included", async () => {
     const fixture = await v2Of("search-two-parts-candidates.json");
     const chosen = partsOf(fixture)[1]!.candidates![0]!.dataset.id;
-    const { fetch, seen } = mockFetch(answering(await describedAs(chosen)));
-    const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, "q");
+    const asked = mockFetch(answering(await describedAs(chosen)));
+    const answer = answerFromV2Body(fixture, { transport: transportOf(asked.fetch) }, "q");
     const next = await answer.choose(0);
     assert.equal(next.datasets.length, 2);
+    assert.equal(String(next).split("\n").at(-1), "  Fetch: answer.fetch()");
+    const { fetch } = mockFetch(...versionsAndEdits(6));
     const read = Answer.fromJSON(JSON.stringify(next), clientOver(transportOf(fetch)));
-    for (const settled of [next, read]) {
-      await assert.rejects(settled.fetch(), (error: unknown) => {
-        assert.ok(error instanceof InvalidRequestError);
-        assert.equal(error.code, "invalid_argument");
-        assert.ok(error.message.includes(PER_DATASET_FETCH));
-        return true;
-      });
-    }
-    assert.equal(seen.length, 1);
+    const data = await read.fetch();
+    assert.deepEqual(
+      data.members.map((member) => "spec" in member && member.spec.spec_id),
+      next.datasets,
+    );
+    assert.equal(data.question, "q");
+    assert.equal(data.rowCount, 4);
   });
 
-  test("the per-dataset fetch it prints compiles", async () => {
-    const { answer } = await answerOver("probe-resubmit-candidate-chosen.json");
-    const printed = String(answer).split("\n").at(-1)!;
-    assert.ok(printed.endsWith(`: ${PER_DATASET_FETCH}`));
-    assert.deepEqual(compileErrors(`${PER_DATASET_FETCH};`), []);
+  test("a narrowed fetch edits every dataset before it builds", async () => {
+    const edits: unknown[] = [];
+    const { answer, seen } = await answerOver(
+      "probe-resubmit-candidate-chosen.json",
+      ...versionsAndEdits(8, edits),
+    );
+    assert.equal(answer.datasets.length, 2);
+    const data = await answer.fetch({ window: [2015, 2020], partyTotals: false });
+    const window = { kind: "range", from: 2015, to: 2020 };
+    assert.deepEqual(
+      edits,
+      answer.datasets.map((base) => ({ base, set: { window } })),
+    );
+    assert.deepEqual(
+      seen.slice(0, 2).map(({ method, url }) => `${method} ${url}`),
+      [`POST ${DATASETS_V2}`, `POST ${DATASETS_V2}`],
+    );
+    assert.deepEqual(
+      data.members.map((member) => "spec" in member && member.spec.spec_id),
+      [editedId(1), editedId(2)],
+    );
   });
 
   test("a declined answer raises DeclinedError", async () => {

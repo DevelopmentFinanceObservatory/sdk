@@ -4,9 +4,45 @@
 
 The blocks on this page run in order, as cells of one notebook. Examples using the `legacy` client require the v1 API to be mounted.
 
-## Fetch a spec, narrowed
+## Narrow or edit a dataset
 
-The legacy API accepts fetch options to narrow an existing spec. With v2, put the years and places in the question before fetching the dataset.
+`dfo.fetch` and `answer.fetch` take options that change a reading without a new search. DFO stores the changed reading as a dataset of its own and builds that one:
+
+```python
+import dfo
+
+answer = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022")
+dataset = answer.datasets[0]
+
+data = dfo.fetch(
+    dataset,
+    window=(2020, 2022),
+    entities={"provider": ["country/DEU", "country/FRA"]},
+)
+```
+
+`dfo.edit` stores the changed dataset and returns its id, and builds nothing. An id is short to keep, and any number of edits can start from one dataset:
+
+```python
+constant = dfo.edit(dataset, currency="EUR", price_basis="constant", base_year=2022)
+with_totals = dfo.edit(dataset, party_totals=True)
+```
+
+An edit replaces what the call names and keeps the rest:
+
+- `window` takes `"all"`, `"latest"`, or a `(start_year, end_year)` pair of years from 1000 to 2200. `(2020, 2020)` is one year.
+- `entities` binds roles to place dcids, or to the matches `dfo.lookup.resolve` returns. The roles are `provider`, `recipient` and `place`, and `origin` and `destination` name the first two as well. None drops a role. A dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `party_totals=True`.
+- `facets` binds the `provenance`, `measurementMethod`, or `unit` axis to a ref. None picks the facets that declare no value on that axis.
+- `currency`, `price_basis` and `base_year` convert amounts, as [Fetch in another currency](#fetch-in-another-currency) describes.
+- `party_totals` keeps group totals (True) or leaves them out (False), as [Sum a column](#sum-a-column) describes.
+
+The client checks the form of each argument before any request. DFO checks the rest, such as a role the dataset does not take or a year with no exchange rate, and the error names the dataset. `answer.fetch` stores the edit of every reading before it builds any, so a refused edit builds nothing.
+
+A fetch through `/v2` takes neither `layout="long"` nor `progress`. A `/v2` table has one layout, with a `_label` column of names beside each code column, and the client shows no progress for its builds.
+
+### With the legacy API
+
+A fetch through the legacy API takes a spec:
 
 ```text
 <Dataset Gross disbursements to Ethiopia from Germany and France for official development assistance, 2020 to 2022. Current US dollars · OECD DAC2a.
@@ -39,7 +75,7 @@ print(data)
 print(data.to_pandas()[["time_period", "financingProvider_label", "value"]])
 ```
 
-Three arguments narrow a spec:
+Three arguments narrow a spec on the legacy API:
 
 - `window` takes `"all"`, `"latest"`, or a `(start_year, end_year)` pair of years from 1000 to 2200. `(2020, 2020)` is one year.
 - `entities` binds roles to place dcids, or to the matches `dfo.lookup.resolve` returns, as in `{"origin": dfo.lookup.resolve("Germany", "France")}`. A match that did not resolve raises `InvalidRequestError` before any request. The roles you name change, the spec's other roles keep their places, and a role set to None drops out. `spec.roles` lists the role keys a spec takes, each with the dcids it binds, or None for a role it leaves open: `place` for the place a measure is about, as in `{"place": ["country/NGA", "country/GHA"]}` for GDP, and `origin` and `destination` for a flow. This spec binds only `destination`, so `origin` adds the two donors and Ethiopia stays the recipient. A key the spec does not take, such as the column name `financingProvider`, raises `InvalidRequestError` before any request, and the message lists the spec's roles.
@@ -53,7 +89,7 @@ A question that leaves the donor open, such as "ODA to Ethiopia from each donor"
 
 ## Fetch in another currency
 
-Amounts arrive in the unit Search read, usually current US dollars. `currency`, `price_basis` and `base_year` ask for another, named after the row columns they set:
+Amounts arrive in the unit Search read, usually current US dollars. `currency`, `price_basis` and `base_year` ask for another, on `dfo.fetch`, `answer.fetch` and `dfo.edit`. A `/v2` table states the unit in `unit_label`. The example uses the legacy API, whose rows also hold the unit in three columns of those names:
 
 ```text
 ConversionCurrency(EUR "euros", current 2015-2022, constant 2015-2022, base 1973-2025)

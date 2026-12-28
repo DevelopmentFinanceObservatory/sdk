@@ -165,6 +165,7 @@ test("each entry point exports these names and no others", async () => {
       "Conversion",
       "ConversionCurrency",
       "DatasetId",
+      "DatasetIdFetchOptions",
       "DatasetRefJson",
       "DatasetResubmitInput",
       "DeclinedReason",
@@ -175,6 +176,7 @@ test("each entry point exports these names and no others", async () => {
       "DerivedRefMember",
       "DerivedSpec",
       "Diagnostics",
+      "EditOptions",
       "EntityChoice",
       "EntityGroup",
       "EntityGroups",
@@ -277,6 +279,7 @@ test("a client has these methods and no others", () => {
   assert.deepEqual(methods.sort(), [
     "baseUrl",
     "cite",
+    "edit",
     "fetch",
     "fileUrl",
     "history",

@@ -17,6 +17,9 @@ import type { ShareOptions, ShownFrameOptions, WriteTokenOptions } from "./datas
 import { fileUrl, pin } from "./datasets/pin.ts";
 import type { Recipe } from "./datasets/recipe.ts";
 import { fetchDataset } from "./datasets/resolve.ts";
+import { checkedSpec } from "./datasets/fetch.ts";
+import { changeOf, EDIT_OPTIONS, editedDatasets } from "./datasets/edits.ts";
+import type { EditOptions } from "./datasets/edits.ts";
 import { waitFor } from "./datasets/operation.ts";
 import { storedVersions } from "./datasets/stored-versions.ts";
 import type {
@@ -26,6 +29,7 @@ import type {
 } from "./datasets/stored-versions.ts";
 import type {
   CallOptions,
+  DatasetIdFetchOptions,
   FetchOptions,
   RecipeFetchOptions,
   RefFetchOptions,
@@ -295,9 +299,11 @@ export class Client {
    * A client built with `dataApi: "v2"` fetches a dataset id, a `spec_` id of either identity
    * version or an `ops_` id, through the `/v2` data path: the version request with
    * `Prefer: wait`, the job it hands back when the build outlasts the wait, and the version's
-   * Parquet file, whose `_label` columns name the codes. It returns a Dataset of one member in the frame layout, made from the
-   * version's facts and the Parquet, and takes `strict`, `timeout` and `signal` alone. A
-   * `/api/v1` client refuses a dataset id.
+   * Parquet file, whose `_label` columns name the codes. It returns a Dataset of one member in
+   * the frame layout, made from the version's facts and the Parquet. A narrowing, a conversion or
+   * `partyTotals` first stores an edit of the dataset, as `client.edit` does, and the member is
+   * the edited dataset. The fetch refuses `layout: "long"`, `latest` and `onProgress`. A `/api/v1`
+   * client refuses a dataset id.
    *
    * A share, or the URL of its page or embed such as `https://developmentfinance.org/s/k3Qx8vTa`,
    * reads the frame its slot shows now, or with `asOf` the one it showed then, in the frame
@@ -340,6 +346,10 @@ export class Client {
   fetch(target: Recipe, options?: RecipeFetchOptions): Promise<Dataset>;
   fetch(target: Share | ShareUrl, options?: ShareFetchOptions): Promise<Dataset>;
   fetch(
+    target: `spec_${string}` | `ops_${string}`,
+    options?: DatasetIdFetchOptions,
+  ): Promise<Dataset>;
+  fetch(
     target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
     options?: Pick<CallOptions, "signal" | "timeout" | "strict">,
   ): Promise<Dataset>;
@@ -348,6 +358,46 @@ export class Client {
     options: FetchOptions = {},
   ): Promise<Dataset> {
     return fetchDataset(this.#transport, target, options, withEntityDcids);
+  }
+
+  /**
+   * Stores an edit of a `/v2` dataset and returns the edited dataset's id, which `client.fetch`
+   * takes. Nothing is built:
+   * `await client.edit(dataset, { window: [2015, 2020], currency: "EUR" })`.
+   *
+   * The edit replaces what the call names and keeps the rest of the dataset's definition, and one
+   * that changes nothing returns the id of the dataset itself. The roles of `entities` are
+   * `provider`, `recipient` and `place`; `origin` and `destination` name the first two as well.
+   * null drops a role, and the edited dataset holds a row for each provider or recipient, without
+   * group totals unless `partyTotals` is true.
+   *
+   * @param dataset - A dataset id, such as one of `answer.datasets`, or a spec that holds one.
+   * @throws {InvalidRequestError} The call names no change, an option is malformed, `dataset` is
+   *   not a dataset id, or the client reads `/api/v1` (`invalid_argument`); no request is sent.
+   *   The server refused the edit, such as a dcid no node has, or a conversion it has no rates
+   *   for (`rate_coverage_gap`); the error's `alternatives` hold the edits that serve.
+   * @throws {NotFoundError} DFO does not know the dataset.
+   * @throws {DfoError} The server refused a request.
+   */
+  async edit(
+    dataset: Spec | `spec_${string}` | `ops_${string}`,
+    options: EditOptions,
+  ): Promise<`spec_${string}`> {
+    const { timeout, signal, ...given } = checkOptions(EDIT_OPTIONS, options);
+    const change = changeOf(withEntityDcids(given));
+    if (change === null) {
+      throw clientError("invalid_argument", {
+        detail:
+          "An edit names a change: window, entities, facets, currency with priceBasis and " +
+          "baseYear, or partyTotals.",
+      });
+    }
+    const id = typeof dataset === "string" ? dataset : checkedSpec(dataset).spec_id;
+    const [edited] = await editedDatasets(this.#transport, [id], change, {
+      deadline: this.#transport.callDeadline(timeout),
+      signal,
+    });
+    return edited!;
   }
 
   /**

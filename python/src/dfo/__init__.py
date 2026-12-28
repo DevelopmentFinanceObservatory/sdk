@@ -8,6 +8,9 @@ which `to_json()` gives as JSON text and `Provenance.from_json` reads
 back. `Client` and `AsyncClient` carry the same calls for one configuration
 each.
 
+`dfo.edit(dataset, window=..., entities=..., currency=...)` stores a changed copy of a
+dataset's definition and returns its id, which `dfo.fetch` takes.
+
 `dfo.pin(data)` keeps a Dataset's versions fetchable with no time limit,
 `dfo.file_url(member)` links to a pinned member's file for any HTTP client, and
 `dfo.latest_year(offset)` names a year DFO settles each time an operation runs.
@@ -29,6 +32,7 @@ from dfo._client.client import AsyncClient
 from dfo._client.default import (
     cite,
     configure,
+    edit,
     fetch,
     file_url,
     history,
@@ -67,6 +71,7 @@ __all__ = [
     "cards",
     "cite",
     "configure",
+    "edit",
     "errors",
     "fetch",
     "file_url",

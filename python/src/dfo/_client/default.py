@@ -413,6 +413,38 @@ def fetch(
     )
 
 
+def edit(
+    dataset: Spec | str,
+    /,
+    *,
+    window: Window | None = None,
+    entities: Entities | None = None,
+    facets: Mapping[str, str | None] | None = None,
+    currency: str | None = None,
+    price_basis: PriceBasis | None = None,
+    base_year: int | None = None,
+    party_totals: bool | None = None,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> str:
+    """Store an edit of a `/v2` dataset with the default client and return the
+    edited dataset's id, which `fetch` takes.
+
+    Takes `Client.edit`'s arguments, such as `window=(2015, 2023)`,
+    `entities={"recipient": ["country/NGA"]}` and `currency="EUR"`.
+    """
+    return default_client().edit(
+        dataset,
+        window=window,
+        entities=entities,
+        facets=facets,
+        currency=currency,
+        price_basis=price_basis,
+        base_year=base_year,
+        party_totals=party_totals,
+        timeout=timeout,
+    )
+
+
 def keep(data: Dataset | DatasetRef, /) -> Card:
     """Keep the exact version in an unpublished source component."""
     return default_client().keep(data)

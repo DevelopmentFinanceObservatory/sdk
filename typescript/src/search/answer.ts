@@ -12,13 +12,7 @@
 import { answerJson, readAnswerJson, V2_FORMAT_VERSION, v2AnswerJson } from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
 import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
-import {
-  answerText,
-  declinedText,
-  incompleteMessage,
-  PER_DATASET_FETCH,
-  readingHints,
-} from "./answer-text.ts";
+import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
 import { choiceInput, gapNamed, onlyChoice, pick } from "./choices.ts";
 import type { ChoiceKey } from "./choices.ts";
 import { sourceRequest } from "./sources.ts";
@@ -48,7 +42,8 @@ import { definiteParts, isKnownPart, partSentence, partText } from "../core/part
 import type { DefinitePart, KnownPart, Part } from "../core/parts.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { checkedConversion, fetchConverted } from "../datasets/convert.ts";
-import { fetchVersion } from "../datasets/v2.ts";
+import { changeOf, editedDatasets } from "../datasets/edits.ts";
+import { fetchVersions } from "../datasets/v2.ts";
 import type { Conversion } from "../datasets/convert.ts";
 import { withEntityDcids } from "./lookup-results.ts";
 import { askedCode, checkReply, codeGap } from "./structured.ts";
@@ -215,21 +210,6 @@ const FOLLOW_OPTIONS = declareOptions<FollowOptions>("answer.follow", {
   timeout: true,
   part: true,
 });
-
-/** The keys `answer.fetch` takes of an answer from `/v2/search/resolve`, whatever their value.
- *  It also takes `layout: "frame"` and `partyTotals: false`. */
-const V2_FETCH_OPTIONS: ReadonlySet<string> = new Set(["partial", "strict", "timeout", "signal"]);
-
-/** The `answer.fetch` options that narrow or convert a reading, which on a `/v2` answer an edit
- *  posted to `POST /v2/datasets` does instead. */
-const V2_NARROWING: ReadonlySet<string> = new Set([
-  "window",
-  "entities",
-  "facets",
-  "currency",
-  "priceBasis",
-  "baseYear",
-]);
 
 /** The keys `answer.fetch` takes. */
 const ANSWER_FETCH_OPTIONS = declareOptions<AnswerFetchOptions>("answer.fetch", {
@@ -524,22 +504,18 @@ export class Answer {
    * const table = await answer.fetch({ currency: "EUR", priceBasis: "constant", baseYear: 2022 });
    * ```
    *
-   * An answer from `/v2/search/resolve` fetches the latest version of its one dataset through
-   * the `/v2` data path, as `client.fetch` fetches a dataset id, and returns it in the frame
-   * layout.
-   *
-   * The `/v2` data path reads a dataset whole. A fetch of a `/v2` answer that names several
-   * datasets, or that passes `window`, `entities`, `facets`, `currency`, `priceBasis`,
-   * `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, is refused before any request:
-   * fetch each dataset with `client.fetch(dataset)`, and narrow or convert one with
-   * an edit posted to `POST /v2/datasets`.
+   * An answer from `/v2/search/resolve` fetches the latest version of each of its datasets
+   * through the `/v2` data path, in the frame layout. When the call narrows, converts or keeps
+   * party totals, each dataset is first edited in one request, `POST /v2/datasets`, and every
+   * edit is stored before any fetch, so a refused edit builds nothing. A dropped party role
+   * leaves out its group totals unless `partyTotals` keeps them. The fetch takes neither
+   * `layout: "long"` nor `onProgress`.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `AnswerFetchOptions`, a
    *   narrowing breaks its rule, names a role a reading does not take, which names each
    *   reading's roles, or holds a `Match` that did not resolve, or a conversion option breaks
    *   its rule, before any request (`invalid_argument`). An answer from `/v2/search/resolve`
-   *   names several datasets or is asked to narrow, convert, take the `long` layout, party totals
-   *   or progress, before any request (`invalid_argument`).
+   *   is asked for the `long` layout or progress, before any request (`invalid_argument`).
    * @throws {DeclinedError} Search declined the question or answered with the catalogue.
    * @throws {IncompleteAnswerError} A part has no reading and `partial` is false, or no part has
    *   one.
@@ -552,7 +528,7 @@ export class Answer {
    */
   async fetch(options: AnswerFetchOptions = {}): Promise<Dataset> {
     const checked = checkOptions(ANSWER_FETCH_OPTIONS, options);
-    if (this.#v2) return this.#fetchV2(checked);
+    if (this.#v2) return this.#fetchV2(withEntityDcids(checked));
     const { partial, window, entities, facets, currency, priceBasis, baseYear, ...fetchOptions } =
       withEntityDcids(checked);
     const request = checkedConversion({ currency, priceBasis, baseYear }, facets);
@@ -565,7 +541,7 @@ export class Answer {
     const members = this.#members;
     if (this.gaps.length > 0 && (partial !== true || members.length === 0)) {
       throw clientError("answer_incomplete", {
-        detail: incompleteMessage(this, this.#codes, this.#v2),
+        detail: incompleteMessage(this, this.#codes),
         traceId: this.traceId,
         answer: this,
         gaps: this.gaps,
@@ -591,38 +567,37 @@ export class Answer {
     return fetchConverted(this.#context.transport, members, fetching, request, build);
   }
 
-  /** `fetch` for an answer from `/v2/search/resolve`: its one dataset's latest version whole,
-   *  refused before any request for several datasets or an option the `/v2` data path does not
-   *  serve. */
+  /** `fetch` for an answer from `/v2/search/resolve`: the latest version of each dataset, each
+   *  first edited when the call narrows or converts it. */
   async #fetchV2(options: AnswerFetchOptions): Promise<Dataset> {
-    checkedConversion(
-      { currency: options.currency, priceBasis: options.priceBasis, baseYear: options.baseYear },
-      options.facets,
-    );
-    const passed = Object.entries(options).flatMap(([name, value]) =>
-      value === undefined ||
-      V2_FETCH_OPTIONS.has(name) ||
-      (name === "layout" && value === "frame") ||
-      (name === "partyTotals" && value === false)
-        ? []
-        : [name],
-    );
+    // `partyTotals: false` is the default, which each dataset already states.
+    const change = changeOf({ ...options, partyTotals: options.partyTotals || undefined });
     if (this.kind !== "resolution") {
       throw clientError("answer_declined", {
         detail: declinedText(this.kind, this.reason),
         traceId: this.traceId,
       });
     }
-    const { datasets } = this;
-    if (this.gaps.length > 0 && (options.partial !== true || datasets.length === 0)) {
+    if (this.gaps.length > 0 && (options.partial !== true || this.datasets.length === 0)) {
       throw clientError("answer_incomplete", {
-        detail: incompleteMessage(this, this.#codes, this.#v2),
+        detail: incompleteMessage(this, this.#codes),
         traceId: this.traceId,
         answer: this,
         gaps: this.gaps,
       });
     }
-    if (passed.length > 0 || datasets.length > 1) throw this.#v2FetchRefusal(passed);
+    const passed = [
+      options.layout !== undefined && options.layout !== "frame" && "layout",
+      options.onProgress !== undefined && "onProgress",
+    ].filter((name) => name !== false);
+    if (passed.length > 0) {
+      throw clientError("invalid_argument", {
+        detail:
+          `The fetch of an answer from /v2/search/resolve takes no ${passed.join(" or ")}. Its ` +
+          "table is in the frame layout, with a _label column of names beside each code column.",
+        traceId: this.traceId,
+      });
+    }
     const hints = readingHints(this, { departures: true });
     if (hints.length > 0) {
       const warning = new SearchWarning(
@@ -633,45 +608,23 @@ export class Answer {
       if (options.strict === true) throw warning;
       (this.#context.onWarning ?? emitWarning)(warning);
     }
-    return fetchVersion(this.#context.transport, datasets[0]!, {
-      strict: options.strict,
-      timeout: options.timeout,
-      signal: options.signal,
-      missing: this.gaps,
-      question: this.question,
-    });
-  }
-
-  /** The refusal of a fetch of this `/v2` answer that names several datasets or passes the
-   *  options `passed`, which the `/v2` data path does not serve. */
-  #v2FetchRefusal(passed: readonly string[]) {
-    const { datasets } = this;
-    const reasons: string[] = [];
-    if (datasets.length > 1) {
-      reasons.push(
-        `This answer from /v2/search/resolve names ${datasets.length} datasets, and fetch ` +
-          `reads one; fetch each dataset: ${PER_DATASET_FETCH}.`,
-      );
-    }
-    if (passed.length > 0) {
-      reasons.push(
-        "The /v2 data path reads a dataset whole, so the fetch of an answer from " +
-          `/v2/search/resolve takes no ${passed.join(", ")}.`,
-      );
-    }
-    if (passed.some((name) => V2_NARROWING.has(name))) {
-      reasons.push(
-        "Narrow or convert a dataset with an edit posted to POST /v2/datasets, then fetch the " +
-          "dataset id it returns.",
-      );
-    }
-    return clientError("invalid_argument", { detail: reasons.join(" "), traceId: this.traceId });
+    const { transport } = this.#context;
+    const call = { deadline: transport.callDeadline(options.timeout), signal: options.signal };
+    const datasets =
+      change === null
+        ? this.datasets
+        : await editedDatasets(transport, this.datasets, change, call);
+    return fetchVersions(
+      transport,
+      datasets.map((dataset) => ({ dataset })),
+      { ...call, strict: options.strict, missing: this.gaps, question: this.question },
+    );
   }
 
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is
    *  missing and the calls that settle it. */
   toString(): string {
-    return answerText(this, this.#codes, this.#v2);
+    return answerText(this, this.#codes);
   }
 
   /** Node's `console.log` and `util.inspect` show the answer as `String(answer)` does. */

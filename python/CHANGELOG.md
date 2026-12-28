@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `dfo.edit(dataset, ...)` stores a changed copy of a `/v2` dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year` and `party_totals`.
+- `answer.fetch` of a `/v2` answer that names several datasets returns them stacked in one table, one member per dataset, as a `/api/v1` answer does.
+- `answer.fetch` and `dfo.fetch` on `/v2` take `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year` and `party_totals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
+- `/v2` serves no form of two fetch options, so a `/v2` fetch refuses them with `InvalidRequestError` (`invalid_argument`) before any request: `layout="long"`, because a `/v2` table has one layout with names in `_label` columns, and `progress`, because the client reports no progress for a `/v2` build.
+
 ### Fixed
 
 - `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
@@ -72,7 +79,7 @@ A `/v2` answer checks a part asked by a series code against the part's `names` o
 
 In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
 
-`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`, `party_totals` or `progress`, or of an answer whose parts name several datasets, raises `InvalidRequestError` (`invalid_argument`) before any request. The message names `[client.fetch(dataset) for dataset in answer.datasets]`, with `await` on `AsyncAnswer`, as `print(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.to_json()` writes no `v1_request`, and `Answer.from_json` refuses one with `FormatError` (`format_invalid`).
+`answer.to_json()` writes no `v1_request`, and `Answer.from_json` refuses one with `FormatError` (`format_invalid`).
 
 A `/v2` answer that `choose` or `follow` builds by replacing one part of several keeps the top-level `release` when Search's reply names the same one, and keeps `as_of` when the day matches too. A reply read against another release raises `choice_invalid`; replacing the only part takes the reply's `release` and `as_of`.
 
