@@ -29,6 +29,10 @@ that does not decode or breaks off, a `Location` that is no URL), the body is
 checked only where the double gave it whole. A redirect or refusal past the
 client's size limit keeps no body, which is a `body_too_large` violation.
 
+The body of each component write the client sends is checked too, by media type
+and against the operation's request schema, so a double cannot accept a body the
+API refuses. No marker exempts a request.
+
 A test that serves a reply off the contract on purpose (a status or enum value
 the client must tolerate, a malformed body, a truncated reply) carries
 `@pytest.mark.off_contract("<reason>", paths=(...))`, naming the requests it
@@ -230,6 +234,53 @@ def check(  # noqa: PLR0911 - one return per step of the check
     return [violation(operation_id, kind, detail) for kind, detail in found]
 
 
+def check_request(
+    method: str,
+    path: str,
+    headers: httpx2.Headers | Mapping[str, str],
+    body: bytes,
+    *,
+    contract: Contract | None = None,
+) -> list[Violation]:
+    """Every way the body of `method path`, a write under `/v2/components`, breaks
+    the request schema of `contract`, by default the strict one, an absent body the
+    operation requires included. Any other request gives no violations."""
+    contract = contract or strict_contract()
+    if (scoped := contract_path(path)) is None:
+        return []
+    matched = contract.match(scoped)
+    if matched is None or not matched[0].startswith("/v2/components"):
+        return []
+    template, item = matched
+    operation = item.get(method.lower())
+    if not isinstance(operation, Mapping) or "requestBody" not in operation:
+        return []
+    operation_id = operation.get("operationId") or f"{method.upper()} {template}"
+    declared = contract.resolve(operation["requestBody"])
+    content = declared["content"]
+    media = _media_type(httpx2.Headers(headers))
+    if not body:
+        required = declared.get("required")
+        found = [("request_body_missing", template)] if required else []
+    elif media not in content:
+        found = [("request_content_type", f"{media}; declared: {', '.join(content)}")]
+    else:
+        try:
+            instance = json.loads(body)
+        except ValueError as error:
+            found = [("request_not_json", str(error))]
+        else:
+            validator = contract.validator(content[media]["schema"])
+            found = [
+                ("request_schema", f"{error.json_path}: {_explain(error)}")
+                for error in validator.iter_errors(instance)
+            ][:_MAX_SCHEMA_ERRORS]
+    return [
+        Violation(operation_id, 0, kind, detail, method.upper(), path)
+        for kind, detail in found
+    ]
+
+
 def _header_violations(
     contract: Contract, entry: Mapping[str, Any], headers: httpx2.Headers, status: int
 ) -> list[tuple[str, str]]:
@@ -397,6 +448,15 @@ class Collector:
         self.live = live
         self.checked = self.exempted = 0
 
+    def record_request(self, request: httpx2.Request) -> None:
+        """Check the body `request` sends. No exemption applies to it."""
+        if not self.live:
+            self.violations.extend(
+                check_request(
+                    request.method, request.url.path, request.headers, request.content
+                )
+            )
+
     def record(
         self,
         method: str,
@@ -504,6 +564,7 @@ def _receiving(send: Any) -> Any:
         async def async_send(
             self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
         ) -> httpx2.Response:
+            COLLECTOR.record_request(request)
             try:
                 response = await send(self, request, *args, **kwargs)
             except BaseException:
@@ -517,6 +578,7 @@ def _receiving(send: Any) -> Any:
     def sync_send(
         self: Any, request: httpx2.Request, *args: Any, **kwargs: Any
     ) -> httpx2.Response:
+        COLLECTOR.record_request(request)
         try:
             response = send(self, request, *args, **kwargs)
         except BaseException:

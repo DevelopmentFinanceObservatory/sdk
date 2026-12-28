@@ -57,11 +57,11 @@ for (const validator of [tag, "", 'W/"weak"']) {
             status: 308,
             headers: { location: `/v2/components/${page}` },
           });
-        assert.equal(url.pathname, `/v2/components/${page}`);
-        if (request.method === "PATCH") {
+        if (request.method === "POST") {
+          assert.equal(url.pathname, `/v2/components/${page}/fix`);
           assert.equal(request.headers.get("if-match"), tag);
-          assert.equal(request.headers.get("content-type"), "application/merge-patch+json");
-          assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
+          assert.equal(request.headers.get("content-type"), "application/json");
+          assert.deepEqual(await request.json(), { require_snapshot: true });
           return componentReply({
             id: page,
             kind: "page",
@@ -70,6 +70,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
             live: false,
           });
         }
+        assert.equal(url.pathname, `/v2/components/${page}`);
         if (!url.searchParams.has("expand"))
           assert.equal(request.headers.get("accept-encoding"), "identity");
         const read = componentReply(
@@ -104,7 +105,7 @@ for (const validator of [tag, "", 'W/"weak"']) {
       assert.deepEqual(share.dataUrls, [
         `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=2`,
       ]);
-      assert.deepEqual(methods, ["GET", "GET", "PATCH", "GET"]);
+      assert.deepEqual(methods, ["GET", "GET", "POST", "GET"]);
     } else {
       await assert.rejects(() => sdk.snapshot(old), ContractError);
       assert.deepEqual(methods, ["GET", "GET"]);
@@ -203,10 +204,9 @@ for (const phase of [
           calls.push("POST");
           assert.deepEqual(body, {
             kind: "page",
-            items: [card, second],
-            snapshot: [
-              { revision: 1, version: latest },
-              { revision: 1, version: earlier },
+            items: [
+              { from: card, revision: 1, saved: true },
+              { from: second, revision: 1, saved: true },
             ],
           });
           return componentReply(
@@ -289,9 +289,10 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
           projection === "malformed"
             ? offContract("a page item that is not a component id", response)
             : response;
-        if (request.method === "PATCH") {
+        if (request.method === "POST") {
+          assert.equal(url.pathname, `/v2/components/${page}/fix`);
           assert.equal(request.headers.get("if-match"), tag);
-          assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
+          assert.deepEqual(await request.json(), { require_snapshot: true });
           return malformed(componentReply(saved));
         }
         if (url.searchParams.get("expand") === "items") {
@@ -335,7 +336,7 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
         `${base}/s/${page}/data.csv?page_revision=2&component_id=${card}&revision=1&content_version=${latest}&slot=2`,
       ]);
     } else await assert.rejects(() => sdk.snapshot(target), ContractError);
-    assert.deepEqual(methods, ["GET", "PATCH", "GET"]);
+    assert.deepEqual(methods, ["GET", "POST", "GET"]);
   });
 }
 
@@ -351,9 +352,10 @@ test("explicit snapshot surfaces a rejected fix without readback", async () => {
           { tag },
         );
       }
-      assert.equal(request.method, "PATCH");
+      assert.equal(request.method, "POST");
+      assert.equal(new URL(request.url).pathname, `/v2/components/${page}/fix`);
       assert.equal(request.headers.get("if-match"), tag);
-      assert.deepEqual(await request.json(), { fix: true, require_snapshot: true });
+      assert.deepEqual(await request.json(), { require_snapshot: true });
       return v2Problem("request_invalid");
     },
     { componentApi: "v2" },
@@ -367,7 +369,7 @@ test("explicit snapshot surfaces a rejected fix without readback", async () => {
       return true;
     },
   );
-  assert.deepEqual(methods, ["GET", "PATCH"]);
+  assert.deepEqual(methods, ["GET", "POST"]);
 });
 
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {

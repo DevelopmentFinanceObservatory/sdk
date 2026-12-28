@@ -10,6 +10,7 @@ import { test } from "node:test";
 import { Client, clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
 import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
+import { Card as StoredCard } from "../src/datasets/publication.ts";
 import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import {
   DfoDeprecationWarning,
@@ -54,9 +55,7 @@ type Body = {
   items?: string[];
   published?: boolean;
   title?: string;
-  snapshot?: unknown;
   source?: { dataset: string; version?: string };
-  fix?: boolean;
   revisions?: unknown[];
 };
 type Fault = "none" | "lost" | "garbled" | "shapeless" | "full" | "undrawn" | keyof typeof REFUSALS;
@@ -87,16 +86,19 @@ const unreadable = (response: Response): Response =>
  * answers.
  *
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
- * `PATCH page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
+ * `PATCH page`, `FIX page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
  * `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer what the
  * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
  * a component in `undrawable` answers a problem whose `current` a withdrawal takes, and an
- * expanded page shows one in `oversized` as its id alone. Each request takes `delay` milliseconds.
+ * expanded page shows one in `oversized` as its id alone. A page create
+ * that saves a card in `foreign`, another owner's, puts a copy of it at `copyRevision` on the page. Each request takes `delay` milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
   readonly fixed = new Set<string>();
   readonly withdrawn = new Set<string>();
+  readonly foreign = new Set<string>();
+  copyRevision = 1;
   readonly undrawable = new Set<string>();
   readonly oversized = new Set<string>();
   readonly versions = new Map<string, () => Response>();
@@ -153,15 +155,16 @@ class PageServer {
       this.calls.push(`${request.method} version`);
       return this.versions.get(url.pathname)!();
     }
-    const id = url.pathname.split("/").at(-1)!;
+    const [id = "", action] = url.pathname.replace(/^\/v2\/components\/?/, "").split("/");
+    const method = action === "fix" ? "FIX" : request.method;
     const text = await request.text();
     const sent = (text === "" ? {} : JSON.parse(text)) as Body;
-    const kind = request.method === "POST" ? sent.kind : this.bodies.get(id)?.kind;
+    const kind = method === "POST" ? sent.kind : this.bodies.get(id)?.kind;
     const expand = url.searchParams.has("expand");
-    const call = `${request.method} ${expand ? "expand" : kind === "page" ? "page" : "card"}`;
+    const call = `${method} ${expand ? "expand" : kind === "page" ? "page" : "card"}`;
     this.calls.push(call);
     const key = request.headers.get("idempotency-key") ?? "";
-    if (request.method === "POST") this.keys.push([call, key]);
+    if (method === "POST") this.keys.push([call, key]);
     if (this.refusal?.call === call) return v2Problem(this.refusal.code);
     const fault = this.faults[call]?.shift();
     if (fault !== undefined && fault in REFUSALS) {
@@ -169,7 +172,7 @@ class PageServer {
       return problem(status, code);
     }
     const answer =
-      request.method === "POST" ? this.#create(key, sent) : this.#answer(request, id, sent, expand);
+      method === "POST" ? this.#create(key, sent) : this.#answer(request, method, id, sent, expand);
     if (fault === "lost") throw new TypeError("the connection closed");
     if (fault === "full") return problem(503, "capacity_exhausted");
     if (fault === "undrawn")
@@ -191,14 +194,28 @@ class PageServer {
       replay.headers.set("location", `/v2/components/${held.id}`);
       return replay;
     }
+    // A page holds ids, however its create stated each item.
+    const stated: (string | { from: string })[] | undefined = sent.items;
+    const items = stated?.map((item) => this.#placed(item));
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     this.created.set(key, { sent: JSON.stringify(sent), id });
-    this.bodies.set(id, { ...sent, id, revision: 1 });
-    if (sent.snapshot !== undefined) this.fixed.add(id);
+    this.bodies.set(id, { ...sent, ...(items && { items }), id, revision: 1 });
+    if (stated?.some((item) => typeof item !== "string")) this.fixed.add(id);
     return componentReply(this.#stored(id), { status: 201 });
   }
 
-  #answer(request: Request, id: string, sent: Body, expand: boolean): Response {
+  /** The id a new page holds for `item`. */
+  #placed(item: string | { from: string }): string {
+    if (typeof item === "string") return item;
+    if (!this.foreign.has(item.from)) return item.from;
+    const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
+    const original = this.bodies.get(item.from)!;
+    const source = { ...original.source!, version: latest };
+    this.bodies.set(id, { ...original, id, revision: this.copyRevision, source });
+    return id;
+  }
+
+  #answer(request: Request, method: string, id: string, sent: Body, expand: boolean): Response {
     if (this.withdrawn.has(id)) return problem(410, "component_withdrawn");
     if (request.method === "PATCH") this.beforePatch?.(id);
     const body = this.bodies.get(id)!;
@@ -217,7 +234,7 @@ class PageServer {
       return componentReply({ ...this.#stored(id), withdrawn: true });
     }
     body.revision += 1;
-    if (sent.fix) this.fixed.add(id);
+    if (method === "FIX") this.fixed.add(id);
     if (sent.items) body.items = sent.items;
     return componentReply(this.#stored(id));
   }
@@ -232,7 +249,6 @@ class PageServer {
   #plain(id: string): Record<string, unknown> {
     const body = this.bodies.get(id)!;
     const shown = { created_at: since, ...body };
-    delete shown.snapshot; // a read shows no snapshot member
     if (body.kind === "page")
       return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
     const { dataset, version = latest } = body.source!;
@@ -279,6 +295,56 @@ test("a lost reply leaves one page and a second share makes another", async () =
   const second = await client.share(card, { latest: true });
   assert.deepEqual(server.pages, [first.id, second.id]);
 });
+
+/** A card another owner holds, at its second revision. */
+async function theirCard(server: PageServer, client: Client): Promise<Card> {
+  const card = await client.cards.line(stored);
+  server.foreign.add(card.id);
+  server.bodies.get(card.id)!.revision = 2;
+  const { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken } = card;
+  const fields = { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken };
+  return new StoredCard({ ...fields, revision: 2 });
+}
+
+test("a snapshot of another's card saves a copy that unshare withdraws", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const theirs = await theirCard(server, client);
+  const mine = await client.cards.bar(stored);
+  const saved = await client.share([theirs, mine, theirs], { latest: false });
+  const [page = ""] = server.pages;
+  const [first = "", kept, second = ""] = server.bodies.get(page)!.items!;
+  assert.equal(kept, mine.id);
+  assert.equal(new Set([first, second, theirs.id]).size, 3);
+  assert.deepEqual(
+    saved.dataUrls.map((url) => {
+      const query = new URL(url).searchParams;
+      return [query.get("component_id"), query.get("revision")];
+    }),
+    [
+      [first, "1"],
+      [mine.id, "1"],
+      [second, "1"],
+    ],
+  );
+  await client.unshare(saved);
+  assert.deepEqual(server.withdrawn, new Set([page, first, second]));
+});
+
+for (const failing of ["read", "check"] as const) {
+  test(`a failed snapshot names the copy it left (${failing})`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const theirs = await theirCard(server, client);
+    if (failing === "read") server.faults["GET expand"] = ["busy", "busy", "busy"];
+    else server.copyRevision = 2;
+    const { message } = await failure(client.share(theirs, { latest: false }));
+    const [page = ""] = server.pages;
+    const [copy = ""] = server.bodies.get(page)!.items!;
+    assert(message.includes(`may still be published: ${copy}.`), message);
+    assert(!message.includes(theirs.id), message);
+  });
+}
 
 test("each component keeps its own key across retries", async () => {
   const server = new PageServer();
@@ -696,7 +762,7 @@ const failing: ["share" | "replace" | "snapshot" | "unshare", string, Fault[], n
   ["replace", "PATCH page", ["lost", "lost", "lost"], 3],
   ["replace", "PATCH page", ["shapeless"], 3],
   ["replace", "PATCH page", ["forbidden"], 3],
-  ["snapshot", "PATCH page", ["lost", "lost", "lost"], 1],
+  ["snapshot", "FIX page", ["lost", "lost", "lost"], 1],
   ["snapshot", "GET expand", ["busy", "busy", "busy"], 1],
   ["unshare", "DELETE card", ["busy", "busy", "busy"], 1],
 ];
@@ -725,7 +791,7 @@ for (const [call, request, faults, left] of failing) {
     assert.equal(message.includes("unshare again"), call === "unshare", message);
     assert.equal(
       message.includes(`DFO may have changed the page ${live.id} at ${live.url}`),
-      request === "PATCH page" && faults[0] !== "forbidden",
+      (request === "PATCH page" || request === "FIX page") && faults[0] !== "forbidden",
       message,
     );
     assert.equal(
@@ -745,7 +811,7 @@ for (const code of NEVER_RETRIED) {
     ["share", "POST card"],
     ["share", "POST page"],
     ["replace", "PATCH page"],
-    ["snapshot", "PATCH page"],
+    ["snapshot", "FIX page"],
     ["snapshot", "GET expand"],
   ] as const) {
     test(`${call} sends a ${request} once when its code ${code} forbids a retry`, async () => {

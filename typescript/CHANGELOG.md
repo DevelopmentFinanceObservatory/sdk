@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- `share` with `latest: false` on a `/v2` client states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
+- `snapshot` on a `/v2` client sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every `/v2` snapshot of a page failed with `request_invalid`.
 - `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
 - `storedVersions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `dataApi: "v1"` it sends the same single request as before.
 

@@ -242,7 +242,7 @@ const TITLE_LIMIT = 120; // the most characters a create takes in a title
 /** The length of `text` in Unicode characters, as the server counts it. */
 const characters = (text: string): number => Array.from(text).length;
 
-type SnapshotDrawing = { revision: number; version: string };
+type SnapshotDrawing = { revision: number; version: string; dataset: string };
 
 function checkPage(page: Component, expected: readonly unknown[]): void {
   const actual = items(page);
@@ -271,11 +271,11 @@ function drawnVersion(item: Component): unknown {
   return drawn ?? source;
 }
 
-/** The live copies of cards `shareV2` made for each page, which `withdrawV2` withdraws. A Share
+/** The copies of cards `shareV2` made for each page, which `withdrawV2` withdraws. A Share
  *  that a replace or a snapshot of another returned holds the same list. */
 const copiesMade = new WeakMap<Share, string[]>();
 
-/** The ids of the live copies made for the page of `target`, which only a `Share` knows. */
+/** The ids of the copies made for the page of `target`, which only a `Share` knows. */
 const copiesOf = (target: unknown): string[] =>
   (target instanceof Share ? copiesMade.get(target) : undefined) ?? [];
 
@@ -355,22 +355,28 @@ function datasetIdOf(source: unknown): string | undefined {
 
 /**
  * Changes one page and returns it, and adds to `left` that DFO may have changed it when the request
- * throws and may have landed.
+ * throws and may have landed. `payload` is a merge patch of the page, or with `fix` the body of its
+ * fix.
  */
 async function change(
   transport: Transport,
   { page, tag }: { page: Component; tag: string },
-  patch: Record<string, unknown>,
+  payload: Record<string, unknown>,
   left: string[],
   deadline: number,
+  fix = false,
 ): Promise<Component> {
   const url = pageUrl(transport, page.id);
   try {
     const { body } = await transport.request({
-      url: `${base(transport)}/components/${page.id}`,
-      method: "PATCH",
-      headers: { ...EDITABLE, "if-match": tag, "content-type": "application/merge-patch+json" },
-      json: patch,
+      url: `${base(transport)}/components/${page.id}${fix ? "/fix" : ""}`,
+      method: fix ? "POST" : "PATCH",
+      headers: {
+        ...EDITABLE,
+        "if-match": tag,
+        "content-type": fix ? "application/json" : "application/merge-patch+json",
+      },
+      json: payload,
       deadline,
     });
     return written(body);
@@ -416,7 +422,7 @@ const notReplaceable = (id: string): InvalidRequestError =>
  * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished, has a newer
  *   revision, or has a title its live copy cannot take (`invalid_argument`); or `replace` names a
  *   page that is not live (`share_not_replaceable`).
- * @throws {DfoError} Whatever a write threw. The message names the live copies of cards this call
+ * @throws {DfoError} Whatever a write threw. The message names the copies of cards this call
  *   published before it, and says when DFO may hold a component whose id the client
  *   never saw or may have changed the page. An error that is not a `DfoError`, such as one the
  *   caller's own warning handler throws, gets no added text.
@@ -466,7 +472,7 @@ export async function shareV2(
       const version = drawnVersion(item);
       if (typeof version !== "string" || !VERSION.test(version))
         return invalid("The card names no exact v2 version to freeze.");
-      drawings.push({ revision: item.revision, version });
+      drawings.push({ revision: item.revision, version, dataset: sourceDataset });
     }
     chosen.push({ item, copied, dataset: sourceDataset });
   }
@@ -522,14 +528,49 @@ async function publish(
       true,
       copies,
     );
-  const state = { kind: "page", items: selected, ...(drawings ? { snapshot: drawings } : {}) };
+  // A snapshot saves each card at its revision and at the version it draws now.
+  const placed = drawings
+    ? drawings.map(({ revision }, index) => ({ from: selected[index], revision, saved: true }))
+    : selected;
+  const state = { kind: "page", items: placed };
   const page = await makeSeen(transport, state, "the page", left, deadline);
   const url = pageUrl(transport, page.id);
   left.push(
     `DFO published the page ${page.id} at ${url} before this error. Its owner can take it ` +
       `down with client.unshare("${url}").`,
   );
+  if (drawings !== undefined) {
+    const savedCopies = serverCopies(page, selected);
+    copies.push(...savedCopies);
+    made.push(...savedCopies);
+  }
   return await createdShare(transport, page, selected, drawings, copies, deadline);
+}
+
+/** The ids of the copies DFO made for a page of saved items: it saves a card another owner holds as
+ *  a copy the caller owns, under a new id. */
+function serverCopies(page: Component, sent: readonly string[]): string[] {
+  const copied = items(page).filter(
+    (item, index): item is string =>
+      index < sent.length &&
+      typeof item === "string" &&
+      ID.test(item) &&
+      item !== sent[index] &&
+      !sent.includes(item),
+  );
+  return [...new Set(copied)];
+}
+
+/** The ids of the page saved from the cards `sent`, in order: each card's own, or that of the copy
+ *  DFO made for that item alone. */
+function savedIds(page: Component, sent: readonly string[]): unknown[] {
+  const ids: unknown[] = items(page);
+  const copied: unknown[] = serverCopies(page, sent);
+  const differs = (id: unknown, index: number): boolean =>
+    id !== sent[index] && (!copied.includes(id) || ids.indexOf(id) !== ids.lastIndexOf(id));
+  if (ids.length !== sent.length || ids.some(differs))
+    return invalid("The page no longer matches the requested share.");
+  return ids;
 }
 
 /** The current revision of `card`, which must be the one the caller holds. */
@@ -583,7 +624,8 @@ async function telling<T>(
   }
 }
 
-/** The share a create answered, once the page holds what was asked for. The read leaves a card
+/** The share a create answered, once the page holds what was asked for. A snapshot holds a copy, at
+ *  revision 1, in place of a card another owner holds. The read leaves a card
  *  whose drawing is too large to expand as its id. Its slot links to the drawing the create asked
  *  for. */
 async function createdShare(
@@ -594,18 +636,27 @@ async function createdShare(
   copies: string[],
   deadline: number,
 ): Promise<Share> {
-  checkPage(page, selected);
-  if (drawings === undefined) return shareValue(transport, page, true, copies);
+  if (drawings === undefined) {
+    checkPage(page, selected);
+    return shareValue(transport, page, true, copies);
+  }
+  const placed = savedIds(page, selected);
   const expanded = await readRevision(transport, page, deadline);
-  checkPage(expanded, selected);
+  checkPage(expanded, placed);
   const shown = items(expanded).map((item, index) => {
     const expected = drawings[index];
+    const copied = (isRecord(item) ? item.id : item) !== selected[index];
+    const revision = copied ? 1 : expected?.revision;
     if (typeof item === "string" && expected !== undefined) {
       const drawn = { version: expected.version };
-      return { id: item, kind: "", revision: expected.revision, drawn_on: drawn };
+      return { id: item, kind: "", revision: revision!, drawn_on: drawn };
     }
     const saved = component(item);
-    if (saved.revision !== expected?.revision || drawnVersion(saved) !== expected.version)
+    if (
+      saved.revision !== revision ||
+      drawnVersion(saved) !== expected?.version ||
+      (copied && datasetIdOf(saved.source) !== expected?.dataset)
+    )
       return invalid("The snapshot drew another card revision or version.");
     return saved;
   });
@@ -637,8 +688,8 @@ export async function snapshotV2(
   const copies = copiesOf(target);
   const left: string[] = [];
   return await telling(transport, copies, left, async () => {
-    const patch = { fix: true, require_snapshot: true };
-    const page = await change(transport, edit, patch, left, deadline);
+    const strict = { require_snapshot: true };
+    const page = await change(transport, edit, strict, left, deadline, true);
     // The page is fixed for good, so an error from the read-back says so.
     left.push(
       `DFO fixed the page ${edit.page.id} at ${pageUrl(transport, edit.page.id)} as a snapshot ` +
@@ -650,7 +701,7 @@ export async function snapshotV2(
   });
 }
 
-/** Withdraws the page, then the live copies `target` says were made for it. A component already
+/** Withdraws the page, then the copies `target` says were made for it. A component already
  *  withdrawn counts as done. */
 export async function withdrawV2(
   transport: Transport,
@@ -727,7 +778,7 @@ function leftBehind(
 ): string {
   const told = [...left];
   if (copies.length > 0)
-    told.push(`Live copies of the page's cards may still be published: ${copies.join(", ")}.`);
+    told.push(`Copies of the page's cards may still be published: ${copies.join(", ")}.`);
   if (told.length === 0) return "";
   const route = `${base(transport)}/components`;
   return (
