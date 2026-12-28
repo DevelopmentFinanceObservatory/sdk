@@ -18,6 +18,7 @@ import pytest
 
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
+    ContractError,
     DfoDeprecationWarning,
     DfoError,
     DfoTimeoutError,
