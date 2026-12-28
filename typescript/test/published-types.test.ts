@@ -219,7 +219,7 @@ export async function mistakes(client: Client, answer: Answer): Promise<void> {
   recipe(spec).growth({ window: [2020, 2024], change: "percent" });
   // @ts-expect-error A stat card change in growth's word.
   await client.cards.stat(dataset, { change: "relative" });
-  // @ts-expect-error A dataset id, which a /v2 client fetches, takes no layout.
+  // @ts-expect-error A dataset id, which a /v2 client fetches, takes the frame layout alone.
   await client.fetch("spec_123", { layout: "long" });
   // @ts-expect-error A share without latest.
   await client.share(await client.cards.source(dataset), {});

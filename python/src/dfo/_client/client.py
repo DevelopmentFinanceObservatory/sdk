@@ -1,6 +1,7 @@
 """The client: one connection to the DFO API, its key and its cache.
 
 A client asks Search what a question means (`search`), builds datasets (`fetch`),
+edits a dataset's definition (`edit`),
 runs DFO's operations (`analysis`, and `fetch` of a recipe), pins versions
 (`pin`) and links to their files (`file_url`), stores cards DFO draws (`cards`),
 publishes them as links (`share`, `snapshot`, `unshare`, `history`), checks
@@ -49,6 +50,7 @@ from dfo._datasets.build import Entities, response_json
 from dfo._datasets.cache import Cache
 from dfo._datasets.cards import AsyncCards
 from dfo._datasets.dataset import Dataset
+from dfo._datasets.edits import change_of, edited_datasets
 from dfo._datasets.fetch import Session
 from dfo._datasets.pin import file_url as pinned_file_url
 from dfo._datasets.pin import pin as pin_versions
@@ -395,6 +397,25 @@ class AsyncClient:
         progress: bool | None = None,
     ) -> Dataset: ...
 
+    # A dataset id, which a `/v2` client fetches.
+    @overload
+    async def fetch(
+        self,
+        target: str,
+        /,
+        *,
+        window: Window | None = None,
+        entities: Entities | None = None,
+        facets: Mapping[str, str | None] | None = None,
+        currency: str | None = None,
+        price_basis: PriceBasis | None = None,
+        base_year: int | None = None,
+        layout: Literal["frame"] | None = None,
+        party_totals: bool | None = None,
+        strict: bool = False,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> Dataset: ...
+
     # A target typed as a union takes the options every target takes.
     @overload
     async def fetch(
@@ -475,18 +496,19 @@ class AsyncClient:
         when the build outlasts the wait, and the version's Parquet file, whose
         `_label` columns name the codes.
         It returns a Dataset of one member in the frame layout, made from the
-        version's facts and the Parquet, and takes `strict` and `timeout`
-        alone. A
-        `/api/v1` client refuses a dataset id.
+        version's facts and the Parquet. A fetch that narrows or converts the
+        dataset, or states `party_totals`, first edits it as `edit` does, and
+        fetches the dataset the edit stored. It refuses `layout="long"`,
+        `latest` and `progress`. A `/api/v1` client refuses a dataset id.
 
         A cancelled or interrupted fetch leaves its build running on the server,
         and the same fetch joins it. Ctrl-C in the synchronous client adds a
         note saying so to the `KeyboardInterrupt`.
 
         Args:
-            target: A `Spec` to build, a `DatasetRef` to read back, a
-                `Recipe` from `dfo.analysis.recipe` to run, or a `Share` or the
-                URL of its page or embed, such as
+            target: A `Spec` to build, a dataset id, which a `/v2` client
+                fetches, a `DatasetRef` to read back, a `Recipe` from
+                `dfo.analysis.recipe` to run, or a `Share` or the URL of its page or embed, such as
                 `https://developmentfinance.org/s/k3Qx8vTa`.
             as_of: For a share, a date, a datetime with its time zone, a date
                 such as `"2026-10-28"` or an RFC 3339 date-time such as
@@ -497,7 +519,7 @@ class AsyncClient:
             slot: For a share, the slot to read, numbered from 1 as the share's
                 data URLs are. None reads a share of one slot, and a share of
                 several refuses it.
-            window: Narrow a spec to `"all"`, `"latest"` or
+            window: Narrow a spec or dataset to `"all"`, `"latest"` or
                 `(start_year, end_year)`.
             entities: Rebind the named roles of a spec to dcids, such as
                 `{"destination": ["country/NGA"]}`, or to the matches and
@@ -523,7 +545,10 @@ class AsyncClient:
                 role the spec leaves open. None, the default, leaves them out of
                 a spec, so a sum over the table counts each party once, and
                 reads a ref as it was fetched. A role the spec binds keeps what
-                it binds.
+                it binds. A `/v2` dataset keeps its own choice under None, and
+                one that names a recipient and says nothing of the provider, or
+                the reverse, can hold the totals. False leaves them out, with
+                a row for each party the dataset said nothing of.
             latest: True builds the newest version of each of a ref's specs,
                 in the rendering the ref holds, in place of the exact versions
                 it names, as `fetch(old.ref, latest=True)`. `"stored"` reads
@@ -544,9 +569,9 @@ class AsyncClient:
                 `DFO_PROGRESS=0`.
 
         Raises:
-            InvalidRequestError: The target is not a `Spec`, a `DatasetRef`, a
-                `Recipe`, or a `Share` or its URL, such as a spec id, and no
-                request is sent; a ref is narrowed or given another layout or
+            InvalidRequestError: The target is none of the above, or is a
+                dataset id and the client reads `/api/v1`, and no request is
+                sent; a ref is narrowed or given another layout or
                 `party_totals`; `latest` is not True, False or `"stored"`, is
                 given a spec, or `latest=True` a ref whose members differ in
                 rendering;
@@ -564,7 +589,8 @@ class AsyncClient:
                 resolve, or names a role the spec does not declare; or
                 `timeout` is not None or a finite number above 0
                 (`invalid_argument`). A type checker rejects an option the
-                target does not take. Search refused the conversion
+                target does not take, except on a share URL, which it reads as
+                it reads a dataset id. Search refused the conversion
                 (`rate_coverage_gap`, `recipe_not_declared`), and the error's
                 `problem` holds the refusal's `cause`.
             NotFoundError: A share is unknown, its slot is empty, or with
@@ -599,6 +625,84 @@ class AsyncClient:
             progress=progress,
             cache=self._session.cache,
         )
+
+    async def edit(
+        self,
+        dataset: Spec | str,
+        /,
+        *,
+        window: Window | None = None,
+        entities: Entities | None = None,
+        facets: Mapping[str, str | None] | None = None,
+        currency: str | None = None,
+        price_basis: PriceBasis | None = None,
+        base_year: int | None = None,
+        party_totals: bool | None = None,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> str:
+        """Store an edit of a `/v2` dataset and return the edited dataset's id,
+        which `fetch` takes. Nothing is built.
+
+        The edit replaces what the call names and keeps the rest of the
+        dataset's definition. An edit that changes nothing returns the id of the
+        dataset itself.
+
+        Args:
+            dataset: A dataset id, such as one of `answer.datasets`, or a
+                `Spec` that holds one.
+            window: `"all"`, `"latest"` or `(start_year, end_year)`.
+            entities: Roles bound to dcids, or to what `lookup.resolve` returns,
+                such as `{"recipient": ["country/NGA"]}`. The roles are
+                `provider`, `recipient` and `place`; `origin` and `destination`
+                name the first two as well. None drops a role, and the edited
+                dataset holds a row for each provider or recipient, without
+                group totals unless `party_totals` or the dataset keeps them. A
+                dataset of one variable holds the totals.
+            facets: Facet axes (`provenance`, `measurementMethod`, `unit`) bound
+                to a node, or to None for the facets that declare no value.
+            currency: Convert amounts to this ISO 4217 currency, such as `"EUR"`.
+            price_basis: `"current"`, the default with `currency`, or
+                `"constant"`.
+            base_year: The year of constant prices.
+            party_totals: True keeps the rows of group totals, such as DAC
+                countries, on a role the dataset leaves open. False leaves
+                them out, with a row for each provider or recipient the dataset
+                said nothing of. None keeps the dataset's own choice.
+            timeout: The longest the call takes, in seconds.
+
+        Raises:
+            InvalidRequestError: The call names no change, an argument is
+                malformed, `dataset` is not a dataset id, or the client reads
+                `/api/v1` (`invalid_argument`); no request is sent. The server
+                refused the edit, such as a dcid no node has, or a conversion it
+                has no rates for (`rate_coverage_gap`); the error's `problem`
+                holds the `cause`, and its `alternatives` the edits that serve.
+            NotFoundError: DFO does not know the dataset.
+            DfoError: The server refused a request.
+        """
+        change = change_of(
+            window=window,
+            entities=entities,
+            facets=facets,
+            currency=currency,
+            price_basis=price_basis,
+            base_year=base_year,
+            party_totals=party_totals,
+        )
+        if change is None:
+            raise client_error(
+                INVALID_ARGUMENT,
+                "An edit names what to change: window, entities, facets, currency "
+                "or party_totals",
+            )
+        transport = self._session.transport
+        (edited,) = await edited_datasets(
+            transport,
+            [dataset.spec_id if isinstance(dataset, Spec) else dataset],
+            change,
+            deadline=transport.deadline(transport.call_timeout(timeout)),
+        )
+        return edited
 
     async def keep(self, data: Dataset | DatasetRef, /) -> Card:
         """Keep the exact version in an unpublished source component.

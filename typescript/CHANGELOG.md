@@ -6,10 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- `client.edit(dataset, options)` stores a changed copy of a `/v2` dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`.
+- `answer.fetch` of a `/v2` answer that names several datasets returns them stacked in one table, one member per dataset, as a `/api/v1` answer does.
+- `answer.fetch` and `client.fetch` on `/v2` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
+- `/v2` serves no form of two fetch options, so a `/v2` fetch refuses them with `InvalidRequestError` (`invalid_argument`) before any request: `layout: "long"`, because a `/v2` table has one layout with names in `_label` columns, and `onProgress`, because the client reports no progress for a `/v2` build.
+- `@developmentfinance/client/types` exports `EditOptions` and `DatasetIdFetchOptions`.
+- On `/v2`, `partyTotals: false` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
+
 ### Fixed
 
 - `share` with `latest: false` on a `/v2` client states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
 - `snapshot` on a `/v2` client sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every `/v2` snapshot of a page failed with `request_invalid`.
+- A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
 - `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
 - `storedVersions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `dataApi: "v1"` it sends the same single request as before.
 
@@ -102,7 +112,7 @@ A `/v2` answer checks a part asked by a series code against the part's `names` o
 
 In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
 
-`fetch` of a `/v2` answer with `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` or `onProgress`, or of an answer whose parts name several datasets, throws `InvalidRequestError` (`invalid_argument`) before any request. The message names `const frames = []; for (const dataset of answer.datasets) frames.push(await client.fetch(dataset))`, one fetch after another, as `String(answer)` does, and, for a narrowing or conversion, an edit posted to `POST /v2/datasets`. `answer.toJSON()` writes no `v1_request`, and `Answer.fromJSON` refuses one with `FormatError` (`format_invalid`).
+`answer.toJSON()` writes no `v1_request`, and `Answer.fromJSON` refuses one with `FormatError` (`format_invalid`).
 
 `answer.datasets` is typed `readonly DatasetId[]`, where `DatasetId` is `` `spec_${string}` | `ops_${string}` ``, so `client.fetch(dataset)` of each compiles. `@developmentfinance/client/types` exports `DatasetId`.
 

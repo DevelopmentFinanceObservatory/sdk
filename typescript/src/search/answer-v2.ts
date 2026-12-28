@@ -56,9 +56,8 @@
  *   checked against none;
  * - an `Alternative` binds to its own place in the answer, and `follow` posts the server object
  *   the answer holds;
- * - `fetch` fetches the latest version of the answer's one dataset whole, as `client.fetch`
- *   fetches a dataset id, and refuses an answer of several datasets, or a narrowing or
- *   conversion, before any request;
+ * - `fetch` fetches the latest version of each of the answer's datasets, and first edits each
+ *   when it narrows or converts;
  * - `toJSON` writes format 4, the answer whole.
  */
 import { Answer } from "./answer.ts";
@@ -73,8 +72,8 @@ import { canonicalJson, frozenJson, isRecord, list, objects, text } from "../cor
 import { alternativesOf, refusalOf, warningsOf } from "../core/parse.ts";
 import type { Alternative } from "../core/parse.ts";
 import type { Part } from "../core/parts.ts";
-import { SPEC_ID } from "../core/ref.ts";
 import { describing, traceIdOf } from "../core/trace.ts";
+import { storedEdit, v2Role } from "../datasets/edits.ts";
 import { objectOf, send, unexpected } from "../datasets/v2.ts";
 import { SEARCH_TIMEOUT_MS } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
@@ -82,8 +81,6 @@ import type { ParsedInput, ParsedPart } from "../wire.ts";
 
 /** The path under the client's `v2BaseUrl` a search posts to. */
 export const RESOLVE_V2_PATH = "/search/resolve";
-/** The path under the client's `v2BaseUrl` an edit posts to: route 5, which stores it. */
-export const DATASETS_V2_PATH = "/datasets";
 /** The statuses `Answer.status` takes in the `/v2` contract. Another string reads as `mixed`. */
 const STATUSES: ReadonlySet<string> = new Set([
   "definite",
@@ -95,12 +92,6 @@ const STATUSES: ReadonlySet<string> = new Set([
 ]);
 /** The v2 role each `role_text` a parsed entity posts reads as. */
 const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
-
-/** The v2 role each v1 flow role key in `open_roles` reads as. */
-const OPEN_ROLES: Readonly<Record<string, string>> = {
-  origin: "provider",
-  destination: "recipient",
-};
 
 /** The body `/v2/search/resolve` takes. */
 export type V2SearchBody = { readonly question: string } | { readonly parts: readonly object[] };
@@ -122,7 +113,7 @@ function partRequest(part: ParsedPart): Record<string, unknown> {
   const body: Record<string, unknown> = { text: part.variable_text };
   if (part.separate === true) body["separate"] = true;
   if (part.open_roles && part.open_roles.length > 0)
-    body["open_roles"] = part.open_roles.map((role) => OPEN_ROLES[role] ?? role);
+    body["open_roles"] = part.open_roles.map((role) => v2Role(role));
   if (part.entities && part.entities.length > 0) {
     body["entities"] = part.entities.map((entity) => ({
       text: entity.text,
@@ -220,39 +211,6 @@ async function described(
   return { answer, part: parts[0], traceId };
 }
 
-/**
- * Posts an edit to `POST /v2/datasets` and returns the stored dataset's id.
- *
- * @throws {DfoError} The server answered a problem, mapped by its `action`.
- * @throws {ContractError} The answer is not a dataset with a `spec_` id (`contract_violation`),
- *   or has a status the contract does not give (`unexpected_response`).
- */
-async function storedEdit(
-  transport: Transport,
-  edit: Readonly<Record<string, unknown>>,
-  options: SearchOptions,
-): Promise<string> {
-  const sent = await send(
-    transport,
-    "POST",
-    new URL(`${v2Base(transport).href}${DATASETS_V2_PATH}`),
-    { deadline: transport.callDeadline(options.timeout), signal: options.signal },
-    { json: edit },
-  );
-  if (sent.response.status !== 200 && sent.response.status !== 201) {
-    throw unexpected(sent, "POST");
-  }
-  const id = objectOf(sent)["id"];
-  if (typeof id !== "string" || !SPEC_ID.test(id)) {
-    throw clientError("contract_violation", {
-      detail: `POST ${sent.url.pathname} answered no spec_ id at /id.`,
-      pointer: "/id",
-      traceId: traceIdOf(sent.response.headers),
-    });
-  }
-  return id;
-}
-
 /** What a `/v2` answer's actions read beside the answer: the context its requests go through,
  *  and the codes it carries. */
 export type V2Carried = {
@@ -300,7 +258,11 @@ export async function followV2(
   const edit = alternative.raw["edit"];
   let dataset: string;
   if (isRecord(edit)) {
-    dataset = await storedEdit(carried.context.transport, edit, options);
+    const { transport } = carried.context;
+    dataset = await storedEdit(transport, v2Base(transport), edit, {
+      deadline: transport.callDeadline(options.timeout),
+      signal: options.signal,
+    });
   } else if (alternative.dataset !== null) {
     dataset = alternative.dataset;
   } else {

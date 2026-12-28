@@ -117,6 +117,7 @@ from dfo._datasets.dataset import (
     fetch_time,
     worst_freshness,
 )
+from dfo._datasets.edits import change_of, edited_datasets
 from dfo._datasets.fetch import (
     _latest_cached,
     build_version,
@@ -196,7 +197,8 @@ async def fetch(  # noqa: PLR0911
 
     On a transport with a `v2_base_url`, a `spec_` or `ops_` id fetches the
     latest version through the `/v2` data path (`dfo._datasets.v2.fetch_version`)
-    as a Dataset in the frame layout, and takes `strict` and `timeout` alone. Every other
+    as a Dataset in the frame layout. When the call narrows or converts it, the
+    dataset is first edited in one request (`dfo._datasets.edits`). Every other
     target keeps the `/api/v1` path.
 
     A `Recipe` and a ref of a frame DFO computed take `latest`, `strict` and
@@ -272,17 +274,10 @@ async def fetch(  # noqa: PLR0911
         and transport.v2_base_url is not None
         and (SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id))
     ):
-        given = _given(
-            window=window,
-            entities=entities,
-            facets=facets,
-            layout=layout,
-            party_totals=party_totals,
-            converted=(currency, price_basis, base_year),
-        )
-        given += [
+        given = [
             name
             for name, value in (
+                (f"layout={layout!r}", layout not in (None, "frame")),
                 ("as_of", as_of is not None),
                 ("slot", slot is not None),
                 ("latest", latest is not False),
@@ -293,11 +288,25 @@ async def fetch(  # noqa: PLR0911
         if given:
             raise client_error(
                 INVALID_ARGUMENT,
-                "A /v2 fetch of a dataset id takes strict and timeout alone, "
-                f"not {', '.join(given)}",
+                f"A /v2 fetch of a dataset takes no {', '.join(given)}. It reads the "
+                "latest version in the frame layout",
+            )
+        change = change_of(
+            window=window,
+            entities=entities,
+            facets=facets,
+            currency=currency,
+            price_basis=price_basis,
+            base_year=base_year,
+            party_totals=party_totals,
+        )
+        deadline = transport.deadline(transport.call_timeout(timeout))
+        if change is not None:
+            (dataset_id,) = await edited_datasets(
+                transport, [dataset_id], change, deadline=deadline
             )
         return await fetch_version(
-            transport, dataset_id, strict=strict, timeout=timeout
+            transport, dataset_id, strict=strict, deadline=deadline
         )
     if not isinstance(latest, bool) and latest != _STORED:
         raise client_error(

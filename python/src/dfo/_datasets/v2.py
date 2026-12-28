@@ -673,9 +673,16 @@ async def latest_versions(
     return dict(zip(dataset_ids, versions, strict=True))
 
 
-async def _latest_version(
+async def dataset_object(
     transport: AsyncTransport, dataset_id: str, deadline: float | None
-) -> str | None:
+) -> tuple[Mapping[str, Any], httpx2.Response]:
+    """What `GET /v2/datasets/{id}` answers about a dataset, and the response.
+
+    Raises:
+        DfoError: The server answered a problem.
+        ContractError: The answer names another dataset than its path
+            (`contract_violation`).
+    """
     response = await _send(
         transport,
         "GET",
@@ -694,6 +701,13 @@ async def _latest_version(
             "not name",
             trace_id=trace_id_of(response),
         )
+    return body, response
+
+
+async def _latest_version(
+    transport: AsyncTransport, dataset_id: str, deadline: float | None
+) -> str | None:
+    body, response = await dataset_object(transport, dataset_id, deadline)
     latest = body.get("latest_version")
     if latest is None and "latest_version" in body:
         return None
@@ -701,8 +715,8 @@ async def _latest_version(
     if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
         raise client_error(
             CONTRACT_VIOLATION,
-            f"{path} answered a latest_version that is neither null nor a version "
-            "with a cv_ id",
+            f"{response.request.url.path} answered a latest_version that is neither "
+            "null nor a version with a cv_ id",
             trace_id=trace_id_of(response),
         )
     return version

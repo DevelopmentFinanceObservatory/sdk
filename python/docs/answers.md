@@ -183,7 +183,7 @@ Leave `partial` off in a scheduled job. A question that resolved in full this mo
 
 ## Fetch in another currency
 
-`answer.fetch(currency="EUR", price_basis="constant", base_year=2022)` converts every reading of the answer to constant 2022 euros in one Search request, then builds them. Each member takes the converted reading's sentence, such as "... Constant 2022 euros, donor prices · OECD DAC2a." `answer.specs[i].unit_conversion` lists the currencies each reading converts to, and `to_json` keeps it. A reading the server cannot convert raises its code, such as `rate_coverage_gap`, whatever `partial` says, since the request asks for rates or prices the tables lack. [Fetch in another currency](datasets.md#fetch-in-another-currency) has the rules.
+`answer.fetch(currency="EUR", price_basis="constant", base_year=2022)` converts every reading of the answer to constant 2022 euros, then builds them. Each member takes the converted reading's sentence, such as "... Constant 2022 euros, donor prices · OECD DAC2a." `answer.specs[i].unit_conversion` lists the currencies each reading converts to, and `to_json` keeps it. A reading the server cannot convert raises its code, such as `rate_coverage_gap`, whatever `partial` says, since the request asks for rates or prices the tables lack. [Fetch in another currency](datasets.md#fetch-in-another-currency) has the rules.
 
 ## When the reading differs from the question
 
@@ -233,7 +233,7 @@ Global Fund                              2.120871e+08
 Name: value, dtype: float64
 ```
 
-The table leaves out group and total rows, such as "DAC countries", so the ranking compares single donors. A client built with `data_api="v1"` keeps them with `fetch(party_totals=True)`, and marks them `total` or `whole total` in `financingProvider_kind`.
+The table leaves out group and total rows, such as "DAC countries", so the ranking compares single donors. `fetch(party_totals=True)` keeps them. A client built with `data_api="v1"` marks them `total` or `whole total` in `financingProvider_kind`.
 
 `fetch(strict=True)` raises the `SearchWarning` where `fetch` would issue it, and does the same for the dataset's own warnings. Use it where a reading that differs from the question should stop the run:
 

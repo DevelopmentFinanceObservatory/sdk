@@ -25,6 +25,15 @@ export async function specOptions(client: Client, spec: Spec, kenya: Match): Pro
   await client.fetch(spec, { slot: 1 });
 }
 
+export async function datasetIdOptions(client: Client, kenya: Match): Promise<void> {
+  const id = await client.edit("spec_123", { window: "latest", entities: { place: [kenya] } });
+  await client.fetch(id, { currency: "EUR", partyTotals: true, layout: "frame" });
+  // @ts-expect-error The client reports no progress for a /v2 build.
+  await client.fetch(id, { onProgress: () => undefined });
+  // @ts-expect-error An edit builds nothing to lay out.
+  await client.edit(id, { layout: "frame" });
+}
+
 export async function refOptions(client: Client, ref: DatasetRef): Promise<void> {
   await client.fetch(ref, { latest: true, layout: "frame", onProgress: () => undefined });
   await client.fetch(ref, { latest: "stored", strict: true });

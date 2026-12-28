@@ -119,23 +119,15 @@ from dfo._search.answer_json import (
     read_versioned_answer_json,
 )
 from dfo._search.structured import asked_code, check_reply, code_gap
+from dfo._sync._datasets.edits import change_of, edited_datasets
 from dfo._sync._datasets.fetch import SessionSource, fetch_members
-from dfo._sync._datasets.v2 import fetch_version
+from dfo._sync._datasets.v2 import fetch_versions
 
 if TYPE_CHECKING:
     # The client module reads answers, so the import is for types only.
     from dfo._sync._client.client import Client
 
 RESOLVE_PATH = "/search/resolve"
-# The code that fetches each dataset of an answer from `/v2/search/resolve`,
-# one `client.fetch` per dataset id, which `print(answer)` and the refusal of a
-# fetch of several datasets show.
-_FETCH_EACH = "[client.fetch(dataset) for dataset in answer.datasets]"
-# The `fetch` arguments that narrow or convert a reading, which on a `/v2`
-# answer an edit to `POST /v2/datasets` does instead.
-_V2_NARROWING = frozenset(
-    ("window", "entities", "facets", "currency", "price_basis", "base_year")
-)
 SCHEMA_VERSION = 1
 # The status of a source row that cannot answer the question.
 _GREYED = "greyed"
@@ -222,14 +214,10 @@ class Answer:
 
     @override
     def __repr__(self) -> str:
-        return _display.answer_text(
-            self, codes=self._codes, fetch_each=self._fetch_each
-        )
+        return _display.answer_text(self, codes=self._codes)
 
     def _repr_html_(self) -> str:
-        return _display.answer_html(
-            self, codes=self._codes, fetch_each=self._fetch_each
-        )
+        return _display.answer_html(self, codes=self._codes)
 
     def __getattr__(self, name: str) -> NoReturn:
         if name in _DATA_METHODS:
@@ -574,7 +562,7 @@ class Answer:
         base_year: int | None = None,
         strict: bool = False,
         layout: Layout | None = None,
-        party_totals: bool = False,
+        party_totals: bool | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
         progress: bool | None = None,
     ) -> Dataset:
@@ -593,16 +581,13 @@ class Answer:
         Search gives a converted part arrives as a `SearchWarning`. A refused
         conversion raises even with `partial=True`.
 
-        An answer from `/v2/search/resolve` fetches the latest version of its
-        one dataset through the `/v2` data path, as `client.fetch` fetches a
-        dataset id, and returns it in the frame layout.
-
-        The `/v2` data path reads a dataset whole. A fetch of a `/v2` answer
-        that names several datasets, or that passes `window`, `entities`,
-        `facets`, `currency`, `price_basis`, `base_year`, `layout="long"`,
-        `party_totals` or `progress`, is refused before any request: fetch
-        each dataset with `client.fetch(dataset)`, and narrow or
-        convert one with an edit posted to `POST /v2/datasets`.
+        An answer from `/v2/search/resolve` fetches the latest version of each of
+        its datasets through the `/v2` data path, in the frame layout. When the
+        call narrows, converts or states `party_totals`, each dataset is first
+        edited through `POST /v2/datasets`, and every edit is stored
+        before any fetch, so a refused edit builds nothing. A dropped party role
+        leaves out its group totals unless `party_totals` keeps them. The fetch
+        takes neither `layout="long"` nor `progress`.
 
         Args:
             partial: Build the parts that have a reading when others do not. The
@@ -633,9 +618,13 @@ class Answer:
                 `/v2/search/resolve`.
             party_totals: Keep the rows of parties the code index declares
                 totals, such as the DAC total beside its members, on each party
-                role a reading leaves open. False, the default, leaves them out,
-                so a sum over the table counts each party once; a role a reading
-                binds keeps what it binds.
+                role a reading leaves open. False leaves them out, so a sum over
+                the table counts each party once; a role a reading binds keeps
+                what it binds. None, the default, leaves them out too, except
+                that a dataset of `/v2/search/resolve` keeps its own choice: one
+                that names a recipient and says nothing of the provider, or the
+                reverse, can hold the totals, and False then gives a row for
+                each party it said nothing of.
             timeout: The longest the whole build waits, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,
@@ -652,9 +641,8 @@ class Answer:
                 question.
             DataWarning: `strict` is True and a manifest carries a warning
                 above `info`.
-            InvalidRequestError: An answer from `/v2/search/resolve` names
-                several datasets or is asked to narrow, convert, take the
-                `long` layout, party totals or progress;
+            InvalidRequestError: An answer from `/v2/search/resolve` is asked
+                for the `long` layout or progress;
                 `layout="frame"` with several readings;
                 `strict` is not a bool or `progress` neither a bool nor None;
                 `window`, `entities`, `facets` or the conversion is malformed;
@@ -690,17 +678,17 @@ class Answer:
         members = self._readings
         if self.gaps and (not partial or not (self.datasets if self._v2 else members)):
             raise self._incomplete_error()
+        change = None
         if self._v2:
-            self._check_v2_fetch(
+            self._check_v2_fetch(layout=layout, progress=progress)
+            change = change_of(
                 window=window,
                 entities=entities,
                 facets=facets,
                 currency=currency,
                 price_basis=price_basis,
                 base_year=base_year,
-                layout=layout,
                 party_totals=party_totals,
-                progress=progress,
             )
         if (hint := _search_warning(self)) is not None:
             if strict:
@@ -710,8 +698,18 @@ class Answer:
         if self._v2:
             from dfo._sync._search.answer_v2 import saved_gaps  # noqa: PLC0415 - answer_v2 imports this module
 
-            dataset = fetch_version(
-                session.transport, self.datasets[0], strict=strict, timeout=timeout
+            transport = session.transport
+            deadline = transport.deadline(transport.call_timeout(timeout))
+            datasets: Sequence[str] = self.datasets
+            if change is not None:
+                datasets = edited_datasets(
+                    transport, datasets, change, deadline=deadline
+                )
+            dataset = fetch_versions(
+                transport,
+                [(dataset_id, None) for dataset_id in datasets],
+                strict=strict,
+                deadline=deadline,
             )
             return replace(
                 dataset,
@@ -723,7 +721,7 @@ class Answer:
             session.transport,
             members,
             layout="long" if layout is None else layout,
-            party_totals=party_totals,
+            party_totals=False if party_totals is None else party_totals,
             strict=strict,
             timeout=session.transport.call_timeout(timeout),
             progress=progress,
@@ -738,60 +736,34 @@ class Answer:
             question=self.question,
         )
 
-    def _check_v2_fetch(self, **arguments: object) -> None:
-        """Refuse a fetch of this `/v2` answer that the `/v2` data path does not
-        serve: several datasets, or an argument that narrows, converts or asks
-        for more than the latest version whole in the frame layout.
+    def _check_v2_fetch(self, *, layout: object, progress: object) -> None:
+        """Refuse what the `/v2` data path does not serve: the `long` layout and
+        a progress report.
 
         Raises:
-            InvalidRequestError: Either holds (`invalid_argument`).
+            InvalidRequestError: Either is asked for (`invalid_argument`).
         """
         passed = [
             name
-            for name, value in arguments.items()
-            if not (
-                value is None
-                or (name == "layout" and value == "frame")
-                or (name == "party_totals" and value is False)
+            for name, given in (
+                ("layout", layout not in (None, "frame")),
+                ("progress", progress is not None),
             )
+            if given
         ]
-        if not passed and len(self.datasets) < 2:
-            return
-        reasons = []
-        if len(self.datasets) > 1:
-            reasons.append(
-                f"This answer from /v2/search/resolve names {len(self.datasets)} "
-                f"datasets, and fetch reads one; fetch each dataset: "
-                f"{_FETCH_EACH}."
-            )
         if passed:
-            reasons.append(
-                "The /v2 data path reads a dataset whole, so the fetch of an "
-                f"answer from /v2/search/resolve takes no {', '.join(passed)}."
+            raise client_error(
+                INVALID_ARGUMENT,
+                "The fetch of an answer from /v2/search/resolve takes no "
+                f"{' or '.join(passed)}. Its table is in the frame layout, with "
+                "a _label column of names beside each code column.",
+                trace_id=self.trace_id,
             )
-        if any(name in _V2_NARROWING for name in passed):
-            reasons.append(
-                "Narrow or convert a dataset with an edit posted to "
-                "POST /v2/datasets, then fetch the dataset id it returns."
-            )
-        raise client_error(
-            INVALID_ARGUMENT,
-            " ".join(reasons),
-            trace_id=self.trace_id,
-        )
-
-    @property
-    def _fetch_each(self) -> str | None:
-        """The code that fetches each dataset, for an answer from
-        `/v2/search/resolve`; None for a `/api/v1` answer."""
-        return _FETCH_EACH if self._v2 else None
 
     def _incomplete_error(self) -> IncompleteAnswerError:
         error = client_error(
             ANSWER_INCOMPLETE,
-            _display.incomplete_message(
-                self, codes=self._codes, fetch_each=self._fetch_each
-            ),
+            _display.incomplete_message(self, codes=self._codes),
             trace_id=self.trace_id,
         )
         error.answer = self

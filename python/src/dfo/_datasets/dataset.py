@@ -2868,12 +2868,14 @@ def served_retention(manifest: Mapping[str, Any]) -> _Retention:
 
 
 def _merge_citations(citations: Iterable[Citation]) -> Citation:
+    """One citation of every source, each once by its `ref`. A `/v2` version's
+    sources have no `ref`, and are one source where every field agrees."""
     texts: list[str] = []
-    sources: dict[str, CitationSource] = {}
+    sources: dict[str | CitationSource, CitationSource] = {}
     for citation in citations:
         texts.append(citation.text)
         for source in citation.sources:
-            sources.setdefault(source.ref, source)
+            sources.setdefault(source.ref or source, source)
     return Citation(
         text="; ".join(_unique(text for text in texts if text)),
         sources=tuple(sources.values()),

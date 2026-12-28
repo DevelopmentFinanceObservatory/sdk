@@ -161,7 +161,10 @@ export type CallOptions = {
   /** Keep the rows of parties the code index declares totals, such as the DAC total beside its
    *  members. False by default: on each party role a reading leaves open the build leaves them
    *  out, so a sum over the rows counts each flow once, and a role the caller binds keeps what
-   *  it binds. A ref holds its own choice, and naming another raises. */
+   *  it binds. A ref holds its own choice, and naming another raises. A `/v2` dataset keeps its
+   *  own choice when this is left out, and one that names a recipient and says nothing of the
+   *  provider, or the reverse, can hold the totals. false leaves them out, with a row for each
+   *  party the dataset said nothing of. */
   partyTotals?: boolean;
 };
 
@@ -169,6 +172,18 @@ export type CallOptions = {
  *  `priceBasis` and `baseYear` fetch the reading in another unit, converted as `window`,
  *  `entities` and `facets` narrow it. */
 export type SpecFetchOptions = CallOptions & Narrowing & Conversion;
+
+/** The options a dataset id takes on a client built with `dataApi: "v2"`. A narrowing, a
+ *  conversion or `partyTotals` first edits the dataset, as `client.edit` does. */
+export type DatasetIdFetchOptions = Pick<
+  CallOptions,
+  "signal" | "timeout" | "strict" | "partyTotals"
+> &
+  Narrowing &
+  Conversion & {
+    /** A `/v2` table is in the frame layout. */
+    layout?: "frame";
+  };
 
 /** The options a ref takes. Its `layout` must be the ref's own, and a ref of a frame DFO
  *  computed takes no `onProgress`. */
@@ -425,7 +440,9 @@ export function dcidsOf(value: unknown): readonly string[] | undefined {
  * @throws {InvalidRequestError} An axis is bound to neither a reference nor null
  *   (`invalid_argument`).
  */
-function facetScope(facets: Readonly<Record<string, unknown>>): Record<string, unknown> {
+export function facetScope(
+  facets: Readonly<Record<string, unknown>>,
+): Record<string, { ref: string | null }> {
   return Object.fromEntries(
     Object.entries(facets).map(([axis, ref]) => {
       if (ref !== null && !isText(ref)) {
@@ -496,7 +513,7 @@ export function scopedIdentity(
 const namesAny = (map: unknown): boolean =>
   map !== undefined && !(isRecord(map) && Object.keys(map).length === 0);
 
-function mapOf(name: string, map: unknown): Readonly<Record<string, unknown>> {
+export function mapOf(name: string, map: unknown): Readonly<Record<string, unknown>> {
   if (isRecord(map) && !Object.hasOwn(map, "")) return map;
   throw invalid(`${name} is an object keyed by non-empty names, not ${JSON.stringify(map)}.`);
 }

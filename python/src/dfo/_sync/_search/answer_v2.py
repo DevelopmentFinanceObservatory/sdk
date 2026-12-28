@@ -61,9 +61,8 @@ Each reply is checked against the series codes of the request posted
 name that code alone, each with `exact` true, whatever the answer it came from
 carried, and a described dataset's part is checked against none. An
 `Alternative` binds to its own place in the answer, and `follow` posts the
-server object the answer holds. `fetch` reads the latest version of one
-dataset whole, and refuses an answer of several datasets, or a narrowing or
-conversion, before any request.
+server object the answer holds. `fetch` reads the latest version of each
+dataset, and first edits each when it narrows or converts.
 """
 
 import json
@@ -78,7 +77,6 @@ from dfo._core.refusals import describing, trace_id_of
 from dfo._core.text import cited
 from dfo._core.timeouts import CLIENT_TIMEOUT, SEARCH_TIMEOUT, CallTimeout
 from dfo._core.types import (
-    SPEC_ID,
     Alternative,
     Assumption,
     Candidate,
@@ -102,13 +100,12 @@ from dfo._datasets.build import response_json
 from dfo._search import display as _display
 from dfo._search.answer_json import V2_FORMAT_VERSION
 from dfo._search.structured import check_reply, held_code_gap
+from dfo._sync._datasets.edits import V2_ROLES, stored_edit
 from dfo._sync._datasets.fetch import SessionSource
-from dfo._sync._datasets.v2 import _object, _send, _unexpected
+from dfo._sync._datasets.v2 import _send
 from dfo._sync._search.answer import Answer, _gap
 
 RESOLVE_V2_PATH = "/search/resolve"
-# Route 5, which stores a definition or applies an edit.
-DATASETS_PATH = "/datasets"
 _DECLINED = "declined"
 # The statuses `Answer.status` takes in the `/v2` contract. Another string reads as
 # `mixed`.
@@ -117,8 +114,6 @@ _STATUSES = frozenset(
 )
 # The v2 role each `role_text` a parsed entity posts reads as.
 _ROLES = {"from": "provider", "to": "recipient"}
-# The v2 role each v1 flow role key in `open_roles` reads as.
-_OPEN_ROLES = {"origin": "provider", "destination": "recipient"}
 
 
 def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
@@ -139,7 +134,7 @@ def _part_request(part: Mapping[str, Any]) -> dict[str, Any]:
     if part.get("separate"):
         body["separate"] = True
     if open_roles := part.get("open_roles"):
-        body["open_roles"] = [_OPEN_ROLES.get(role, role) for role in open_roles]
+        body["open_roles"] = [V2_ROLES.get(role, role) for role in open_roles]
     if entities := part.get("entities"):
         body["entities"] = [
             {
@@ -258,38 +253,6 @@ def _described(
     return body, trace_id
 
 
-def _stored_edit(
-    source: SessionSource, edit: Mapping[str, Any], /, *, timeout: CallTimeout
-) -> str:
-    """Post an edit to `POST /v2/datasets` and return the stored dataset's id.
-
-    Raises:
-        DfoError: The server answered a problem, mapped by its `action`.
-        ContractError: The answer is not a dataset with a `spec_` id
-            (`contract_violation`), or has a status the contract does not give
-            (`unexpected_response`).
-    """
-    base = _v2_base(source)
-    transport = source().transport
-    response = _send(
-        transport,
-        "POST",
-        f"{base}{DATASETS_PATH}",
-        json=dict(edit),
-        deadline=transport.deadline(transport.call_timeout(timeout)),
-    )
-    if response.status_code not in (200, 201):
-        raise _unexpected(response)
-    dataset = _object(response).get("id")
-    if not isinstance(dataset, str) or not SPEC_ID.fullmatch(dataset):
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"POST {response.request.url.path} answered no spec_ id at /id",
-            trace_id=trace_id_of(response),
-        )
-    return dataset
-
-
 def choose_v2(answer: Answer, index: int, chosen: Candidate | Option, /) -> Answer:
     """The answer `answer.choose` returns for a `/v2` answer: a chosen candidate
     described in place of part `index`, or a chosen option's ask answered in
@@ -323,7 +286,13 @@ def follow_v2(
     codes = _cleared(answer._codes, index)
     edit = alternative.raw.get("edit")
     if isinstance(edit, Mapping):
-        dataset = _stored_edit(answer._source, edit, timeout=CLIENT_TIMEOUT)
+        _v2_base(answer._source)
+        transport = answer._source().transport
+        dataset = stored_edit(
+            transport,
+            edit,
+            deadline=transport.deadline(transport.call_timeout(CLIENT_TIMEOUT)),
+        )
     elif alternative.dataset is not None:
         dataset = alternative.dataset
     else:

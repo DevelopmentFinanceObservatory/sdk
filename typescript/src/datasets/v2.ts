@@ -265,7 +265,7 @@ export function objectOf(sent: Sent): Record<string, unknown> {
   return body;
 }
 
-const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
+export const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
 /** The dataset and version ids a facts route's path names: `.../datasets/{id}/versions/{cv}`,
  *  or `.../datasets/{id}/versions` for the version request, which names no version. */
@@ -700,7 +700,7 @@ function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): F
 
 /** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
  *  undefined nor a `cv_` id (`invalid_argument`). */
-function checkIds(datasetId: unknown, version: unknown): void {
+export function checkIds(datasetId: unknown, version: unknown): void {
   if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
     throw clientError("invalid_argument", {
       detail: `A /v2 fetch takes a spec_ or ops_ id, not ${JSON.stringify(datasetId)}.`,
@@ -816,30 +816,49 @@ export async function latestVersions(
   return versions;
 }
 
+/**
+ * The answer of `GET /v2/datasets/{id}`, an object that names the dataset its path does.
+ *
+ * @throws {DfoError} The server answered a problem.
+ * @throws {ContractError} The answer names another dataset than its path (`contract_violation`).
+ */
+export async function datasetObject(
+  transport: Transport,
+  base: URL,
+  datasetId: string,
+  call: V2Call,
+): Promise<Sent> {
+  const sent = await send(transport, "GET", new URL(`${base.href}/datasets/${datasetId}`), call);
+  if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  const id = objectOf(sent)["id"];
+  const named = DATASET_PATH.exec(sent.url.pathname);
+  if (named === null || id !== named[1]) {
+    throw datasetViolation(sent, `the dataset ${JSON.stringify(id)}, which its path does not name`);
+  }
+  return sent;
+}
+
+const datasetViolation = (sent: Sent, fault: string): DfoError =>
+  clientError("contract_violation", {
+    detail: `${sent.url.pathname} answered ${fault}.`,
+    traceId: traceIdOf(sent.response.headers),
+  });
+
 async function latestVersion(
   transport: Transport,
   base: URL,
   datasetId: string,
   call: V2Call,
 ): Promise<string | null> {
-  const sent = await send(transport, "GET", new URL(`${base.href}/datasets/${datasetId}`), call);
-  if (sent.response.status !== 200) throw unexpected(sent, "GET");
-  const body = objectOf(sent);
-  const path = sent.url.pathname;
-  const violation = (fault: string): DfoError =>
-    clientError("contract_violation", {
-      detail: `${path} answered ${fault}.`,
-      traceId: traceIdOf(sent.response.headers),
-    });
-  const named = DATASET_PATH.exec(path);
-  if (named === null || body["id"] !== named[1]) {
-    throw violation(`the dataset ${JSON.stringify(body["id"])}, which its path does not name`);
-  }
-  const latest = body["latest_version"];
+  const sent = await datasetObject(transport, base, datasetId, call);
+  const latest = objectOf(sent)["latest_version"];
   if (latest === null) return null;
   const version = objectAt(latest)["id"];
   if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
-    throw violation("a latest_version that is neither null nor a version with a cv_ id");
+    throw datasetViolation(
+      sent,
+      "a latest_version that is neither null nor a version with a cv_ id",
+    );
   }
   return version;
 }

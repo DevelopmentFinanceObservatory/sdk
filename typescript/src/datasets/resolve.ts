@@ -96,6 +96,7 @@ import type { Layout, Rendering, RefMember, Spec } from "../core/ref.ts";
 import { checkOptions } from "../core/options.ts";
 import { checkedConversion, fetchConverted, givenConversion } from "./convert.ts";
 import type { ConversionArgs } from "./convert.ts";
+import { changeOf, editedDatasets } from "./edits.ts";
 import { describing } from "../core/trace.ts";
 import type { Transport } from "../http/transport.ts";
 import { isRecord, present } from "../core/json.ts";
@@ -167,7 +168,7 @@ export async function fetchDataset(
     (SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))
   ) {
     const given = [
-      ...givenOptions(narrowing, rest, conversion),
+      ...(rest.layout === undefined || rest.layout === "frame" ? [] : ["layout"]),
       ...(latest === undefined || latest === false ? [] : ["latest"]),
       ...(asOf === undefined || asOf === null ? [] : ["asOf"]),
       ...(slot === undefined || slot === null ? [] : ["slot"]),
@@ -175,14 +176,19 @@ export async function fetchDataset(
     ];
     if (given.length > 0) {
       throw invalid(
-        `A /v2 fetch of a dataset id takes strict, timeout and signal alone, not ${given.join(", ")}.`,
+        `A /v2 fetch of a dataset takes no ${given.join(", ")}. It reads the latest version in ` +
+          "the frame layout.",
       );
     }
-    return fetchV2Version(transport, datasetId, {
-      strict: rest.strict,
-      timeout: rest.timeout,
-      signal: rest.signal,
+    const change = changeOf({
+      ...entityDcids(narrowing),
+      ...conversion,
+      partyTotals: rest.partyTotals,
     });
+    const call = { deadline: transport.callDeadline(rest.timeout), signal: rest.signal };
+    const [dataset = datasetId] =
+      change === null ? [] : await editedDatasets(transport, [datasetId], change, call);
+    return fetchV2Version(transport, dataset, { ...call, strict: rest.strict });
   }
   if (latest !== undefined && !LATEST_VALUES.has(latest)) {
     throw invalid(`latest is true, false or "stored", not ${capped(JSON.stringify(latest))}.`);
