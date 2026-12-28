@@ -25,6 +25,10 @@
  * when that URL is on another origin. Status, media type and headers are checked when the reply is
  * served, and the body once the client has read the whole of it.
  *
+ * The body of each component write the client sends is checked too, by media type and against the
+ * operation's request schema, so a double cannot accept a body the API refuses. `offContract` does
+ * not exempt a request.
+ *
  * A reply served off the contract on purpose (a status or enum value the client must tolerate, a
  * malformed or truncated body) is wrapped in `offContract(reason, response)`, which leaves it out.
  *
@@ -243,6 +247,59 @@ export function checkReply(
   return found.map(([kind, detail]) => violation(operationId, kind, detail));
 }
 
+/**
+ * Every way the body of `method path`, a write under `/v2/components`, breaks the request schema of
+ * `contract`, by default the strict one, an absent body the operation requires included. Any other
+ * request gives no violations.
+ */
+export function checkRequest(
+  method: string,
+  path: string,
+  headers: Headers,
+  body: string,
+  contract: Contract = strictContract(),
+): Violation[] {
+  const scoped = contractPath(path);
+  const matched = scoped === undefined ? undefined : contract.match(scoped);
+  if (matched === undefined || !matched.template.startsWith("/v2/components")) return [];
+  const operation = matched.item[method.toLowerCase()];
+  if (!isObject(operation) || !isObject(operation["requestBody"])) return [];
+  const requestBody = contract.resolve(operation["requestBody"]);
+  const content = isObject(requestBody["content"]) ? requestBody["content"] : {};
+  const violation = (kind: string, detail: string): Violation => ({
+    method: method.toUpperCase(),
+    path,
+    status: 0,
+    operation:
+      typeof operation["operationId"] === "string" ? operation["operationId"] : matched.template,
+    kind,
+    detail,
+  });
+
+  if (body === "") {
+    const required = requestBody["required"] === true;
+    return required ? [violation("request_body_missing", matched.template)] : [];
+  }
+  const media = mediaType(headers);
+  const entry = media === undefined ? undefined : content[media];
+  if (!isObject(entry) || !isObject(entry["schema"])) {
+    const detail = `${String(media)}; declared: ${Object.keys(content).join(", ")}`;
+    return [violation("request_content_type", detail)];
+  }
+  let instance: unknown;
+  try {
+    instance = JSON.parse(body);
+  } catch (error) {
+    return [violation("request_not_json", String(error))];
+  }
+  const validate = contract.validator(entry["schema"]);
+  return validate(instance)
+    ? []
+    : (validate.errors ?? [])
+        .slice(0, MAX_SCHEMA_ERRORS)
+        .map((error) => violation("request_schema", explain(error)));
+}
+
 function headerViolations(
   contract: Contract,
   entry: Json,
@@ -453,8 +510,14 @@ function checked(method: string, url: string, response: Response): Response {
 export function served(fetch: typeof globalThis.fetch): typeof globalThis.fetch {
   if (servedFetches.has(fetch)) return fetch;
   const checking: typeof globalThis.fetch = async (input, init) => {
-    const reply: unknown = await fetch(input, init);
     const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+    if (MODE !== "off") {
+      // The client passes its body to fetch as a string in `init`.
+      const path = new URL(urlOf(input)).pathname;
+      const sent = typeof init?.body === "string" ? init.body : "";
+      collected.violations.push(...checkRequest(method, path, new Headers(init?.headers), sent));
+    }
+    const reply: unknown = await fetch(input, init);
     if (!(reply instanceof Response)) {
       const path = new URL(urlOf(input)).pathname;
       if (MODE !== "off" && contractPath(path) !== undefined) {

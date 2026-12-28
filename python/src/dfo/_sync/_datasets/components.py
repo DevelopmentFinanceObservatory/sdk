@@ -283,7 +283,7 @@ def _drawn_version(item: Mapping[str, Any]) -> object:
 
 
 def _copies_of(target: object) -> list[str]:
-    """The ids of the live copies made for the page of `target`, which only a
+    """The ids of the copies made for the page of `target`, which only a
     `Share` knows."""
     return target._copies if isinstance(target, Share) else []
 
@@ -373,29 +373,33 @@ def _change(
     transport: Transport,
     component_id: str,
     tag: str,
-    patch: Mapping[str, Any],
+    payload: Mapping[str, Any],
     left: list[str],
     *,
     deadline: float | None,
+    fix: bool = False,
 ) -> Mapping[str, Any]:
     """Change one page and return it, and add to `left` that DFO may have changed
-    it when the request raises and may have landed.
+    it when the request raises and may have landed. `payload` is a merge patch of
+    the page, or with `fix` the body of its fix.
     """
     url = _page_url(transport, component_id)
     told = (
         f"DFO may have changed the page {component_id} at {url}. Read it before you "
         "withdraw a copy or try again."
     )
+    route = f"{_base(transport)}/components/{component_id}"
+    method, path, media = (
+        ("POST", f"{route}/fix", "application/json")
+        if fix
+        else ("PATCH", route, "application/merge-patch+json")
+    )
     with _noting(left, told):
         response = transport.request(
-            "PATCH",
-            f"{_base(transport)}/components/{component_id}",
-            headers={
-                "If-Match": tag,
-                "Content-Type": "application/merge-patch+json",
-                **_PRECISE,
-            },
-            json=dict(patch),
+            method,
+            path,
+            headers={"If-Match": tag, "Content-Type": media, **_PRECISE},
+            json=dict(payload),
             deadline=deadline,
         )
         return _written(response)
@@ -444,7 +448,7 @@ def share_v2(
             has a newer revision, or has a title its live copy cannot take
             (`invalid_argument`); or `replace` names a page that is not live
             (`share_not_replaceable`).
-        DfoError: Whatever a write raised. The message names the live copies of
+        DfoError: Whatever a write raised. The message names the copies of
             cards this call published before it, and says when DFO may hold a
             component whose id the client never saw or may have changed the page.
             Any other exception, such as a cancellation, carries the same text as a
@@ -494,7 +498,13 @@ def share_v2(
                 raise client_error(
                     CONTRACT_VIOLATION, "The card names no exact v2 version to freeze"
                 )
-            drawings.append({"revision": item["revision"], "version": version})
+            drawings.append(
+                {
+                    "revision": item["revision"],
+                    "version": version,
+                    "dataset": _dataset_id(_source(item)),
+                }
+            )
         chosen.append(item)
     copies = _copies_of(replace)
     made: list[str] = []
@@ -526,8 +536,8 @@ def _publish(
     deadline: float | None,
 ) -> Share:
     """Put `chosen` on the page whose id and ETag are `edited`, or on a new page.
-    The id of each live copy made for it goes into `copies` and `made` at once,
-    and what else an error would leave behind goes into `left`."""
+    The id of each copy made for it goes into `copies` and `made` at once, and
+    what else an error would leave behind goes into `left`."""
     items: list[str] = []
     for item in chosen:
         shown = item
@@ -549,18 +559,60 @@ def _publish(
             transport, page_id, tag, {"items": items}, left, deadline=deadline
         )
         return _share(transport, body, True, copies)
-    page: dict[str, Any] = {"kind": "page", "items": items}
-    if drawings:
-        page["snapshot"] = list(drawings)
-    body = _create_seen(transport, page, "the page", left, deadline=deadline)
+    # A snapshot saves each card at its revision and at the version it draws now.
+    placed: list[Any] = (
+        items
+        if latest
+        else [
+            {"from": item, "revision": drawing["revision"], "saved": True}
+            for item, drawing in zip(items, drawings, strict=True)
+        ]
+    )
+    page = {"kind": "page", "items": placed}
+    what = "the page" if latest else "the page, and copies of cards you do not own,"
+    body = _create_seen(transport, page, what, left, deadline=deadline)
     url = _page_url(transport, body["id"])
     left.append(
         f"DFO published the page {body['id']} at {url} before this error. Its "
         f"owner can take it down with {transport.caller}.unshare({url!r})."
     )
+    if not latest:
+        saved_copies = _server_copies(body, items)
+        copies.extend(saved_copies)
+        made.extend(saved_copies)
     return _created_share(
         transport, body, items, drawings, copies, latest=latest, deadline=deadline
     )
+
+
+def _server_copies(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
+    """The ids of the copies DFO made for a page of saved items: it saves a card
+    another owner holds as a copy the caller owns, under a new id."""
+    return list(
+        dict.fromkeys(
+            item
+            for item, asked in zip(_page(body), sent, strict=False)
+            if item != asked
+            and item not in sent
+            and isinstance(item, str)
+            and _ID.fullmatch(item)
+        )
+    )
+
+
+def _saved_ids(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
+    """The ids of the page saved from the cards `sent`, in order: each card's own,
+    or that of the copy DFO made for that item alone."""
+    ids = _page(body)
+    copied = _server_copies(body, sent)
+    if len(ids) != len(sent) or any(
+        item != asked and (item not in copied or ids.count(item) > 1)
+        for item, asked in zip(ids, sent, strict=True)
+    ):
+        raise client_error(
+            CONTRACT_VIOLATION, "The page no longer matches the requested share"
+        )
+    return ids
 
 
 def _current_card(
@@ -657,27 +709,30 @@ def _created_share(
 ) -> Share:
     """The share a create answered, once the page holds what was asked for.
 
+    A snapshot holds a copy, at revision 1, in place of a card another owner holds.
     The read leaves a card whose drawing is too large to expand as its id. Its
     slot links to the drawing the create asked for.
     """
-    _check_page(body, items)
     if latest:
+        _check_page(body, items)
         return _share(transport, body, True, copies)
+    placed = _saved_ids(body, items)
     expanded = _read_revision(transport, body, deadline=deadline)
-    _check_page(expanded, items)
+    _check_page(expanded, placed)
     shown: list[Any] = []
-    for item, expected in zip(_page(expanded), drawings, strict=True):
+    for item, asked, expected in zip(_page(expanded), items, drawings, strict=True):
+        copied = (item if isinstance(item, str) else item.get("id")) != asked
+        revision = 1 if copied else expected["revision"]
         if isinstance(item, str):
             drawn_on = {"version": expected["version"]}
-            shown.append(
-                {"id": item, "revision": expected["revision"], "drawn_on": drawn_on}
-            )
+            shown.append({"id": item, "revision": revision, "drawn_on": drawn_on})
             continue
         shown.append(item)
         saved = require_members(item, "SavedComponent", (("revision", "integer"),))
         if (
-            saved["revision"] != expected["revision"]
+            saved["revision"] != revision
             or _drawn_version(saved) != expected["version"]
+            or (copied and _dataset_id(_source(saved)) != expected["dataset"])
         ):
             raise client_error(
                 CONTRACT_VIOLATION, "The snapshot drew another card revision or version"
@@ -714,9 +769,10 @@ def snapshot_v2(
             transport,
             page["id"],
             tag,
-            {"fix": True, "require_snapshot": True},
+            {"require_snapshot": True},
             left,
             deadline=deadline,
+            fix=True,
         )
         # The page is fixed for good, so an error from the read-back says so.
         left.append(
@@ -731,7 +787,7 @@ def snapshot_v2(
 def withdraw_v2(
     transport: Transport, target: object, *, deadline: float | None
 ) -> None:
-    """Withdraw the page, then the live copies `target` says were made for it.
+    """Withdraw the page, then the copies `target` says were made for it.
     A component already withdrawn counts as done."""
     with _withdrawn_is_done():
         page, tag = _editable(transport, target, deadline=deadline)
@@ -786,7 +842,7 @@ def _left_behind(
     told = [*left]
     if copies:
         ids = ", ".join(copies)
-        told.append(f"Live copies of the page's cards may still be published: {ids}.")
+        told.append(f"Copies of the page's cards may still be published: {ids}.")
     if not told:
         return ""
     route = f"{_base(transport)}/components"

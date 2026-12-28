@@ -6,6 +6,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import httpx2
 import pytest
@@ -48,6 +49,8 @@ def _nodes(**members: object) -> dict[str, object]:
 
 
 _READ = f"/v2/components/{COMPONENT}"
+# A component create and patch the contract takes.
+_BODIES = {"POST": {"kind": "note", "text": "Read me"}, "PATCH": {}}
 
 
 @pytest.mark.parametrize(
@@ -317,7 +320,9 @@ def _seen(run: Callable[[], None]) -> list[str]:
 
 
 def test_the_client_checks_a_reply_however_the_double_was_made() -> None:
-    request = httpx2.Request("POST", "https://dfo.test/v2/components")
+    request = httpx2.Request(
+        "POST", "https://dfo.test/v2/components", json=_BODIES["POST"]
+    )
 
     def run_sync() -> None:
         with Transport(
@@ -449,7 +454,17 @@ def _send_sync(
         api_key=False,
         http_transport=httpx2.MockTransport(lambda request: response),
     ) as transport:
-        request = httpx2.Request(method, f"https://dfo.test{path}")
+        headers = (
+            {"Content-Type": "application/merge-patch+json"}
+            if method == "PATCH"
+            else None
+        )
+        request = httpx2.Request(
+            method,
+            f"https://dfo.test{path}",
+            json=_BODIES.get(method),
+            headers=headers,
+        )
         transport._send(request, None, "a test", limit)
 
 
@@ -459,7 +474,9 @@ async def _send_async(response: httpx2.Response, limit: int) -> None:
         api_key=False,
         http_transport=httpx2.MockTransport(lambda request: response),
     ) as transport:
-        request = httpx2.Request("POST", "https://dfo.test/v2/components")
+        request = httpx2.Request(
+            "POST", "https://dfo.test/v2/components", json=_BODIES["POST"]
+        )
         await transport._send(request, None, "a test", limit)
 
 
@@ -491,6 +508,42 @@ def test_a_marker_names_its_reason_and_the_requests_it_exempts(
 ) -> None:
     with pytest.raises(ValueError, match="needs"):
         _replies.exemptions(reason, paths=paths)
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+def test_no_exemption_covers_a_request_body_off_the_contract(
+    asynchronous: bool,
+) -> None:
+    options: dict[str, Any] = {
+        "base_url": "https://dfo.test",
+        "api_key": False,
+        "data_api": "v1",
+        "http_transport": httpx2.MockTransport(lambda _: httpx2.Response(200)),
+    }
+    bodies = ({"require_snapshot": True}, {"fix": True}, None)
+
+    async def send_async() -> None:
+        async with AsyncTransport(**options) as transport:
+            for body in bodies:
+                await transport.request("POST", f"{_READ}/fix", json=body)
+
+    collector = _replies.COLLECTOR
+    saved = list(collector.violations), set(collector.exempt)
+    collector.reset(_replies.exemptions("a", paths="*"))
+    try:
+        if asynchronous:
+            asyncio.run(send_async())
+        else:
+            with Transport(**options) as transport:
+                for body in bodies:
+                    transport.request("POST", f"{_READ}/fix", json=body)
+        assert [violation.kind for violation in collector.violations] == [
+            "request_schema",
+            "request_body_missing",
+        ]
+    finally:
+        collector.reset(saved[1])
+        collector.violations.extend(saved[0])
 
 
 def test_a_marker_exempts_the_requests_it_names_alone() -> None:

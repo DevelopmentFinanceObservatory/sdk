@@ -562,8 +562,8 @@ def unshare(share: ShareTarget, /, *, write_token: str | None = None) -> None:
 
     Takes `Client.unshare`'s arguments: a share given as a URL needs
     `write_token=share.write_token`, from the `Share` that `dfo.share` returned.
-    With `component_api="v2"`, only a `Share` withdraws the live copies of its
-    cards with the page.
+    With `component_api="v2"`, only a `Share` withdraws the copies of its cards
+    with the page.
 
     Raises:
         InvalidRequestError: `share` is not a Share or a share URL

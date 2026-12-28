@@ -30,6 +30,8 @@ const component = (members: Record<string, unknown> = {}) =>
   componentBody({ id: COMPONENT, kind: "line", revision: 1, ...members });
 
 const READ = `/v2/components/${COMPONENT}`;
+/** A component create the contract takes. */
+const CREATE = { kind: "note", text: "Read me" };
 const TAGGED = { ...JSON_TYPE, etag: `"${"a".repeat(32)}"` };
 const PROBLEM_TYPE = { "content-type": "application/problem+json" };
 const nodes = (members: Record<string, unknown> = {}) => ({
@@ -324,8 +326,9 @@ describe("the reply check", () => {
       offContract("a body the client refuses", Response.json({}, { status: 201 })),
     ];
     const fetch = served(() => Promise.resolve(replies.shift()!));
-    const first = await fetch("https://dfo.test/v2/components", { method: "POST" });
-    await fetch("https://dfo.test/v2/components", { method: "POST" });
+    const create = { method: "POST", headers: JSON_TYPE, body: JSON.stringify(CREATE) };
+    const first = await fetch("https://dfo.test/v2/components", create);
+    await fetch("https://dfo.test/v2/components", create);
     assert.deepEqual(await first.json(), component({ source: { dataset: DATASET } }));
     assert.deepEqual(
       takeViolations().map((v) => v.kind),
@@ -359,7 +362,11 @@ describe("the reply check", () => {
       fetch: reply,
     });
     takeViolations();
-    await transport.request({ url: "https://dfo.test/v2/components", method: "POST" });
+    await transport.request({
+      url: "https://dfo.test/v2/components",
+      method: "POST",
+      json: CREATE,
+    });
     assert.deepEqual(
       takeViolations().map((v) => v.kind),
       ["body_schema"],
@@ -402,7 +409,8 @@ describe("the reply check", () => {
       });
       takeViolations();
       const url = "https://dfo.test/v2/components";
-      await assert.rejects(transport.request({ url, method: "POST", maxBytes }), { code });
+      const request = { url, method: "POST", json: CREATE, maxBytes } as const;
+      await assert.rejects(transport.request(request), { code });
       assert.deepEqual(
         takeViolations().map((v) => v.kind),
         expected,
@@ -418,6 +426,22 @@ describe("the reply check", () => {
     assert.deepEqual(
       takeViolations().map((v) => [v.path, v.kind]),
       [["/v2/components", "not_a_response"]],
+    );
+  });
+
+  test("refuses a component write whose body is off the contract", async () => {
+    const fetch = served(() => Promise.resolve(offContract("any reply", new Response())));
+    takeViolations();
+    for (const members of [{ require_snapshot: true }, { fix: true }, undefined]) {
+      await fetch(`https://dfo.test${READ}/fix`, {
+        method: "POST",
+        headers: JSON_TYPE,
+        ...(members && { body: JSON.stringify(members) }),
+      });
+    }
+    assert.deepEqual(
+      takeViolations().map((v) => v.kind),
+      ["request_schema", "request_body_missing"],
     );
   });
 

@@ -85,12 +85,13 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
         methods.append(request.method)
         if request.url.path.endswith("/lBm1RKBw"):
             return httpx2.Response(308, headers={"Location": f"/v2/components/{PAGE}"})
-        assert request.url.path == f"/v2/components/{PAGE}"
-        if request.method == "PATCH":
+        if request.method == "POST":
+            assert request.url.path == f"/v2/components/{PAGE}/fix"
             assert request.headers["if-match"] == TAG
-            assert request.headers["content-type"] == "application/merge-patch+json"
-            assert request.read() == b'{"fix":true,"require_snapshot":true}'
+            assert request.headers["content-type"] == "application/json"
+            assert request.read() == b'{"require_snapshot":true}'
             return component_reply(page(2, [note, CARD]))
+        assert request.url.path == f"/v2/components/{PAGE}"
         assert request.headers["accept-encoding"] == "identity"
         expanded = [
             {"id": note, "kind": "note", "revision": 1},
@@ -124,7 +125,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
                 "content_version": [LATEST],
                 "slot": ["2"],
             }
-            assert methods == ["GET", "GET", "PATCH", "GET"]
+            assert methods == ["GET", "GET", "POST", "GET"]
         else:
             with pytest.raises(ContractError, match="strong ETag"):
                 await api.snapshot(OLD)
@@ -197,10 +198,9 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
             page_calls.append("POST")
             assert body == {
                 "kind": "page",
-                "items": [CARD, second_id],
-                "snapshot": [
-                    {"revision": 1, "version": LATEST},
-                    {"revision": 1, "version": EARLIER},
+                "items": [
+                    {"from": CARD, "revision": 1, "saved": True},
+                    {"from": second_id, "revision": 1, "saved": True},
                 ],
             }
             return component_reply(
@@ -288,7 +288,10 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
             "malformed",
             marks=pytest.mark.off_contract(
                 "a page item that is not a component id",
-                paths=(f"GET /v2/components/{PAGE}", f"PATCH /v2/components/{PAGE}"),
+                paths=(
+                    f"GET /v2/components/{PAGE}",
+                    f"POST /v2/components/{PAGE}/fix",
+                ),
             ),
         ),
         "live",
@@ -304,9 +307,10 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         methods.append(request.method)
-        if request.method == "PATCH":
+        if request.method == "POST":
+            assert request.url.path == f"/v2/components/{PAGE}/fix"
             assert request.headers["if-match"] == TAG
-            assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
+            assert json.loads(request.read()) == {"require_snapshot": True}
             return component_reply(page(2, slots))
         if request.url.params.get("expand") == "items":
             assert request.url.params.get("revision") == "2"
@@ -341,7 +345,7 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
         else:
             with pytest.raises(ContractError):
                 await api.snapshot(target)
-    assert methods == ["GET", "PATCH", "GET"]
+    assert methods == ["GET", "POST", "GET"]
 
 
 async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
@@ -352,15 +356,16 @@ async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
         if request.method == "GET":
             assert not request.url.params
             return component_reply(page(1, [CARD]), tag=TAG)
-        assert request.method == "PATCH" and request.headers["if-match"] == TAG
-        assert json.loads(request.read()) == {"fix": True, "require_snapshot": True}
+        assert request.method == "POST" and request.headers["if-match"] == TAG
+        assert request.url.path == f"/v2/components/{PAGE}/fix"
+        assert json.loads(request.read()) == {"require_snapshot": True}
         return problem("request_invalid")
 
     async with client(reply, component_api="v2") as api:
         with pytest.raises(DfoError) as exc:
             await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
         assert (exc.value.status, exc.value.code) == (400, "request_invalid")
-    assert methods == ["GET", "PATCH"]
+    assert methods == ["GET", "POST"]
 
 
 async def test_a_stale_delete_surfaces_the_conflict_without_retrying():

@@ -504,8 +504,8 @@ export class Client {
    * Takes a share down. It sends the `writeToken` given, else the `Share`'s own. Taking it down
    * again with its token succeeds, so a retry after a lost reply is safe.
    *
-   * With `componentApi: "v2"`, a live page shows published copies of its cards. A `Share` that
-   * `share` or `snapshot` returned names them, and they are withdrawn with the page. A copy you
+   * With `componentApi: "v2"`, a live page shows published copies of its cards, and a snapshot
+   * holds a copy of each card you do not own. A `Share` that `share` or `snapshot` returned names them, and they are withdrawn with the page. A copy you
    * placed on another page is withdrawn there too, and a withdrawal is permanent. A URL names the
    * page alone, so its copies stay published.
    *

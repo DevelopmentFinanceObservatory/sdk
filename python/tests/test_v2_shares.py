@@ -11,12 +11,14 @@ from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import date
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
 
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
+    ContractError,
     DfoDeprecationWarning,
     DfoError,
     DfoTimeoutError,
@@ -27,7 +29,7 @@ from dfo._core.errors import (
     VersionUnavailableError,
 )
 from dfo._datasets.dataset import build_dataset
-from dfo._datasets.publication import Share
+from dfo._datasets.publication import Card, Share
 from tests._async.datasets.test_publication import dataset, derived
 from tests._datasets import other_member, recorded_member
 from tests._v2_bodies import (
@@ -73,7 +75,7 @@ OWNERSHIP = "that takes the account's key. One made without either has no owner 
 
 
 # What the server keeps of a page and no read shows.
-_UNSHOWN = {"fixed", "snapshot"}
+_UNSHOWN = {"fixed"}
 
 
 class PageServer:
@@ -81,12 +83,14 @@ class PageServer:
     the dataset versions in `versions`, by path, or the redirect or problem there.
 
     `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
-    `GET page`, `GET expand`, `GET card`, `PATCH page`, `DELETE page`,
+    `GET page`, `GET expand`, `GET card`, `PATCH page`, `FIX page`, `DELETE page`,
     `DELETE card`) to what happens to the next ones: `lost` does the work and
     drops the reply, `garbled` and `shapeless` do it and answer what the client
     cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
     finds no connection, and a refusal in `REFUSALS`, or a code in `NEVER_RETRIED`,
-    does no work. A plain read of a
+    does no work. A page create that saves a card in `foreign`, another owner's, puts
+    a copy of it at `copy_revision` on the page, of `copy_dataset` when set, and the
+    same copy at every place with `one_copy`. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes,
     and an expanded page shows one in `oversized` as its id alone.
     Each request takes `delay` seconds.
@@ -95,6 +99,10 @@ class PageServer:
     def __init__(self) -> None:
         self.bodies: dict[str, dict[str, Any]] = {}
         self.withdrawn: set[str] = set()
+        self.foreign: set[str] = set()
+        self.copy_revision = 1
+        self.copy_dataset: str | None = None
+        self.one_copy = False
         self.undrawable: set[str] = set()
         self.oversized: set[str] = set()
         self.versions: dict[str, httpx2.Response] = {}
@@ -153,10 +161,12 @@ class PageServer:
             self.calls.append(f"{request.method} version")
             return self.versions[request.url.path]
         name = request.url.path.removeprefix("/v2/components").lstrip("/")
+        name, _, action = name.partition("/")
+        method = "FIX" if action == "fix" else request.method
         sent = json.loads(request.read() or b"null")
-        kind = (sent if request.method == "POST" else self.bodies[name])["kind"]
-        call = f"{request.method} {'page' if kind == 'page' else 'card'}"
-        if request.method == "POST":
+        kind = (sent if method == "POST" else self.bodies[name])["kind"]
+        call = f"{method} {'page' if kind == 'page' else 'card'}"
+        if method == "POST":
             self.keys.append((call, request.headers.get("idempotency-key", "")))
         if request.url.params.get("expand"):
             call = "GET expand"
@@ -166,7 +176,7 @@ class PageServer:
             return problem(REFUSALS[fault][1] if fault in REFUSALS else fault)
         if fault in UNSENT:
             raise UNSENT[fault]("the connection was refused", request=request)
-        answer = self._answer(request, name, sent)
+        answer = self._answer(request, method, name, sent)
         if fault in STORED:
             code = STORED[fault][1]
             if fault == "undrawn":
@@ -190,6 +200,10 @@ class PageServer:
             replay = component_reply(self._stored(held))
             replay.headers["location"] = f"/v2/components/{held}"
             return replay
+        items = sent.get("items", [])
+        placed = [self._placed(item) for item in items]
+        if self.one_copy:
+            placed = [placed[0]] * len(placed)
         name = f"comp_{len(self.bodies) + 1:026d}"
         self.created[key] = (sent, name)
         self.bodies[name] = {
@@ -197,14 +211,35 @@ class PageServer:
             "id": name,
             "revision": 1,
             "created_at": SINCE,
-            "fixed": "snapshot" in sent,
+            "fixed": any(isinstance(item, dict) for item in items),
         }
+        if "items" in sent:
+            self.bodies[name]["items"] = placed
         return component_reply(self._stored(name), 201)
 
+    def _placed(self, item: str | dict[str, Any]) -> str:
+        """The id a new page holds for `item`."""
+        if isinstance(item, str):
+            return item
+        card = item["from"]
+        if card not in self.foreign:
+            return card
+        name = f"comp_{len(self.bodies) + 1:026d}"
+        original = self.bodies[card]
+        self.bodies[name] = {
+            **original,
+            "id": name,
+            "revision": self.copy_revision,
+            "source": {**original["source"], "version": LATEST},
+        }
+        if self.copy_dataset is not None:
+            self.bodies[name]["source"]["dataset"] = self.copy_dataset
+        return name
+
     def _answer(
-        self, request: httpx2.Request, name: str, sent: dict[str, Any]
+        self, request: httpx2.Request, method: str, name: str, sent: dict[str, Any]
     ) -> httpx2.Response:
-        if request.method == "POST":
+        if method == "POST":
             return self._create(request.headers.get("idempotency-key", ""), sent)
         if name in self.withdrawn:
             return problem("component_withdrawn")
@@ -223,7 +258,7 @@ class PageServer:
             return component_reply(shown, tag=tag)
         if request.headers["if-match"] != tag:
             return problem("edit_conflict", current=tag, headers={"ETag": tag})
-        return self._change(request.method, name, sent)
+        return self._change(method, name, sent)
 
     def _change(self, method: str, name: str, sent: dict[str, Any]) -> httpx2.Response:
         if method == "DELETE":
@@ -231,7 +266,7 @@ class PageServer:
             return component_reply({**self._stored(name), "withdrawn": True})
         body = self.bodies[name]
         body["revision"] += 1
-        body["fixed"] = body["fixed"] or bool(sent.get("fix"))
+        body["fixed"] = body["fixed"] or method == "FIX"
         body["items"] = sent.get("items", body["items"])
         return component_reply(self._stored(name))
 
@@ -404,10 +439,12 @@ async def test_a_page_fixed_after_the_check_keeps_its_cards() -> None:
         live = await api.share(card, latest=True)
         reply = server._answer
 
-        def fixed_first(request: httpx2.Request, name: str, sent: Any) -> Any:
-            if request.method == "PATCH":
+        def fixed_first(
+            request: httpx2.Request, method: str, name: str, sent: Any
+        ) -> Any:
+            if method == "PATCH":
                 server.bodies[name].update(revision=2, fixed=True)
-            return reply(request, name, sent)
+            return reply(request, method, name, sent)
 
         server._answer = fixed_first  # type: ignore[method-assign]
         with pytest.raises(InvalidRequestError) as refused:
@@ -760,7 +797,7 @@ async def test_a_cancelled_share_names_its_copies_in_a_note(sent: bool) -> None:
         ("replace", {"PATCH page": ["lost"] * 3}, 3),
         pytest.param("replace", {"PATCH page": ["shapeless"]}, 3, marks=UNREADABLE),
         ("replace", {"PATCH page": ["forbidden"]}, 3),
-        ("snapshot", {"PATCH page": ["lost"] * 3}, 1),
+        ("snapshot", {"FIX page": ["lost"] * 3}, 1),
         ("snapshot", {"GET expand": ["busy"] * 3}, 1),
         ("unshare", {"DELETE card": ["busy"] * 3}, 1),
     ],
@@ -789,7 +826,8 @@ async def test_a_failed_call_names_the_copies_it_left(
     assert not any(card in message for card in before)
     assert message.count(OWNERSHIP) == 1
     assert ("unshare again" in message) is (call == "unshare")
-    changed = faults.get("PATCH page", ["forbidden"]) != ["forbidden"]
+    write = faults.get("PATCH page") or faults.get("FIX page") or ["forbidden"]
+    changed = write != ["forbidden"]
     assert (f"{CHANGED} {live.id} at {live.url}" in message) is changed
     fixed = call == "snapshot" and "GET expand" in faults
     assert (f"{FIXED} {live.id} at {live.url} as a snapshot" in message) is fixed
@@ -804,7 +842,7 @@ async def test_a_failed_call_names_the_copies_it_left(
         ("share", "POST card"),
         ("share", "POST page"),
         ("replace", "PATCH page"),
-        ("snapshot", "PATCH page"),
+        ("snapshot", "FIX page"),
         ("snapshot", "GET expand"),
     ],
 )
@@ -838,6 +876,76 @@ async def test_a_share_that_fails_after_its_page_names_the_page() -> None:
     message = str(failed.value)
     assert page in message and ".unshare(" in message
     assert message.count(OWNERSHIP) == 1
+
+
+async def _theirs(server: PageServer, api: AsyncClient) -> Card:
+    """A card another owner holds, at its second revision."""
+    card = await api.cards.line(dataset())
+    server.foreign.add(card.id)
+    server.bodies[card.id]["revision"] = 2
+    return dataclasses.replace(card, revision=2)
+
+
+async def test_a_snapshot_of_anothers_card_saves_a_copy_that_unshare_withdraws() -> (
+    None
+):
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        mine = await api.cards.bar(dataset())
+        saved = await api.share([theirs, mine, theirs], latest=False)
+        (page,) = server.pages
+        first, kept, second = server.bodies[page]["items"]
+        assert kept == mine.id and len({first, second, theirs.id}) == 3
+        links = [parse_qs(urlsplit(url).query) for url in saved.data_urls]
+        assert [(link["component_id"], link["revision"]) for link in links] == [
+            ([first], ["1"]),
+            ([mine.id], ["1"]),
+            ([second], ["1"]),
+        ]
+        await api.unshare(saved)
+    assert server.withdrawn == {page, first, second}
+
+
+@pytest.mark.parametrize("failing", ["read", "check"])
+async def test_a_failed_snapshot_names_the_copy_it_left(failing: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        if failing == "read":
+            server.faults["GET expand"] = ["busy"] * 3
+        else:
+            server.copy_revision = 2
+        with pytest.raises(DfoError) as failed:
+            await api.share(theirs, latest=False)
+    (page,) = server.pages
+    (copy,) = server.bodies[page]["items"]
+    message = str(failed.value)
+    assert f"may still be published: {copy}." in message
+    assert theirs.id not in message
+
+
+@pytest.mark.parametrize("wrong", ["another dataset", "one copy at two places"])
+async def test_a_snapshot_refuses_a_copy_that_is_not_the_card(wrong: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        if wrong == "another dataset":
+            server.copy_dataset = "spec_" + "9" * 32
+        else:
+            server.one_copy = True
+        with pytest.raises(ContractError) as failed:
+            await api.share([theirs, theirs], latest=False)
+    assert failed.value.code == "contract_violation"
+
+
+async def test_a_lost_snapshot_says_copies_may_be_published() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        server.faults["POST page"] = ["lost"] * 3
+        with pytest.raises(DfoError, match="copies of cards you do not own"):
+            await api.share(theirs, latest=False)
 
 
 async def test_the_copies_stay_out_of_a_shares_fields() -> None:
