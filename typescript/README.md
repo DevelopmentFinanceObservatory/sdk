@@ -178,7 +178,7 @@ On the legacy API the options work as follows:
 
 A narrowing that holds no data returns an empty `Dataset` under Search's no-data sentence, with an `empty_result` warning. An option the call does not take raises `InvalidRequestError` with `invalid_argument` and names the nearest one, so `party_totals` points you to `partyTotals`.
 
-Party totals change the sum. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out unless `partyTotals` is true. On `/v2` a dataset that names the recipient and says nothing of the donor holds the group rows its source publishes until `partyTotals: false` leaves them out. With the legacy data API, for Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
+Party totals change the sum. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out unless `partyTotals` is true. On `/v2` a dataset that names the recipient and says nothing of the donor can hold the group rows its source publishes. `partyTotals: false` leaves them out, with a row for each donor. With the legacy data API, for Ethiopia in 2022, 95 providers report, and the party totals add 15 rows to make 110:
 
 ```text
 Gross disbursements to Ethiopia from 95 providers for official development assistance in 2022. Current US dollars · OECD DAC2a.

@@ -895,19 +895,35 @@ describe("an edit of a dataset", () => {
       {},
       null,
     ],
+    [
+      "one variable of a place",
+      { shape: { variable: "Gdp" }, roles: { place: ["country/KEN"] } },
+      ["place"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
   ];
   for (const [name, definition, takes, entities, edit] of totals) {
     test(`leaving totals out opens what a dataset says nothing of: ${name}`, async () => {
       const read = {
         ...dataset(DATASET),
         definition: { identity_version: 2, shape: FLOW, ...definition },
+        as_input: {
+          columns: takes.map((role) => ({ name: role, state: "unstated" })),
+          kind: "points",
+          spans: false,
+          one_period: false,
+          depth: 0,
+        },
       };
+      // A dataset of one variable has no options.
+      const listed = "variable" in read.definition.shape ? [] : takes;
       const { fetch, seen } = mockFetch(
         ...Array<(request: Seen) => Response>(4).fill((request) => {
           if (request.method === "POST") return stored();
           const { pathname, searchParams } = new URL(request.url);
           if (!pathname.endsWith("/options")) return json(read)();
-          return takes.includes(searchParams.get("axis") ?? "")
+          return listed.includes(searchParams.get("axis") ?? "")
             ? json({ items: [], partial: false })()
             : v2Problem("request_invalid");
         }),

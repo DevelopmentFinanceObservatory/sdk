@@ -624,7 +624,8 @@ class AsyncAnswer:
                 what it binds. None, the default, leaves them out too, except
                 that a dataset of `/v2/search/resolve` keeps its own choice: one
                 that names a recipient and says nothing of the provider, or the
-                reverse, holds the totals until False leaves them out.
+                reverse, can hold the totals, and False then gives a row for
+                each party it said nothing of.
             timeout: The longest the whole build waits, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,

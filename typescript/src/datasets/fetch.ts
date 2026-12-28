@@ -163,7 +163,8 @@ export type CallOptions = {
    *  out, so a sum over the rows counts each flow once, and a role the caller binds keeps what
    *  it binds. A ref holds its own choice, and naming another raises. A `/v2` dataset keeps its
    *  own choice when this is left out, and one that names a recipient and says nothing of the
-   *  provider, or the reverse, holds the totals until false leaves them out. */
+   *  provider, or the reverse, can hold the totals. false leaves them out, with a row for each
+   *  party the dataset said nothing of. */
   partyTotals?: boolean;
 };
 

@@ -13,7 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `answer.fetch` and `client.fetch` on `/v2` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
 - `/v2` serves no form of two fetch options, so a `/v2` fetch refuses them with `InvalidRequestError` (`invalid_argument`) before any request: `layout: "long"`, because a `/v2` table has one layout with names in `_label` columns, and `onProgress`, because the client reports no progress for a `/v2` build.
 - `@developmentfinance/client/types` exports `EditOptions` and `DatasetIdFetchOptions`.
-- On `/v2`, `partyTotals: false` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. It raises `InvalidRequestError` for a dataset of one variable, which cannot.
+- On `/v2`, `partyTotals: false` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
 
 ### Fixed
 

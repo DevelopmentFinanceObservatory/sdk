@@ -1507,7 +1507,8 @@ def edit_errors(body: object) -> list[str]:
 
 class EditServer(VersionServer):
     """A `VersionServer` that stores edits, each under the next of a run of ids,
-    and answers a dataset's own read with `definition`."""
+    and answers a dataset's own read with `definition`. The dataset states each
+    party of `takes` as a column. A dataset of one variable has no options."""
 
     def __init__(
         self,
@@ -1534,12 +1535,19 @@ class EditServer(VersionServer):
             )
         if route == f"GET /v2/datasets/{DATASET}":
             self.requests.append(request)
-            return json_response(
-                200, {**self.dataset(DATASET), "definition": self.definition}
-            )
+            stated = {
+                "columns": [{"name": role, "state": "unstated"} for role in self.takes],
+                "kind": "points",
+                "spans": False,
+                "one_period": False,
+                "depth": 0,
+            }
+            body = {"definition": self.definition, "as_input": stated}
+            return json_response(200, {**self.dataset(DATASET), **body})
         if route == f"GET /v2/datasets/{DATASET}/options":
             self.requests.append(request)
-            if request.url.params["axis"] not in self.takes:
+            one_variable = "variable" in self.definition["shape"]
+            if one_variable or request.url.params["axis"] not in self.takes:
                 return problem_response("request_invalid")
             return json_response(200, {"items": [], "partial": False})
         return super().__call__(request)
@@ -1688,12 +1696,19 @@ def test_a_dropped_party_is_left_open(
                 "clear": ["roles.recipient"],
             },
         ),
+        (
+            {"shape": {"variable": "Gdp"}, "roles": {"place": ["country/KEN"]}},
+            ("place",),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
     ],
     ids=[
         "an unstated party",
         "a party it does not take",
         "an open party",
         "a dropped one",
+        "one variable of a place",
     ],
 )
 def test_leaving_totals_out_opens_each_party_a_dataset_says_nothing_of(

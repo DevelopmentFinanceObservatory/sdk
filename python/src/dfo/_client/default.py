@@ -386,8 +386,8 @@ def fetch(
 
     Raises:
         InvalidRequestError: The target is not a `Spec`, a `DatasetRef`, a
-            `Recipe`, or a `Share` or its URL, such as a spec id, and no request
-            is sent; a ref is narrowed or given another layout or
+            `Recipe`, a `Share` or its URL, or a dataset id on a `/v2` client,
+            and no request is sent; a ref is narrowed or given another layout or
             `party_totals`; `latest` is not True, False or `"stored"`, is
             given a spec, or `latest=True` a ref whose members differ in
             rendering; a share is given a narrowing, `party_totals`,
@@ -399,7 +399,8 @@ def fetch(
             match that did not resolve, or names a role the spec does not
             declare; or `timeout` is not None or a finite number above 0
             (`invalid_argument`). A type checker rejects an option the target
-            does not take. Search refused the conversion
+            does not take, except on a share URL, which it reads as it reads a
+            dataset id. Search refused the conversion
             (`rate_coverage_gap`, `recipe_not_declared`).
         VersionUnavailableError: A ref's version can no longer be fetched.
         ContractError: An artifact is not Parquet (`unexpected_response`), or

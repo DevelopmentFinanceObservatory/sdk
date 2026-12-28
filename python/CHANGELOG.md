@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `dfo.edit(dataset, ...)` stores a changed copy of a `/v2` dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year` and `party_totals`.
 - `answer.fetch` of a `/v2` answer that names several datasets returns them stacked in one table, one member per dataset, as a `/api/v1` answer does.
 - `answer.fetch` and `dfo.fetch` on `/v2` take `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year` and `party_totals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
-- On `/v2`, `party_totals=False` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. It raises `InvalidRequestError` for a dataset of one variable, which cannot.
+- On `/v2`, `party_totals=False` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
 - `/v2` serves no form of two fetch options, so a `/v2` fetch refuses them with `InvalidRequestError` (`invalid_argument`) before any request: `layout="long"`, because a `/v2` table has one layout with names in `_label` columns, and `progress`, because the client reports no progress for a `/v2` build.
 
 ### Fixed

@@ -11,7 +11,7 @@
  * open. `party_totals` speaks of the open roles alone: a definition of aid to Kenya that says
  * nothing of the provider holds the group totals, such as DAC countries, beside their members
  * whatever it states. So a dropped `provider` or `recipient` is opened, and `partyTotals: false`
- * opens each party the dataset takes and says nothing of. `open_roles` is replaced whole, so both
+ * opens each party the dataset takes and says nothing of, which gives it a row for each one. `open_roles` is replaced whole, so both
  * first read the dataset's definition.
  */
 
@@ -46,7 +46,8 @@ export const v2Role = (role: string): string => V2_ROLES.get(role) ?? role;
 export type EditOptions = Narrowing &
   Conversion & {
     /** true keeps the rows of group totals, such as DAC countries, on a role the dataset leaves
-     *  open, and false leaves them out. Left out, the dataset keeps its own choice. */
+     *  open. false leaves them out, with a row for each provider or recipient the dataset said
+     *  nothing of. Left out, the dataset keeps its own choice. */
     partyTotals?: boolean;
     /** The longest the call takes, in milliseconds. */
     timeout?: number;
@@ -185,7 +186,8 @@ async function editOf(
   let opened: string[] | null = null;
   if (parties.length > 0 || withoutTotals) {
     const sent = await datasetObject(transport, base, dataset, call);
-    const definition = objectOf(sent)["definition"];
+    const body = objectOf(sent);
+    const definition = body["definition"];
     if (!isRecord(definition)) {
       throw clientError("contract_violation", {
         detail: `${sent.url.pathname} answered no definition to edit.`,
@@ -195,15 +197,21 @@ async function editOf(
     }
     const listed = definition["open_roles"];
     const held = Array.isArray(listed) ? listed.map(String) : [];
+    // A definition of one variable takes no open role, and its options cannot be read, so what the
+    // dataset states of its columns names its parties.
+    const oneVariable = Object.hasOwn(objectAt(definition["shape"]), "variable");
     if (withoutTotals) {
+      const columns = oneVariable ? columnsOf(body) : [];
       const named = Object.keys(objectAt(definition["roles"])).concat(bound, held);
       for (const role of PARTIES) {
         if (parties.includes(role) || (named.includes(role) && !dropped.includes(role))) continue;
-        if (await takes(transport, base, dataset, role, call)) parties.push(role);
+        const taken = oneVariable
+          ? columns.includes(role)
+          : await takes(transport, base, dataset, role, call);
+        if (taken) parties.push(role);
       }
     }
-    // A definition of one variable takes no open role.
-    if (!Object.hasOwn(objectAt(definition["shape"]), "variable")) {
+    if (!oneVariable) {
       if (parties.length > 0) {
         const kept = held.filter((role) => !bound.includes(role));
         opened = [...new Set([...kept, ...parties])].sort();
@@ -212,7 +220,7 @@ async function editOf(
       throw invalid(
         `partyTotals: false cannot leave out the group totals of ${parties.sort().join(" and ")} ` +
           "here, since a dataset of one variable opens no role. Fetch it without partyTotals, " +
-          "and keep the rows whose _party_kind column is party.",
+          "and drop the rows whose _party_kind column is total.",
       );
     }
   }
@@ -223,6 +231,12 @@ async function editOf(
     ...(Object.keys(set).length > 0 ? { set } : {}),
     ...(clear.length > 0 ? { clear } : {}),
   };
+}
+
+/** The names of the columns a dataset states, at `as_input.columns`. */
+function columnsOf(body: Readonly<Record<string, unknown>>): unknown[] {
+  const columns = objectAt(body["as_input"])["columns"];
+  return Array.isArray(columns) ? columns.map((column) => objectAt(column)["name"]) : [];
 }
 
 /** Whether the rows of `dataset` have the party `role`. Germany's total ODA has no recipient, and

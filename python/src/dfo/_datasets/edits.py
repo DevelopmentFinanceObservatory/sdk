@@ -12,7 +12,7 @@ role or leaves it open. `party_totals` speaks of the open roles alone: a
 definition of aid to Kenya that says nothing of the provider holds the group
 totals, such as DAC countries, beside their members whatever it states. So a
 dropped `provider` or `recipient` is opened, and `party_totals=False` opens each
-party the dataset takes and says nothing of. `open_roles` is replaced whole, so
+party the dataset takes and says nothing of, which gives it a row for each one. `open_roles` is replaced whole, so
 both first read the dataset's definition.
 """
 
@@ -191,21 +191,27 @@ async def _edit(
             )
         held = definition.get("open_roles")
         held = set(held) if isinstance(held, list) else set[str]()
+        # A definition of one variable takes no open role, and its options cannot
+        # be read, so what the dataset states of its columns names its parties.
+        one_variable = "variable" in _object_at(definition.get("shape"))
         if without_totals:
             named = {*_object_at(definition.get("roles")), *bound} - set(change.dropped)
-            for role in sorted(_PARTIES - named - held - parties):
-                if await _takes(transport, dataset, role, deadline):
-                    parties |= {role}
-        # A definition of one variable takes no open role.
-        if "variable" not in _object_at(definition.get("shape")):
+            unstated = _PARTIES - named - held - parties
+            if one_variable:
+                parties |= unstated.intersection(_columns(body))
+            else:
+                for role in sorted(unstated):
+                    if await _takes(transport, dataset, role, deadline):
+                        parties |= {role}
+        if not one_variable:
             opened = sorted((held - bound) | parties) if parties else None
         elif without_totals and parties:
             raise client_error(
                 INVALID_ARGUMENT,
                 "party_totals=False cannot leave out the group totals of "
                 f"{' and '.join(sorted(parties))} here, since a dataset of one "
-                "variable opens no role. Fetch it without party_totals, and keep "
-                "the rows whose _party_kind column is party.",
+                "variable opens no role. Fetch it without party_totals, and drop "
+                "the rows whose _party_kind column is total.",
             )
     if opened is None:
         clear += [f"open_roles.{role}" for role in sorted(bound)]
@@ -217,6 +223,14 @@ async def _edit(
     if clear:
         edit["clear"] = clear
     return edit
+
+
+def _columns(body: Mapping[str, Any]) -> list[Any]:
+    """The names of the columns a dataset states, at `as_input.columns`."""
+    columns = _object_at(body.get("as_input")).get("columns")
+    if not isinstance(columns, list):
+        return []
+    return [_object_at(column).get("name") for column in columns]
 
 
 async def _takes(

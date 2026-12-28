@@ -121,7 +121,7 @@ DFO stores the narrowed reading as a dataset of its own. `dfo.edit(dataset, wind
 
 ## Keep group and total rows
 
-A donor column can hold rows for groups and totals, such as "DAC countries" or "official donors (DAC)", and a sum over them counts a donor more than once. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out. On v2 a dataset that names the recipient and says nothing of the donor, as "aid to Ethiopia" can, holds the group rows its source publishes. Pass `party_totals=False` to `dfo.fetch`, `answer.fetch` or `dfo.edit` to leave them out of any dataset, or `party_totals=True` to keep them. With the legacy data API, the default table of ODA to Ethiopia in 2022 has 95 rows, one per donor, and the full one has 110:
+A donor column can hold rows for groups and totals, such as "DAC countries" or "official donors (DAC)", and a sum over them counts a donor more than once. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out. On v2 a dataset that names the recipient and says nothing of the donor, as "aid to Ethiopia" can, holds the group rows its source publishes. Pass `party_totals=False` to `dfo.fetch`, `answer.fetch` or `dfo.edit` to leave them out, with a row for each donor, or `party_totals=True` to keep them. With the legacy data API, the default table of ODA to Ethiopia in 2022 has 95 rows, one per donor, and the full one has 110:
 
 ```python
 legacy = dfo.Client(data_api="v1")

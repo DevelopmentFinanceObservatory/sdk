@@ -548,7 +548,8 @@ class Client:
                 reads a ref as it was fetched. A role the spec binds keeps what
                 it binds. A `/v2` dataset keeps its own choice under None, and
                 one that names a recipient and says nothing of the provider, or
-                the reverse, holds the totals until False leaves them out.
+                the reverse, can hold the totals. False leaves them out, with
+                a row for each party the dataset said nothing of.
             latest: True builds the newest version of each of a ref's specs,
                 in the rendering the ref holds, in place of the exact versions
                 it names, as `fetch(old.ref, latest=True)`. `"stored"` reads
@@ -589,7 +590,8 @@ class Client:
                 resolve, or names a role the spec does not declare; or
                 `timeout` is not None or a finite number above 0
                 (`invalid_argument`). A type checker rejects an option the
-                target does not take. Search refused the conversion
+                target does not take, except on a share URL, which it reads as
+                it reads a dataset id. Search refused the conversion
                 (`rate_coverage_gap`, `recipe_not_declared`), and the error's
                 `problem` holds the refusal's `cause`.
             NotFoundError: A share is unknown, its slot is empty, or with
@@ -664,8 +666,9 @@ class Client:
                 `"constant"`.
             base_year: The year of constant prices.
             party_totals: True keeps the rows of group totals, such as DAC
-                countries, on a role the dataset leaves open, and False leaves
-                them out. None keeps the dataset's own choice.
+                countries, on a role the dataset leaves open. False leaves
+                them out, with a row for each provider or recipient the dataset
+                said nothing of. None keeps the dataset's own choice.
             timeout: The longest the call takes, in seconds.
 
         Raises:
