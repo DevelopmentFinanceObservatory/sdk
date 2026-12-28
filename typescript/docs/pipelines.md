@@ -4,7 +4,7 @@ A pipeline asks for the same readings on every run, keeps what it got, checks fo
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
-The examples on this page form one program. They use the legacy API to combine several readings in one fetch. On v2, fetch each dataset in `answer.datasets` separately.
+The examples on this page form one program. They use the legacy API, whose refs hold specs. On v2, `answer.fetch()` stacks the readings of an answer in one table too, and `client.pin` needs an account key.
 
 ## Find the readings by series code
 

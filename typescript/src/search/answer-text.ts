@@ -68,36 +68,20 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
  *  is missing, or why Search gave no readings and the call that lists what it holds. Each line
  *  passes through `inline`, so the server's text keeps to its line. `codes` are the series codes
  *  its parts are checked against, null for a question in words. */
-export function answerText(
-  answer: Answer,
-  codes: readonly (string | null)[] | null,
-  v2 = false,
-): string {
+export function answerText(answer: Answer, codes: readonly (string | null)[] | null): string {
   if (answer.kind !== "resolution") return declinedText(answer.kind, answer.reason);
   if (answer.complete) {
     const hints = readingHints(answer, { departures: false });
-    const calls = perDataset(answer, v2);
     return [
       answer.sentence ?? "",
       ...hints.map((hint) => `  ${hint.line}`),
       ...followLines(answer),
-      calls === null ? "  Fetch: answer.fetch()" : `  Fetch each dataset: ${calls}`,
+      "  Fetch: answer.fetch()",
     ]
       .map(inline)
       .join("\n");
   }
-  return gapText(answer, "Answered", codes, v2);
-}
-
-/** The code that fetches each dataset of an answer, one `client.fetch` after another, since a
- *  caller holds few waits open at once. */
-export const PER_DATASET_FETCH =
-  "const frames = []; for (const dataset of answer.datasets) frames.push(await client.fetch(dataset))";
-
-/** The code that fetches each dataset of a `/v2` answer that names several, which its `fetch`
- *  refuses; null for any other answer. */
-function perDataset(answer: Answer, v2: boolean): string | null {
-  return v2 && answer.datasets.length > 1 ? PER_DATASET_FETCH : null;
+  return gapText(answer, "Answered", codes);
 }
 
 /** The refusal code of a `/v2` answer to a question about the catalogue. */
@@ -121,9 +105,8 @@ export function declinedText(kind: string, reason: string | null): string {
 export function incompleteMessage(
   answer: Answer,
   codes: readonly (string | null)[] | null,
-  v2 = false,
 ): string {
-  return gapText(answer, "Search answered", codes, v2);
+  return gapText(answer, "Search answered", codes);
 }
 
 const quote = (value: string | null | undefined): string => JSON.stringify(value ?? "");
@@ -142,12 +125,7 @@ function asked(parts: readonly Part[], codes: readonly (string | null)[] | null)
 
 /** An incomplete answer's text: how many parts it answered, each part with its gap and
  *  options, and the calls that settle the gaps. Each line passes through `inline`. */
-function gapText(
-  answer: Answer,
-  lead: string,
-  codes: readonly (string | null)[] | null,
-  v2: boolean,
-): string {
+function gapText(answer: Answer, lead: string, codes: readonly (string | null)[] | null): string {
   const gaps = new Map(answer.gaps.map((gap) => [gap.partIndex, gap]));
   const count = answer.parts.filter((_, index) => isAnswered(answer, index)).length;
   const lines = [`${lead} ${count} of ${asked(answer.parts, codes)}.`];
@@ -173,10 +151,7 @@ function gapText(
     if (call !== null) lines.push(`  Choose: (await ${call}).fetch()`);
   }
   lines.push(...followLines(answer));
-  const calls = perDataset(answer, v2);
-  if (calls !== null) {
-    lines.push(`  Or take each answered dataset: ${calls}`);
-  } else if (count > 0) {
+  if (count > 0) {
     lines.push(
       `  Or take the answered ${count === 1 ? "part" : "parts"}: answer.fetch({ partial: true })`,
     );

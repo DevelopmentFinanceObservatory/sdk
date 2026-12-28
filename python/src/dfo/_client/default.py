@@ -321,6 +321,25 @@ def fetch(
 ) -> Dataset: ...
 
 
+# A dataset id, which a `/v2` client fetches.
+@overload
+def fetch(
+    target: str,
+    /,
+    *,
+    window: Window | None = None,
+    entities: Entities | None = None,
+    facets: Mapping[str, str | None] | None = None,
+    currency: str | None = None,
+    price_basis: PriceBasis | None = None,
+    base_year: int | None = None,
+    layout: Literal["frame"] | None = None,
+    party_totals: bool | None = None,
+    strict: bool = False,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Dataset: ...
+
+
 # A target typed as a union takes the options every target takes.
 @overload
 def fetch(
@@ -367,8 +386,8 @@ def fetch(
 
     Raises:
         InvalidRequestError: The target is not a `Spec`, a `DatasetRef`, a
-            `Recipe`, or a `Share` or its URL, such as a spec id, and no request
-            is sent; a ref is narrowed or given another layout or
+            `Recipe`, a `Share` or its URL, or a dataset id on a `/v2` client,
+            and no request is sent; a ref is narrowed or given another layout or
             `party_totals`; `latest` is not True, False or `"stored"`, is
             given a spec, or `latest=True` a ref whose members differ in
             rendering; a share is given a narrowing, `party_totals`,
@@ -380,7 +399,8 @@ def fetch(
             match that did not resolve, or names a role the spec does not
             declare; or `timeout` is not None or a finite number above 0
             (`invalid_argument`). A type checker rejects an option the target
-            does not take. Search refused the conversion
+            does not take, except on a share URL, which it reads as it reads a
+            dataset id. Search refused the conversion
             (`rate_coverage_gap`, `recipe_not_declared`).
         VersionUnavailableError: A ref's version can no longer be fetched.
         ContractError: An artifact is not Parquet (`unexpected_response`), or
@@ -410,6 +430,38 @@ def fetch(
         timeout=timeout,
         progress=progress,
         cache=session.cache,
+    )
+
+
+def edit(
+    dataset: Spec | str,
+    /,
+    *,
+    window: Window | None = None,
+    entities: Entities | None = None,
+    facets: Mapping[str, str | None] | None = None,
+    currency: str | None = None,
+    price_basis: PriceBasis | None = None,
+    base_year: int | None = None,
+    party_totals: bool | None = None,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> str:
+    """Store an edit of a `/v2` dataset with the default client and return the
+    edited dataset's id, which `fetch` takes.
+
+    Takes `Client.edit`'s arguments, such as `window=(2015, 2023)`,
+    `entities={"recipient": ["country/NGA"]}` and `currency="EUR"`.
+    """
+    return default_client().edit(
+        dataset,
+        window=window,
+        entities=entities,
+        facets=facets,
+        currency=currency,
+        price_basis=price_basis,
+        base_year=base_year,
+        party_totals=party_totals,
+        timeout=timeout,
     )
 
 

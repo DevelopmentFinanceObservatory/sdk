@@ -101,35 +101,27 @@ answer = dfo.search("ODA from Germany to Kenya and Ghana, 2015 to 2022")
 print(answer)
 ```
 
-To vary a reading you already have without a new search, pass its spec to `dfo.fetch` with `window` and `entities`. `window` takes `(start_year, end_year)` with years from 1000 to 2200, `"latest"`, or `"all"`. `entities` maps each role the spec names to place codes, keyed `place` for the place a measure is about and `origin` and `destination` for a flow, and `spec.roles` lists those roles with the places each binds, or None for a role left open. `answer.fetch` takes the same arguments and narrows every reading in the answer:
-
-```text
-<Dataset Germany's gross disbursements to Ghana and Kenya for official development assistance, 2015 to 2022. Current US dollars · OECD DAC2a.
-  Source: OECD DAC2A
-  Version: cv_6cdec57990a5712642ad97ab58d9ea21 (exact), held until 24 November 2026, not pinned
-  Rows: 16
-  Keep: data.save(path) · newest later: dfo.fetch(data.ref, latest=True)>
-```
+To vary a reading you already have without a new search, pass its dataset id to `dfo.fetch` with `window` and `entities`:
 
 ```python
-legacy = dfo.Client(data_api="v1")
-spec = legacy.search("ODA from Germany to Nigeria").specs[0]
-print(spec.roles)
-# {'destination': ('country/NGA',), 'origin': ('country/DEU',)}
+answer = dfo.search("ODA from Germany to Nigeria")
+dataset = answer.datasets[0]
 
-data = legacy.fetch(
-    spec,
+data = dfo.fetch(
+    dataset,
     window=(2015, 2022),
-    entities={"destination": ["country/KEN", "country/GHA"]},
+    entities={"recipient": ["country/KEN", "country/GHA"]},
 )
 print(data)
 ```
 
-The fetch options above require the legacy data API. For v2, put the years and places in the question. [Look up a place code](#look-up-a-place-code) finds the code for a name. [Datasets and versions](docs/datasets.md) covers `facets` and the frame layout.
+`window` takes `(start_year, end_year)` with years from 1000 to 2200, `"latest"`, or `"all"`. `entities` maps a role to place codes: `provider` and `recipient` for a flow, which `origin` and `destination` name as well, and `place` for the place a measure is about. The roles you leave out keep their places, and None drops a role. `answer.fetch` takes the same arguments, changes every reading in the answer, and stacks the readings in one table.
+
+DFO stores the narrowed reading as a dataset of its own. `dfo.edit(dataset, window=(2015, 2022))` takes the same arguments and returns the id of that dataset without building it. [Look up a place code](#look-up-a-place-code) finds the code for a name. [Datasets and versions](docs/datasets.md) covers `facets` and conversions.
 
 ## Keep group and total rows
 
-With the legacy data API, a table of flows leaves out the rows for groups and totals, such as "DAC countries" or "official donors (DAC)", so a sum over it counts each donor once. Pass `party_totals=True` to keep them. For ODA to Ethiopia in 2022, the default table has 95 rows, one per donor, and the full one has 110:
+A donor column can hold rows for groups and totals, such as "DAC countries" or "official donors (DAC)", and a sum over them counts a donor more than once. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out. On v2 a dataset that names the recipient and says nothing of the donor, as "aid to Ethiopia" can, holds the group rows its source publishes. Pass `party_totals=False` to `dfo.fetch`, `answer.fetch` or `dfo.edit` to leave them out, with a row for each donor, or `party_totals=True` to keep them. With the legacy data API, the default table of ODA to Ethiopia in 2022 has 95 rows, one per donor, and the full one has 110:
 
 ```python
 legacy = dfo.Client(data_api="v1")
@@ -155,7 +147,7 @@ whole total     2
 Name: count, dtype: int64
 ```
 
-On v2 a table also leaves out these rows, the column that tells them apart is `financingProvider_party_kind`, and keeping them needs the legacy data API. Here `financingProvider_kind` tells the rows apart: `official` and `private` for one donor, `total` for a group, and `whole total` for the source's figure across every donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(spec)` fetches the reading you have already read, and issues no `SearchWarning`.
+On v2 the column that tells these rows apart is `financingProvider_party_kind`, with the values `party`, `total` and `residual`. Here `financingProvider_kind` tells the rows apart: `official` and `private` for one donor, `total` for a group, and `whole total` for the source's figure across every donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(spec)` fetches the reading you have already read, and issues no `SearchWarning`.
 
 ## Save the data and load it later
 

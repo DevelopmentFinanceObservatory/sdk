@@ -33,7 +33,14 @@ from dfo._datasets.fetch import Session
 from dfo._http.transport import AsyncTransport
 from dfo._search.answer import AsyncAnswer
 from dfo._search.answer_v2 import answer_from_v2_body, replace_part
-from tests._async.datasets.test_v2 import FILE, facts
+from tests._async.datasets.test_v2 import (
+    FILE,
+    FIRST_EDIT,
+    EditServer,
+    VersionServer,
+    facts,
+    v2_client,
+)
 from tests._data import DATA
 from tests._fetch_support import (
     BASE,
@@ -366,9 +373,6 @@ async def test_an_option_ask_answered_with_several_parts_is_a_new_answer() -> No
 
     assert got.raw == reply
     assert got.question == "aid and debt"
-    with pytest.raises(InvalidRequestError) as caught:
-        await got.fetch(window="latest")
-    assert caught.value.code == "invalid_argument"
     assert len(server.requests) == 1
 
 
@@ -517,7 +521,7 @@ async def test_alternative_equality_reads_raw_as_canonical_json() -> None:
     assert server.requests == []
 
 
-async def test_an_answer_a_choice_settled_refuses_a_fetch_of_both_datasets() -> None:
+async def test_an_answer_a_choice_settled_fetches_both_datasets() -> None:
     asked = fixture("search-two-parts-candidates.json")
     chosen = fixture("probe-resubmit-candidate-chosen.json")
     candidate = asked["parts"][1]["candidates"][0]["dataset"]["id"]
@@ -527,14 +531,10 @@ async def test_an_answer_a_choice_settled_refuses_a_fetch_of_both_datasets() -> 
     got = await answer.choose(0)
 
     assert len(got.datasets) == 2
-    revived = AsyncAnswer.from_json(got.to_json(), client=client(server))
-    for settled in (got, revived):
-        with pytest.raises(
-            InvalidRequestError, match=r"for dataset in answer\.datasets"
-        ) as caught:
-            await settled.fetch()
-        assert caught.value.code == "invalid_argument"
-    assert len(server.requests) == 1
+    versions = VersionServer()
+    revived = AsyncAnswer.from_json(got.to_json(), client=v2_client(versions))
+    data = await revived.fetch()
+    assert tuple(member.spec.spec_id for member in data.members) == got.datasets
 
 
 def test_replace_part_keeps_every_other_part() -> None:
@@ -651,25 +651,8 @@ async def test_fetch_reads_the_one_dataset_through_the_v2_version_path() -> None
     assert got.question == answer.question
 
 
-@pytest.mark.parametrize(
-    ("options", "edit"),
-    [
-        ({"window": "latest"}, True),
-        ({"entities": {"destination": ["country/NGA"]}}, True),
-        ({"facets": {"unit": None}}, True),
-        ({"currency": "EUR"}, True),
-        ({"layout": "long"}, False),
-        ({"party_totals": True}, False),
-        ({"progress": False}, False),
-    ],
-    ids=lambda value: next(iter(value)) if isinstance(value, dict) else None,
-)
-async def test_a_narrowed_fetch_is_refused_before_any_request(
-    options: dict[str, Any], edit: bool
-) -> None:
-    """The `/v2` data path reads a dataset whole, so a fetch that narrows,
-    converts or asks the long layout sends nothing, to `/api/v1` or `/v2`, and
-    a narrowing or conversion names the edit route."""
+@pytest.mark.parametrize("options", [{"layout": "long"}, {"progress": False}], ids=str)
+async def test_fetch_refuses_what_v2_does_not_serve(options: dict[str, Any]) -> None:
     server = Server()
     answer = read(fixture("search-oda-deu-ken.json"), server)
 
@@ -677,26 +660,50 @@ async def test_a_narrowed_fetch_is_refused_before_any_request(
         await answer.fetch(**options)
 
     assert caught.value.code == "invalid_argument"
-    assert ("POST /v2/datasets" in str(caught.value)) is edit
     assert server.requests == []
 
 
-async def test_fetch_of_several_datasets_is_refused_before_any_request() -> None:
-    server = Server()
-    answer = read(fixture("probe-resubmit-candidate-chosen.json"), server)
+async def test_fetch_stacks_every_dataset_of_an_answer() -> None:
+    server = VersionServer()
+    answer = answer_from_v2_body(
+        fixture("probe-resubmit-candidate-chosen.json"),
+        question="aid and debt",
+        source=v2_client(server)._current,
+    )
     assert len(answer.datasets) == 2
-    assert repr(answer).splitlines()[-1] == (
-        "  Fetch each dataset: "
-        "[await client.fetch(dataset) for dataset in answer.datasets]"
+    assert repr(answer).splitlines()[-1] == "  Fetch: answer.fetch()"
+
+    data = await answer.fetch()
+
+    assert tuple(member.spec.spec_id for member in data.members) == answer.datasets
+    assert data.sources == tuple(f"The source of {one}" for one in answer.datasets)
+    assert data.question == "aid and debt"
+    assert data.to_arrow().column("part").to_pylist() == [
+        f"The rows of {dataset}." for dataset in answer.datasets for _ in range(2)
+    ]
+
+
+async def test_a_narrowed_fetch_edits_every_dataset_before_it_builds() -> None:
+    server = EditServer()
+    answer = answer_from_v2_body(
+        fixture("probe-resubmit-candidate-chosen.json"),
+        question=None,
+        source=v2_client(server)._current,
     )
 
-    with pytest.raises(
-        InvalidRequestError, match=r"for dataset in answer\.datasets"
-    ) as caught:
-        await answer.fetch(partial=True)
+    data = await answer.fetch(window=(2015, 2020), party_totals=True)
 
-    assert caught.value.code == "invalid_argument"
-    assert server.requests == []
+    window = {"kind": "range", "from": 2015, "to": 2020}
+    assert server.edits == [
+        {"base": dataset, "set": {"window": window, "party_totals": "kept"}}
+        for dataset in answer.datasets
+    ]
+    assert [request.url.path for request in server.requests[:3]] == [
+        "/v2/datasets",
+        "/v2/datasets",
+        f"/v2/datasets/{FIRST_EDIT}/versions",
+    ]
+    assert len(data.members) == 2
 
 
 async def test_a_partial_fetch_saves_gaps_that_load() -> None:

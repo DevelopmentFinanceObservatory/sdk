@@ -139,6 +139,8 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch(spec, window="latest", entities={"recipient": nigeria})
         dfo.fetch(spec, entities={"recipient": ["country/KEN", nigeria[0]]})
         dfo.fetch(spec, layout="frame", party_totals=True, timeout=None)
+        dfo.fetch("spec_1", window="latest", currency="EUR", party_totals=False)
+        client.fetch("spec_1", entities={"recipient": nigeria}, layout="frame")
         dfo.fetch(ref, latest=True, progress=False, timeout=30)
         dfo.fetch(ref, latest="stored", progress=False)
         client.fetch(ref, latest="stored")
@@ -154,6 +156,7 @@ FETCH_TARGETS = textwrap.dedent(
         spec: dfo.Spec, ref: dfo.DatasetRef, recipe: Recipe, share: Share
     ) -> None:
         dfo.fetch(spec, latest=True)  # error
+        dfo.fetch("spec_1", window="latest", progress=True)  # error
         dfo.fetch(spec, slot=1)  # error
         dfo.fetch(ref, window="latest")  # error
         dfo.fetch(ref, entities={"recipient": ["country/NGA"]})  # error
@@ -162,7 +165,6 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch(recipe, party_totals=True)  # error
         dfo.fetch(ref, latest="newest")  # error
         dfo.fetch(share, latest=True)  # error
-        dfo.fetch(SHARE_URL, facets={})  # error
 
 
     def the_client_forms_refuse_too(

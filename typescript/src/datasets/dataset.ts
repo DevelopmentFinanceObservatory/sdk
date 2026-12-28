@@ -342,13 +342,16 @@ const unique = <T>(items: readonly T[]): T[] => [
 const warningsOf = (manifests: readonly Readonly<Record<string, unknown>>[]): Notice[] =>
   unique(manifests.flatMap((manifest) => manifestWarningsOf(manifest["warnings"])));
 
+/** One citation of every source, each once by its `ref`. A `/v2` version's sources have no `ref`,
+ *  and are one source where every field agrees. */
 function mergeCitations(citations: readonly Citation[]): Citation {
   const texts = new Set<string>();
   const sources = new Map<string, CitationSource>();
   for (const citation of citations) {
     if (citation.text !== "") texts.add(citation.text);
     for (const source of citation.sources) {
-      if (!sources.has(source.ref)) sources.set(source.ref, source);
+      const key = source.ref || JSON.stringify(source);
+      if (!sources.has(key)) sources.set(key, source);
     }
   }
   return { text: [...texts].join("; "), sources: [...sources.values()] };

@@ -11,12 +11,13 @@ import hashlib
 import io
 import json
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import httpx2
+import jsonschema
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
@@ -63,6 +64,7 @@ from tests._fetch_support import (
     posted_spec,
     redirect,
 )
+from tests._replies import STRICT_CONTRACT
 from tests._v2_bodies import NEVER_RETRIED, problem_body
 
 V2 = f"{ORIGIN}/v2"
@@ -1045,7 +1047,7 @@ def test_a_client_fetches_a_dataset_through_v2_by_default(as_spec: bool) -> None
 
 @pytest.mark.parametrize(
     "options",
-    [{"layout": "long"}, {"window": "latest"}, {"latest": True}, {"progress": False}],
+    [{"layout": "long"}, {"latest": True}, {"progress": False}],
 )
 def test_a_v2_fetch_of_a_dataset_id_refuses_other_options(
     options: dict[str, Any],
@@ -1276,6 +1278,7 @@ class VersionServer:
         body = facts(member_parquet(dataset), dataset=dataset)
         body["id"] = version or self.latest
         body["sentence"] = f"The rows of {dataset}."
+        body["citation"][0]["source"] = f"The source of {dataset}"
         body["files"]["parquet"]["href"] = (
             f"/v2/datasets/{dataset}/versions/{body['id']}/data?format=parquet"
         )
@@ -1488,3 +1491,314 @@ def test_a_v1_check_sends_one_heads_request() -> None:
         found = client.stored_versions([Spec(OLD_ID, {})])
     assert calls(server) == [f"GET {BASE}/datasets/heads?spec_id={OLD_ID}"]
     assert (found.data_api, found.heads) == ("v1", {OLD_ID: VERSION})
+
+
+FIRST_EDIT = "spec_8e410000000000000000000000000001"
+FLOW = {"measure": "amount", "population_type": "FinancialFlow"}
+
+
+def edit_errors(body: object) -> list[str]:
+    contract = json.loads(STRICT_CONTRACT.read_text())
+    validator = jsonschema.Draft202012Validator(
+        {"$ref": "#/components/schemas/Edit", "components": contract["components"]}
+    )
+    return [error.message for error in validator.iter_errors(body)]
+
+
+class EditServer(VersionServer):
+    """A `VersionServer` that stores edits, each under the next of a run of ids,
+    and answers a dataset's own read with `definition`. The dataset states each
+    party of `takes` as a column. A dataset of one variable has no options."""
+
+    def __init__(
+        self,
+        definition: Mapping[str, Any] | None = None,
+        *,
+        takes: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__()
+        self.takes = takes
+        self.definition = {"identity_version": 2, "shape": FLOW, **(definition or {})}
+        self.edits: list[dict[str, Any]] = []
+
+    def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        route = f"{request.method} {request.url.path}"
+        if route == "POST /v2/datasets":
+            self.requests.append(request)
+            body = json.loads(request.content)
+            assert edit_errors(body) == []
+            self.edits.append(body)
+            return json_response(
+                201,
+                self.dataset(f"{FIRST_EDIT[:-1]}{len(self.edits)}"),
+                {"Location": "/v2/datasets"},
+            )
+        if route == f"GET /v2/datasets/{DATASET}":
+            self.requests.append(request)
+            stated = {
+                "columns": [{"name": role, "state": "unstated"} for role in self.takes],
+                "kind": "points",
+                "spans": False,
+                "one_period": False,
+                "depth": 0,
+            }
+            body = {"definition": self.definition, "as_input": stated}
+            return json_response(200, {**self.dataset(DATASET), **body})
+        if route == f"GET /v2/datasets/{DATASET}/options":
+            self.requests.append(request)
+            one_variable = "variable" in self.definition["shape"]
+            if one_variable or request.url.params["axis"] not in self.takes:
+                return problem_response("request_invalid")
+            return json_response(200, {"items": [], "partial": False})
+        return super().__call__(request)
+
+    def dataset(self, dataset: str) -> dict[str, Any]:
+        return {
+            "id": dataset,
+            "kind": "base",
+            "latest_version": None,
+            "links": {"versions": f"/v2/datasets/{dataset}/versions"},
+        }
+
+
+@pytest.mark.parametrize(
+    ("options", "edit"),
+    [
+        ({"window": "latest"}, {"set": {"window": {"kind": "latest"}}}),
+        (
+            {"window": (2015, 2020)},
+            {"set": {"window": {"kind": "range", "from": 2015, "to": 2020}}},
+        ),
+        (
+            {"entities": {"destination": ["country/NGA"], "place": ["country/KEN"]}},
+            {
+                "set": {
+                    "roles": {"recipient": ["country/NGA"], "place": ["country/KEN"]}
+                },
+                "clear": ["open_roles.recipient"],
+            },
+        ),
+        ({"entities": {"place": None}}, {"clear": ["roles.place"]}),
+        (
+            {"facets": {"measurementMethod": None, "provenance": "dataset/Aid"}},
+            {
+                "set": {
+                    "facets": {"measurement_method": None, "provenance": "dataset/Aid"}
+                }
+            },
+        ),
+        (
+            {"currency": "EUR"},
+            {"set": {"unit": {"currency": "EUR", "prices": "current"}}},
+        ),
+        (
+            {"currency": "EUR", "price_basis": "constant", "base_year": 2022},
+            {
+                "set": {
+                    "unit": {"currency": "EUR", "prices": "constant", "base_year": 2022}
+                }
+            },
+        ),
+        ({"party_totals": True}, {"set": {"party_totals": "kept"}}),
+    ],
+    ids=[
+        "latest",
+        "years",
+        "bound roles",
+        "dropped place",
+        "facets",
+        "currency",
+        "constant prices",
+        "totals kept",
+    ],
+)
+def test_an_edit_sends_the_v2_form_of_a_narrowing(
+    options: dict[str, Any], edit: dict[str, Any]
+) -> None:
+    server = EditServer()
+    with v2_client(server) as client:
+        assert client.edit(DATASET, **options) == FIRST_EDIT
+    assert server.edits == [{"base": DATASET, **edit}]
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("definition", "entities", "edit"),
+    [
+        (
+            {"open_roles": ["provider"]},
+            {"destination": None},
+            {
+                "set": {"open_roles": ["provider", "recipient"]},
+                "clear": ["roles.recipient"],
+            },
+        ),
+        (
+            {"open_roles": ["provider"]},
+            {"provider": ["country/FRA"], "recipient": None},
+            {
+                "set": {
+                    "roles": {"provider": ["country/FRA"]},
+                    "open_roles": ["recipient"],
+                },
+                "clear": ["roles.recipient"],
+            },
+        ),
+        (
+            {"shape": {"variable": "Aid_Total"}},
+            {"recipient": None},
+            {"clear": ["roles.recipient"]},
+        ),
+    ],
+    ids=["the other party stays open", "the other party bound", "one variable"],
+)
+def test_a_dropped_party_is_left_open(
+    definition: dict[str, Any], entities: dict[str, Any], edit: dict[str, Any]
+) -> None:
+    """A party a definition says nothing of keeps its group totals, which a sum
+    would count twice, so a dropped one is opened where the shape allows it."""
+    server = EditServer(definition)
+    with v2_client(server) as client:
+        client.edit(DATASET, entities=entities)
+    assert server.edits == [{"base": DATASET, **edit}]
+
+
+@pytest.mark.parametrize(
+    ("definition", "takes", "options", "edit"),
+    [
+        (
+            {"roles": {"recipient": ["country/ETH"]}},
+            ("provider", "recipient"),
+            {},
+            {"set": {"party_totals": "left_out", "open_roles": ["provider"]}},
+        ),
+        (
+            {"roles": {"provider": ["country/DEU"]}},
+            ("provider",),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
+        (
+            {"roles": {"recipient": ["country/ETH"]}, "open_roles": ["provider"]},
+            ("provider", "recipient"),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
+        (
+            {"roles": {"recipient": ["country/ETH"]}},
+            ("provider", "recipient"),
+            {"entities": {"recipient": None}},
+            {
+                "set": {
+                    "party_totals": "left_out",
+                    "open_roles": ["provider", "recipient"],
+                },
+                "clear": ["roles.recipient"],
+            },
+        ),
+        (
+            {"shape": {"variable": "Gdp"}, "roles": {"place": ["country/KEN"]}},
+            ("place",),
+            {},
+            {"set": {"party_totals": "left_out"}},
+        ),
+    ],
+    ids=[
+        "an unstated party",
+        "a party it does not take",
+        "an open party",
+        "a dropped one",
+        "one variable of a place",
+    ],
+)
+def test_leaving_totals_out_opens_each_party_a_dataset_says_nothing_of(
+    definition: dict[str, Any],
+    takes: tuple[str, ...],
+    options: dict[str, Any],
+    edit: dict[str, Any],
+) -> None:
+    server = EditServer(definition, takes=takes)
+    with v2_client(server) as client:
+        client.edit(DATASET, party_totals=False, **options)
+    assert server.edits == [{"base": DATASET, **edit}]
+
+
+def test_a_dataset_of_one_variable_cannot_leave_totals_out() -> None:
+    server = EditServer(
+        {"shape": {"variable": "Aid"}, "roles": {"recipient": ["country/ETH"]}},
+        takes=("provider", "recipient"),
+    )
+    with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError, match="provider") as caught:
+            client.fetch(DATASET, party_totals=False)
+    assert caught.value.code == "invalid_argument"
+    assert server.edits == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {},
+        {"entities": {}, "facets": {}},
+        {"window": (2020, 2015)},
+        {"entities": {"origin": ["country/FRA"], "provider": ["country/DEU"]}},
+        {"entities": {"origin": ["country/FRA"], "provider": None}},
+        {"entities": {"origin": "country/FRA"}},
+        {"price_basis": "constant"},
+        {"party_totals": "kept"},
+    ],
+    ids=str,
+)
+def test_a_malformed_edit_sends_nothing(options: dict[str, Any]) -> None:
+    server = EditServer()
+    with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError) as caught:
+            client.edit(DATASET, **options)
+    assert caught.value.code == "invalid_argument"
+    assert server.requests == []
+
+
+def test_an_edit_needs_a_dataset_id_and_the_v2_data_api() -> None:
+    server = EditServer()
+    with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError, match="spec_ or ops_ id"):
+            client.edit("Aid to Kenya", window="latest")
+    with v2_client(server, data_api="v1") as legacy:
+        with pytest.raises(InvalidRequestError, match='data_api="v2"'):
+            legacy.edit(DATASET, window="latest")
+    assert server.requests == []
+
+
+def test_a_narrowed_fetch_reads_the_edited_dataset() -> None:
+    server = EditServer()
+    with v2_client(server) as client:
+        data = client.fetch(Spec(DATASET, {}, ""), window="latest", currency="EUR")
+    assert server.edits == [
+        {
+            "base": DATASET,
+            "set": {
+                "window": {"kind": "latest"},
+                "unit": {"currency": "EUR", "prices": "current"},
+            },
+        }
+    ]
+    assert [request.url.path for request in server.requests[:2]] == [
+        "/v2/datasets",
+        VERSIONS.removeprefix(V2.removesuffix("/v2")).replace(DATASET, FIRST_EDIT),
+    ]
+    (member,) = data.members
+    assert (member.spec.spec_id, member.content_version) == (FIRST_EDIT, VERSION)
+
+
+def test_a_refused_edit_names_its_dataset_and_builds_nothing() -> None:
+    requests: list[httpx2.Request] = []
+
+    def refuse(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return problem_response("rate_coverage_gap")
+
+    with v2_client(refuse) as client:
+        with pytest.raises(InvalidRequestError, match=DATASET) as caught:
+            client.fetch(Spec(DATASET, {}, ""), currency="EUR")
+    assert caught.value.code == "rate_coverage_gap"
+    assert len(requests) == 1

@@ -29,6 +29,7 @@ import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { Cards } from "../src/datasets/cards.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
+import type { EditOptions } from "../src/datasets/edits.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { StoredVersions } from "../src/datasets/stored-versions.ts";
 import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
@@ -755,12 +756,7 @@ describe("client.fetch of a dataset id", () => {
     assert.equal(seen.length, 0);
   });
 
-  for (const options of [
-    { layout: "long" },
-    { window: "latest" },
-    { latest: true },
-    { onProgress: () => undefined },
-  ]) {
+  for (const options of [{ layout: "long" }, { latest: true }, { onProgress: () => undefined }]) {
     test(`refuses ${Object.keys(options)[0]} on a v2 client`, async () => {
       const { fetch, seen } = mockFetch();
       const error = await rejection(fetchDataset(transportOf(fetch), DATASET, options as never));
@@ -768,6 +764,251 @@ describe("client.fetch of a dataset id", () => {
       assert.equal(seen.length, 0);
     });
   }
+});
+
+describe("an edit of a dataset", () => {
+  const EDITED = "spec_8e410000000000000000000000000001";
+  const FLOW = { measure: "amount", population_type: "FinancialFlow" };
+  const dataset = (id: string) => ({
+    id,
+    kind: "base",
+    latest_version: null,
+    links: { versions: `/v2/datasets/${id}/versions` },
+  });
+  const stored = json(dataset(EDITED), 201);
+  const bodyOf = (request: Seen | undefined): unknown => JSON.parse(String(request?.body));
+
+  const forms: [string, EditOptions, Record<string, unknown>][] = [
+    ["latest", { window: "latest" }, { set: { window: { kind: "latest" } } }],
+    [
+      "years",
+      { window: [2015, 2020] },
+      { set: { window: { kind: "range", from: 2015, to: 2020 } } },
+    ],
+    [
+      "bound roles",
+      { entities: { destination: ["country/NGA"], place: ["country/KEN"] } },
+      {
+        set: { roles: { recipient: ["country/NGA"], place: ["country/KEN"] } },
+        clear: ["open_roles.recipient"],
+      },
+    ],
+    ["a dropped place", { entities: { place: null } }, { clear: ["roles.place"] }],
+    [
+      "facets",
+      { facets: { measurementMethod: null, provenance: "dataset/Aid" } },
+      { set: { facets: { measurement_method: null, provenance: "dataset/Aid" } } },
+    ],
+    ["currency", { currency: "EUR" }, { set: { unit: { currency: "EUR", prices: "current" } } }],
+    [
+      "constant prices",
+      { currency: "EUR", priceBasis: "constant", baseYear: 2022 },
+      { set: { unit: { currency: "EUR", prices: "constant", base_year: 2022 } } },
+    ],
+    ["totals kept", { partyTotals: true }, { set: { party_totals: "kept" } }],
+  ];
+  for (const [name, options, edit] of forms) {
+    test(`sends the /v2 form of ${name}`, async () => {
+      const { fetch, seen } = mockFetch(stored);
+      assert.equal(await clientOver(transportOf(fetch)).edit(DATASET, options), EDITED);
+      assert.deepEqual(calls(seen), [`POST ${V2}/datasets`]);
+      assert.deepEqual(bodyOf(seen[0]), { base: DATASET, ...edit });
+    });
+  }
+
+  // A party a definition says nothing of keeps its group totals, which a sum would count twice,
+  // so a dropped one is opened where the shape allows it.
+  const drops: [string, Record<string, unknown>, EditOptions["entities"], unknown][] = [
+    [
+      "the other party open",
+      { open_roles: ["provider"] },
+      { destination: null },
+      { set: { open_roles: ["provider", "recipient"] }, clear: ["roles.recipient"] },
+    ],
+    [
+      "the other party bound",
+      { open_roles: ["provider"] },
+      { provider: ["country/FRA"], recipient: null },
+      {
+        set: { roles: { provider: ["country/FRA"] }, open_roles: ["recipient"] },
+        clear: ["roles.recipient"],
+      },
+    ],
+    [
+      "one variable",
+      { shape: { variable: "Aid_Total" } },
+      { recipient: null },
+      { clear: ["roles.recipient"] },
+    ],
+  ];
+  for (const [name, definition, entities, edit] of drops) {
+    test(`leaves a dropped party open: ${name}`, async () => {
+      const read = {
+        ...dataset(DATASET),
+        definition: { identity_version: 2, shape: FLOW, ...definition },
+      };
+      const { fetch, seen } = mockFetch(json(read), stored);
+      await clientOver(transportOf(fetch)).edit(DATASET, { entities: entities! });
+      assert.deepEqual(calls(seen), [`GET ${V2}/datasets/${DATASET}`, `POST ${V2}/datasets`]);
+      assert.deepEqual(bodyOf(seen[1]), { base: DATASET, ...(edit as object) });
+    });
+  }
+
+  // The dataset's definition, the parties it has rows for, the call's roles, and the edit, or null
+  // where the client refuses it.
+  const totals: [string, object, string[], EditOptions["entities"], object | null][] = [
+    [
+      "an unstated party",
+      { roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      {},
+      { set: { party_totals: "left_out", open_roles: ["provider"] } },
+    ],
+    [
+      "a party it does not take",
+      { roles: { provider: ["country/DEU"] } },
+      ["provider"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
+    [
+      "an open party",
+      { roles: { recipient: ["country/ETH"] }, open_roles: ["provider"] },
+      ["provider", "recipient"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
+    [
+      "a dropped party",
+      { roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      { recipient: null },
+      {
+        set: { party_totals: "left_out", open_roles: ["provider", "recipient"] },
+        clear: ["roles.recipient"],
+      },
+    ],
+    [
+      "one variable",
+      { shape: { variable: "Aid_Total" }, roles: { recipient: ["country/ETH"] } },
+      ["provider", "recipient"],
+      {},
+      null,
+    ],
+    [
+      "one variable of a place",
+      { shape: { variable: "Gdp" }, roles: { place: ["country/KEN"] } },
+      ["place"],
+      {},
+      { set: { party_totals: "left_out" } },
+    ],
+  ];
+  for (const [name, definition, takes, entities, edit] of totals) {
+    test(`leaving totals out opens what a dataset says nothing of: ${name}`, async () => {
+      const read = {
+        ...dataset(DATASET),
+        definition: { identity_version: 2, shape: FLOW, ...definition },
+        as_input: {
+          columns: takes.map((role) => ({ name: role, state: "unstated" })),
+          kind: "points",
+          spans: false,
+          one_period: false,
+          depth: 0,
+        },
+      };
+      // A dataset of one variable has no options.
+      const listed = "variable" in read.definition.shape ? [] : takes;
+      const { fetch, seen } = mockFetch(
+        ...Array<(request: Seen) => Response>(4).fill((request) => {
+          if (request.method === "POST") return stored();
+          const { pathname, searchParams } = new URL(request.url);
+          if (!pathname.endsWith("/options")) return json(read)();
+          return listed.includes(searchParams.get("axis") ?? "")
+            ? json({ items: [], partial: false })()
+            : v2Problem("request_invalid");
+        }),
+      );
+      const call = clientOver(transportOf(fetch)).edit(DATASET, {
+        entities: entities!,
+        partyTotals: false,
+      });
+      const posted = () => seen.filter((request) => request.method === "POST").map(bodyOf);
+      if (edit === null) {
+        assert.equal((await rejection(call)).code, "invalid_argument");
+        assert.deepEqual(posted(), []);
+      } else {
+        await call;
+        assert.deepEqual(posted(), [{ base: DATASET, ...edit }]);
+      }
+    });
+  }
+
+  for (const options of [
+    {},
+    { entities: {}, facets: {} },
+    { window: [2020, 2015] },
+    { entities: { origin: ["country/FRA"], provider: ["country/DEU"] } },
+    { entities: { origin: ["country/FRA"], provider: null } },
+    { entities: { origin: "country/FRA" } },
+    { priceBasis: "constant" },
+    { partyTotals: "kept" },
+    { layout: "frame" },
+  ]) {
+    test(`refuses ${JSON.stringify(options)} before any request`, async () => {
+      const { fetch, seen } = mockFetch();
+      const error = await rejection(
+        clientOver(transportOf(fetch)).edit(DATASET, options as EditOptions),
+      );
+      assert.equal(error.code, "invalid_argument");
+      assert.equal(seen.length, 0);
+    });
+  }
+
+  test("needs a dataset id and the /v2 data path", async () => {
+    const { fetch, seen } = mockFetch();
+    const change: EditOptions = { window: "latest" };
+    const unread = clientOver(transportOf(fetch)).edit("Aid to Kenya" as "spec_", change);
+    const legacy = clientOver(transportOf(fetch, { dataApi: "v1" })).edit(DATASET, change);
+    for (const call of [unread, legacy]) {
+      assert.equal((await rejection(call)).code, "invalid_argument");
+    }
+    assert.equal(seen.length, 0);
+  });
+
+  test("a narrowed fetch reads the edited dataset", async () => {
+    const { fetch, seen } = mockFetch(
+      stored,
+      json(facts({ dataset: EDITED })),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(DATASET, {
+      window: "latest",
+      currency: "EUR",
+    });
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `POST ${V2}/datasets`,
+      `POST ${V2}/datasets/${EDITED}/versions`,
+    ]);
+    assert.deepEqual(bodyOf(seen[0]), {
+      base: DATASET,
+      set: { window: { kind: "latest" }, unit: { currency: "EUR", prices: "current" } },
+    });
+    const [member] = data.members;
+    assert.ok(member !== undefined && "spec" in member);
+    assert.equal(member.spec.spec_id, EDITED);
+  });
+
+  test("a refused edit names its dataset and builds nothing", async () => {
+    const { fetch, seen } = mockFetch(() => v2Problem("rate_coverage_gap"));
+    const error = await rejection(
+      clientOver(transportOf(fetch)).fetch(DATASET, { currency: "EUR" }),
+    );
+    assert.equal(error.code, "rate_coverage_gap");
+    assert.ok(error instanceof InvalidRequestError);
+    assert.ok(error.message.includes(DATASET));
+    assert.equal(seen.length, 1);
+  });
 });
 
 describe("one version through /api/v1 and /v2", () => {
