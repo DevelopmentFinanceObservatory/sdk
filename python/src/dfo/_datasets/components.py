@@ -574,7 +574,8 @@ async def _publish(
         ]
     )
     page = {"kind": "page", "items": placed}
-    body = await _create_seen(transport, page, "the page", left, deadline=deadline)
+    what = "the page" if latest else "the page, and copies of cards you do not own,"
+    body = await _create_seen(transport, page, what, left, deadline=deadline)
     url = _page_url(transport, body["id"])
     left.append(
         f"DFO published the page {body['id']} at {url} before this error. Its "

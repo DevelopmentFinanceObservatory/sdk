@@ -533,7 +533,8 @@ async function publish(
     ? drawings.map(({ revision }, index) => ({ from: selected[index], revision, saved: true }))
     : selected;
   const state = { kind: "page", items: placed };
-  const page = await makeSeen(transport, state, "the page", left, deadline);
+  const what = drawings ? "the page, and copies of cards you do not own," : "the page";
+  const page = await makeSeen(transport, state, what, left, deadline);
   const url = pageUrl(transport, page.id);
   left.push(
     `DFO published the page ${page.id} at ${url} before this error. Its owner can take it ` +

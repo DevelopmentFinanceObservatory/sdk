@@ -88,7 +88,8 @@ class PageServer:
     cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
     finds no connection, and a refusal in `REFUSALS`, or a code in `NEVER_RETRIED`,
     does no work. A page create that saves a card in `foreign`, another owner's, puts
-    a copy of it at `copy_revision` on the page. A plain read of a
+    a copy of it at `copy_revision` on the page, of `copy_dataset` when set, and the
+    same copy at every place with `one_copy`. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes,
     and an expanded page shows one in `oversized` as its id alone.
     Each request takes `delay` seconds.
@@ -99,6 +100,8 @@ class PageServer:
         self.withdrawn: set[str] = set()
         self.foreign: set[str] = set()
         self.copy_revision = 1
+        self.copy_dataset: str | None = None
+        self.one_copy = False
         self.undrawable: set[str] = set()
         self.oversized: set[str] = set()
         self.versions: dict[str, httpx2.Response] = {}
@@ -198,6 +201,8 @@ class PageServer:
             return replay
         items = sent.get("items", [])
         placed = [self._placed(item) for item in items]
+        if self.one_copy:
+            placed = [placed[0]] * len(placed)
         name = f"comp_{len(self.bodies) + 1:026d}"
         self.created[key] = (sent, name)
         self.bodies[name] = {
@@ -226,6 +231,8 @@ class PageServer:
             "revision": self.copy_revision,
             "source": {**original["source"], "version": LATEST},
         }
+        if self.copy_dataset is not None:
+            self.bodies[name]["source"]["dataset"] = self.copy_dataset
         return name
 
     def _answer(
@@ -915,6 +922,29 @@ async def test_a_failed_snapshot_names_the_copy_it_left(failing: str) -> None:
     message = str(failed.value)
     assert f"may still be published: {copy}." in message
     assert theirs.id not in message
+
+
+@pytest.mark.parametrize("wrong", ["another dataset", "one copy at two places"])
+async def test_a_snapshot_refuses_a_copy_that_is_not_the_card(wrong: str) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        if wrong == "another dataset":
+            server.copy_dataset = "spec_" + "9" * 32
+        else:
+            server.one_copy = True
+        with pytest.raises(ContractError) as failed:
+            await api.share([theirs, theirs], latest=False)
+    assert failed.value.code == "contract_violation"
+
+
+async def test_a_lost_snapshot_says_copies_may_be_published() -> None:
+    server = PageServer()
+    async with server.client() as api:
+        theirs = await _theirs(server, api)
+        server.faults["POST page"] = ["lost"] * 3
+        with pytest.raises(DfoError, match="copies of cards you do not own"):
+            await api.share(theirs, latest=False)
 
 
 async def test_the_copies_stay_out_of_a_shares_fields() -> None:

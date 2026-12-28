@@ -145,8 +145,8 @@ class Card:
 
 
 class _Copies:
-    """The slot where a `Share` keeps the ids of the live copies of cards v2 share
-    calls made for its page, which `unshare` withdraws. It stands outside the
+    """The slot where a `Share` keeps the ids of the copies of cards v2 share calls
+    made for its page, which `unshare` withdraws. It stands outside the
     dataclass fields, so `fields`, `asdict`, the repr and equality leave it out.
     A `Share` that a replace or a snapshot of another returned holds the same list."""
 

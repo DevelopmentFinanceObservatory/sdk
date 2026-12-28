@@ -91,7 +91,7 @@ const unreadable = (response: Response): Response =>
  * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
  * a component in `undrawable` answers a problem whose `current` a withdrawal takes, and an
  * expanded page shows one in `oversized` as its id alone. A page create
- * that saves a card in `foreign`, another owner's, puts a copy of it at `copyRevision` on the page. Each request takes `delay` milliseconds.
+ * that saves a card in `foreign`, another owner's, puts a copy of it at `copyRevision` on the page, of `copyDataset` when set, and the same copy at every place with `oneCopy`. Each request takes `delay` milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
@@ -99,6 +99,8 @@ class PageServer {
   readonly withdrawn = new Set<string>();
   readonly foreign = new Set<string>();
   copyRevision = 1;
+  copyDataset: string | undefined;
+  oneCopy = false;
   readonly undrawable = new Set<string>();
   readonly oversized = new Set<string>();
   readonly versions = new Map<string, () => Response>();
@@ -196,7 +198,8 @@ class PageServer {
     }
     // A page holds ids, however its create stated each item.
     const stated: (string | { from: string })[] | undefined = sent.items;
-    const items = stated?.map((item) => this.#placed(item));
+    const placed = stated?.map((item) => this.#placed(item));
+    const items = this.oneCopy ? placed?.map(() => placed[0]!) : placed;
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     this.created.set(key, { sent: JSON.stringify(sent), id });
     this.bodies.set(id, { ...sent, ...(items && { items }), id, revision: 1 });
@@ -210,7 +213,8 @@ class PageServer {
     if (!this.foreign.has(item.from)) return item.from;
     const id = `comp_${String(this.bodies.size + 1).padStart(26, "0")}`;
     const original = this.bodies.get(item.from)!;
-    const source = { ...original.source!, version: latest };
+    const dataset = this.copyDataset ?? original.source!.dataset;
+    const source = { ...original.source!, dataset, version: latest };
     this.bodies.set(id, { ...original, id, revision: this.copyRevision, source });
     return id;
   }
@@ -345,6 +349,27 @@ for (const failing of ["read", "check"] as const) {
     assert(!message.includes(theirs.id), message);
   });
 }
+
+for (const wrong of ["another dataset", "one copy at two places"] as const) {
+  test(`a snapshot refuses a copy that is not the card (${wrong})`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const theirs = await theirCard(server, client);
+    if (wrong === "another dataset") server.copyDataset = `spec_${"9".repeat(32)}`;
+    else server.oneCopy = true;
+    const error = await failure(client.share([theirs, theirs], { latest: false }));
+    assert.equal(error.code, "contract_violation");
+  });
+}
+
+test("a lost snapshot says that copies may be published", async () => {
+  const server = new PageServer();
+  const client = server.client();
+  const theirs = await theirCard(server, client);
+  server.faults["POST page"] = ["lost", "lost", "lost"];
+  const { message } = await failure(client.share(theirs, { latest: false }));
+  assert(message.includes("copies of cards you do not own"), message);
+});
 
 test("each component keeps its own key across retries", async () => {
   const server = new PageServer();

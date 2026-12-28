@@ -758,7 +758,7 @@ class AsyncClient:
         succeeds, so a retry after a lost reply is safe.
 
         With `component_api="v2"`, a live page shows published copies of its
-        cards. A `Share` that `share` or `snapshot` returned names them, and they
+        cards, and a snapshot holds a copy of each card you do not own. A `Share` that `share` or `snapshot` returned names them, and they
         are withdrawn with the page. A copy you placed on another page is
         withdrawn there too, and a withdrawal is permanent. A URL names the page
         alone, so its copies stay published.
