@@ -33,6 +33,7 @@ from dfo._core.parse import require_members
 from dfo._core.refs import DatasetRef, member_version
 from dfo._datasets.build import response_json
 from dfo._datasets.publication import (
+    SHARE_ID,
     Card,
     CardKind,
     ComponentCitation,
@@ -237,8 +238,15 @@ def _site(transport: Transport) -> str:
     return f"{base.scheme}://{base.netloc}"
 
 
-def _page_url(transport: Transport, component_id: str) -> str:
-    return f"{_site(transport)}/s/{component_id}"
+def _address(page: Mapping[str, Any]) -> str:
+    """What the website's addresses name `page` by: its `share_code`, or its id
+    from an API that gives pages no code."""
+    code = page.get("share_code")
+    return code if isinstance(code, str) and SHARE_ID.fullmatch(code) else page["id"]
+
+
+def _page_url(transport: Transport, page: Mapping[str, Any]) -> str:
+    return f"{_site(transport)}/s/{_address(page)}"
 
 
 def _page(body: Mapping[str, Any]) -> list[Any]:
@@ -298,8 +306,8 @@ def _share(
         raise client_error(
             CONTRACT_VIOLATION, "The page DFO saved as a snapshot is still live"
         )
-    component_id = body["id"]
     site = _site(transport)
+    url = _page_url(transport, body)
     data_urls = []
     for slot, item in enumerate(_page(body), 1):
         if isinstance(item, Mapping) and item.get("kind") == "note":
@@ -307,7 +315,7 @@ def _share(
         if latest:
             item_id = item.get("id") if isinstance(item, Mapping) else item
             if isinstance(item_id, str) and _ID.fullmatch(item_id):
-                data_urls.append(f"{site}/s/{component_id}/data.csv?slot={slot}")
+                data_urls.append(f"{url}/data.csv?slot={slot}")
             continue
         if isinstance(item, str) and _ID.fullmatch(item):
             # An unavailable saved drawing is represented by its component ID.
@@ -334,11 +342,11 @@ def _share(
                 "slot": slot,
             }
         )
-        data_urls.append(f"{site}/s/{component_id}/data.csv?{query}")
+        data_urls.append(f"{url}/data.csv?{query}")
     share = Share(
-        component_id,
-        _page_url(transport, component_id),
-        f"{site}/embed/{component_id}",
+        body["id"],
+        url,
+        f"{site}/embed/{_address(body)}",
         tuple(data_urls),
         body["revision"],
         latest,
@@ -371,7 +379,7 @@ def _validated(
 
 def _change(
     transport: Transport,
-    component_id: str,
+    page: Mapping[str, Any],
     tag: str,
     payload: Mapping[str, Any],
     left: list[str],
@@ -379,11 +387,12 @@ def _change(
     deadline: float | None,
     fix: bool = False,
 ) -> Mapping[str, Any]:
-    """Change one page and return it, and add to `left` that DFO may have changed
+    """Change `page` and return it, and add to `left` that DFO may have changed
     it when the request raises and may have landed. `payload` is a merge patch of
     the page, or with `fix` the body of its fix.
     """
-    url = _page_url(transport, component_id)
+    component_id = page["id"]
+    url = _page_url(transport, page)
     told = (
         f"DFO may have changed the page {component_id} at {url}. Read it before you "
         "withdraw a copy or try again."
@@ -407,8 +416,8 @@ def _change(
 
 def _replaceable(
     transport: Transport, target: object, *, deadline: float | None
-) -> tuple[str, str]:
-    """The id and ETag of the live page `target` names. The edit sends the ETag
+) -> tuple[Mapping[str, Any], str]:
+    """The live page `target` names, with its ETag. The edit sends the ETag
     of the revision checked here, so the server refuses it when the page was
     fixed in between.
 
@@ -420,7 +429,7 @@ def _replaceable(
     body, tag = _editable(transport, target, deadline=deadline)
     if not _live(body):
         raise _not_replaceable(body["id"])
-    return body["id"], tag
+    return body, tag
 
 
 def _not_replaceable(share_id: str) -> InvalidRequestError:
@@ -531,11 +540,11 @@ def _publish(
     copies: list[str],
     made: list[str],
     left: list[str],
-    edited: tuple[str, str] | None,
+    edited: tuple[Mapping[str, Any], str] | None,
     latest: bool,
     deadline: float | None,
 ) -> Share:
-    """Put `chosen` on the page whose id and ETag are `edited`, or on a new page.
+    """Put `chosen` on the page that `edited` gives with its ETag, or on a new page.
     The id of each copy made for it goes into `copies` and `made` at once, and
     what else an error would leave behind goes into `left`."""
     items: list[str] = []
@@ -554,10 +563,8 @@ def _publish(
             made.append(shown["id"])
         items.append(shown["id"])
     if edited is not None:
-        page_id, tag = edited
-        body = _change(
-            transport, page_id, tag, {"items": items}, left, deadline=deadline
-        )
+        page, tag = edited
+        body = _change(transport, page, tag, {"items": items}, left, deadline=deadline)
         return _share(transport, body, True, copies)
     # A snapshot saves each card at its revision and at the version it draws now.
     placed: list[Any] = (
@@ -571,7 +578,7 @@ def _publish(
     page = {"kind": "page", "items": placed}
     what = "the page" if latest else "the page, and copies of cards you do not own,"
     body = _create_seen(transport, page, what, left, deadline=deadline)
-    url = _page_url(transport, body["id"])
+    url = _page_url(transport, body)
     left.append(
         f"DFO published the page {body['id']} at {url} before this error. Its "
         f"owner can take it down with {transport.caller}.unshare({url!r})."
@@ -767,7 +774,7 @@ def snapshot_v2(
     with _telling(transport, copies, left):
         body = _change(
             transport,
-            page["id"],
+            page,
             tag,
             {"require_snapshot": True},
             left,
@@ -776,7 +783,7 @@ def snapshot_v2(
         )
         # The page is fixed for good, so an error from the read-back says so.
         left.append(
-            f"DFO fixed the page {page['id']} at {_page_url(transport, page['id'])} "
+            f"DFO fixed the page {page['id']} at {_page_url(transport, page)} "
             "as a snapshot before this error."
         )
         expanded = _read_revision(transport, body, deadline=deadline)

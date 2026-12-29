@@ -40,7 +40,7 @@ export const CARD_TYPES: Readonly<Record<CardKind, string>> = {
 };
 
 /** A share id as DFO mints it, or keeps it from a website share. */
-const SHARE_ID = /^[A-Za-z0-9]{8}$/;
+export const SHARE_ID = /^[A-Za-z0-9]{8}$/;
 /** The share pages whose last path segment is the share id. */
 const SHARE_PAGES = new Set(["s", "embed"]);
 /** The longest title a card's text form shows before it cuts it. */
@@ -146,9 +146,9 @@ type ShareFields = {
 export class Share {
   /** An eight-character v1 share id or a v2 `comp_<...>` page id. */
   readonly id: string;
-  /** The share's page, `/s/<id>`. */
+  /** The share's page, `/s/<id>`. A v2 page's names it by its eight-character code. */
   readonly url: ShareUrl;
-  /** The share's embeddable page, `/embed/<id>`. */
+  /** The share's embeddable page, `/embed/<id>`, or a v2 page's code in place of the id. */
   readonly embedUrl: ShareUrl;
   /** Public JSON URLs in v1 and CSV URLs in v2, in slot order. A live URL follows its slot
    *  through replacement. It answers not found when the slot is empty and stops serving when

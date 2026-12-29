@@ -25,7 +25,7 @@ Germany's gross disbursements to Nigeria for official development assistance, 19
   Fetch: answer.fetch()
 65 time_period, financingProvider_label, financingRecipient_label, value
 65
-https://developmentfinance.org/s/comp_00000000000000000000000001
+https://developmentfinance.org/s/k3Qx8vTa
 ```
 
 ```ts
@@ -429,7 +429,7 @@ Cards and shares use the v2 component routes by default. Cards and shares use th
 
 `snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
-V1 cards have `cmp_` IDs, and a share's `dataUrls` point to JSON. V2 cards and pages have `comp_` IDs, and `dataUrls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
+V1 cards have `cmp_` IDs, and a share's `dataUrls` point to JSON. V2 cards and pages have `comp_` IDs, and `dataUrls` point to CSV. A page's URLs name it by an eight-character code, and `share.id` is its `comp_` ID. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
 
 Each call works within one `timeout`, which covers all its requests and the waits between retries. A `writeToken` argument rejects with `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, rejects with `invalid_argument` before any request.
 
@@ -451,7 +451,7 @@ A sign-in changes the caller, and a key sent before it is new after it. When a g
 
 `dataUrls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `client.fetch(share, { slot: n })`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
 
-A client configured with `componentApi: "v1"` rejects a `comp_` page before any request. Use `componentApi: "v1"` for an unmapped legacy share while the old service is available.
+A client configured with `componentApi: "v1"` rejects a `comp_` page before any request. It takes the code in a page's `url` for a v1 share id, and DFO answers not found. Use `componentApi: "v1"` for an unmapped legacy share while the old service is available.
 
 ## Errors
 

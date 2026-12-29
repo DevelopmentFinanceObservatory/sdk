@@ -24,6 +24,7 @@ import { DatasetRef, memberVersion } from "../core/ref.ts";
 import type { JsonResponse, Transport } from "../http/transport.ts";
 import {
   Card,
+  SHARE_ID,
   Share,
   Served,
   asOfMoment,
@@ -253,8 +254,13 @@ function checkPage(page: Component, expected: readonly unknown[]): void {
     invalid("The page no longer matches the requested share.");
 }
 
-const pageUrl = (transport: Transport, id: string): ShareUrl =>
-  `${transport.baseUrl.origin}/s/${id}` as ShareUrl;
+/** What the website's addresses name `page` by: its `share_code`, or its id from an API that gives
+ *  pages no code. */
+const addressOf = ({ id, share_code: code }: Component): string =>
+  typeof code === "string" && SHARE_ID.test(code) ? code : id;
+
+const pageUrl = (transport: Transport, page: Component): ShareUrl =>
+  `${transport.baseUrl.origin}/s/${addressOf(page)}` as ShareUrl;
 
 /** Whether an item recorded in this page revision has no fixed revision. Notes, withdrawn and
  *  unpublished items, and the items of an inner page at a fixed revision all count. False for a
@@ -286,14 +292,12 @@ function shareValue(
   copies: string[],
 ): Share {
   if (!latest && isLive(page)) return invalid("The page DFO saved as a snapshot is still live.");
-  const site = transport.baseUrl.origin;
+  const url = pageUrl(transport, page);
   const dataUrls = items(page).flatMap((one, index) => {
     if (isRecord(one) && one.kind === "note") return [];
     if (latest) {
       const id = isRecord(one) ? one.id : one;
-      return typeof id === "string" && ID.test(id)
-        ? [`${site}/s/${page.id}/data.csv?slot=${index + 1}`]
-        : [];
+      return typeof id === "string" && ID.test(id) ? [`${url}/data.csv?slot=${index + 1}`] : [];
     }
     // An unavailable saved drawing is represented by its component ID.
     if (typeof one === "string" && ID.test(one)) return [];
@@ -308,12 +312,12 @@ function shareValue(
       content_version: version,
       slot: String(index + 1),
     });
-    return [`${site}/s/${page.id}/data.csv?${query}`];
+    return [`${url}/data.csv?${query}`];
   });
   const share = new Share({
     id: page.id,
-    url: pageUrl(transport, page.id),
-    embedUrl: `${site}/embed/${page.id}` as ShareUrl,
+    url,
+    embedUrl: `${transport.baseUrl.origin}/embed/${addressOf(page)}` as ShareUrl,
     dataUrls,
     revision: page.revision,
     latest,
@@ -366,7 +370,7 @@ async function change(
   deadline: number,
   fix = false,
 ): Promise<Component> {
-  const url = pageUrl(transport, page.id);
+  const url = pageUrl(transport, page);
   try {
     const { body } = await transport.request({
       url: `${base(transport)}/components/${page.id}${fix ? "/fix" : ""}`,
@@ -535,7 +539,7 @@ async function publish(
   const state = { kind: "page", items: placed };
   const what = drawings ? "the page, and copies of cards you do not own," : "the page";
   const page = await makeSeen(transport, state, what, left, deadline);
-  const url = pageUrl(transport, page.id);
+  const url = pageUrl(transport, page);
   left.push(
     `DFO published the page ${page.id} at ${url} before this error. Its owner can take it ` +
       `down with client.unshare("${url}").`,
@@ -693,7 +697,7 @@ export async function snapshotV2(
     const page = await change(transport, edit, strict, left, deadline, true);
     // The page is fixed for good, so an error from the read-back says so.
     left.push(
-      `DFO fixed the page ${edit.page.id} at ${pageUrl(transport, edit.page.id)} as a snapshot ` +
+      `DFO fixed the page ${edit.page.id} at ${pageUrl(transport, edit.page)} as a snapshot ` +
         "before this error.",
     );
     const expanded = await readRevision(transport, page, deadline);

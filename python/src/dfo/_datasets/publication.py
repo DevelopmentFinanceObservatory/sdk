@@ -160,8 +160,10 @@ class Share(_Copies):
 
     Attributes:
         id: An eight-character v1 share id or a v2 `comp_<...>` page id.
-        url: The share's page, `/s/<id>`.
-        embed_url: The share's embeddable page, `/embed/<id>`.
+        url: The share's page, `/s/<id>`. A v2 page's names it by its
+            eight-character code.
+        embed_url: The share's embeddable page, `/embed/<id>`, or a v2 page's
+            code in place of the id.
         data_urls: Public JSON URLs in v1 and CSV URLs in v2, in slot order.
             A live URL follows its slot through replacement. It answers not
             found when the slot is empty and stops serving when the page is
@@ -468,7 +470,8 @@ def _retention(value: object, route: str, pointer: str) -> tuple[bool, date | No
 def share_id_in(target: object) -> str | None:
     """The id of the share `target` names: a `Share`, or the URL of its page or
     embed, such as `https://developmentfinance.org/s/k3Qx8vTa`; None when it is
-    neither."""
+    neither. From a v2 page's URL it can be the page's code, which the API
+    redirects to the page."""
     if isinstance(target, Share):
         return target.id
     if isinstance(target, str):

@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `Share.url`, `embedUrl` and `dataUrls` of a `/v2` page name it by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and a `/v2` client takes either form of URL. A client with `componentApi: "v1"` cannot tell a code from a v1 share id, so it answers not found for a page's code.
 - `StoredVersions.dataApi` says which API a check read. `toJSON()` writes a `/v2` check as format 2, which clients before this release refuse, and a `/api/v1` check as format 1, as before. `changedSince` raises `InvalidRequestError` (`invalid_argument`) when one check read `/api/v1` and the other `/v2`, since their versions do not compare.
 
 ## [0.12.0]
