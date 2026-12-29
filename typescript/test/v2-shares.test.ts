@@ -101,6 +101,8 @@ class PageServer {
   copyRevision = 1;
   copyDataset: string | undefined;
   oneCopy = false;
+  /** Whether each page states a `share_code`, whose component route redirects to the page. */
+  coded = false;
   readonly undrawable = new Set<string>();
   readonly oversized = new Set<string>();
   readonly versions = new Map<string, () => Response>();
@@ -158,6 +160,10 @@ class PageServer {
       return this.versions.get(url.pathname)!();
     }
     const [id = "", action] = url.pathname.replace(/^\/v2\/components\/?/, "").split("/");
+    if (request.method === "GET" && id.startsWith("Page")) {
+      const page = `/v2/components/comp_${id.slice(4).padStart(26, "0")}${url.search}`;
+      return new Response(null, { status: 308, headers: { location: page } });
+    }
     const method = action === "fix" ? "FIX" : request.method;
     const text = await request.text();
     const sent = (text === "" ? {} : JSON.parse(text)) as Body;
@@ -184,7 +190,7 @@ class PageServer {
       return unreadable(
         new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
       );
-    return answer;
+    return this.coded ? offContract("the pinned contract predates share_code", answer) : answer;
   }
 
   #create(key: string, sent: Body): Response {
@@ -254,7 +260,11 @@ class PageServer {
     const body = this.bodies.get(id)!;
     const shown = { created_at: since, ...body };
     if (body.kind === "page")
-      return { ...shown, live: body.items!.length > 0 && !this.fixed.has(id) };
+      return {
+        ...shown,
+        live: body.items!.length > 0 && !this.fixed.has(id),
+        ...(this.coded && { share_code: `Page${id.slice(-4)}` }),
+      };
     const { dataset, version = latest } = body.source!;
     const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
     // A response names the dataset as a reference, a request by its id.
@@ -491,6 +501,27 @@ test("a live page is replaced by its URL", async () => {
   const changed = await client.share(other, { latest: true, replace: live.url });
   assert.deepEqual([changed.id, changed.revision], [live.id, 2]);
   assert.deepEqual(changed.dataUrls, live.dataUrls);
+});
+
+test("a page with a code is addressed and taken by it", async () => {
+  const server = new PageServer();
+  server.coded = true;
+  const client = server.client();
+  const card = await client.cards.line(stored);
+  const live = await client.share(card, { latest: true });
+  const page = `${site}/s/Page${live.id.slice(-4)}` as const;
+  assert.equal(live.id, server.pages[0]);
+  assert.deepEqual(
+    [live.url, live.embedUrl, live.dataUrls],
+    [page, page.replace("/s/", "/embed/"), [`${page}/data.csv?slot=1`]],
+  );
+  const replaced = await client.share(card, { latest: true, replace: page });
+  assert.deepEqual([replaced.id, replaced.url, replaced.revision], [live.id, page, 2]);
+  const fixed = await client.snapshot(page);
+  assert.deepEqual([fixed.id, fixed.url], [live.id, page]);
+  assert(fixed.dataUrls[0]?.startsWith(`${page}/data.csv?page_revision=3&`), fixed.dataUrls[0]);
+  await client.unshare(page);
+  assert(server.withdrawn.has(live.id));
 });
 
 test("a page fixed after the check keeps its cards", async () => {

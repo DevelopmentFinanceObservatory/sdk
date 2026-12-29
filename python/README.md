@@ -22,7 +22,7 @@ print(share.url)
 ```text
 Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
-https://developmentfinance.org/s/comp_00000000000000000000000001
+https://developmentfinance.org/s/k3Qx8vTa
 ```
 
 `dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data.
@@ -306,7 +306,7 @@ Cards and shares use the v2 component routes by default. Cards and shares use th
 
 `snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
-V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
+V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A page's URLs name it by an eight-character code, and `share.id` is its `comp_` ID. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
 
 Each call works within one `timeout`, which covers all its requests and the waits between retries. A `write_token` argument raises `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, raises `invalid_argument` before any request.
 

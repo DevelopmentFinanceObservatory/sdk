@@ -93,7 +93,8 @@ class PageServer:
     same copy at every place with `one_copy`. A plain read of a
     component in `undrawable` answers a problem whose `current` a withdrawal takes,
     and an expanded page shows one in `oversized` as its id alone.
-    Each request takes `delay` seconds.
+    Each request takes `delay` seconds. With `coded`, each page states a `share_code`,
+    whose component route redirects to the page.
     """
 
     def __init__(self) -> None:
@@ -103,6 +104,7 @@ class PageServer:
         self.copy_revision = 1
         self.copy_dataset: str | None = None
         self.one_copy = False
+        self.coded = False
         self.undrawable: set[str] = set()
         self.oversized: set[str] = set()
         self.versions: dict[str, httpx2.Response] = {}
@@ -162,6 +164,10 @@ class PageServer:
             return self.versions[request.url.path]
         name = request.url.path.removeprefix("/v2/components").lstrip("/")
         name, _, action = name.partition("/")
+        if request.method == "GET" and name.startswith("Page"):
+            page = f"/v2/components/comp_{name.removeprefix('Page'):0>26}"
+            query = f"?{request.url.query.decode()}" if request.url.query else ""
+            return httpx2.Response(308, headers={"Location": page + query})
         method = "FIX" if action == "fix" else request.method
         sent = json.loads(request.read() or b"null")
         kind = (sent if method == "POST" else self.bodies[name])["kind"]
@@ -178,10 +184,8 @@ class PageServer:
             raise UNSENT[fault]("the connection was refused", request=request)
         answer = self._answer(request, method, name, sent)
         if fault in STORED:
-            code = STORED[fault][1]
-            if fault == "undrawn":
-                return problem(code, current=etag("withdraw-it"))
-            return problem(code)
+            current = {"current": etag("withdraw-it")} if fault == "undrawn" else {}
+            return problem(STORED[fault][1], **current)
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
         if fault in {"garbled", "shapeless"}:
@@ -285,6 +289,8 @@ class PageServer:
             shown["source"] = {**source, "dataset": ref}
         if body["kind"] == "page":
             shown["live"] = bool(body["items"]) and not body["fixed"]
+            if self.coded:
+                shown["share_code"] = f"Page{name[-4:]}"
         else:
             shown["drawn_on"] = {"version": LATEST}
             source = body["source"]
@@ -311,6 +317,35 @@ async def test_a_lost_reply_leaves_one_page_and_a_second_share_makes_another() -
         assert server.pages == [first.id]
         second = await api.share(card, latest=True)
     assert server.pages == [first.id, second.id]
+
+
+@pytest.mark.off_contract(
+    "the pinned contract predates share_code",
+    paths=(
+        "POST /v2/components",
+        "GET /v2/components/*",
+        "PATCH /v2/components/*",
+        "DELETE /v2/components/*",
+        "POST /v2/components/*/fix",
+    ),
+)
+async def test_a_page_with_a_code_is_addressed_and_taken_by_it() -> None:
+    server = PageServer()
+    server.coded = True
+    async with server.client() as api:
+        card = await api.cards.line(dataset())
+        live = await api.share(card, latest=True)
+        page = f"{SITE}/s/Page{live.id[-4:]}"
+        assert live.id == server.pages[0]
+        assert (live.url, live.embed_url) == (page, page.replace("/s/", "/embed/"))
+        assert live.data_urls == (f"{page}/data.csv?slot=1",)
+        replaced = await api.share(card, latest=True, replace=page)
+        assert (replaced.id, replaced.url, replaced.revision) == (live.id, page, 2)
+        fixed = await api.snapshot(page)
+        assert (fixed.id, fixed.url) == (live.id, page)
+        assert fixed.data_urls[0].startswith(f"{page}/data.csv?page_revision=3&")
+        await api.unshare(page)
+    assert live.id in server.withdrawn
 
 
 async def test_each_component_keeps_its_own_key_across_retries() -> None:
