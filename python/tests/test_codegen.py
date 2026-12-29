@@ -540,7 +540,7 @@ def test_pin_requires_history_and_contract_on_both_revisions(
     assert removed in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("base", ["v2", "main"])
+@pytest.mark.parametrize("base", ["v2", "v2-both", "main"])
 def test_stack_targets_root_branch(base):
     stack = {"feat/two": ["feat/one"], "feat/one": [base]}
     assert contract_target.target("org/sdk", "feat/two", lambda _, b: stack[b]) == base
