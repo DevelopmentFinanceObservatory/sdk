@@ -33,7 +33,7 @@ def target(
 ) -> str:
     """Follow a stack to its target, rejecting a missing or ambiguous chain."""
     seen: set[str] = set()
-    while branch not in {"main", "v2"}:
+    while branch not in {"main", "v2", "v2-both"}:
         if branch in seen:
             raise ValueError(f"Cycle in the pull request stack at {branch}")
         seen.add(branch)
