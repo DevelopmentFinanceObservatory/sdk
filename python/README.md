@@ -328,4 +328,4 @@ A sign-in changes the caller, and a key sent before it is new after it. When a g
 
 `data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
 
-A client configured with `component_api="v1"` rejects a `comp_` page before any request. Use `component_api="v1"` for an unmapped legacy share while the old service is available.
+A client configured with `component_api="v1"` rejects a `comp_` page before any request. It takes the code in a page's `url` for a v1 share id, and DFO answers not found. Use `component_api="v1"` for an unmapped legacy share while the old service is available.
