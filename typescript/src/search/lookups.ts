@@ -406,7 +406,7 @@ export class Lookup {
   }
 
   /**
-   * The registry entry for one of DFO's own error or warning codes, such as `spec_not_found`:
+   * The registry entry for one of DFO's own error or warning codes, such as `dataset_unknown`:
    * what a refusal or warning code means. The registry sits at the API host's root, the page an
    * error's `docsUrl` names. It does not look up a publisher's codes,
    * which `resolve` finds.

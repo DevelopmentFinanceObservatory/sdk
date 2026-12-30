@@ -32,19 +32,9 @@ def _validator() -> jsonschema.Draft202012Validator:
         for name in (
             "provenance.schema.json",
             "dataset-ref.schema.json",
-            "saved-file.schema.json",
             "actions.schema.json",
         )
     ]
-    # The gap kinds these datasets hold, which the schema refers to elsewhere.
-    gap_kinds = {"enum": ["choice", "no_data", "not_understood", "unsupported"]}
-    schemas.append(
-        {
-            "$id": schemas[0]["$id"].replace("provenance.", "scenario."),
-            "$schema": schemas[0]["$schema"],
-            "$defs": {"gap_kind": gap_kinds},
-        }
-    )
     registry = Registry().with_resources(
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas
     )

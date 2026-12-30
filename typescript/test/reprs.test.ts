@@ -118,15 +118,15 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
     "code",
     () =>
       new Code({
-        code: "spec_not_found",
+        code: "dataset_unknown",
         classification: "refusal",
-        definition: "No definition is registered at this id.",
+        definition: "No dataset with this id is stored.",
         lifecycle: "active",
         mappings: [],
         title: null,
         detail: null,
       }),
-    "spec_not_found: No definition is registered at this id.",
+    "dataset_unknown: No dataset with this id is stored.",
     true,
   ],
   [
@@ -417,7 +417,7 @@ const TAINTED_ROWS: [string, (taint: string) => { toString(): string }][] = [
     "a code",
     (taint) =>
       new Code({
-        code: "spec_not_found",
+        code: "dataset_unknown",
         classification: null,
         definition: `No spec.${taint}`,
         lifecycle: null,

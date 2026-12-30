@@ -22,7 +22,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import httpx2
 
 from dfo._core.base_error import mark_landed, may_have_landed
-from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
+from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT, SHARE_NOT_REPLACEABLE
 from dfo._core.errors import (
     DfoError,
     InvalidRequestError,
@@ -421,10 +421,10 @@ def _replaceable(
 
 
 def _not_replaceable(share_id: str) -> InvalidRequestError:
-    return InvalidRequestError(
+    return client_error(
+        SHARE_NOT_REPLACEABLE,
         f"Share {share_id} is not live, so it keeps its cards; share the cards "
         "without replace for a new page",
-        code="share_not_replaceable",
     )
 
 

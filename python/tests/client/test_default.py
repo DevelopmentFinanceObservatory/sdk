@@ -201,28 +201,30 @@ def test_the_lookup_functions_ask_the_default_client(
 
     def serve(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
-        if request.url.path == "/codes/spec_not_found":
-            return httpx2.Response(200, json={"code": "spec_not_found", "mappings": []})
+        if request.url.path == "/codes/dataset_unknown":
+            return httpx2.Response(
+                200, json={"code": "dataset_unknown", "mappings": []}
+            )
         return next(table)
 
     mock_clients(monkeypatch, {DEFAULT_URL: serve})
-    dfo.lookup.error_code("spec_not_found")
+    dfo.lookup.error_code("dataset_unknown")
     assert len(dfo.lookup.stat_vars(origin="dfo")) == 3
-    assert seen[:2] == ["/codes/spec_not_found", "/v2/graph/node"]
+    assert seen[:2] == ["/codes/dataset_unknown", "/v2/graph/node"]
 
 
 def test_the_deprecated_code_function_warns_and_reads_as_error_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    body = {"code": "spec_not_found", "mappings": []}
+    body = {"code": "dataset_unknown", "mappings": []}
     mock_clients(
         monkeypatch, {DEFAULT_URL: lambda request: httpx2.Response(200, json=body)}
     )
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        current = dfo.lookup.error_code("spec_not_found")
+        current = dfo.lookup.error_code("dataset_unknown")
     with pytest.warns(DfoDeprecationWarning, match="removed in 0.4.0") as caught:
-        old = dfo.lookup.code("spec_not_found")  # ty: ignore[deprecated]
+        old = dfo.lookup.code("dataset_unknown")  # ty: ignore[deprecated]
     assert old == current
     (warning,) = caught
     assert (warning.filename, getattr(warning.message, "code", None)) == (

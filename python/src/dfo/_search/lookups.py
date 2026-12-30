@@ -475,7 +475,7 @@ class AsyncLookup:
 
     async def error_code(self, code: str, /) -> Code:
         """The registry entry for one of DFO's own error or warning codes, such as
-        `spec_not_found`, which says what that refusal or warning means.
+        `dataset_unknown`, which says what that refusal or warning means.
 
         The registry sits at the API host's root, the page an error's `docs_url`
         names.

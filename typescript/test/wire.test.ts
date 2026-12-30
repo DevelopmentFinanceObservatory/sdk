@@ -34,12 +34,9 @@ function describePart(part: Part): string {
 test("a part of a status this release does not know is an UnknownPart", () => {
   const parts: Part[] = [
     { status: "status_from_a_newer_server" },
-    { status: "unsupported", unsupported: { code: "capability_unavailable" } },
+    { status: "unsupported", unsupported: { code: "requires_analysis" } },
   ];
-  assert.deepEqual(parts.map(describePart), [
-    "status_from_a_newer_server",
-    "capability_unavailable",
-  ]);
+  assert.deepEqual(parts.map(describePart), ["status_from_a_newer_server", "requires_analysis"]);
   assert.deepEqual(PART_STATUSES, ["definite", "candidates", "no_data", "unsupported"]);
 });
 
@@ -68,11 +65,7 @@ test("isKnownPart needs the members the client checks for the part's status", ()
     ],
     ["no_data", { status: "no_data", no_data: { reason: "no_match" } }, true],
     ["no_data with a reason not a string", { status: "no_data", no_data: { reason: 3 } }, false],
-    [
-      "unsupported",
-      { status: "unsupported", unsupported: { code: "capability_unavailable" } },
-      true,
-    ],
+    ["unsupported", { status: "unsupported", unsupported: { code: "requires_analysis" } }, true],
     ["unsupported without a code", { status: "unsupported", unsupported: { detail: "x" } }, false],
     ["a status this release does not know", { status: "toString" }, false],
   ];

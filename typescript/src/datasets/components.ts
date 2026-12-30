@@ -16,7 +16,6 @@ import {
   InvalidRequestError,
   markLanded,
   mayHaveLanded,
-  serverCode,
   withHint,
 } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
@@ -403,8 +402,7 @@ async function replaceable(
 }
 
 const notReplaceable = (id: string): InvalidRequestError =>
-  new InvalidRequestError({
-    code: serverCode("share_not_replaceable"),
+  clientError("share_not_replaceable", {
     detail:
       `Share ${id} is not live, so it keeps its cards; share the cards without replace for a ` +
       "new page.",

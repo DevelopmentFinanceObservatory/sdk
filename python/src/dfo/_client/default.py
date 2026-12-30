@@ -608,7 +608,7 @@ def members(
 
 def error_code(code: str, /) -> Code:
     """The registry entry for one of DFO's own error or warning codes, such as
-    `spec_not_found`, with the default client.
+    `dataset_unknown`, with the default client.
 
     Raises:
         InvalidRequestError: `code` is not lower-case snake case

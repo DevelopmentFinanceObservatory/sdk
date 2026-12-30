@@ -247,7 +247,7 @@ def test_an_argument_the_client_checks_is_refused_unsent(call) -> None:
     ("code", "error", "raised"),
     [
         ("service_unavailable", ServerError, "service_unavailable"),
-        ("query_too_long", InvalidRequestError, "query_too_long"),
+        ("request_invalid", InvalidRequestError, "request_invalid"),
         ("rate_limited", RateLimitError, "rate_limited"),
         ("a_code_from_the_future", ContractError, "contract_violation"),
     ],
@@ -258,7 +258,7 @@ def test_a_lookup_answering_a_problem_document_raises_its_error(
     server = Server(json_response(200, {"code": code, "trace_id": "t-1"}))
     with client_over(server) as client:
         with pytest.raises(error) as caught:
-            client.lookup.error_code("spec_not_found")
+            client.lookup.error_code("dataset_unknown")
     assert (caught.value.code, caught.value.trace_id) == (raised, "t-1")
 
 
@@ -269,7 +269,7 @@ def test_a_lookup_refuses_a_body_its_schema_does_not_fit(
     server = Server(json_response(200, body, headers={"x-dfo-trace-id": "t-1"}))
     with client_over(server) as client:
         with pytest.raises(ContractError) as caught:
-            client.lookup.error_code("spec_not_found")
+            client.lookup.error_code("dataset_unknown")
     assert (caught.value.code, caught.value.pointer, caught.value.trace_id) == (
         "contract_violation",
         pointer,
@@ -277,7 +277,7 @@ def test_a_lookup_refuses_a_body_its_schema_does_not_fit(
     )
 
 
-ENTRY = {"code": "spec_not_found", "definition": "No such spec.", "mappings": []}
+ENTRY = {"code": "dataset_unknown", "definition": "No such dataset.", "mappings": []}
 
 
 def test_the_deprecated_code_lookup_warns_and_reads_as_error_code() -> None:
@@ -285,12 +285,12 @@ def test_the_deprecated_code_lookup_warns_and_reads_as_error_code() -> None:
     with client_over(server) as client:
         with warnings.catch_warnings():
             warnings.simplefilter("error")
-            current = client.lookup.error_code("spec_not_found")
+            current = client.lookup.error_code("dataset_unknown")
         with pytest.warns(DfoDeprecationWarning, match="removed in 0.4.0") as caught:
-            old = client.lookup.code("spec_not_found")  # ty: ignore[deprecated]
-    assert old == current == Code("spec_not_found", "No such spec.", ENTRY)
+            old = client.lookup.code("dataset_unknown")  # ty: ignore[deprecated]
+    assert old == current == Code("dataset_unknown", "No such dataset.", ENTRY)
     assert current.raw == ENTRY
-    assert server.calls() == [f"GET {ORIGIN}/codes/spec_not_found"] * 2
+    assert server.calls() == [f"GET {ORIGIN}/codes/dataset_unknown"] * 2
     (warning,) = caught
     assert (warning.filename, getattr(warning.message, "code", None)) == (
         __file__,

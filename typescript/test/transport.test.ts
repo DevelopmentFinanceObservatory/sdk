@@ -149,16 +149,16 @@ describe("requests to the API", () => {
 describe("refusals", () => {
   test("map a problem document by its code and keep its members", async () => {
     const { fetch } = mockFetch(
-      problem({ code: "snapshot_not_found", status: 404, trace_id: "trace-404" }),
+      problem({ code: "version_unknown", status: 404, trace_id: "trace-404" }),
     );
     const client = transport({ baseUrl: "https://api.example/service", fetch });
     const error = await client.request({ path: "/datasets/spec_1/cv_1" }).catch((e: unknown) => e);
     assert.ok(error instanceof NotFoundError);
-    assert.equal(error.code, "snapshot_not_found");
+    assert.equal(error.code, "version_unknown");
     assert.equal(error.status, 404);
     assert.equal(error.traceId, "trace-404");
     assert.equal(error.retryable, false);
-    assert.equal(error.docsUrl, "https://api.example/codes/snapshot_not_found");
+    assert.equal(error.docsUrl, "https://api.example/codes/version_unknown");
     assert.equal(error.problem?.["title"], "Refused");
   });
 
@@ -230,16 +230,16 @@ describe("refusals", () => {
     }
   }
 
-  test("retry a caller_over_share refusal after its Retry-After, then raise ServerError", async () => {
+  test("retry a capacity_exhausted refusal after its Retry-After, then raise ServerError", async () => {
     const { sleep, waits } = recordingSleep();
     const refused = () =>
-      problem({ code: "caller_over_share", status: 429, retryable: true }, { "retry-after": "3" });
+      problem({ code: "capacity_exhausted", status: 503, retryable: true }, { "retry-after": "3" });
     const { fetch, seen } = mockFetch(refused(), refused(), refused());
     const error = await transport({ fetch, sleep })
       .request({ path: "/x" })
       .catch((e: unknown) => e);
     assert.ok(error instanceof ServerError);
-    assert.equal(error.code, "caller_over_share");
+    assert.equal(error.code, "capacity_exhausted");
     assert.deepEqual(waits, [3000, 3000]);
     assert.equal(seen.length, 3);
   });
@@ -454,19 +454,19 @@ describe("refusals", () => {
   ]) {
     test(`read a refusal body under the media type ${JSON.stringify(type)} as a problem document`, async () => {
       const { fetch } = mockFetch(
-        problem({ code: "snapshot_not_found", status: 404 }, { "content-type": type }),
+        problem({ code: "version_unknown", status: 404 }, { "content-type": type }),
       );
       await assert.rejects(transport({ fetch }).request({ path: "/x" }), {
         name: "NotFoundError",
-        code: "snapshot_not_found",
+        code: "version_unknown",
       });
     });
   }
 
   test("read a body that is not UTF-8 as no JSON, on a refusal and on a 2xx", async () => {
-    // `{"code":"snapshot_not_found","detail":"\xff"}`, whose 0xff byte is not UTF-8.
+    // `{"code":"version_unknown","detail":"\xff"}`, whose 0xff byte is not UTF-8.
     const bytes = new Uint8Array([
-      ...new TextEncoder().encode('{"code":"snapshot_not_found","detail":"'),
+      ...new TextEncoder().encode('{"code":"version_unknown","detail":"'),
       0xff,
       ...new TextEncoder().encode('"}'),
     ]);
@@ -485,7 +485,7 @@ describe("refusals", () => {
   });
 
   test("type a refusal nested past the depth bound, which redacting it would overflow", async () => {
-    const deep = `{"code":"snapshot_not_found","a":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
+    const deep = `{"code":"version_unknown","a":${"[".repeat(100_000)}${"]".repeat(100_000)}}`;
     const { fetch } = mockFetch(
       () =>
         new Response(deep, {
@@ -509,7 +509,7 @@ describe("refusals", () => {
     test(`take the trace id ${String(traceId)} from a body's ${JSON.stringify(body)} and a header's ${JSON.stringify(header)}`, async () => {
       const { fetch } = mockFetch(
         problem(
-          { code: "snapshot_not_found", status: 404, trace_id: body },
+          { code: "version_unknown", status: 404, trace_id: body },
           { "x-dfo-trace-id": header },
         ),
       );
@@ -520,7 +520,7 @@ describe("refusals", () => {
   test("drop a trace id that holds the key sent, from a refusal or an answer", async () => {
     const echoed = { "x-dfo-trace-id": `trace-${KEY}` };
     const { fetch } = mockFetch(
-      problem({ code: "snapshot_not_found", status: 404, trace_id: undefined }, echoed),
+      problem({ code: "version_unknown", status: 404, trace_id: undefined }, echoed),
       json({}, 200, echoed),
     );
     const client = transport({ apiKey: KEY, fetch });
@@ -1942,9 +1942,9 @@ describe("server text", () => {
       noRoute,
     ],
     [
-      "spec_not_found",
-      problem({ code: "spec_not_found", status: 404, action: "stop", detail: noRoute }),
-      `${noRoute} [spec_not_found trace=trace-1]`,
+      "dataset_unknown",
+      problem({ code: "dataset_unknown", status: 404, action: "stop", detail: noRoute }),
+      `${noRoute} [dataset_unknown trace=trace-1]`,
       noRoute,
     ],
     [

@@ -3,7 +3,6 @@
 // repository's own vectors for the base URL. The cache rules have no TypeScript counterpart: this
 // client keeps no cache on disk.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import type { SchemaElement } from "hyparquet";
@@ -36,10 +35,7 @@ import { contractJson, json, mockFetch } from "./support.ts";
 type Suite<T> = { rule: string; vectors: (T & { name: string })[] };
 
 async function vectors<T>(rule: string): Promise<(T & { name: string })[]> {
-  return vectorsOf(await contractJson<Suite<T>>(`rules/${rule}.json`), rule);
-}
-
-function vectorsOf<T>(suite: Suite<T>, rule: string): (T & { name: string })[] {
+  const suite = await contractJson<Suite<T>>(`rules/${rule}.json`);
   assert.equal(suite.rule, rule);
   assert.ok(suite.vectors.length > 0, `rules/${rule}.json holds no vectors`);
   return suite.vectors;
@@ -54,9 +50,7 @@ describe("base-url", async () => {
     error?: { reason: string };
   };
   const sources = { argument: "argument", environment: "DFO_BASE_URL", default: "default" };
-  // Both clients' tests read these vectors.
-  const text = await readFile(new URL("../../tests/rules/base-url.json", import.meta.url), "utf8");
-  for (const vector of vectorsOf(JSON.parse(text) as Suite<Vector>, "base-url")) {
+  for (const vector of await vectors<Vector>("base-url")) {
     test(vector.name, () => {
       const build = () =>
         new Transport({

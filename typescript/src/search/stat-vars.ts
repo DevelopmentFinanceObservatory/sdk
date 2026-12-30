@@ -12,7 +12,7 @@
 
 import { parquetRead } from "hyparquet";
 
-import { capped, clientError, DfoError, NotFoundError, serverCode } from "../core/errors.ts";
+import { capped, clientError, DfoError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
 import { DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
@@ -249,8 +249,7 @@ function checkHeld(
     near === undefined
       ? "each StatVar's sources and datasets name the ones DFO holds"
       : `did you mean ${JSON.stringify(near)}?`;
-  throw new NotFoundError({
-    code: serverCode("node_not_held"),
+  throw clientError("node_not_held", {
     detail: `DFO holds no ${filter} ${capped(JSON.stringify(ref))}; ${hint}`,
   });
 }

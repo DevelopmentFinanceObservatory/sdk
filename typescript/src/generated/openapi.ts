@@ -430,7 +430,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -440,6 +440,7 @@ export interface components {
             | "file_redirects"
             | "component_writes"
             | "cite"
+            | "call"
           )
         | (string & {});
       rows_estimated?: number;
@@ -3472,7 +3473,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -3482,6 +3483,7 @@ export interface components {
             | "file_redirects"
             | "component_writes"
             | "cite"
+            | "call"
           )
         | (string & {});
       rows_estimated?: number;

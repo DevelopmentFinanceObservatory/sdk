@@ -41,7 +41,9 @@ def test_the_examples_exist() -> None:
 
 
 @pytest.mark.parametrize("path", _EXAMPLES, ids=lambda path: path.stem)
-def test_a_saved_file_example_loads_or_is_refused_as_stated(path: Path) -> None:
+def test_a_saved_file_example_loads_or_is_refused_as_stated(
+    path: Path, tmp_path: Path
+) -> None:
     example = json.loads(path.read_text())
     content = _saved_file(example)
     if example.get("expect") == "accept":
@@ -56,6 +58,17 @@ def test_a_saved_file_example_loads_or_is_refused_as_stated(path: Path) -> None:
         stated = json.loads(example["metadata"]["dfo.dataset"])
         held = loaded.held_until.isoformat() if loaded.held_until else None
         assert (loaded.pinned, held) == (stated["pinned"], stated["held_until"])
+        # The words each version member answers, which a save writes back.
+        parts = example["metadata"].get("dfo.version_parts")
+        if parts is not None:
+            assert [list(member.parts) for member in loaded.members] == json.loads(
+                parts
+            )
+        loaded.save(tmp_path / "again.parquet")
+        written = pq.read_schema(tmp_path / "again.parquet").metadata
+        assert json.loads(written.get(b"dfo.version_parts", b"null")) == (
+            None if parts is None else json.loads(parts)
+        )
         return
     with pytest.raises(FormatError) as caught:
         load_saved(content)

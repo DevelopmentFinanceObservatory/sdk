@@ -293,8 +293,8 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     ("code-undefined", lambda: Code("x_y", None, {}), "Code(x_y)", True),
     (
         "code",
-        lambda: Code("spec_not_found", "No definition is registered.", {}),
-        "Code(spec_not_found: No definition is registered.)",
+        lambda: Code("dataset_unknown", "No dataset is stored.", {}),
+        "Code(dataset_unknown: No dataset is stored.)",
         True,
     ),
     (

@@ -48,7 +48,7 @@ from dfo._http.transport import (
     _DeadlineBackend,
     attempt_deadline,
 )
-from tests._data import REPOSITORY
+from tests._data import CONTRACT
 from tests._fetch_support import (
     Body,
     silent_server,
@@ -67,9 +67,7 @@ SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted
 AUTH = "X-Serverless-Authorization"
 FRAMES = "frames the message or the connection"
 
-BASE_URLS = json.loads((REPOSITORY / "tests/rules/base-url.json").read_text())[
-    "vectors"
-]
+BASE_URLS = json.loads((CONTRACT / "rules/base-url.json").read_text())["vectors"]
 
 type Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -617,10 +615,10 @@ async def test_retryable_false_outranks_a_retryable_status(code: str | None) -> 
 
 async def test_a_problem_document_fills_the_error() -> None:
     body = {
-        "type": "/codes/spec_not_found",
+        "type": "/codes/dataset_unknown",
         "title": "Spec not found",
         "detail": "No spec spec_1.",
-        "code": "spec_not_found",
+        "code": "dataset_unknown",
         "trace_id": "trace-1",
         "retryable": False,
     }
@@ -630,12 +628,12 @@ async def test_a_problem_document_fills_the_error() -> None:
             await transport.request("GET", "/datasets/spec_1")
     error = caught.value
     assert (error.code, error.status, error.detail, error.trace_id) == (
-        "spec_not_found",
+        "dataset_unknown",
         404,
         "No spec spec_1.",
         "trace-1",
     )
-    assert error.docs_url == "https://api.example.org/codes/spec_not_found"
+    assert error.docs_url == "https://api.example.org/codes/dataset_unknown"
     assert error.problem == {"status": 404, **body}
 
 
@@ -697,12 +695,12 @@ async def test_a_refusal_body_is_a_problem_document_whatever_its_media_type(
     refused = httpx2.Response(
         404,
         headers=headers,
-        content=json.dumps({"code": "spec_not_found", "status": 404}).encode(),
+        content=json.dumps({"code": "dataset_unknown", "status": 404}).encode(),
     )
     async with make(Recorder(refused)) as transport:
         with pytest.raises(NotFoundError) as caught:
             await transport.request("GET", "/datasets/spec_1")
-    assert caught.value.code == "spec_not_found"
+    assert caught.value.code == "dataset_unknown"
 
 
 async def test_an_unknown_code_maps_on_its_status() -> None:
@@ -828,8 +826,8 @@ async def test_a_passed_deadline_raises_a_timeout_error(
         ),
         (
             problem(
-                429,
-                code="caller_over_share",
+                503,
+                code="capacity_exhausted",
                 retryable=True,
                 headers={"Retry-After": "3"},
             ),
@@ -837,7 +835,7 @@ async def test_a_passed_deadline_raises_a_timeout_error(
             [3.0, 3.0],
         ),
     ],
-    ids=["rate-limited-with-retry-after", "caller-over-share-with-retry-after"],
+    ids=["rate-limited-with-retry-after", "capacity-exhausted-with-retry-after"],
 )
 async def test_a_refusal_that_repeats_raises_once_the_retries_run_out(
     refusal: httpx2.Response, error: type[Exception], sleeps: list[float]
@@ -1083,7 +1081,7 @@ async def test_retry_after_as_seconds_a_date_or_unreadable(
             problem(404, code="not_found", detail="No route exists for the path."),
             "not_found",
         ),
-        (problem(404, code="spec_not_found", detail="No spec."), "spec_not_found"),
+        (problem(404, code="dataset_unknown", detail="No spec."), "dataset_unknown"),
     ],
     ids=["not-json", "route-answered-not-found", "unknown-id"],
 )

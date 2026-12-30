@@ -230,7 +230,7 @@ export class Code {
     Object.freeze(this);
   }
 
-  /** `spec_not_found: No definition is registered at this id, ...`. */
+  /** `dataset_unknown: No dataset with this id is stored, ...`. */
   toString(): string {
     return clippedLine(this.definition === null ? this.code : `${this.code}: ${this.definition}`);
   }

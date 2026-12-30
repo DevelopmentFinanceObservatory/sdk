@@ -13,7 +13,7 @@ import { contractJson, json, mockFetch, problem, recordingSleep } from "./suppor
 const BASE = "https://api.example.org/service";
 
 /** The least of a code's entry its schema requires. */
-const ENTRY = { code: "spec_not_found", mappings: [] };
+const ENTRY = { code: "dataset_unknown", mappings: [] };
 
 function client(fetch: typeof globalThis.fetch, options: ClientOptions = {}): Client {
   return new Client({ baseUrl: BASE, apiKey: "dfo_k_test", fetch, ...options });
@@ -27,9 +27,12 @@ describe("lookups", () => {
       problem({ code: "code_not_found", status: 404 }),
     );
     const lookup = client(fetch).lookup;
-    const read = await lookup.errorCode("spec_not_found");
-    assert.deepEqual([read.code, read.definition, read.raw], ["spec_not_found", "No spec.", entry]);
-    assert.equal(seen[0]!.url, "https://api.example.org/codes/spec_not_found");
+    const read = await lookup.errorCode("dataset_unknown");
+    assert.deepEqual(
+      [read.code, read.definition, read.raw],
+      ["dataset_unknown", "No spec.", entry],
+    );
+    assert.equal(seen[0]!.url, "https://api.example.org/codes/dataset_unknown");
     await assert.rejects(lookup.errorCode("nothing"), NotFoundError);
   });
 
@@ -38,10 +41,10 @@ describe("lookups", () => {
     const warnings: DfoWarning[] = [];
     const lookup = client(fetch, { onWarning: (warning) => warnings.push(warning) }).lookup;
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- the alias is the thing under test
-    const old = await lookup.code("spec_not_found");
+    const old = await lookup.code("dataset_unknown");
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- the alias is the thing under test
-    await lookup.code("spec_not_found");
-    assert.deepEqual(old, await lookup.errorCode("spec_not_found"));
+    await lookup.code("dataset_unknown");
+    assert.deepEqual(old, await lookup.errorCode("dataset_unknown"));
     // The test key also draws a `key_checksum_mismatch` warning.
     assert.deepEqual(
       warnings
@@ -62,13 +65,13 @@ describe("lookups", () => {
   const problem200 = { type: "about:blank", code: "internal_error", status: 500, detail: "down" };
   for (const [code, errorName] of [
     ["internal_error", "ServerError"],
-    ["query_too_long", "InvalidRequestError"],
+    ["request_invalid", "InvalidRequestError"],
     ["rate_limited", "RateLimitError"],
   ] as const) {
     test(`lookup.errorCode raises a 200 problem document with the code ${code} as ${errorName}`, async () => {
       const body = { ...problem200, code };
       const { fetch } = mockFetch(json(body, 200, { "x-dfo-trace-id": "trace-200" }));
-      await assert.rejects(client(fetch).lookup.errorCode("spec_not_found"), {
+      await assert.rejects(client(fetch).lookup.errorCode("dataset_unknown"), {
         name: errorName,
         code,
         status: 200,
@@ -85,7 +88,7 @@ describe("lookups", () => {
   ] as const) {
     test(`lookup.errorCode refuses the 200 body ${JSON.stringify(body)}`, async () => {
       const { fetch } = mockFetch(json(body, 200, { "x-dfo-trace-id": "trace-200" }));
-      await assert.rejects(client(fetch).lookup.errorCode("spec_not_found"), {
+      await assert.rejects(client(fetch).lookup.errorCode("dataset_unknown"), {
         name: "ContractError",
         code: "contract_violation",
         pointer,
@@ -239,7 +242,7 @@ describe("request", () => {
     assert.equal(raw.code, "method_not_allowed");
     assert.equal(raw.status, 405);
     assert.equal(raw.traceId, "trace-405");
-    await assert.rejects(dfo.lookup.errorCode("spec_not_found"), {
+    await assert.rejects(dfo.lookup.errorCode("dataset_unknown"), {
       name: "ContractError",
       code: "method_not_allowed",
     });
@@ -317,8 +320,8 @@ describe("limits", () => {
           });
         });
       const { fetch } = mockFetch(slow);
-      const entry = await client(fetch, { timeout: null }).lookup.errorCode("spec_not_found");
-      assert.equal(entry.code, "spec_not_found");
+      const entry = await client(fetch, { timeout: null }).lookup.errorCode("dataset_unknown");
+      assert.equal(entry.code, "dataset_unknown");
     } finally {
       if (before === undefined) delete process.env["DFO_TIMEOUT"];
       else process.env["DFO_TIMEOUT"] = before;
@@ -355,7 +358,7 @@ describe("limits", () => {
       // call ends it after one attempt.
       const { fetch, seen } = mockFetch(hang, hang, hang);
       const dfo = client(fetch, { ...options, attemptTimeout: 60_000 });
-      await assert.rejects(dfo.lookup.errorCode("spec_not_found", call), {
+      await assert.rejects(dfo.lookup.errorCode("dataset_unknown", call), {
         name: "DfoTimeoutError",
         code: "deadline_exceeded",
       });
@@ -369,7 +372,7 @@ describe("limits", () => {
     const dfo = clientOver(
       new Transport({ baseUrl: BASE, apiKey: false, fetch, sleep, attemptTimeout: 20 }),
     );
-    assert.equal((await dfo.lookup.errorCode("spec_not_found")).code, "spec_not_found");
+    assert.equal((await dfo.lookup.errorCode("dataset_unknown")).code, "dataset_unknown");
     assert.equal(seen.length, 2);
   });
 
@@ -392,9 +395,9 @@ describe("limits", () => {
           attemptTimeout: 20,
         }),
       ).withOptions(limits);
-      const call = dfo.lookup.errorCode("spec_not_found");
+      const call = dfo.lookup.errorCode("dataset_unknown");
       if (settles) {
-        assert.equal((await call).code, "spec_not_found");
+        assert.equal((await call).code, "dataset_unknown");
         assert.equal(seen.length, 2);
       } else {
         await assert.rejects(call, { name: "DfoTimeoutError", code: "deadline_exceeded" });
@@ -457,9 +460,9 @@ describe("withOptions", () => {
       headerProvider: () => ({ "x-token": "t" }),
     });
     const original = clientOver(transport);
-    await original.lookup.errorCode("spec_not_found");
+    await original.lookup.errorCode("dataset_unknown");
     const copy = original.withOptions({ maxRetries: 1 });
-    await assert.rejects(copy.lookup.errorCode("spec_not_found"));
+    await assert.rejects(copy.lookup.errorCode("dataset_unknown"));
     assert.equal(lookups, 1);
     assert.equal(seen.length, 3);
     assert.equal(waits.length, 1);
