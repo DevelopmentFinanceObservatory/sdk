@@ -17,7 +17,7 @@ df = data.to_pandas()
 ```
 
 ```text
-Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Nigeria for official development assistance, 1960 to 2025. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
 ```
 
@@ -41,17 +41,17 @@ The client calls the API at `https://developmentfinance.org/v2`. [Upgrade from 0
 `answer.fetch()` builds the table on the server, downloads it, and checks the file against its digest. Printing the dataset shows what it is, how big, and how to keep it:
 
 ```text
-<Dataset Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+<Dataset Net disbursements from Germany to Nigeria for official development assistance
   Source: OECD DAC2A
-  Version: cv_1145ade0abb33920fefaf5daaeb8f3a9 (exact), held until 24 November 2026, not pinned
-  Rows: 65
+  Version: cv_3b64f0b357440755e85ef6d7f3758e1b (exact), held until 29 January 2027, not pinned
+  Rows: 66, time_period as text, such as "2022" or "2021/2022"
   Keep: data.save(path) · newest later: dfo.fetch(data.ref, latest=True)>
-    time_period financingProvider_label financingRecipient_label        value
-60         2020                 Germany                  Nigeria  123608639.0
-61         2021                 Germany                  Nigeria  164254178.0
-62         2022                 Germany                  Nigeria  122707200.0
-63         2023                 Germany                  Nigeria  126863832.0
-64         2024                 Germany                  Nigeria  100707102.0
+   time_period financingProvider_label financingRecipient_label        value
+61        2021                 Germany                  Nigeria  145879461.0
+62        2022                 Germany                  Nigeria  106367247.0
+63        2023                 Germany                  Nigeria  118463280.0
+64        2024                 Germany                  Nigeria   75121452.0
+65        2025                 Germany                  Nigeria   79517192.0
 ```
 
 ```python
@@ -75,27 +75,29 @@ Some questions have more than one reading. "government education spending Kenya"
 Answered 0 of 1 part of your question.
   missing  "government education spending": 2 readings
     [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
-    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators
   Choose: answer.choose(0).fetch()
 Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators.
+  Fetch: answer.fetch()
 ```
 
 ```python
 answer = dfo.search("government education spending Kenya")
 print(answer)
 
-data = answer.choose(0).fetch()
-print(data.sentence)
+chosen = answer.choose(0)
+print(chosen)
+data = chosen.fetch()
 ```
 
-`choose` takes the option's index or its full label, and makes one Search request. The new answer and its sentence are Search's. The order of readings can change between searches, so a script that runs again later keeps `data.ref` and fetches that. A place that matches several countries, such as "Congo", is settled the same way, with `answer.choose("Congo [DRC]")`. [Answers and choices](docs/answers.md) covers questions with several parts and answers that leave a part out.
+`choose` takes the option's index or its full line, and makes one Search request. The new answer and its sentence are Search's. The order of readings can change between searches, so a script that runs again later keeps `data.ref` and fetches that. A place that matches several countries, such as "Congo", is settled the same way: the answer lists one reading per country. [Answers and choices](docs/answers.md) covers questions with several parts and answers that leave a part out.
 
 ## Fetch other years or places
 
 The simplest way is to put the years and places in the question:
 
 ```text
-Germany's gross disbursements to Ghana and Kenya for official development assistance, 2015 to 2022. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Kenya and Ghana for official development assistance, 2015 to 2022. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
 ```
 
@@ -149,8 +151,8 @@ data = dfo.search("Kenya's external debt service").fetch()
 data.save("kenya-debt.parquet")
 
 saved = dfo.load("kenya-debt.parquet")
-print(saved.ref == data.ref, len(saved))  # True 55
-print(saved.citation.text)
+print(saved.ref == data.ref, len(saved))  # True 56
+print(saved.sources)  # ('World Bank International Debt Statistics (IDS)',)
 ```
 
 The file is the record of what you analysed. The Parquet file reads in any Arrow tool, and its provenance sits in the file's metadata under `dfo.*` keys.

@@ -30,7 +30,7 @@ export type Departure = {
   asked?: string | null;
   /** What the answer shows instead. */
   shown?: string | null;
-  /** The departure in one or two sentences. */
+  /** The departure in one or two sentences, empty when the server gives none. */
   text: string;
 };
 

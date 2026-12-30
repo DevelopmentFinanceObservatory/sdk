@@ -99,6 +99,12 @@ def _facts(client: Client, dataset: str, version: str) -> dict[str, Any]:
     return client.request("GET", path).json()
 
 
+def _definition(client: Client, dataset: str) -> dict[str, Any]:
+    """What the server says a dataset holds. A version's sentence is its title, which
+    states no years and no unit, so they are read here."""
+    return client.request("GET", f"/datasets/{dataset}").json()["definition"]
+
+
 def _version(data: Dataset) -> tuple[str, str]:
     """The dataset and version ids the one member of `data.ref` names."""
     (member,) = data.ref.members
@@ -202,6 +208,11 @@ def test_05_several_readings_stack_into_one_dataset(client: Client) -> None:
     table = data.to_arrow()
     assert table.column_names[0] == "part"
     assert [m.spec.spec_id for m in data.members] == distinct
+    asked = [
+        tuple(part["question"] for part in parts if part["dataset"]["id"] == each)
+        for each in distinct
+    ]
+    assert [m.parts for m in data.members] == asked
     labels = ["; ".join(m.parts) for m in data.members]
     counts = Counter(table.column("part").to_pylist())
     assert list(counts) == labels
@@ -241,7 +252,13 @@ def test_07_a_place_choice_answers_definite(client: Client) -> None:
             f"Search offers no option for the place choice: {refusal['code']}, "
             f"{refusal['detail']}"
         )
-    chosen = answer.choose("Congo [DRC]", part=gap.part_index)
+    # An option is the reading of one of the two countries, named in its sentence.
+    (option,) = [
+        each.label or ""
+        for each in gap.options
+        if "Democratic Republic of the Congo" in (each.label or "")
+    ]
+    chosen = answer.choose(option, part=gap.part_index)
     assert chosen.status == "definite"
     (part,) = _wire_parts(chosen)
     assert "country/COD" in [name.get("node") for name in part["names"]]
@@ -257,7 +274,12 @@ def test_08_a_window_narrows_to_a_new_spec(client: Client, definite: Answer) -> 
     years = {int(period) for period, _ in _values(data)}
     assert years
     assert years <= set(range(WINDOW[0], WINDOW[1] + 1))
-    assert f"{WINDOW[0]} to {WINDOW[1]}" in member.sentence
+    assert _definition(client, dataset_id)["window"] == {
+        "kind": "range",
+        "from": WINDOW[0],
+        "to": WINDOW[1],
+    }
+    assert member.sentence == _facts(client, dataset_id, version)["sentence"]
 
 
 def test_09_refusals_carry_their_codes(
@@ -370,7 +392,11 @@ def test_13_a_conversion_fetches_rows_in_the_currency_asked_for(
     data = answer.fetch(currency="EUR", price_basis="constant", base_year=2022)
     (member,) = data.members
     assert member.spec.spec_id != dataset_id
-    assert "Constant 2022 euros" in member.sentence
+    assert _definition(client, member.spec.spec_id)["unit"] == {
+        "currency": "EUR",
+        "prices": "constant",
+        "base_year": 2022,
+    }
     (unit,) = set(data.to_arrow()["unit_label"].to_pylist())
     assert "2022 euros" in unit
 

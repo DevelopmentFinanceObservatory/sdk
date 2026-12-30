@@ -21,11 +21,10 @@ The package root holds what Python's `dfo` holds at its top level: `Client`, `An
 ## Ask a question and get the data
 
 ```text
-Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Nigeria for official development assistance, 1960 to 2025. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
-65 time_period, financingProvider_label, financingRecipient_label, value
-65
-https://developmentfinance.org/s/k3Qx8vTa
+66 time_period, financingProvider_label, financingRecipient_label, value
+66
 ```
 
 ```ts
@@ -40,15 +39,21 @@ const data = await answer.fetch();
 console.log(data.rowCount, data.columns.slice(0, 4).join(", "));
 const table = await toArrow(data);
 console.log(table.numRows);
-
-const chart = await client.cards.line(data, { title: "German ODA to Nigeria" });
-const share = await client.share(chart, { latest: true });
-console.log(share.url);
 ```
 
-`String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `time_period` holds text, such as `"2022"`. `stat_var` comes last, and `part` comes first when several members stack; readings of one dataset share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration, and [Upgrade from 0.11](docs/settings.md#upgrade-from-011) for what a program written for an earlier release has to change.
+`String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `time_period` holds text, such as `"2022"`. `stat_var` comes last, and `part` comes first when several members stack, and holds the words of the question each row answers, as `member.parts` does; readings of one dataset share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration, and [Upgrade from 0.11](docs/settings.md#upgrade-from-011) for what a program written for an earlier release has to change.
 
-`client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. Publishing on `developmentfinance.org` needs an API key. [Compute a figure](docs/compute.md) covers rankings, shares and growth, and [Cards and shares](docs/shares.md) covers cards, snapshots, and what a share showed on a date.
+`client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. Publishing on `developmentfinance.org` needs an API key:
+
+<!-- docs-check: skip: needs an account key -->
+
+```ts
+const chart = await client.cards.line(data, { title: "German ODA to Nigeria" });
+const share = await client.share(chart, { latest: true });
+console.log(share.url); // https://developmentfinance.org/s/k3Qx8vTa
+```
+
+[Compute a figure](docs/compute.md) covers rankings, shares and growth, and [Cards and shares](docs/shares.md) covers cards, snapshots, and what a share showed on a date.
 
 ## Choose a reading
 
@@ -58,11 +63,13 @@ A part of a question can have several readings. The answer then lists them, and 
 Answered 1 of 2 parts of your question.
   answered "health spending": Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators.
   missing  "education spending": 2 readings
-    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
+    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators
     [1] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
   Choose: (await answer.choose(0)).fetch()
   Or take the answered part: answer.fetch({ partial: true })
-Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators. Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators.
+Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators. Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators.
+  Fetch: answer.fetch()
+2 [ 'health spending' ] [ 'education spending' ]
 ```
 
 ```ts
@@ -73,11 +80,13 @@ const answer = await client.search("health spending and education spending in Ke
 console.log(String(answer));
 
 const chosen = await answer.choose(0);
+console.log(String(chosen));
+
 const data = await chosen.fetch();
-console.log(data.sentence);
+console.log(data.members.length, ...data.members.map((member) => member.parts));
 ```
 
-`choose` takes the option's index, its label, or its line as `String(answer)` prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators"`, and returns Search's answer for that reading. When several parts await a choice, name the part: `answer.choose(0, { part: "education spending" })`. A label or part that names nothing raises `InvalidRequestError` with the code `choice_invalid`, the nearest match and the valid choices. `answer.gaps` holds the same choices as data, for a page that draws its own buttons. Each gap's `options` carry a `label`.
+`choose` takes the option's index, its label, or its line as `String(answer)` prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators"`, and returns Search's answer for that reading. When several parts await a choice, name the part: `answer.choose(0, { part: "education spending" })`. A label or part that names nothing raises `InvalidRequestError` with the code `choice_invalid`, the nearest match and the valid choices. `answer.gaps` holds the same choices as data, for a page that draws its own buttons. Each gap's `options` carry a `label`.
 
 Search states more about each part than its reading. `answer.facts` holds one entry per part, in the order of `answer.parts`, and each has typed fields:
 
@@ -106,9 +115,9 @@ console.log(crs.sentence);
 ```
 
 ```text
+provenance/OECDDAC2A current
 provenance/OECDCreditorReportingSystem offered
 provenance/OECDDAC1 role_not_published
-provenance/OECDDAC2A current
 provenance/OECDDAC2B no_counterpart
 dataset/InternationalAidTransparencyInitiative offered
 Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
@@ -206,12 +215,12 @@ An aborted signal rejects with its own `reason`, untouched. A `timeout` raises `
 `data.ref` names the exact versions a dataset holds. Save it as JSON, and `client.fetch(ref)` returns those versions again. `{ latest: true }` builds the newest version of the same reading, and `ref.equals` tells you whether the data changed. A member also carries `retention`, the server's value for its version: `temporary` (held until `heldUntil`), `kept` (neither pinned nor dated) or `permanent`, which alone counts as `pinned`. A value the client does not list reads as `temporary` with no date, and a saved file does not keep it:
 
 ```text
-<Dataset Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
+<Dataset GDP in Kenya
   Source: World Development Indicators
-  Version: cv_00f3d36b33447b0675e100ebc84120ee (exact), pinned
+  Version: cv_bb1557f184578d0d43eec1686a3ccd68 (exact), held until 29 January 2027, not pinned
   Rows: 66, time_period as text, such as "2022" or "2021/2022"
   Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>
-DatasetRef(1 member: spec_b5673e60c045b10f8beeed2ce50dbd18 at cv_00f3d36b33447b0675e100ebc84120ee, exact)
+DatasetRef(1 member: spec_db09a5353a8c94c8c97cb9a02f4aac81 at cv_bb1557f184578d0d43eec1686a3ccd68, exact)
 unchanged
 ```
 
@@ -237,9 +246,9 @@ console.log(newest.ref.equals(ref) ? "unchanged" : "new data");
 
 ```text
 true 66
-<Dataset Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
+<Dataset GDP in Kenya
   Source: World Development Indicators
-  Version: cv_00f3d36b33447b0675e100ebc84120ee (exact), pinned
+  Version: cv_bb1557f184578d0d43eec1686a3ccd68 (exact), held until 29 January 2027, not pinned
   Rows: 66, time_period as text, such as "2022" or "2021/2022"
   Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>
 ```
@@ -266,9 +275,10 @@ A file of several members holds them in one table, `part` first, so `memberBytes
 Answered 0 of 1 part of your question.
   missing  "government education spending": 2 readings
     [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
-    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators
   Choose: (await answer.choose(0)).fetch()
 Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators.
+  Fetch: answer.fetch()
 ```
 
 ```ts
@@ -280,8 +290,9 @@ const saved = JSON.stringify(answer);
 
 const revived = Answer.fromJSON(saved, client);
 console.log(String(revived));
-const data = await (await revived.choose(0)).fetch();
-console.log(data.sentence);
+const chosen = await revived.choose(0);
+console.log(String(chosen));
+const data = await chosen.fetch();
 ```
 
 An answer to a search by series codes holds them, one per part. `toJSON()` writes `format_version` 4, which the Python client reads too. `fromJSON` holds a frozen copy of the value it reads, so an edit to that value afterwards changes neither the answer, `toJSON()` nor what `follow` posts. Formats 1 to 3 hold answers of `/api/v1`, and `fromJSON` refuses them with `FormatError`. Ask the question again.
@@ -346,7 +357,7 @@ const union = await answer.fetch({ entities: { recipient: members.items } });
 console.log(`${await client.lookup.errorCode("role_incompatible")}`);
 ```
 
-`statVars` lists every StatVar DFO Search serves, about 208,000. It returns a `StatVars` whose `items` hold one `StatVar` each, in dcid order, with its `dcid`, `name`, the origin groups serving it in `origins` (`dfo`, `data_commons` or `un`), the Datasets holding it in `datasets`, and their sources in `sources`. `origin`, `source` and `dataset` narrow the list, and combine:
+`statVars` lists every StatVar DFO Search serves, about 213,000. It returns a `StatVars` whose `items` hold one `StatVar` each, in dcid order, with its `dcid`, `name`, the origin groups serving it in `origins` (`dfo`, `data_commons` or `un`), the Datasets holding it in `datasets`, and their sources in `sources`. `origin`, `source` and `dataset` narrow the list, and combine:
 
 ```ts
 const statVars = await client.lookup.statVars();
@@ -430,7 +441,7 @@ Branch on the class, or on `error.code` for one case. The bracket's text may cha
 | `ContractError`           | A response the client cannot act on. Upgrade the package                                                       |
 | `BundleError`             | `Dataset.fromBytes` or `load` read bytes that hold no saved dataset (`not_a_bundle`)                           |
 
-`client.lookup.errorCode(code)` explains one of DFO's own error or warning codes, such as one the server sends. The client raises these itself: `answer_declined`, `answer_incomplete`, `base_url_invalid`, `choice_invalid`, `contract_violation`, `credentials_file_invalid`, `credentials_file_unreadable`, `deadline_exceeded`, `digest_mismatch`, `download_failed`, `header_invalid`, `insecure_transport`, `invalid_argument`, `key_empty`, `key_invalid`, `network_error`, `not_a_bundle`, `profile_not_found`, `profile_without_key`, `ref_unavailable`, `refusal_without_code`, `response_too_large`, and `unexpected_response`. Every DFO client shares its client codes, so `VersionNotPinnedError` and other codes appear in the types of a client that never raises them.
+`client.lookup.errorCode(code)` explains one of DFO's own error or warning codes, and rejects with `NotFoundError` (`code_not_found`) for a code its registry does not hold, such as `dataset_unknown`. The client raises these itself: `answer_declined`, `answer_incomplete`, `base_url_invalid`, `choice_invalid`, `contract_violation`, `credentials_file_invalid`, `credentials_file_unreadable`, `deadline_exceeded`, `digest_mismatch`, `download_failed`, `header_invalid`, `insecure_transport`, `invalid_argument`, `key_empty`, `key_invalid`, `network_error`, `not_a_bundle`, `profile_not_found`, `profile_without_key`, `ref_unavailable`, `refusal_without_code`, `response_too_large`, and `unexpected_response`. Every DFO client shares its client codes, so `VersionNotPinnedError` and other codes appear in the types of a client that never raises them.
 
 Some faults raise other errors. An aborted call rejects with its signal's `reason`. A `strict` fetch throws its first `SearchWarning` or `DataWarning` in place of passing it to `onWarning`.
 

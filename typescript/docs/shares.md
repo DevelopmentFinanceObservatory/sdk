@@ -20,6 +20,8 @@ https://developmentfinance.org/s/k3Qx8vTa
 https://developmentfinance.org/embed/k3Qx8vTa
 ```
 
+<!-- docs-check: skip: needs an account key -->
+
 ```ts
 import { Client, latestYear } from "@developmentfinance/client";
 

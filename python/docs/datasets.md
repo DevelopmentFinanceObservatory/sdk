@@ -1,6 +1,6 @@
 # Fetch and keep a dataset
 
-`dfo.fetch` builds a table and returns a `Dataset`: the rows, Search's sentence for them, the citation, and a ref that names the exact version you received.
+`dfo.fetch` builds a table and returns a `Dataset`: the rows, a sentence that says what they show, their sources, and a ref that names the exact version you received.
 
 The blocks on this page run in order, as cells of one notebook.
 
@@ -82,7 +82,7 @@ Amounts arrive in the unit Search read, usually current US dollars. `currency`, 
 ```python
 answer = dfo.search("bilateral ODA from Germany to Kenya 2015 to 2022")
 data = answer.fetch(currency="EUR", price_basis="constant", base_year=2022)
-print(data.sentence)
+print(data.ref)
 print(data.to_pandas()[["time_period", "value", "unit_label"]].head(3))
 ```
 
@@ -90,7 +90,7 @@ print(data.to_pandas()[["time_period", "value", "unit_label"]].head(3))
 - `price_basis` takes `"current"`, each year at its own exchange rate, or `"constant"`, every year at the prices of one base year. Left out, it is `"current"`.
 - `base_year` names that base year. `"constant"` needs one and `"current"` takes none. You name it each time.
 
-A conversion is a dataset of its own, with its own id and sentence, so `data.sentence` and `data.ref` name the converted reading. `dfo.fetch(dataset, currency="EUR")` converts one dataset, and `answer.fetch` converts every reading of the answer. It applies to the reading as `window`, `entities` and `facets` narrow it. `facets={"unit": ...}` beside `currency` raises `InvalidRequestError` before any request, since both set the unit. A ref and a share hold their units already and refuse all three arguments.
+A conversion is a dataset of its own, with its own id, so `data.ref` names the converted reading. `dfo.fetch(dataset, currency="EUR")` converts one dataset, and `answer.fetch` converts every reading of the answer. It applies to the reading as `window`, `entities` and `facets` narrow it. `facets={"unit": ...}` beside `currency` raises `InvalidRequestError` before any request, since both set the unit. A ref and a share hold their units already and refuse all three arguments.
 
 An answer lists the units Search offers for a part among its alternatives, and `available` is False for one DFO has no rates for:
 
@@ -158,8 +158,8 @@ A version made by an earlier release can lack the `_label` columns until DFO wri
 ## Convert to pandas, polars, or Arrow
 
 ```text
-OECD Creditor Reporting System (CRS)
-30 30
+['OECD Creditor Reporting System (CRS)']
+32 32
 ```
 
 ```python
@@ -172,7 +172,7 @@ data = dfo.search(
 ).fetch()
 
 frame = data.to_pandas()  # needs development-finance[pandas]
-print(frame.attrs["citation"])
+print(frame.attrs["sources"])
 
 lazy = data.to_polars().lazy()  # needs development-finance[polars]
 table = pa.table(data)  # any library that reads the Arrow C stream
@@ -187,7 +187,7 @@ print(len(data), table.num_rows)
 
 ```text
 True
-DatasetRef(1 member: spec_7778beed72f8433bb7fde4293acfd175 at cv_c17d6a131cb4556543b91556e46814e9, exact)
+DatasetRef(1 member: spec_c14d454a126c9f4da0452d6fba7aa0b9 at cv_486647f9762600323bdcf6c3b81c62d4, exact)
 ```
 
 ```python
@@ -247,10 +247,10 @@ print(len(data))
 
 ## What a dataset holds
 
-- `sentence`: what the data shows, in Search's words.
-- `members`: one per dataset, each with its `spec`, `content_version` and `citation`.
+- `sentence`: what the data shows, as the version's title. It names the measure, and the years and the unit are in the `time_period` and `unit_label` columns.
+- `members`: one per dataset, each with its `spec`, `content_version`, `citation` and `parts`, the words of the question it answers.
 - `ref`: the exact versions, to fetch the same rows again.
-- `citation`, `sources` and `licence`: how to cite the data and under which terms.
+- `citation`, `sources` and `licence`: the sources to cite and their terms. `citation.sources` holds each source's label, licence and URL, and `citation.text` is empty for a version fetched from `/v2`. `dfo.cite` returns a citation text with a permanent URL.
 - `warnings`, `departures`, `requested_operations`, and `assumptions`: how the data differs from the question and what Search assumed. The last three come from the parts `answer.fetch()` fetched, and are empty for any other fetch.
 - `complete` and `missing`: whether every part of the question has a member, and the parts a partial fetch left out.
 - `held_until` and `pinned`: how long the server keeps the versions.
@@ -271,6 +271,7 @@ The saved file keeps the provenance in the Parquet key-value metadata, under the
 - `dfo.question`: optional, the question, as a JSON string. Added in 0.2.0.
 - `dfo.fetched_at`: optional, when the data left the server, as a JSON string `YYYY-MM-DDTHH:MM:SSZ`. Added in 0.2.0.
 - `dfo.retention`: written with `dfo.ref`, each member's retention, as a JSON array of `{"pinned", "held_until"}`, one per member in order. A file without it reads every member as pinned when `pinned` is true, and with both None otherwise. Added in 0.3.0.
+- `dfo.version_parts`: optional, the words of the question each member answers, as a JSON array of one array of strings per member, in order. A file without it reads every member's `parts` as empty.
 - `dfo.left_out`: a derived dataset only, the series its steps left out, as a JSON object of `series` and `complete`.
 - `dfo.steps`: a derived dataset only, its steps, as a JSON array of `verb`, `by` and `limit`. A step of a ranking split by `per` also holds `per`, a list of columns, and only a format 3 file may hold it.
 - `dfo.party_totals_left_out`: optional, the party totals the fetch left out, as a JSON array of entries with `spec_id`, `role`, `entities`, and `provenance` and `kept_in` where they apply. A derived dataset's entries name its readings' spec ids, in the order of its readings. Added in 0.2.0.

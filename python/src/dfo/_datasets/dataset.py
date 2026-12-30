@@ -126,7 +126,8 @@ REQUIRED_COLUMNS = ("time_period", "value")
 # carry `per`. Format 2 steps are the closed `{verb, by, limit}`.
 # A dataset of versions fetched through `/v2` saves format 4, whose `dfo.ref` is a
 # format 3 ref and which adds `dfo.version_files`, each member's digest and
-# sentence, which the ref does not name.
+# sentence, which the ref does not name, and `dfo.version_parts`, the words of the
+# answer parts each member answers, when a member answers any.
 SAVED_FORMAT_VERSION = 1
 SAVED_DERIVED_FORMAT_VERSION = 2
 SAVED_PER_FORMAT_VERSION = 3
@@ -181,6 +182,7 @@ class FetchedMember:
         fetched_at: When `data` left the server, in UTC to the second.
         moved_from: The exact versions the fetch asked for that the server moved
             to this one.
+        parts: The words of the answer parts the version answers, in query order.
     """
 
     spec: Spec
@@ -191,6 +193,7 @@ class FetchedMember:
     data: bytes = field(repr=False)
     fetched_at: datetime
     moved_from: tuple[VersionRefMember, ...] = ()
+    parts: tuple[str, ...] = ()
 
 
 def fetch_time() -> datetime:
@@ -634,22 +637,22 @@ def _provenance_member(
     value: object, stored: AnyRefMember, pointer: str
 ) -> Member | DerivedMember:
     """A provenance member, which names the ref member at its position, with its
-    citation and retention. A version member's digest and sentence, which its
-    ref member does not name, come from the entry."""
+    citation and retention. A version member's digest, sentence and parts, which
+    its ref member does not name, come from the entry."""
     entry = object_at(value, pointer)
     _require(entry, pointer, _PROVENANCE_MEMBER_KEYS)
     spec_id, content_version = member_version(stored)
     named: dict[str, object] = {"spec_id": spec_id, "content_version": content_version}
     if isinstance(stored, VersionRefMember):
-        named["parts"] = []
         version_file = _load_version_file(entry, pointer)
+        parts = _load_parts(entry["parts"], f"{pointer}/parts")
     else:
         named |= {
             "digest": stored.digest,
             "parts": list(stored.parts),
             "sentence": stored.sentence,
         }
-        version_file = None
+        version_file, parts = None, ()
     for key, expected in named.items():
         if entry[key] != expected:
             raise FormatError(
@@ -662,6 +665,15 @@ def _provenance_member(
         _load_citation(entry["citation"], f"{pointer}/citation", closed=False),
         _load_retention(entry, pointer),
         version_file,
+        parts,
+    )
+
+
+def _load_parts(value: object, pointer: str) -> tuple[str, ...]:
+    """The words of the answer parts a version member answers."""
+    return tuple(
+        _filled(item, f"{pointer}/{index}")
+        for index, item in enumerate(_array(value, pointer))
     )
 
 
@@ -1211,6 +1223,10 @@ class Dataset:
             metadata["dfo.version_files"] = _dumps(
                 [{"digest": m.digest, "sentence": m.sentence} for m in v2]
             )
+            # A key of its own, since `dfo.version_files` entries are closed and a
+            # reader ignores a `dfo.*` key it does not name.
+            if any(m.parts for m in v2):
+                metadata["dfo.version_parts"] = _dumps([list(m.parts) for m in v2])
         # Keys of their own, as for the party totals below.
         if record["question"] is not None:
             metadata["dfo.question"] = _dumps(record["question"])
@@ -1476,7 +1492,7 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
         pinned, held_until = served_retention(fetched.manifest)
         built.append(
             Member(
-                parts=(),
+                parts=fetched.parts,
                 spec=fetched.spec,
                 content_version=fetched.content_version,
                 sentence=fetched.sentence,
@@ -1503,7 +1519,7 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
 
     if len(tables) > 1:
         tables = [
-            _with_part(table, member.sentence)
+            _with_part(table, "; ".join(member.parts) or member.sentence)
             for table, member in zip(tables, built, strict=True)
         ]
         # An empty member adds no rows, and its all-text columns would not
@@ -1844,15 +1860,24 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
         held_until=held_until,
     )
     version_files = _load_version_files(values.get("dfo.version_files"), ref_members)
+    version_parts = _load_version_parts(values.get("dfo.version_parts"), ref_members)
     members = tuple(
         _saved_member(
             stored,
             _load_citation(citation, f"/dfo.dataset/member_citations/{index}"),
             retention,
             version_file,
+            parts,
         )
-        for index, (stored, citation, retention, version_file) in enumerate(
-            zip(ref_members, citations, retentions, version_files, strict=True)
+        for index, (stored, citation, retention, version_file, parts) in enumerate(
+            zip(
+                ref_members,
+                citations,
+                retentions,
+                version_files,
+                version_parts,
+                strict=True,
+            )
         )
     )
     check_retention(pinned, held_until, members, "/dfo.dataset")
@@ -1970,6 +1995,32 @@ def _load_version_files(
     ]
 
 
+def _load_version_parts(
+    text: str | None, members: Sequence[AnyRefMember]
+) -> list[tuple[str, ...]]:
+    """A saved file's `dfo.version_parts`, the words of the answer parts each
+    version member answers, empty for every other member. A file whose members answer
+    no part carries none."""
+    if text is None:
+        return [()] * len(members)
+    pointer = "/dfo.version_parts"
+    entries = _array(decode_value(text, pointer), pointer)
+    count = sum(isinstance(member, VersionRefMember) for member in members)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid",
+            pointer,
+            f"holds {len(entries)} entries for the {count} /v2 versions dfo.ref names",
+        )
+    parts = iter(
+        _load_parts(entry, f"{pointer}/{index}") for index, entry in enumerate(entries)
+    )
+    return [
+        next(parts) if isinstance(member, VersionRefMember) else ()
+        for member in members
+    ]
+
+
 def _load_saved_retention(
     text: str | None, members: int, *, pinned: bool, held_until: date | None
 ) -> list[_Retention]:
@@ -2022,10 +2073,11 @@ def _saved_member(
     citation: Citation,
     retention: _Retention = (None, None),
     version_file: tuple[str, str] | None = None,
+    parts: tuple[str, ...] = (),
 ) -> Member | DerivedMember:
     """A saved ref's member as the dataset holds it, with its citation and
     retention, and for a version member the digest and sentence in
-    `version_file`."""
+    `version_file` and the answer `parts` it answers."""
     pinned, held_until = retention
     if isinstance(stored, VersionRefMember):
         if version_file is None:
@@ -2034,7 +2086,7 @@ def _saved_member(
             )
         digest, sentence = version_file
         return Member(
-            parts=(),
+            parts=parts,
             spec=Spec(stored.dataset, {}, sentence or None),
             content_version=stored.version,
             sentence=sentence,

@@ -22,6 +22,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - A `Dataset` from `answer.fetch()` holds the `requestedOperations`, `departures` and `assumptions` of the parts it fetched, and `data.save` keeps them. They were empty on `/v2`.
+- `Member.parts` of a `Dataset` from `answer.fetch()` on `/v2` holds the words of the question the member answers, and the `part` column of a stacked table holds the same words, joined by `; `. `Member.parts` was always empty and the column held the member's sentence, which a member that answers no part still gets, as from `client.fetch(ref)`. `data.save` keeps the words under the key `dfo.version_parts`, and `data.provenance` lists them in each member's `parts`.
+- A part settled with `answer.choose` or `answer.follow` keeps the words you asked for it in, where the new part held its dataset id.
+- A departure the server sends without a text prints what was asked, what is shown and its code, in `String(answer)` and in the `SearchWarning`. It printed an empty line in the warning and nothing in the answer.
+- `Assumption.refs` of a `/v2` answer holds the graph ids of an `expanded_to_children` assumption. It was always empty.
 - `client.lookup.members` rejects with `ContractError` when a page names any page already read as the next. It caught only a page that named itself, and read a longer loop without end.
 - An option of a refused part holds the request that settles it in `Option.dataQuery`, where it held null. A saved `Dataset` whose `missing` lists such an option loads.
 - `share` with `latest: false` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.

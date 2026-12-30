@@ -112,14 +112,16 @@ A calculation DFO cannot run raises `InvalidRequestError`, whose message names t
 
 ## Open a party before grouping by it
 
-A dataset that says nothing of a party cannot be grouped by it. "ODA from Germany" can name the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid`. `dfo.edit` with None for the role stores the dataset with a row for each recipient:
+A dataset that says nothing of a party cannot be grouped by it. "ODA for education from Germany" names the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid` and the cause `role_ambiguous`. `dfo.edit` with None for the role stores the dataset with a row for each recipient:
 
 ```python
-(german,) = dfo.search("ODA from Germany, 2015 to 2022").datasets
+(german,) = dfo.search("ODA for education from Germany, 2015 to 2022").datasets
 by_recipient = dfo.edit(german, entities={"recipient": None})
 
 print(dfo.fetch(analysis.rank(by_recipient, period=2022, limit=5)))
 ```
+
+Only a party the source publishes can be opened. "ODA from Germany" reads OECD DAC1, which names no recipients, so a fetch of that edit raises `InvalidRequestError` with the code `role_signature_incompatible`. Name the recipients in the question, as in "ODA from Germany by recipient", to read a source that has them.
 
 A calculation reads a flow without its group totals, such as "DAC countries", so a sum counts each provider and recipient once.
 

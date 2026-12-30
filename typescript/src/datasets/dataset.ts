@@ -45,6 +45,7 @@ import {
   loadGap,
   loadRetention,
   loadTime,
+  loadParts,
   loadVersionFile,
   loadWarning,
   readSaved,
@@ -934,6 +935,11 @@ export class Dataset {
             "dfo.version_files": JSON.stringify(
               v2.map(({ digest, sentence }) => ({ digest, sentence })),
             ),
+            // A key of its own, since `dfo.version_files` entries are closed and a reader ignores
+            // a `dfo.*` key it does not name.
+            ...(v2.some(({ parts }) => parts.length > 0)
+              ? { "dfo.version_parts": JSON.stringify(v2.map(({ parts }) => parts)) }
+              : {}),
           }),
       // Keys of their own, as `dfo.retention` above, since Python 0.1.0's loader refuses any key
       // in `dfo.dataset` it does not know and reads only the `dfo.*` keys it names.
@@ -1239,7 +1245,7 @@ function provenanceMember(
   requireKeys(entry, pointer, PROVENANCE_MEMBER_KEYS);
   const [specId, contentVersion] = memberVersion(stored);
   const named: Record<string, unknown> = isVersionMember(stored)
-    ? { spec_id: specId, content_version: contentVersion, parts: [] }
+    ? { spec_id: specId, content_version: contentVersion }
     : {
         spec_id: specId,
         content_version: contentVersion,
@@ -1258,7 +1264,8 @@ function provenanceMember(
   const citation = loadCitation(entry["citation"], `${pointer}/citation`, { closed: false });
   const retention = loadRetention(entry, pointer);
   if (!isVersionMember(stored)) return { ...stored, citation, ...retention };
-  return versionMember(stored, loadVersionFile(entry, pointer), citation, retention);
+  const parts = loadParts(entry["parts"], `${pointer}/parts`);
+  return versionMember(stored, loadVersionFile(entry, pointer), citation, retention, parts);
 }
 
 /** The ref to a dataset's members: a version member's ids for a version fetched through

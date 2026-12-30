@@ -6,13 +6,13 @@ Each example on this page runs on its own. The first run of a large build on the
 
 ## Fetch a large table
 
-A fetch of every donor's spending on social infrastructure since 1995 builds about a million rows:
+A fetch of every donor's spending on economic infrastructure since 1995 builds about 200,000 rows:
 
 ```python
 import dfo
 
 answer = dfo.search(
-    "ODA disbursements from every donor to every recipient for social infrastructure and services, 1995 to 2024"
+    "ODA disbursements from every donor to every recipient for economic infrastructure and services, 1995 to 2024"
 )
 data = dfo.fetch(answer.datasets[0])
 print(data)
@@ -31,7 +31,7 @@ import dfo
 from dfo.errors import DfoTimeoutError
 
 (dataset,) = dfo.search(
-    "ODA disbursements from every donor to every recipient for social infrastructure and services, 1995 to 2024"
+    "ODA disbursements from every donor to every recipient for economic infrastructure and services, 1995 to 2024"
 ).datasets
 try:
     data = dfo.fetch(dataset, timeout=10)
@@ -73,7 +73,7 @@ asyncio.run(main())
 
 ## Limits
 
-The server refuses a build above its row limit with the code `too_many_rows`. Narrow the fetch with `window` or `entities`, as [Fetch and keep a dataset](datasets.md) shows.
+Without a key, a build can hold up to 300,000 rows, and the server refuses a larger one with `AuthenticationError` and the code `unauthenticated`. [Store a key](keys.md) to build it. The server refuses a build above its own row limit with the code `too_many_rows`, key or not. Narrow the fetch with `window` or `entities`, as [Fetch and keep a dataset](datasets.md) shows.
 
 The client's own timeouts sit underneath:
 

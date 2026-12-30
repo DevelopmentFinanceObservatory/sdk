@@ -6,7 +6,7 @@ The code blocks on this page run in order, as cells of one notebook.
 
 ## Read an answer
 
-A question can ask for several things. "GDP of Kenya and health spending" has two parts, and Search gives one sentence covering both:
+A question can ask for several things. "GDP of Kenya and health spending per capita in Kenya" has two parts, and Search gives one sentence covering both:
 
 ```text
 Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators. Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators.
@@ -16,13 +16,13 @@ Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators. K
 ```python
 import dfo
 
-answer = dfo.search("GDP of Kenya and health spending")
+answer = dfo.search("GDP of Kenya and health spending per capita in Kenya")
 print(answer)
 print(answer.complete)  # True: `gaps` is empty
 print(len(answer.datasets))  # 2: one dataset per distinct reading
 ```
 
-`answer.fetch()` builds each reading once and stacks the members into one long table, with a `part` column that holds the sentence of the reading each row belongs to. Readings that share a dataset share a member, and a table of one member gets no `part` column.
+`answer.fetch()` builds each reading once and stacks the members into one long table, with a `part` column that holds the words of the question each row answers, such as `GDP`. `member.parts` lists the same words for each of `data.members`. Readings that share a dataset share a member, whose `part` joins the words of both, and a table of one member gets no `part` column.
 
 | Attribute   | Holds                                                                    |
 | ----------- | ------------------------------------------------------------------------ |
@@ -47,13 +47,13 @@ When a part has several readings, the answer lists them, numbered from 0, and en
 Answered 1 of 2 parts of your question.
   answered "GDP": Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
   missing  "government education spending": 2 readings
-    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
-    [1] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
+    [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators
   Choose: answer.choose(0).fetch()
   Or take the answered part: answer.fetch(partial=True)
 ```
 
-`answer.choose(option)` picks in the only part that awaits a choice. `answer.choose(option, part=...)` names the part, by its index or its words in the question. The option is its index, its label, or its whole line as the list prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators"`. A closing full stop makes no difference, and a line copied from the TypeScript client's printout works too:
+`answer.choose(option)` picks in the only part that awaits a choice. `answer.choose(option, part=...)` names the part, by its index or its words in the question. The option is its index, its label, or its whole line as the list prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators"`. A closing full stop makes no difference, and a line copied from the TypeScript client's printout works too:
 
 ```python
 answer = dfo.search("GDP of Kenya and government education spending in Kenya")
@@ -67,7 +67,7 @@ print(data.to_pandas()["part"].value_counts())
 
 A choice makes one Search request, which runs no language model. The new answer, its sentence and its "Assumed: ..." clause are Search's. `choose` raises `InvalidRequestError` with the code `choice_invalid` when no part awaits a choice, several do and none is named, or the part or option is unknown. The message lists the valid choices.
 
-The order of readings can change between searches. The run above lists the share of GDP first, and another run of the same question can list it second. In a script that runs again later, keep `data.ref` from the dataset you built and fetch that. [Datasets and versions](datasets.md) covers refs.
+The order of readings can change between searches. The run above lists the share of the budget first, and another run of the same question can list it second. In a script that runs again later, keep `data.ref` from the dataset you built and fetch that. [Datasets and versions](datasets.md) covers refs.
 
 Each reading is also a dataset you can fetch on its own, without a new search:
 
@@ -82,31 +82,32 @@ print(len(data))
 
 ### A place that matches several
 
-"Congo" names two countries. The part has no reading, and its options are the places it could mean:
+"Congo" names two countries. The part has one reading for each, and its sentence names the country in full:
 
 ```text
 Answered 0 of 1 part of your question.
-  missing  "GDP": "Congo" matches more than one entity: "Congo [DRC]" and "Congo [Republic]". Be more specific.
-    [0] Congo [DRC]
-    [1] Congo [Republic]
-  Choose: answer.choose("Congo [DRC]").fetch()
+  missing  "GDP": 2 readings
+    [0] Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+    [1] Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+  Choose: answer.choose(0).fetch()
 ```
 
 ```python
 answer = dfo.search("GDP of Congo")
 print(answer)
 
-chosen = answer.choose("Congo [DRC]")
+chosen = answer.choose(0)
 print(chosen)
 ```
 
 ```text
 Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
-  Note: No years were given, so the answer covers every year with data.
   Fetch: answer.fetch()
 ```
 
-The choice searches again with that place pinned. Whether Search asks or picks a country for you depends on the wording, so a script that cannot stop to ask uses the full name, "GDP of the Democratic Republic of the Congo". [Look up a place code](../README.md#look-up-a-place-code) lists every place a name matches.
+Whether Search asks or picks a country for you depends on the wording, so a script that cannot stop to ask uses the full name, "GDP of the Democratic Republic of the Congo". [Look up a place code](../README.md#look-up-a-place-code) lists every place a name matches.
 
 ## Read a part from another source
 
@@ -148,10 +149,10 @@ for alternative in answer.parts[0].alternatives:
 `fetch(partial=True)` builds the parts that have a reading and lists the rest in `data.missing`. In "debt service paid by Kenya and the price of tea in Kenya", Search finds no indicator for the price of tea:
 
 ```text
-<Dataset Kenya's external debt service owed to all creditors, 1970 to 2024. Current US dollars · World Bank International Debt Statistics (IDS).
+<Dataset External debt service of Kenya
   Source: World Bank International Debt Statistics (IDS)
-  Version: cv_2c981b422e8f8bdf5dee6067837cff13 (exact), pinned
-  Rows: 55
+  Version: cv_4997dc1ba6797973f8b96b0f303a0be3 (exact), held until 29 January 2027, not pinned
+  Rows: 56, time_period as text, such as "2022" or "2021/2022"
   Incomplete: 1 part(s) left out
   Keep: data.save(path) · newest later: dfo.fetch(data.ref, latest=True)>
 ```
@@ -171,17 +172,17 @@ Leave `partial` off in a scheduled job. A question that resolved in full this mo
 
 ## Fetch in another currency
 
-`answer.fetch(currency="EUR", price_basis="constant", base_year=2022)` converts every reading of the answer to constant 2022 euros, then builds them. Each member takes the converted reading's sentence, such as "... Constant 2022 euros, donor prices · OECD DAC2a." The alternatives of a part whose `axis` is `unit` name the currencies its reading converts to. A reading the server cannot convert raises its code, such as `rate_coverage_gap`, whatever `partial` says, since the request asks for rates or prices the tables lack. [Fetch in another currency](datasets.md#fetch-in-another-currency) has the rules.
+`answer.fetch(currency="EUR", price_basis="constant", base_year=2022)` converts every reading of the answer to constant 2022 euros, then builds them. The `unit_label` column states the unit of each row, such as "Constant 2022 euros, donor prices". The alternatives of a part whose `axis` is `unit` name the currencies its reading converts to. A reading the server cannot convert raises its code, such as `rate_coverage_gap`, whatever `partial` says, since the request asks for rates or prices the tables lack. [Fetch in another currency](datasets.md#fetch-in-another-currency) has the rules.
 
 ## When the reading differs from the question
 
 Search fetches published figures and computes nothing on top. "top 5 donors to Ethiopia in 2022" returns the amounts for every donor, and the answer lists what it did not do under its sentence:
 
 ```text
-Gross disbursements to Ethiopia from 95 providers for official development assistance in 2022. Current US dollars · OECD DAC2a. You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings. Assumed: official development assistance.
+Net disbursements (bilateral flows) to Ethiopia from 73 providers for official development assistance in 2022. Current US dollars · OECD DAC2a. You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings. This lists the official donors OECD DAC2a reports, since ODA counts official finance. The 46 private donors that report to this table, such as foundations, are left out because their flows are private development finance. Assumed: official development assistance.
   Not done: rank ("top 5 donors")
   Note: The answer covers official development assistance of every aid type.
-  Note: No provider was named, so the answer covers every provider with data.
+  Note: No provider was named, so the answer covers all 73 providers with data to Ethiopia.
   Fetch: answer.fetch()
 ```
 
@@ -191,8 +192,9 @@ Gross disbursements to Ethiopia from 95 providers for official development assis
 SearchWarning: Search's reading differs from your question:
   Not done: rank ("top 5 donors")
   You asked for a ranking. This shows the amounts behind it, because Search does not compute rankings.
+  This lists the official donors OECD DAC2a reports, since ODA counts official finance. The 46 private donors that report to this table, such as foundations, are left out because their flows are private development finance.
   Note: The answer covers official development assistance of every aid type.
-  Note: No provider was named, so the answer covers every provider with data.
+  Note: No provider was named, so the answer covers all 73 providers with data to Ethiopia.
 ```
 
 The dataset keeps the differences in `departures`, what Search assumed in `assumptions`, and the skipped steps in `requested_operations`. `data.save` writes all three. The ranking is yours to compute:
@@ -213,11 +215,11 @@ print(top)
 
 ```text
 financingProvider_label
-International Development Association    1.493235e+09
-United States of America                 1.449632e+09
+United States of America                 1.437013e+09
+International Development Association    1.329939e+09
 Germany                                  2.525215e+08
-European Union institutions              2.398839e+08
-Global Fund                              2.120871e+08
+European Union institutions              2.377344e+08
+Global Fund                              2.072162e+08
 Name: value, dtype: float64
 ```
 
@@ -283,7 +285,7 @@ print(dfo_own.to_pandas()["name"].head(2).tolist())
 ```
 
 ```text
-29,469 StatVars, complete
+34,667 StatVars, complete
 ['Official development finance mobilising private finance (gross disbursements)', 'Official development finance mobilising private finance through guarantees (gross disbursements)']
 ```
 
@@ -291,11 +293,11 @@ A StatVars is a table. `to_pandas()`, `to_polars()` and `to_arrow()` convert it,
 
 ## Gap kinds
 
-`answer.gaps` and `IncompleteAnswerError.gaps` hold one `Gap` per part without a reading, with its `part_index`, `part`, `kind`, `message`, and `options`. A part with several readings offers its candidates as options, and a place that matches several offers one `Option` per place.
+`answer.gaps` and `IncompleteAnswerError.gaps` hold one `Gap` per part without a reading, with its `part_index`, `part`, `kind`, `message`, and `options`. A part with several readings offers its candidates as options, one per country where a place name matches several. A gap that lists choices of another kind offers an `Option` for each.
 
 | `kind`           | What it means                                                     | What to do                              |
 | ---------------- | ----------------------------------------------------------------- | --------------------------------------- |
-| `choice`         | Several readings, or a place or source that matches several       | `answer.choose(option, part=...)`       |
+| `choice`         | Several readings, such as one per country a place name matches    | `answer.choose(option, part=...)`       |
 | `no_data`        | Understood, and DFO holds no data for it                          | Ask for other years, places or measures |
 | `not_understood` | Search could not match a word to a measure, place, source or unit | Reword the part                         |
 | `unsupported`    | Understood, and outside what DFO answers                          | Ask a different question                |

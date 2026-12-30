@@ -108,8 +108,18 @@ describe("lookup.resolve", () => {
     assert.equal(match?.node, null);
   });
 
+  test("a reply of another number of results than names breaks the contract", async () => {
+    const items = Array(2).fill({ name: "Kenya", status: "not_held" });
+    const { lookup } = lookupOf(() =>
+      offContract("more results than names", json({ mode: "lookup", items })()),
+    );
+    await assert.rejects(lookup.resolve(["Kenya"]), {
+      name: "ContractError",
+      message: /The lookup of 1 name lists 2 results\./,
+    });
+  });
+
   for (const [name, items] of [
-    ["fewer results than names", []],
     ["a node that is no object", [{ name: "Kenya", status: "found", node: "country/KEN" }]],
     ["a node with no id", [{ name: "Kenya", status: "found", node: { label: "Kenya" } }]],
     ["a choice with no label", [{ name: "x", status: "ambiguous", choices: [{ id: "a" }] }]],

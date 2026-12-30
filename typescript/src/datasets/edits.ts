@@ -137,7 +137,8 @@ export function changeOf(
 }
 
 /**
- * The id of each dataset with `change` applied, each id once, in order.
+ * The id of each dataset with `change` applied, in order. Two datasets the change makes one share
+ * an id.
  *
  * @throws {InvalidRequestError} A malformed id (`invalid_argument`); no request is sent.
  * @throws {DfoError} The server refused an edit, or `partyTotals: false` asks for what a dataset
@@ -151,18 +152,18 @@ export async function editedDatasets(
   call: V2Call,
 ): Promise<`spec_${string}`[]> {
   for (const dataset of datasets) checkIds(dataset, undefined);
-  const edited = new Set<`spec_${string}`>();
+  const edited: `spec_${string}`[] = [];
   for (const dataset of datasets) {
     try {
       const edit = await editOf(transport, dataset, change, call);
-      edited.add(await storedEdit(transport, edit, call));
+      edited.push(await storedEdit(transport, edit, call));
     } catch (error) {
       throw error instanceof DfoError
         ? withHint(error, `The edit was of ${dataset}.`, { cause: error })
         : error;
     }
   }
-  return [...edited];
+  return edited;
 }
 
 /** The body of `change` as an edit of `dataset`. */

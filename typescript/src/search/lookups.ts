@@ -17,7 +17,7 @@ import { clientWarning, warnOnce } from "../core/warnings.ts";
 import { isRecord, list, objects, strings, text } from "../core/json.ts";
 import { Code, Match, Members, Node, NodeMember } from "../core/lookup-results.ts";
 import type { CodeRegistryEntry } from "../core/lookup-results.ts";
-import { controlFault, hasDotSegment, quoted } from "../core/text.ts";
+import { controlFault, hasDotSegment, plural, quoted } from "../core/text.ts";
 import { describing, traceIdOf } from "../core/trace.ts";
 import { send, unexpected } from "../datasets/v2.ts";
 import type { Transport } from "../http/transport.ts";
@@ -129,8 +129,14 @@ const nodesFault = (nodes: readonly unknown[], pointer: string, members?: readon
 /** The fault of a name lookup's body for `count` names, or null. */
 function matchesFault(body: Readonly<Record<string, unknown>>, count: number): Fault | null {
   const items = body["items"];
-  if (!Array.isArray(items) || items.length !== count) {
-    return { detail: `The lookup of ${count} names lists no result for each.`, pointer: "/items" };
+  if (!Array.isArray(items)) {
+    return { detail: "The lookup of names lists no items.", pointer: "/items" };
+  }
+  if (items.length !== count) {
+    return {
+      detail: `The lookup of ${plural(count, "name")} lists ${plural(items.length, "result")}.`,
+      pointer: "/items",
+    };
   }
   for (const [index, item] of (items as unknown[]).entries()) {
     const pointer = `/items/${index}`;

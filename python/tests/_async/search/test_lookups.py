@@ -212,3 +212,11 @@ async def test_a_result_the_client_cannot_read_names_what_it_lacks(
         with pytest.raises(ContractError) as caught:
             await api.lookup.resolve("Kenya")
     assert caught.value.pointer == pointer
+
+
+@pytest.mark.off_contract("another number of results than names", paths="*")
+async def test_another_number_of_results_is_counted_in_the_message() -> None:
+    body = {"items": [NAMES["items"][0]] * 2}
+    async with client(Server(json_response(200, body))) as api:
+        with pytest.raises(ContractError, match="lookup of 1 name lists 2 results"):
+            await api.lookup.resolve("Kenya")

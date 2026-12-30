@@ -336,18 +336,31 @@ async function inPlace(
   const { context } = carried;
   const fresh = await described(context.transport, dataset, options);
   const { traceId } = fresh;
+  const held = index === null ? null : list(answer.raw["parts"])[index];
+  const reply = worded(fresh, isRecord(held) ? text(held["question"]) : null);
   if (index === null) {
-    return describing(traceId, () => answerFromV2Body(fresh.answer, context, null, traceId));
+    return describing(traceId, () => answerFromV2Body(reply, context, null, traceId));
   }
   return describing(traceId, () =>
     answerFromV2Body(
-      replacePart(answer.raw, index, fresh.answer),
+      replacePart(answer.raw, index, reply),
       context,
       answer.question,
       traceId,
       codes ?? undefined,
     ),
   );
+}
+
+/** The description of a dataset with its part's `question` set to `words`, those the reader asked
+ *  by, or left out for null. Search gives the dataset's id there. */
+function worded(
+  { answer, part }: Pick<Awaited<ReturnType<typeof described>>, "answer" | "part">,
+  words: string | null,
+): Record<string, unknown> {
+  const named: Record<string, unknown> = { ...part, question: words };
+  if (words === null) delete named["question"];
+  return { ...answer, parts: [named] };
 }
 
 /**
@@ -766,7 +779,7 @@ function assumptionOf(item: Record<string, unknown>): Record<string, unknown>[] 
   const code = item["code"];
   if (typeof code !== "string") return [];
   const nodes = objects(item["value"]).flatMap((node) =>
-    typeof node["node"] === "string" ? [node["node"]] : [],
+    typeof node["id"] === "string" ? [node["id"]] : [],
   );
   return [
     {

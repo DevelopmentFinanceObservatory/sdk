@@ -56,8 +56,8 @@ A site can also [ship the Parquet file](#ship-the-file-with-the-site) and keep t
 The page reads the ref and gets the dataset with its provenance:
 
 ```text
-Germany's net disbursements (bilateral flows) to Kenya for official development assistance, 2015 to 2024. Current US dollars · OECD DAC2a.
-OECD DAC2A (2026), via the Development Finance Observatory
+Net disbursements from Germany to Kenya for official development assistance
+OECD DAC2A
 10 rows, held
 ```
 
@@ -71,11 +71,11 @@ const data = await client.fetch(DatasetRef.fromJSON(committed));
 const rows = await data.toRows();
 
 console.log(data.sentence);
-console.log(data.citation.text);
+console.log(data.citation.sources.map((source) => source.label).join("; "));
 console.log(`${rows.length} rows, ${data.pinned ? "pinned" : "held"}`);
 ```
 
-`client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.text`.
+`client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.sources`, each with its `label`, `licence` and `url`. `data.citation.text` is empty for a version fetched from `/v2`.
 
 With a bundler that splits dynamic imports, a page that fetches a ref and calls `toRows` loads about 87 KB gzip of the client, and the Parquet writer's 19 KB gzip only when it calls `toBytes`. Those figures are for `esbuild --bundle --splitting --format=esm --minify --platform=browser`.
 
@@ -187,8 +187,8 @@ The route is one function from a web `Request` to a `Response`. Next.js App Rout
 The page posts `{ question }`, `{ answerId, option }` to settle a choice, or `{ answerId }` to fetch an answer again after a `retry`. The route answers with one JSON object per line:
 
 ```text
-{"type":"choose","answerId":"60b35cdc-5e2b-42f5-b34a-2e4fd8ec5fe1","options":["Kenya's percent of nominal GDP spent on education, 1971 to 2024.","Kenya's percent of total government expenditure on education, 1980 to 2025."]}
-data: 67 rows · Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators. Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators.
+{"type":"choose","answerId":"60b35cdc-5e2b-42f5-b34a-2e4fd8ec5fe1","options":["Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators.","Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators."]}
+data: 68 rows · Health expenditure in Kenya Percent of nominal GDP spent on education in Kenya for ExpenditureActivity for EducationExpenditure for Government
 {"type":"error","code":"answer_declined","message":"Search declined the question: it asks for an argument and names no data to show.\n  Next: ask for a figure DFO publishes; client.lookup.statVars() lists the indicators DFO holds.\n[answer_declined trace=3261047291064622933591b87a7b39e2]"}
 ```
 
@@ -418,14 +418,14 @@ if (other !== undefined) console.log((await answer.follow(other)).sentence);
 
 ```ts
 const data = await answer.fetch({ currency: "EUR", priceBasis: "constant", baseYear: 2022 });
-console.log(data.sentence);
+console.log((await data.toRows())[0]?.["unit_label"]);
 ```
 
 ```text
-Germany's net disbursements (bilateral flows) to Kenya for official development assistance, 2015 to 2022. Constant 2022 euros, donor prices · OECD DAC2a.
+Constant 2022 euros, donor prices
 ```
 
-`{ currency: "EUR" }` alone fetches current euros. A constant-price fetch names its `baseYear`. The `unit_label` column states the unit of each row. The converted reading is a dataset of its own, with its own id and sentence, so `data.ref` and `data.provenance` name what the reader saw. The conversion applies to the reading as `window`, `entities` and `facets` narrow it.
+`{ currency: "EUR" }` alone fetches current euros. A constant-price fetch names its `baseYear`. The `unit_label` column states the unit of each row. The converted reading is a dataset of its own, with its own id, so `data.ref` and `data.provenance` name what the reader saw. The conversion applies to the reading as `window`, `entities` and `facets` narrow it.
 
 When DFO cannot convert, the fetch throws `InvalidRequestError`, under `partial: true` as well. The code `rate_coverage_gap` says the rate or price tables lack what the request needs, and `error.problem.cause` says which: `rate_missing`, `deflator_missing`, `base_year_projected` or `currency_unmapped`. The code `recipe_not_declared` names a series DFO does not convert, such as a debt stock. When constant prices leave some places' rows out, the warning `deflator_missing_omitted` reaches `onWarning`, and `strict: true` throws it.
 

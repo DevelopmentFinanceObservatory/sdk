@@ -16,23 +16,25 @@ In a notebook, catch nothing. `print(answer)` shows what Search understood and t
 
 ```text
 Answered 0 of 1 part of your question.
-  missing  "aid": "Congo" matches more than one entity: "Congo [DRC]" and "Congo [Republic]". Be more specific.
-    [0] Congo [DRC]
-    [1] Congo [Republic]
-  Choose: answer.choose("Congo [DRC]").fetch()
+  missing  "GDP": 2 readings
+    [0] Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+    [1] Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+  Choose: answer.choose(0).fetch()
 ```
 
 ```python
 import dfo
 
-answer = dfo.search("aid to Congo")
+answer = dfo.search("GDP of Congo")
 print(answer)
 ```
 
 Type the line it names:
 
 ```python
-data = answer.choose("Congo [DRC]").fetch()
+data = answer.choose(0).fetch()
 ```
 
 [Answers and choices](answers.md) covers choosing and the other gaps an answer can hold.
@@ -43,7 +45,7 @@ A script that runs a list of questions settles two failures itself, a question w
 
 ```text
 'GDP of Kenya': 66 rows
-'debt service paid by Kenya and the price of tea in Kenya': 55 rows
+'debt service paid by Kenya and the price of tea in Kenya': 56 rows
 skipped 'what is the meaning of life': answer_declined
 ```
 
@@ -68,7 +70,7 @@ for question in questions:
     print(f"{question!r}: {len(data)} rows")
 ```
 
-`fetch(partial=True)` builds the parts that have a reading and lists the others in `data.missing`. It raises `IncompleteAnswerError` again when no part has a reading, as with "aid to Congo", which waits for a choice.
+`fetch(partial=True)` builds the parts that have a reading and lists the others in `data.missing`. It raises `IncompleteAnswerError` again when no part has a reading, as with "GDP of Congo", which waits for a choice.
 
 ## In a service
 
@@ -162,7 +164,7 @@ A `DfoTimeoutError` is retryable, and the retry joins the build the first attemp
 
 ## Reading the code and the trace id
 
-The bracket at the end of every message holds the code, then `trace=` and the trace id when a response carried one. Its wording can change in any release, so read the attributes. `error.code` holds the code, for code that branches on it, and `error.trace_id` the trace id, to quote when you report a fault. `dfo.lookup.error_code` returns the registry entry for a server code, which prints the code and what it means:
+The bracket at the end of every message holds the code, then `trace=` and the trace id when a response carried one. Its wording can change in any release, so read the attributes. `error.code` holds the code, for code that branches on it, and `error.trace_id` the trace id, to quote when you report a fault. `error.problem` holds the server's `detail` and what it names as the next step:
 
 ```python
 import dfo
@@ -173,10 +175,16 @@ try:
 except NotFoundError as error:
     print(error)
     print(error.code, error.status, error.trace_id)
-    print(dfo.lookup.error_code(error.code))
+    print(error.problem["detail"])
 ```
 
 An error the client raises before any request, such as `invalid_argument`, has a code and no trace id.
+
+`dfo.lookup.error_code` returns the entry of DFO's code registry for a code, which prints the code and what it means. It raises `NotFoundError` with the code `code_not_found` for a code the registry does not hold, such as `dataset_unknown`:
+
+```python
+print(dfo.lookup.error_code("rate_coverage_gap"))
+```
 
 ## What each refusal tells you
 
@@ -219,21 +227,27 @@ A `dfo.analysis` recipe with a step its inputs cannot take raises `InvalidReques
 ```python
 from dfo import analysis
 
+(by_donor,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+early = dfo.edit(by_donor, window=(2015, 2017))
+late = dfo.edit(by_donor, window=(2020, 2022))
 try:
-    dfo.fetch(analysis.growth(dataset, period=(2022, 2015)))
+    dfo.fetch(analysis.compare(late, early))
 except InvalidRequestError as error:
     print(error)
-    print(error.problem["cause"], error.problem["pointer"])
+    print(error.problem["cause"])  # comparison_periods_disjoint
 ```
 
 | Cause                                                    | What you do                                                                        |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `share_of_key_unknown`                                   | State `match="keyed"` or `match="pooled"`                                          |
-| `period_ends_before_it_starts`                           | Put the earlier year first in `period`                                             |
+| `role_ambiguous`                                         | Open the party the step reads, or put an `aggregate` step before it                |
+| `period_ends_before_it_starts`                           | Choose an earlier start or a later end, counted from the years the data has         |
 | `cross_frame_unit_mismatch`                              | Convert both datasets to one unit, with `currency` and `price_basis` of `dfo.edit` |
 | `comparison_periods_disjoint`, `share_of_grain_mismatch` | Use datasets that have years in common                                             |
 | `share_part_outside`                                     | Divide by a `total` that holds every row of `data`                                 |
 | `series_counted_twice`                                   | Add datasets that share no amounts                                                 |
+
+A `period` whose two years are written in the wrong order is refused before the calculation is stored, with the code `request_invalid`, and `error.problem["pointer"]` names the member at fault.
 
 `error.problem["next"]`, when the server sends it, is a request that settles the refusal, such as the edit that opens a party a step reads. [Open a party before grouping by it](compute.md#open-a-party-before-grouping-by-it) shows that edit.
 

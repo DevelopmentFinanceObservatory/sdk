@@ -7,9 +7,9 @@ import { isAnswered, optionLine, waitingGaps } from "./choices.ts";
 import { partFacts } from "../core/parse.ts";
 import { definiteParts, partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
-import type { Notice } from "../core/facts.ts";
+import type { Departure, Notice } from "../core/facts.ts";
 import { text } from "../core/json.ts";
-import { inline } from "../core/text.ts";
+import { inline, plural } from "../core/text.ts";
 
 const DECLINED_REASONS: Readonly<Record<string, string>> = {
   out_of_scope:
@@ -30,13 +30,24 @@ const DECLINED_NEXT =
 const noteOf = ({ severity, message }: Notice): string | null =>
   severity !== "info" && message ? `Note: ${message}` : null;
 
+/** The line that shows a departure: its text, else what the question asked for and what the reading
+ *  shows where the server names them, with the code. */
+function departureLine({ code, text: words, asked, shown }: Departure): string {
+  if (words) return words;
+  const named = [
+    ...(asked ? [`asked for ${quote(asked)}`] : []),
+    ...(shown ? [`shows ${quote(shown)}`] : []),
+  ];
+  return named.length === 0 ? `Differs: ${code}` : `Differs: ${named.join(", ")} (${code})`;
+}
+
 export type Hint = { readonly code: string; readonly line: string };
 
 /**
  * How the answered parts differ from the question: each computation Search did not run, each
- * warning above `info` of the answer and its answered parts and, with `departures`, each
- * departure. Search's sentence already closes with the departures, so the display leaves them
- * out. `info` warnings stay hidden. Each line passes through `inline`.
+ * warning above `info` of the answer and its answered parts and each departure. Search's sentence
+ * closes with the departures it words, so without `departures` only those it gives no words are
+ * listed. `info` warnings stay hidden. Each line passes through `inline`.
  */
 export function readingHints(answer: Answer, { departures }: { departures: boolean }): Hint[] {
   const found = new Map<string, string>();
@@ -55,8 +66,8 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
     for (const { verb, phrase } of facts.operations) {
       add(`Not done: ${verb} (${JSON.stringify(phrase)})`, verb);
     }
-    if (departures) {
-      for (const departure of facts.departures) add(departure.text, departure.code);
+    for (const departure of facts.departures) {
+      if (departures || !departure.text) add(departureLine(departure), departure.code);
     }
     addNotices(facts.warnings);
   }
@@ -106,8 +117,6 @@ export function incompleteMessage(
 }
 
 const quote = (value: string | null | undefined): string => JSON.stringify(value ?? "");
-
-const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 /** What the parts ask for: series codes when each part is checked against one, else parts of the
  *  question. */

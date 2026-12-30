@@ -19,6 +19,7 @@ from dfo._core.text import single_line
 from dfo._core.types import (
     Candidate,
     DefinitePart,
+    Departure,
     Gap,
     Notice,
     Option,
@@ -82,9 +83,9 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     """How the answered parts differ from the question, as `(code, line)` pairs.
 
     Lists each computation Search did not run, each warning above `info`
-    of the answer and its answered parts and, with `departures`, each departure.
-    Search's sentence already closes with the departures, so the display leaves
-    them out. `info` warnings stay hidden.
+    of the answer and its answered parts and each departure. Search's sentence
+    closes with the departures it words, so without `departures` only those it
+    gives no words are listed. `info` warnings stay hidden.
     """
     found: dict[str, str] = {}
     read = answered(answer.parts, answer.gaps)
@@ -96,9 +97,9 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
                 f"Not done: {operation.verb} ({_quote(operation.phrase)})",
                 operation.verb,
             )
-        if departures:
-            for departure in part.departures:
-                found.setdefault(departure.text, departure.code)
+        for departure in part.departures:
+            if departures or not departure.text:
+                found.setdefault(_departure_line(departure), departure.code)
         _add_notices(found, part.warnings)
     _add_notices(found, answer.warnings)
     return [(code, line) for line, code in found.items()]
@@ -194,6 +195,21 @@ def _in_notebook() -> bool:
     get_ipython = getattr(ipython, "get_ipython", None)
     shell = get_ipython() if callable(get_ipython) else None
     return shell is not None and getattr(shell, "kernel", None) is not None
+
+
+def _departure_line(departure: Departure) -> str:
+    """The line that shows a departure: its text, else what the question asked for and
+    what the reading shows where the server names them, with the code."""
+    if departure.text:
+        return departure.text
+    named = []
+    if departure.asked:
+        named.append(f"asked for {_quote(departure.asked)}")
+    if departure.shown:
+        named.append(f"shows {_quote(departure.shown)}")
+    if not named:
+        return f"Differs: {departure.code}"
+    return f"Differs: {', '.join(named)} ({departure.code})"
 
 
 def _add_notices(found: dict[str, str], notices: Sequence[Notice]) -> None:

@@ -25,7 +25,7 @@ import { candidatesOf, queryOptions } from "../core/candidates.ts";
 import type { Assumption, Notice, ParsedInput } from "../core/facts.ts";
 import { partFacts } from "../core/parse.ts";
 import type { Alternative, PartFacts, Refusal } from "../core/parse.ts";
-import { definiteParts, isKnownPart } from "../core/parts.ts";
+import { definiteParts, isKnownPart, partText } from "../core/parts.ts";
 import type { KnownPart, Part } from "../core/parts.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { changeOf, editedDatasets } from "../datasets/edits.ts";
@@ -380,7 +380,7 @@ export class Answer {
   /**
    * Fetches the latest version of each of the answer's datasets, in the frame layout. Parts that
    * name one dataset share a member, and several members stack into one table with a `part`
-   * column.
+   * column that holds the words of the parts each row answers.
    *
    * When the call narrows, converts or states `partyTotals`, each dataset is first edited through
    * `POST /v2/datasets`, and every edit is stored before any fetch, so a refused edit builds
@@ -444,18 +444,36 @@ export class Answer {
       change === null
         ? this.datasets
         : await editedDatasets(transport, this.datasets, change, call);
+    const parts = this.#partsOf(datasets);
     return fetchVersions(
       transport,
-      datasets.map((dataset) => ({ dataset })),
+      [...parts.keys()].map((dataset) => ({ dataset })),
       {
         ...call,
         strict: checked.strict,
         missing: this.gaps,
         question: this.question,
         statements: statementsOf(this),
+        parts: [...parts.values()],
       },
     );
   }
+
+  /**
+   * The words of the parts each fetched dataset answers, in query order. `datasets` holds the
+   * dataset fetched for each of `this.datasets`. Parts that share one, or whose datasets an edit
+   * made one, share an entry, and a part without words adds none.
+   */
+  #partsOf(datasets: readonly DatasetId[]): Map<DatasetId, string[]> {
+    const parts = new Map(datasets.map((dataset): [DatasetId, string[]] => [dataset, []]));
+    for (const part of definiteParts(this.parts.filter((_, index) => isAnswered(this, index)))) {
+      const words = partText(part);
+      const dataset = datasets[this.datasets.indexOf(part.spec.spec_id as DatasetId)];
+      if (words && dataset !== undefined) parts.get(dataset)?.push(words);
+    }
+    return parts;
+  }
+
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is
    *  missing and the calls that settle it. */
   toString(): string {

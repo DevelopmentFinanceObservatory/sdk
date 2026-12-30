@@ -312,6 +312,7 @@ describe("a dataset of several members", async () => {
       "dfo.sentence",
       "dfo.sources",
       "dfo.version_files",
+      "dfo.version_parts",
     ]);
     assert.equal(metadata["dfo.format_version"], "4");
     assert.equal(metadata["dfo.sentence"], "Health. GDP.");

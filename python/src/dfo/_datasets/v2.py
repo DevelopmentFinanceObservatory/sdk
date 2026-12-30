@@ -493,6 +493,7 @@ async def fetch_versions(
     transport: AsyncTransport,
     versions: Sequence[tuple[str, str | None]],
     *,
+    parts: Sequence[tuple[str, ...]] | None = None,
     strict: bool = False,
     timeout: CallTimeout = CLIENT_TIMEOUT,
     deadline: CallTimeout = CLIENT_TIMEOUT,
@@ -504,6 +505,9 @@ async def fetch_versions(
         transport: The transport requests go through.
         versions: One `(dataset_id, version)` pair per member, as
             `fetch_version` takes them; a None version fetches the latest.
+        parts: The words of the answer parts each pair answers, one entry per pair,
+            for a fetch from an answer. Pairs served as one version share a member,
+            which names the parts of each.
         strict: As for `fetch_version`.
         timeout: The longest the whole fetch takes, in seconds, every version
             included; None waits as long as the builds take.
@@ -511,7 +515,8 @@ async def fetch_versions(
 
     Returns:
         The versions as one Dataset in the frame layout. Several versions stack
-        under a first column `part`, each member's rows holding its sentence.
+        under a first column `part`, each member's rows holding its parts, or its
+        sentence when it has none.
 
     Raises:
         InvalidRequestError: No versions, or a malformed id
@@ -535,9 +540,11 @@ async def fetch_versions(
             transport, dataset_id, version, deadline=deadline
         )
         moves = _moves((dataset_id, version), served)
+        answered = parts[index] if parts is not None else ()
         key = (served.dataset, served.version)
         if (held := members.get(key)) is not None:
-            members[key] = (_with_moves(held[0], moves), held[1])
+            shared = dataclasses.replace(held[0], parts=(*held[0].parts, *answered))
+            members[key] = (_with_moves(shared, moves), held[1])
             continue
         for member, requested in members.values():
             if member.spec.spec_id == served.dataset:
@@ -553,7 +560,10 @@ async def fetch_versions(
         member = await _member(
             transport, facts, response, moves, strict=strict, deadline=deadline
         )
-        members[key] = (member, (dataset_id, version))
+        members[key] = (
+            dataclasses.replace(member, parts=answered),
+            (dataset_id, version),
+        )
     return await async_offload(
         build_dataset,
         [member for member, _ in members.values()],

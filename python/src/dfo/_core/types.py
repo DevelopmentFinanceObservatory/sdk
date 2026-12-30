@@ -223,7 +223,7 @@ class Departure:
     Attributes:
         code: The departure's code, such as `closest_match`. Other values pass
             through.
-        text: The server's sentence describing it.
+        text: The server's sentence describing it, empty when it gives none.
         asked: What the question asked for, when the server names it.
         shown: What the reading shows instead, when the server names it.
         binding_ref: The binding the departure concerns, when there is one.
@@ -237,7 +237,8 @@ class Departure:
 
     @override
     def __repr__(self) -> str:
-        return single_line(f"Departure({self.code}: {clipped(self.text)})")
+        said = f": {clipped(self.text)}" if self.text else ""
+        return single_line(f"Departure({self.code}{said})")
 
 
 @dataclass(frozen=True, slots=True)

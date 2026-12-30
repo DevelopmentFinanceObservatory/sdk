@@ -524,12 +524,13 @@ export function memberFromFacts(
   };
 }
 
-/** What a dataset fetched for an answer holds of it: the parts it left out, the question, and what
- *  the answer states of the parts fetched. */
+/** What a dataset fetched for an answer holds of it: the parts it left out, the question, what
+ *  the answer states of the parts fetched, and the words of the parts each version answers. */
 type Answered = {
   missing?: readonly Gap[] | undefined;
   question?: string | null | undefined;
   statements?: AnswerStatements | undefined;
+  parts?: readonly (readonly string[])[] | undefined;
 };
 
 /**
@@ -578,7 +579,9 @@ export type FetchVersionsOptions = {
  * Fetches several dataset versions through the `/v2` data path, one after another under one
  * deadline, into one Dataset of a member each in the order given. An undefined `version` fetches
  * the dataset's latest. Several versions stack under a first column `part`, each member's rows
- * holding its sentence.
+ * holding its parts, or its sentence when it has none. `parts` names the words of the answer parts
+ * each version answers, one entry per version, and versions served as one share a member that names
+ * the parts of each.
  *
  * @throws {InvalidRequestError} No versions, or a malformed id (`invalid_argument`); no request
  *   is sent.
@@ -597,6 +600,7 @@ export async function fetchVersions(
     missing,
     question,
     statements,
+    parts,
   }: FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
   if (versions.length === 0) {
@@ -612,10 +616,11 @@ export async function fetchVersions(
     const read = await versionFacts(transport, requested, call);
     const { dataset, version } = read.served;
     const moves = movesOf(requested, read.served);
+    const answered = parts?.[index] ?? [];
     const held = members.get(`${dataset} ${version}`);
     if (held !== undefined) {
       members.set(`${dataset} ${version}`, {
-        member: withMoves(held.member, moves),
+        member: withMoves({ ...held.member, parts: [...held.member.parts, ...answered] }, moves),
         requested: held.requested,
       });
       continue;
@@ -632,7 +637,7 @@ export async function fetchVersions(
     }
     const member = await memberOf(transport, read.facts, read.sent, moves, { strict, call });
     fetchedAt ??= new Date();
-    members.set(`${dataset} ${version}`, { member, requested });
+    members.set(`${dataset} ${version}`, { member: { ...member, parts: answered }, requested });
   }
   return Dataset.create(
     [...members.values()].map(({ member }) => member),

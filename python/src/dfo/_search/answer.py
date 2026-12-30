@@ -345,9 +345,10 @@ class AsyncAnswer:
         """Fetch the latest version of each of the answer's datasets.
 
         Several datasets stack into one table in the frame layout, with a `part`
-        column. The Dataset holds the departures, requested operations and
-        assumptions of the parts it fetches, as the answer states them. Departures, skipped computations and Search's warnings above
-        `info` arrive as one `SearchWarning`. `window`, `entities` and `facets`
+        column that holds the words of the parts each row answers. The Dataset holds
+        the departures, requested operations and assumptions of the parts it fetches,
+        as the answer states them. Departures, skipped computations and Search's
+        warnings above `info` arrive as one `SearchWarning`. `window`, `entities` and `facets`
         narrow every dataset as `fetch` narrows one, and `currency` converts it.
 
         When the call narrows, converts or states `party_totals`, each dataset is
@@ -459,14 +460,26 @@ class AsyncAnswer:
             datasets = await edited_datasets(
                 transport, datasets, change, deadline=deadline
             )
+        read = _display.answered(self.parts, self.gaps)
+        fetched = [
+            part
+            for index, part in enumerate(self.parts)
+            if index in read and isinstance(part, DefinitePart)
+        ]
+        # Parts that share a dataset, or whose datasets the change makes one, share a
+        # member, which names each of them that has words.
+        stored = dict(zip(self.datasets, datasets, strict=True))
+        answered: dict[str, list[str]] = {dataset_id: [] for dataset_id in datasets}
+        for part in fetched:
+            if part.variable_text:
+                answered[stored[part.spec.spec_id]].append(part.variable_text)
         dataset = await fetch_versions(
             transport,
-            [(dataset_id, None) for dataset_id in datasets],
+            [(dataset_id, None) for dataset_id in answered],
+            parts=[tuple(words) for words in answered.values()],
             strict=strict,
             deadline=deadline,
         )
-        read = _display.answered(self.parts, self.gaps)
-        fetched = [part for index, part in enumerate(self.parts) if index in read]
         return replace(
             dataset,
             complete=not self.gaps,

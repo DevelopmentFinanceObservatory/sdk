@@ -584,6 +584,38 @@ def test_differences_from_the_question_arrive_as_one_search_warning() -> None:
     assert len(server.fetched()) == 1
 
 
+@pytest.mark.parametrize(
+    ("departure", "line"),
+    [
+        (
+            {"code": "year_unavailable", "asked": "2015 to 2030", "served": "to 2025"},
+            '  Differs: asked for "2015 to 2030", shows "to 2025" (year_unavailable)',
+        ),
+        (
+            {"code": "measure_not_applied", "asked": "bilateral"},
+            '  Differs: asked for "bilateral" (measure_not_applied)',
+        ),
+        (
+            {"code": "stated_choice_not_applied", "asked": {"id": "source:a"}},
+            "  Differs: stated_choice_not_applied",
+        ),
+    ],
+)
+def test_a_departure_without_a_sentence_shows_what_it_names(
+    departure: dict[str, Any], line: str
+) -> None:
+    wire = load("search-1.json")
+    wire["parts"][0] |= {"departures": [departure], "steps": [], "warnings": []}
+    wire.pop("warnings", None)
+    answer, _ = ask("q", wire)
+
+    # Search's sentence cannot word it, so the answer shows it too.
+    assert repr(answer).splitlines()[1:] == [line, "  Fetch: answer.fetch()"]
+    with pytest.raises(SearchWarning) as caught:
+        answer.fetch(strict=True)
+    assert str(caught.value).splitlines()[1] == line
+
+
 def test_a_dataset_keeps_what_its_parts_state_of_the_question(
     tmp_path: Path,
 ) -> None:

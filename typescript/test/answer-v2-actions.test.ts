@@ -28,13 +28,14 @@ import {
   InvalidRequestError,
 } from "../src/errors.ts";
 import { isRecord } from "../src/core/json.ts";
-import { isKnownPart } from "../src/core/parts.ts";
+import { isKnownPart, partText } from "../src/core/parts.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import { Answer } from "../src/search/answer.ts";
 import type { AnswerFetchOptions } from "../src/search/answer.ts";
 import { answerFromV2Body, replacePart } from "../src/search/answer-v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
+import { withKeys } from "./datasets.ts";
 import { contractJson, json, mockFetch } from "./support.ts";
 import type { Seen } from "./support.ts";
 import { offContract } from "./served.ts";
@@ -116,7 +117,10 @@ async function describedAs(id: string): Promise<Body> {
   const [part] = partsOf(body);
   return {
     ...body,
-    parts: [{ ...part, dataset: { href: `/v2/datasets/${id}`, id }, alternatives: [] }],
+    question: id,
+    parts: [
+      { ...part, question: id, dataset: { href: `/v2/datasets/${id}`, id }, alternatives: [] },
+    ],
   };
 }
 
@@ -139,6 +143,8 @@ describe("choose", () => {
     assert.equal(next.complete, true);
     assert.deepEqual(next.datasets, [partsOf(fixture)[0]!.dataset!.id, chosen]);
     assert.deepEqual(next.parts[0], answer.parts[0]);
+    // The part keeps the words it was asked by, where the description gives the dataset's id.
+    assert.equal(partText(next.parts[1]!), partText(answer.parts[1]!));
     const sentences = [partsOf(fixture)[0]!, partsOf(described)[0]!].map((p) => p["sentence"]);
     assert.equal(next.sentence, sentences.join(" "));
     assert.equal(next.question, answer.question);
@@ -752,7 +758,11 @@ describe("fetch", () => {
     const about = "how:dac2aAidType";
     const code = "declared_default";
     const oda = { code, about, detail: "official development assistance" };
-    const place = { code: "place_scope", about: "place:", value: [{ node: "country/KEN" }] };
+    const place = {
+      code: "place_scope",
+      about: "place:",
+      value: [{ id: "country/KEN", label: "Kenya" }],
+    };
     const bilateral = { code: "closest_match", about, detail: "Reads ODA.", asked: "aid" };
     const other = { code: "scope_limited", about: "origin:", detail: "Official donors." };
     const stated = (steps: Body[], departures: Body[], assumptions: Body[]): Body => ({
@@ -806,6 +816,58 @@ describe("fetch", () => {
     assert.deepEqual(read(await Dataset.fromBytes(await data.toBytes())), read(data));
   });
 
+  for (const second of ["education ODA", undefined]) {
+    test(`parts that share a dataset share a member that names them, the last ${second === undefined ? "without" : "with"} words`, async () => {
+      const body = await v2Of("probe-resubmit-candidate-chosen.json");
+      const [health, debt] = partsOf(body);
+      // JSON leaves an undefined member out, as a part without words does.
+      const folded = JSON.parse(JSON.stringify({ ...health, index: 2, question: second })) as Body;
+      const parts = [{ ...health, question: "health ODA" }, debt, folded];
+      const { fetch } = mockFetch(...versionsAndEdits(6));
+      const answer = answerFromV2Body({ ...body, parts }, { transport: transportOf(fetch) }, null);
+      const data = await answer.fetch();
+      const named = second === undefined ? ["health ODA"] : ["health ODA", second];
+      const partsNamed = (dataset: { members: Dataset["members"] }) =>
+        dataset.members.map((member) => member.parts);
+      assert.deepEqual(partsNamed(data), [named, [debt!["question"]]]);
+      assert.deepEqual(
+        [...new Set((await data.toRows()).map((row) => row["part"]))],
+        [named.join("; "), debt!["question"]],
+      );
+      const bytes = await data.toBytes();
+      const loaded = await Dataset.fromBytes(bytes);
+      assert.deepEqual(partsNamed(loaded), partsNamed(data));
+      assert.ok(loaded.provenance.equals(data.provenance));
+      assert.ok(Provenance.fromJSON(JSON.stringify(data.provenance)).equals(data.provenance));
+      for (const [damaged, pointer] of [
+        [[], "/dfo.version_parts"],
+        [[["a"], "b"], "/dfo.version_parts/1"],
+        [[["a"], [""]], "/dfo.version_parts/1/0"],
+      ] as const) {
+        await assert.rejects(
+          Dataset.fromBytes(withKeys(bytes, { "dfo.version_parts": damaged })),
+          (error: unknown) => error instanceof FormatError && error.pointer === pointer,
+        );
+      }
+    });
+  }
+
+  test("datasets an edit makes one share a member", async () => {
+    const stored = storedDataset(201, editedId(1));
+    const [handler] = versionsAndEdits(1);
+    const { answer } = await answerOver(
+      "probe-resubmit-candidate-chosen.json",
+      ...Array<(request: Seen) => Response>(5).fill((request) =>
+        request.url === DATASETS_V2 ? stored() : handler!(request),
+      ),
+    );
+    const data = await answer.fetch({ window: [2015, 2020] });
+    assert.deepEqual(
+      data.members.map((member) => member.parts),
+      [answer.parts.map((part) => partText(part))],
+    );
+  });
+
   for (const options of [{ layout: "long" }, { onProgress: () => undefined }]) {
     test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
       const { answer, seen } = await answerOver("search-oda-deu-ken.json");
@@ -839,6 +901,15 @@ describe("fetch", () => {
     );
     assert.equal(data.question, "q");
     assert.equal(data.rowCount, 4);
+    const words = next.parts.map((part) => partText(part)!);
+    assert.deepEqual(
+      data.members.map((member) => member.parts),
+      words.map((each) => [each]),
+    );
+    assert.deepEqual(
+      (await data.toRows()).map((row) => row["part"]),
+      words.flatMap((each) => [each, each]),
+    );
   });
 
   test("a narrowed fetch edits every dataset before it builds", async () => {

@@ -151,6 +151,7 @@ function provenanceOfFile(metadata: Record<string, string | undefined>): Provena
     digest: string;
     sentence: string;
   }[];
+  const parts = JSON.parse(metadata["dfo.version_parts"] ?? "[]") as string[][];
   const citations = saved["member_citations"] as ProvenanceJson["members"][number]["citation"][];
   const retention = JSON.parse(metadata["dfo.retention"]!) as Pick<
     ProvenanceJson["members"][number],
@@ -177,7 +178,7 @@ function provenanceOfFile(metadata: Record<string, string | undefined>): Provena
             spec_id: member.dataset,
             content_version: member.version,
             digest: files[index]!.digest,
-            parts: [],
+            parts: parts[index] ?? [],
             sentence: files[index]!.sentence,
           }
         : {

@@ -104,6 +104,13 @@ async function factsOf(data: Dataset): Promise<Facts> {
   return (await client.request("GET", `/datasets/${dataset}/versions/${version}`)).json() as Facts;
 }
 
+/** What the server says a dataset holds. A version's sentence is its title, which states no years
+ *  and no unit, so they are read here. */
+async function definitionOf(dataset: string): Promise<Record<string, unknown>> {
+  const body = (await client.request("GET", `/datasets/${dataset}`)).json();
+  return (body as { definition: Record<string, unknown> }).definition;
+}
+
 const versions = (data: Dataset): string[][] =>
   data.members.map((member) => [member.spec.spec_id, member.contentVersion, member.digest]);
 
@@ -270,6 +277,17 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       assert.equal(rows.length, dataset.rowCount);
       const partValues = new Set(rows.map((row) => row["part"]));
       assert.equal(partValues.size, dataset.members.length);
+      // Each member names the parts of the question its dataset answers.
+      const asked = answer.datasets.map((id) =>
+        wireParts(answer).flatMap(({ dataset: read, question }) =>
+          read?.id === id ? [question] : [],
+        ),
+      );
+      assert.deepEqual(
+        dataset.members.map((member) => member.parts),
+        asked,
+      );
+      assert.deepEqual(partValues, new Set(asked.map((words) => words.join("; "))));
     },
   );
 
@@ -309,7 +327,12 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       t.skip(`the server offers no place options: the gap says "${gap.message}"`);
       return;
     }
-    const chosen = await answer.choose("Congo [DRC]", { part: gap.partIndex });
+    // An option is the reading of one of the two countries, named in its sentence.
+    const named = gap.options.flatMap(({ label }) =>
+      label?.includes("Democratic Republic of the Congo") === true ? [label] : [],
+    );
+    assert.equal(named.length, 1);
+    const chosen = await answer.choose(named[0]!, { part: gap.partIndex });
     assert.equal(chosen.status, "definite");
     const [part] = wireParts(chosen);
     assert.ok(part?.names?.some((name) => name.node === "country/COD"));
@@ -329,7 +352,9 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const years = new Set((await dataset.toRows()).map(yearOf));
       assert.ok(years.size > 0);
       for (const year of years) assert.ok(year >= 2020 && year <= 2023, `year ${year}`);
-      assert.match(dataset.members[0]!.sentence, /2020 to 2023/);
+      const window = { kind: "range", from: 2020, to: 2023 };
+      assert.deepEqual((await definitionOf(narrowed))["window"], window);
+      assert.equal(dataset.members[0]!.sentence, (await factsOf(dataset)).sentence);
     },
   );
 
@@ -473,7 +498,8 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const [member] = dataset.members;
       assert.ok(member && dataset.members.length === 1);
       assert.notEqual(member.spec.spec_id, answer.datasets[0], "the converted reading is new");
-      assert.match(member.sentence, /Constant 2022 euros/);
+      const unit = { currency: "EUR", prices: "constant", base_year: 2022 };
+      assert.deepEqual((await definitionOf(member.spec.spec_id))["unit"], unit);
       const rows = await dataset.toRows();
       assert.ok(rows.length > 0);
       for (const row of rows) assert.match(row["unit_label"] as string, /2022 euros/);

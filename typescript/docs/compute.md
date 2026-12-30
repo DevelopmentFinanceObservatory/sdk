@@ -125,21 +125,26 @@ A calculation DFO cannot run rejects with `InvalidRequestError` and the code `de
 | Cause                                                    | What you do                                                                        |
 | -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `share_of_key_unknown`                                   | State `match: "keyed"` or `match: "pooled"`                                        |
-| `period_ends_before_it_starts`                           | Put the earlier year first in `period`                                             |
+| `role_ambiguous`                                         | Open the party the step reads, or put an `aggregate` step before it                |
+| `period_ends_before_it_starts`                           | Choose an earlier start or a later end, counted from the years the data has         |
 | `cross_frame_unit_mismatch`                              | Convert both datasets to one unit, with `currency` and `priceBasis` of `client.edit` |
 | `comparison_periods_disjoint`, `share_of_grain_mismatch` | Use datasets that have years in common                                             |
 | `share_part_outside`                                     | Divide by a `total` that holds every row of `data`                                 |
 | `series_counted_twice`                                   | Add datasets that share no amounts                                                 |
 
+A `period` whose two years are written in the wrong order is refused before the calculation is stored, with the code `request_invalid`, and `error.problem.pointer` names the member at fault.
+
 ## Open a party before grouping by it
 
-A dataset that says nothing of a party cannot be grouped by it. "ODA from Germany" can name the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid`. `client.edit` with null for the role stores the dataset with a row for each recipient:
+A dataset that says nothing of a party cannot be grouped by it. "ODA for education from Germany" names the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid` and the cause `role_ambiguous`. `client.edit` with null for the role stores the dataset with a row for each recipient:
 
 ```ts
-const german = await datasetOf("ODA from Germany, 2015 to 2022");
+const german = await datasetOf("ODA for education from Germany, 2015 to 2022");
 const byRecipient = await client.edit(german, { entities: { recipient: null } });
 console.log(`${await client.fetch(analysis.rank(byRecipient, { period: 2022, limit: 5 }))}`);
 ```
+
+Only a party the source publishes can be opened. "ODA from Germany" reads OECD DAC1, which names no recipients, so a fetch of that edit rejects with `InvalidRequestError` and the code `role_signature_incompatible`. Name the recipients in the question, as in "ODA from Germany by recipient", to read a source that has them.
 
 A calculation reads a flow without its group totals, such as "DAC countries", so a sum counts each provider and recipient once.
 

@@ -16,7 +16,7 @@ df = answer.fetch().to_pandas()
 ```
 
 ```text
-Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Nigeria for official development assistance, 1960 to 2025. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
 ```
 

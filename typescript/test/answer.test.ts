@@ -376,6 +376,35 @@ describe("fetch", () => {
     ]);
   });
 
+  for (const [departure, line] of [
+    [
+      { code: "year_unavailable", asked: "2015 to 2030", served: "to 2025" },
+      '  Differs: asked for "2015 to 2030", shows "to 2025" (year_unavailable)',
+    ],
+    [
+      { code: "measure_not_applied", asked: "bilateral" },
+      '  Differs: asked for "bilateral" (measure_not_applied)',
+    ],
+    [
+      { code: "stated_choice_not_applied", asked: { id: "source:a" } },
+      "  Differs: stated_choice_not_applied",
+    ],
+  ] as const) {
+    test(`a ${departure.code} departure without a sentence shows what it names`, async () => {
+      const { answer } = await answerOf("search-1", (body, parts) => {
+        delete body["warnings"];
+        Object.assign(parts[0]!, { departures: [departure], steps: [], warnings: [] });
+      });
+      // Search's sentence cannot word it, so the answer shows it too.
+      assert.deepEqual(linesOf(answer).slice(1), [line, "  Fetch: answer.fetch()"]);
+      await assert.rejects(answer.fetch({ strict: true }), (error: unknown) => {
+        assert.ok(error instanceof SearchWarning);
+        assert.equal(linesOf(error.message)[1], line);
+        return true;
+      });
+    });
+  }
+
   for (const [name, code, edit] of [
     [
       "one departure",

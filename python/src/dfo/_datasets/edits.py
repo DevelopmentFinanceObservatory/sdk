@@ -139,7 +139,8 @@ async def edited_datasets(
     *,
     deadline: float | None,
 ) -> list[str]:
-    """The id of each dataset with `change` applied, each id once, in order.
+    """The id of each dataset with `change` applied, in order. Two datasets the
+    change makes one share an id.
 
     Raises:
         InvalidRequestError: A malformed id (`invalid_argument`); no request is
@@ -158,8 +159,7 @@ async def edited_datasets(
             stored = await stored_edit(transport, body, deadline=deadline)
         except DfoError as error:
             raise with_hint(error, f"The edit was of {dataset}.") from error
-        if stored not in edited:
-            edited.append(stored)
+        edited.append(stored)
     return edited
 
 

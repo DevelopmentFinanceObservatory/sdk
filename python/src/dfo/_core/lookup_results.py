@@ -236,8 +236,9 @@ def read_matches(body: Wire, count: int) -> list[Match]:
     """One match for each of the `count` names a lookup asked, in their order.
 
     Raises:
-        ContractError: The response holds another number of results, a result lacks its `name` or `status` string, or a node
-            lacks what `read_node` reads (`contract_violation`).
+        ContractError: The response holds another number of results, a result lacks
+            its `name` or `status` string, or a node lacks what `read_node` reads
+            (`contract_violation`).
     """
     if len(body["items"]) != count:
         raise violation(

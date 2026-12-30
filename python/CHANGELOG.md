@@ -19,6 +19,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - A `Dataset` from `answer.fetch()` holds the `requested_operations`, `departures` and `assumptions` of the parts it fetched, and `data.save` keeps them. They were empty on `/v2`.
 - `Candidate.label` of a `/v2` answer is the reading's sentence, where it was None. `/v2` states no `source` or `unit` for a reading, so both stay None.
+- `Member.parts` of a Dataset from `answer.fetch()` on `/v2` holds the words of the question the member answers, and the `part` column of a stacked table holds the same words, joined by `; `. `Member.parts` was always empty and the column held the member's sentence, which a member that answers no part still gets, as from `dfo.fetch(ref)`. `data.save` keeps the words under the key `dfo.version_parts`, and `data.provenance` lists them in each member's `parts`.
+- A part settled with `answer.choose` or `answer.follow` keeps the words you asked for it in, where the new part held its dataset id.
+- A departure the server sends without a text prints what was asked, what is shown and its code, in `print(answer)` and in the `SearchWarning`. It printed an empty line in the warning and nothing in the answer.
 - `Assumption.refs` of a `/v2` answer holds the graph ids of an `expanded_to_children` assumption. It was always empty.
 - `file_url` takes a member of a ref to a `/v2` version, as in `dfo.file_url(data.ref.members[0])`.
 - `share` with `latest=False` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.

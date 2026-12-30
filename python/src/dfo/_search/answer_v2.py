@@ -36,7 +36,8 @@ The actions on an answer post:
 - a chosen candidate, or a followed alternative that names a dataset and
   carries no edit, posts `{"base": <dataset id>}` to `/v2/search/resolve`,
   which describes that dataset as a one-part answer with no model call; a
-  base body carries nothing else;
+  base body carries nothing else, and the described part keeps the words the
+  replaced part was asked by;
 - a followed alternative that carries an `edit` posts the edit to
   `POST /v2/datasets`, then the stored dataset's id as a `base`, as above;
 - a chosen option, or a followed alternative that carries only an `ask`,
@@ -321,6 +322,10 @@ async def _described_in_place(
     described, trace_id = await _described(
         answer._source, dataset, timeout=CLIENT_TIMEOUT
     )
+    described = _worded(
+        described,
+        None if index is None else _text(answer.raw["parts"][index].get("question")),
+    )
     if index is None:
         with describing(trace_id):
             return answer_from_v2_body(
@@ -337,6 +342,16 @@ async def _described_in_place(
             trace_id=trace_id,
             codes=codes,
         )
+
+
+def _worded(described: Mapping[str, Any], words: str | None) -> Mapping[str, Any]:
+    """A description of a dataset with its part's `question` set to `words`, those the
+    reader asked by, or left out for None. Search gives the dataset's id there."""
+    part = dict(described["parts"][0])
+    part.pop("question", None)
+    if words is not None:
+        part["question"] = words
+    return {**described, "parts": [part]}
 
 
 def replace_part(
