@@ -1,7 +1,8 @@
 name: E2E
 
 # The live journeys (python/tests/e2e/test_journey.py,
-# typescript/test/e2e/journey.e2e.ts) against the dev API, once directly on its
+# typescript/test/e2e/journey.e2e.ts) and the calculations checked against the rows
+# they read (test_compute_live.py, compute.e2e.ts) against the dev API, once directly on its
 # Cloud Run URL and once through the dev website's /v2 proxy. The direct
 # target gets a Google ID token minted as dfo-dev-sdk-e2e, sent as DFO_E2E_ID_TOKEN.
 # That identity accepts only runs on main, so a run from a branch fails on the direct
@@ -87,12 +88,15 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen --python 3.12
 
-      # -rs lists each skipped step with what the server served instead. The other
-      # live modules under tests/e2e need the local stack.
-      - name: Run the live journey
+      # -rs lists each skipped test with its reason. The card and the pin of
+      # test_compute_live.py skip, since the job has no account key. The other live
+      # modules under tests/e2e need the local stack or the website checkout.
+      - name: Run the live tests
         env:
           DFO_E2E_ID_TOKEN: ${{ steps.auth.outputs.id_token }}
-        run: uv run pytest -m live --no-cov -rs tests/e2e/test_journey.py
+        run: >-
+          uv run pytest -m live --no-cov -rs
+          tests/e2e/test_journey.py tests/e2e/test_compute_live.py
 
       - name: Upload the refs
         if: always()

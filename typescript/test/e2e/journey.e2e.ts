@@ -159,8 +159,8 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     const { value: answer, exchanges } = await exchangesOf(() =>
       client.search("ODA disbursements from Germany to Nigeria for basic health care"),
     );
-    const search = exchanges.find(({ url }) => new URL(url).pathname.endsWith("/search"));
-    assert.ok(search, "the search posted to /search");
+    const search = exchanges.find(({ url }) => new URL(url).pathname.endsWith("/search/resolve"));
+    assert.ok(search, "the search posted to /search/resolve");
     const body = search.json as { status: string; sentence: string; parts: WirePart[] };
     assert.equal(body.status, "definite");
     assert.equal(answer.status, "definite");

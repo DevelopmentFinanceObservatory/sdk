@@ -6,7 +6,6 @@
  * departures, operations and warnings from `answer.facts`, which reads them through `partFacts`.
  * The wire schemas are in `@developmentfinance/client/wire`.
  */
-import type { NoDataReason } from "./facts.ts";
 import { isRecord, text } from "./json.ts";
 import type { UnknownPart } from "./unknown-part.ts";
 
@@ -47,7 +46,7 @@ export type CandidatesPart = {
 export type NoDataPart = {
   readonly status: "no_data";
   readonly no_data: {
-    readonly reason: NoDataReason | (string & {});
+    readonly reason: string;
     readonly [member: string]: unknown;
   };
   /** Unchecked. Read assumptions, departures, operations and warnings from `answer.facts`. */

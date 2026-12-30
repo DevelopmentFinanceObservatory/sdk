@@ -251,7 +251,7 @@ print(len(data))
 - `members`: one per dataset, each with its `spec`, `content_version` and `citation`.
 - `ref`: the exact versions, to fetch the same rows again.
 - `citation`, `sources` and `licence`: how to cite the data and under which terms.
-- `warnings`, `departures`, `requested_operations`, and `assumptions`: how the data differs from the question and what Search assumed.
+- `warnings`, `departures`, `requested_operations`, and `assumptions`: how the data differs from the question and what Search assumed. The last three come from the parts `answer.fetch()` fetched, and are empty for any other fetch.
 - `complete` and `missing`: whether every part of the question has a member, and the parts a partial fetch left out.
 - `held_until` and `pinned`: how long the server keeps the versions.
 - `fetched_at`: when the data left the server, as a UTC `datetime`, or None when a saved file holds no time.

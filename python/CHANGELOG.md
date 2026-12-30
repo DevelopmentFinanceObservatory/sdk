@@ -17,6 +17,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A `Dataset` from `answer.fetch()` holds the `requested_operations`, `departures` and `assumptions` of the parts it fetched, and `data.save` keeps them. They were empty on `/v2`.
+- `Candidate.label` of a `/v2` answer is the reading's sentence, where it was None. `/v2` states no `source` or `unit` for a reading, so both stay None.
+- `Assumption.refs` of a `/v2` answer holds the graph ids of an `expanded_to_children` assumption. It was always empty.
 - `file_url` takes a member of a ref to a `/v2` version, as in `dfo.file_url(data.ref.members[0])`.
 - `share` with `latest=False` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
@@ -46,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** write tokens: the `write_token` argument of `share`, `snapshot` and `unshare`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
 - **Breaking:** `answer.specs`, for which `answer.datasets` gives the ids, and `Spec.unit_conversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the currencies.
 - **Breaking:** `InvalidRequestError.issues` and `alternatives`, and `dfo.errors.Alternative` and `ProblemIssue`. `error.problem` holds the problem document.
-- **Breaking:** the types `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason` and `SummedReading`.
+- **Breaking:** the types `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason` and `SummedReading`. `/v2` lists the codes of the first four as open strings, so annotate them with `str`.
 
 ## [0.12.0]
 

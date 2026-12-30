@@ -1,6 +1,6 @@
 # Keys and credentials
 
-The client works without a key, under a small per-IP quota, and a key raises the quota. Store a key once with `dfo auth login` and every client on the machine finds it, so code written without a key keeps working when you add one.
+Search and fetch work without a key, under a small per-IP quota. A key raises the quota, and publishing cards and shares on `developmentfinance.org` needs one. Store a key once with `dfo auth login` and every client on the machine finds it, so code written without a key keeps working when you add one.
 
 ## Start without a key
 

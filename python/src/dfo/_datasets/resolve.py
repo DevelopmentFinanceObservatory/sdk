@@ -278,7 +278,10 @@ async def _computed(
             transport, dataset_id, strict=strict, deadline=deadline
         )
     except DfoError as error:
-        raise step_hint(recipe, error) from error
+        hinted = step_hint(recipe, error)
+        if hinted is error:
+            raise
+        raise hinted from error
 
 
 async def _fetch_shown(

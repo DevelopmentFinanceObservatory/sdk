@@ -815,12 +815,13 @@ class Dataset:
             from a folder, which names no artifact.
         citation: How to cite the data, every member's sources together.
         warnings: The datasets surface's warnings about the members' data.
-        departures: How the readings differ from the question.
+        departures: How the readings differ from the question, from the parts
+            `answer.fetch()` fetched. Empty for a dataset fetched outside an
+            answer, as are the next two.
         requested_operations: Computations the question asked for, which the
-            data leaves to the caller.
-        assumptions: What Search assumed to read the question, from the answer
-            parts the members answer. Empty for a spec or ref fetched outside an
-            answer.
+            data leaves to the caller, from the same parts.
+        assumptions: What Search assumed to read the question, from the same
+            parts.
         complete: Whether every part of the question has a member. A fetch of a
             `DatasetRef` is complete for the members it names, since a ref
             carries no gaps, so a dataset saved from a partial fetch loses its

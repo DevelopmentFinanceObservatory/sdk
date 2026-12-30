@@ -957,6 +957,37 @@ for (const { format, layout, listed, linked } of [
   }
 }
 
+for (const linked of ["parquet", "frame"]) {
+  test(`fileUrl links the ${linked} file of a ref's version member`, async () => {
+    const server = new PageServer();
+    const held = linked === "frame" ? { frame: { href: "f", state: "pending" } } : files;
+    const { spec_id: dataset } = member.spec;
+    const reply = () =>
+      Response.json(versionFacts(dataset, member.contentVersion, { files: held }));
+    server.versions.set(
+      memberPath,
+      linked === "frame"
+        ? () => offContract("the pinned contract lists no `frame` file", reply())
+        : reply,
+    );
+    const [named] = new DatasetRef([{ dataset, version: member.contentVersion }]).members;
+    const url = await server.client().fileUrl(named!);
+    assert.equal(url, `${site}${memberPath}/data?format=${linked}`);
+  });
+}
+
+test("fileUrl refuses a version member whose ids are malformed before any request", async () => {
+  const server = new PageServer();
+  for (const ids of [
+    { dataset: member.spec.spec_id, version: "../x" },
+    { dataset: "spec_x/..", version: member.contentVersion },
+    {},
+  ]) {
+    await assert.rejects(server.client().fileUrl(ids as never), refused("invalid_argument"));
+  }
+  assert.deepEqual(server.calls, []);
+});
+
 test("fileUrl refuses a format the version does not hold", async () => {
   const server = new PageServer();
   const facts = versionFacts(member.spec.spec_id, member.contentVersion, { files });

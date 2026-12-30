@@ -12,17 +12,17 @@ import { answerJson, readAnswerJson } from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
 import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
 import { answerText, declinedText, incompleteMessage, readingHints } from "./answer-text.ts";
-import { gapNamed, onlyChoice, pick } from "./choices.ts";
+import { gapNamed, isAnswered, onlyChoice, pick } from "./choices.ts";
 import type { ChoiceKey, SourceKey } from "./choices.ts";
 import type { Client } from "../client.ts";
 import { clientError } from "../core/errors.ts";
-import type { Dataset } from "../datasets/dataset.ts";
+import type { AnswerStatements, Dataset } from "../datasets/dataset.ts";
 import { otherLayout } from "../datasets/fetch.ts";
 import type { CallOptions, Narrowing } from "../datasets/fetch.ts";
 import { CODE_GAP_KINDS } from "../generated/actions.ts";
 import type { GAP_KINDS } from "../generated/actions.ts";
 import { candidatesOf, queryOptions } from "../core/candidates.ts";
-import type { Assumption, DeclinedReason, Notice, ParsedInput } from "../core/facts.ts";
+import type { Assumption, Notice, ParsedInput } from "../core/facts.ts";
 import { partFacts } from "../core/parse.ts";
 import type { Alternative, PartFacts, Refusal } from "../core/parse.ts";
 import { definiteParts, isKnownPart } from "../core/parts.ts";
@@ -37,7 +37,7 @@ import type { Transport } from "../http/transport.ts";
 import { emitWarning, SearchWarning } from "../core/warnings.ts";
 import type { WarningHandler } from "../core/warnings.ts";
 import type { Spec } from "../core/ref.ts";
-import { text } from "../core/json.ts";
+import { canonicalJson, text } from "../core/json.ts";
 
 export { SearchWarning } from "../core/warnings.ts";
 
@@ -55,10 +55,10 @@ export type AnswerKind = "resolution" | "declined";
 export type AnswerStatus = KnownPart["status"] | "mixed" | "declined" | (string & {});
 
 /**
- * One reading of a part that has several. The label, unit and source split its sentence, and
- * `assumptions` lists what Search assumed for it, which a choice posts back. Choose it with
- * `answer.choose(index)`, which returns Search's answer for the reading. A candidate in
- * `Dataset.missing` or in `IncompleteAnswerError.gaps` belongs to no answer; fetch its spec with
+ * One reading of a part that has several. `sentence` says what it reads, and `assumptions` lists
+ * what Search assumed for it, which a choice posts back. Choose it with `answer.choose(index)`,
+ * which returns Search's answer for the reading. A candidate in `Dataset.missing` or in
+ * `IncompleteAnswerError.gaps` belongs to no answer; fetch its spec with
  * `client.fetch(candidate.spec)`.
  */
 export type Candidate = {
@@ -66,11 +66,14 @@ export type Candidate = {
   readonly spec: Spec;
   /** Search's sentence for the reading. */
   readonly sentence: string | null;
-  /** The sentence's heading, else the sentence, or null when the spec has neither. */
+  /** The sentence, or its heading in a gap a file saved from `/api/v1` holds; null when the
+   *  reading has no sentence. */
   readonly label: string | null;
-  /** The provenance the reading reads from, such as "OECD DAC1". */
+  /** The provenance the reading reads from, such as "OECD DAC1", in a gap a file saved from
+   *  `/api/v1` holds; null otherwise. */
   readonly source: string | null;
-  /** The byline's unit, such as "Current US dollars". */
+  /** The unit, such as "Current US dollars", in a gap a file saved from `/api/v1` holds; null
+   *  otherwise. */
   readonly unit: string | null;
   /** What Search assumed for this reading, from its part's `reading_assumptions`; empty when
    *  the part lists none. */
@@ -238,7 +241,7 @@ export class Answer {
   readonly question: string | null;
   /** Why Search declined, for a declined answer. A reason a newer server sends still
    *  typechecks. */
-  readonly reason: DeclinedReason | (string & {}) | null;
+  readonly reason: string | null;
   /** The refusal of a declined answer, with the requests to make next; null otherwise. */
   readonly refusal: Refusal | null;
   /** Search's warnings for the whole answer. */
@@ -444,7 +447,13 @@ export class Answer {
     return fetchVersions(
       transport,
       datasets.map((dataset) => ({ dataset })),
-      { ...call, strict: checked.strict, missing: this.gaps, question: this.question },
+      {
+        ...call,
+        strict: checked.strict,
+        missing: this.gaps,
+        question: this.question,
+        statements: statementsOf(this),
+      },
     );
   }
   /** The answer as a reader sees it: the sentence and the call that fetches it, or what is
@@ -504,6 +513,30 @@ export class Answer {
     );
   }
 }
+
+/** What an answer states of the parts it fetches, in part order, equal items once. A member the
+ *  answer leaves out of an operation is null, as a saved file reads it back. */
+function statementsOf(answer: Answer): AnswerStatements {
+  const facts = answer.facts.filter((_, index) => isAnswered(answer, index));
+  return {
+    departures: unique(facts.flatMap(({ departures }) => departures)),
+    requestedOperations: unique(
+      facts
+        .flatMap(({ operations }) => operations)
+        .map((each) => ({
+          ...each,
+          over: each.over ?? null,
+          target_year: each.target_year ?? null,
+        })),
+    ),
+    assumptions: unique(facts.flatMap(({ assumptions }) => assumptions ?? [])),
+  };
+}
+
+/** The items, equal ones once, at the first one's place. */
+const unique = <T>(items: readonly T[]): T[] => [
+  ...new Map(items.map((item) => [canonicalJson(item), item])).values(),
+];
 
 /** The gap a part leaves, or null when it has a reading. */
 function gapFor(partIndex: number, part: Part): Gap | null {

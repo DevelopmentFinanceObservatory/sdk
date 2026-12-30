@@ -258,9 +258,13 @@ def test_a_recipe_prints_the_calls_that_make_it() -> None:
         ".filter(where=('period', '>=', 2018))"
         ".growth(period=(2018, latest_year()))"
         f".quotient_of(aggregate({B}, by='place'), by={{'recipient': 'place'}})"
-        ".share_of(filter("
+        ".share_of(by='provider')"
     )
-    assert text.endswith(", by='provider', match='pooled')")
+    assert text.endswith(".share_of(by='provider')")
+    own = repr(a.share_of(A, by="provider"))
+    assert own == f"share_of({A}, by='provider')"
+    stated = a.share_of(A, A, by="provider", match="pooled")
+    assert repr(stated) == f"share_of({A}, {A}, by='provider', match='pooled')"
     assert repr(a.rank(A)) == f"rank({A})"
 
 

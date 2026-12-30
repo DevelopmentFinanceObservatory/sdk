@@ -48,7 +48,7 @@ console.log(share.url);
 
 `String(answer)` is Search's sentence and the next call to make. `answer.fetch()` builds the table and returns a `Dataset`: `rowCount`, `columns`, `toRows()` for plain objects, `toArrow(data)` for an Arrow table, `toBytes()` for one Parquet file that the Python client's `dfo.load` reads, and on Node `save(path)` to write that file. The file keeps the provenance: the sentence, the citation, the licence, the ref, the question when the data came from an answer, and the time the data left the server, which the dataset also holds as `question` and `fetchedAt`. `data.licence` joins the sources' licences, and each of `data.citation.sources` names its own `licence`. Every table comes in reading order. The columns start with the year, the provider, the recipient, the subject, the purpose, the value, the unit, the flow type, and the source, as the table holds them, then the columns whose values tell the rows apart, then those that hold one value throughout. `time_period` holds text, such as `"2022"`. `stat_var` comes last, and `part` comes first when several members stack; readings of one dataset share a member. The rows sort by those columns, with each series' years together. Without a key the client calls the API anonymously. See [Keys and base URL](#keys-and-base-url) for keys and configuration, and [Upgrade from 0.11](docs/settings.md#upgrade-from-011) for what a program written for an earlier release has to change.
 
-`client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. [Compute a figure](docs/compute.md) covers rankings, shares and growth, and [Cards and shares](docs/shares.md) covers cards, snapshots, and what a share showed on a date.
+`client.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. Publishing on `developmentfinance.org` needs an API key. [Compute a figure](docs/compute.md) covers rankings, shares and growth, and [Cards and shares](docs/shares.md) covers cards, snapshots, and what a share showed on a date.
 
 ## Choose a reading
 
@@ -58,8 +58,8 @@ A part of a question can have several readings. The answer then lists them, and 
 Answered 1 of 2 parts of your question.
   answered "health spending": Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators.
   missing  "education spending": 2 readings
-    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators
-    [1] Kenya's percent of total government expenditure on education, 1980 to 2025 · World Development Indicators
+    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
+    [1] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
   Choose: (await answer.choose(0)).fetch()
   Or take the answered part: answer.fetch({ partial: true })
 Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators. Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators.
@@ -77,7 +77,7 @@ const data = await chosen.fetch();
 console.log(data.sentence);
 ```
 
-`choose` takes the option's index, its label, or its line as `String(answer)` prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators"`, and returns Search's answer for that reading. When several parts await a choice, name the part: `answer.choose(0, { part: "education spending" })`. A label or part that names nothing raises `InvalidRequestError` with the code `choice_invalid`, the nearest match and the valid choices. `answer.gaps` holds the same choices as data, for a page that draws its own buttons. Each gap's `options` carry a `label`.
+`choose` takes the option's index, its label, or its line as `String(answer)` prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators"`, and returns Search's answer for that reading. When several parts await a choice, name the part: `answer.choose(0, { part: "education spending" })`. A label or part that names nothing raises `InvalidRequestError` with the code `choice_invalid`, the nearest match and the valid choices. `answer.gaps` holds the same choices as data, for a page that draws its own buttons. Each gap's `options` carry a `label`.
 
 Search states more about each part than its reading. `answer.facts` holds one entry per part, in the order of `answer.parts`, and each has typed fields:
 
@@ -265,8 +265,8 @@ A file of several members holds them in one table, `part` first, so `memberBytes
 ```text
 Answered 0 of 1 part of your question.
   missing  "government education spending": 2 readings
-    [0] Kenya's percent of total government expenditure on education, 1980 to 2025 · World Development Indicators
-    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators
+    [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
   Choose: (await answer.choose(0)).fetch()
 Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators.
 ```

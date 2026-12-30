@@ -18,7 +18,7 @@ as whether the data has a column, and its refusal points at the step.
 import copy
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, override
 
 from dfo._core.codes import INVALID_ARGUMENT
@@ -81,6 +81,7 @@ class Recipe:
         other: The second thing a step of two sides reads, else None.
         call: The last call as the repr prints it, without what it reads, such as
             `rank(limit=5)`.
+        own_total: Whether `other` is the `data` of a `share_of` given no total.
     """
 
     op: str
@@ -88,6 +89,7 @@ class Recipe:
     data: _Read
     other: _Read | None = None
     call: str = ""
+    own_total: bool = False
 
     def filter(
         self,
@@ -208,7 +210,9 @@ class Recipe:
                 "share_of with no total divides by the sum over by, which is "
                 f"match='pooled', not {match!r}. Pass the total to match it by key"
             )
-        return self._paired("share", "share", "share_of", self, by, match="pooled")
+        shares = self._paired("share", "share", "share_of", self, by, match="pooled")
+        call = _call("share_of", _stated(by=(by, None), match=(match, None)))
+        return replace(shares, call=call, own_total=True)
 
     def sum_of(self, other: Input, /, *, by: Pairing | None = None) -> "Recipe":
         """Add `other`, as `dfo.analysis.sum_of` does."""
@@ -304,13 +308,12 @@ class Recipe:
             jcs_text(members)
         except ValueError as error:
             raise _refusal(f"{call} takes arguments JSON can hold: {error}") from error
-        arguments = ", ".join(f"{name}={value!r}" for name, value in given.items())
         return Recipe(
             op,
             copy.deepcopy(dict(members)),
             _source(self),
             None if other is None else _source(other),
-            f"{call}({arguments})",
+            _call(call, given),
         )
 
     @override
@@ -332,7 +335,8 @@ class Recipe:
                 return _read_text(read)
             if id(read) not in texts:
                 name, _, arguments = read.call.partition("(")
-                sides = [] if read.other is None else [text(read.other)]
+                shown = read.other is not None and not read.own_total
+                sides = [text(read.other)] if shown else []
                 before = f"{text(read.data)}."
                 if not isinstance(read.data, Recipe):
                     before, sides = "", [before[:-1], *sides]
@@ -621,6 +625,11 @@ def _refusal(message: str) -> DfoError:
 
 def _read_text(read: str | VersionRefMember) -> str:
     return read if isinstance(read, str) else f"{read.dataset} at {read.version}"
+
+
+def _call(name: str, given: Mapping[str, object]) -> str:
+    """A call as the repr prints it, without what it reads."""
+    return f"{name}({', '.join(f'{key}={value!r}' for key, value in given.items())})"
 
 
 def _stated(**given: tuple[object, object]) -> dict[str, object]:

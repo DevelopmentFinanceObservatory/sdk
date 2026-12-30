@@ -99,8 +99,18 @@ describe("lookup.resolve", () => {
     assert.equal((await lookup.resolve([name]))[0]?.name, name);
   });
 
+  test("a null node reads as none", async () => {
+    const items = [{ name: "x", status: "not_held", node: null }];
+    const { lookup } = lookupOf(() =>
+      offContract("the contract leaves the node out", json({ mode: "lookup", items })()),
+    );
+    const [match] = await lookup.resolve(["x"]);
+    assert.equal(match?.node, null);
+  });
+
   for (const [name, items] of [
     ["fewer results than names", []],
+    ["a node that is no object", [{ name: "Kenya", status: "found", node: "country/KEN" }]],
     ["a node with no id", [{ name: "Kenya", status: "found", node: { label: "Kenya" } }]],
     ["a choice with no label", [{ name: "x", status: "ambiguous", choices: [{ id: "a" }] }]],
   ] as const) {
@@ -197,9 +207,15 @@ describe("lookup.members", () => {
     assert.equal(new URL(seen[0]!.url).searchParams.get("relation"), "variable");
   });
 
-  test("a page that names itself as the next breaks the contract", async () => {
-    const page = json({ items: [], next_page_token: "t1" });
-    const { lookup } = lookupOf(page, page);
-    await assert.rejects(lookup.members("country/KEN"), ContractError);
-  });
+  for (const tokens of [
+    ["A", "A"],
+    ["A", "B", "A"],
+  ]) {
+    test(`next pages ${tokens.join(", ")} break the contract`, async () => {
+      const pages = tokens.map((token) => json({ items: [], next_page_token: token }));
+      const { lookup, seen } = lookupOf(...pages);
+      await assert.rejects(lookup.members("country/KEN"), ContractError);
+      assert.equal(seen.length, tokens.length);
+    });
+  }
 });

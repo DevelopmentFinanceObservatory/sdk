@@ -800,7 +800,7 @@ def _candidate(item: object, pointer: str) -> Candidate:
     return Candidate(
         spec=Spec(_dataset_id(item.get("dataset"), f"{pointer}/dataset"), {}, sentence),
         sentence=sentence,
-        label=None,
+        label=sentence or None,
         source=None,
         unit=None,
         raw=item,
@@ -961,9 +961,9 @@ def _assumptions(value: object) -> tuple[Assumption, ...]:
             binding_ref=_text(item.get("about")) or "",
             text=_text(item.get("detail")) or _text(item.get("value")) or "",
             refs=tuple(
-                node["node"]
+                node["id"]
                 for node in _objects(item.get("value"))
-                if isinstance(node.get("node"), str)
+                if isinstance(node.get("id"), str)
             ),
         )
         for item in _objects(value)

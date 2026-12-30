@@ -47,13 +47,13 @@ When a part has several readings, the answer lists them, numbered from 0, and en
 Answered 1 of 2 parts of your question.
   answered "GDP": Kenya's GDP, 1960 to 2025. Current US dollars · World Development Indicators.
   missing  "government education spending": 2 readings
-    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators
-    [1] Kenya's percent of total government expenditure on education, 1980 to 2025 · World Development Indicators
+    [0] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
+    [1] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
   Choose: answer.choose(0).fetch()
   Or take the answered part: answer.fetch(partial=True)
 ```
 
-`answer.choose(option)` picks in the only part that awaits a choice. `answer.choose(option, part=...)` names the part, by its index or its words in the question. The option is its index, its label, or its whole line as the list prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators"`. A closing full stop makes no difference, and a line copied from the TypeScript client's printout works too:
+`answer.choose(option)` picks in the only part that awaits a choice. `answer.choose(option, part=...)` names the part, by its index or its words in the question. The option is its index, its label, or its whole line as the list prints it, such as `"Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators"`. A closing full stop makes no difference, and a line copied from the TypeScript client's printout works too:
 
 ```python
 answer = dfo.search("GDP of Kenya and government education spending in Kenya")
@@ -74,7 +74,7 @@ Each reading is also a dataset you can fetch on its own, without a new search:
 ```python
 answer = dfo.search("government education spending Kenya")
 candidate = answer.parts[0].candidates[1]
-print(candidate.label, "·", candidate.source)
+print(candidate.sentence)
 
 data = dfo.fetch(candidate.spec)
 print(len(data))
@@ -195,7 +195,7 @@ SearchWarning: Search's reading differs from your question:
   Note: No provider was named, so the answer covers every provider with data.
 ```
 
-The dataset keeps the skipped steps in `requested_operations`, so the ranking is yours to compute:
+The dataset keeps the differences in `departures`, what Search assumed in `assumptions`, and the skipped steps in `requested_operations`. `data.save` writes all three. The ranking is yours to compute:
 
 ```python
 answer = dfo.search("top 5 donors to Ethiopia in 2022")
@@ -317,7 +317,7 @@ for part in answer.parts:
             print("reading:", spec.sentence)
         case types.CandidatesPart(candidates):
             for index, candidate in enumerate(candidates):
-                print(f"[{index}]", candidate.label)
+                print(f"[{index}]", candidate.sentence)
         case types.NoDataPart(reason) | types.UnsupportedPart(reason):
             print(reason, part.message)
         case _:
@@ -325,7 +325,7 @@ for part in answer.parts:
 ```
 
 - `DefinitePart(spec)` has one reading.
-- `CandidatesPart(candidates)` has several, in the server's order. Each `Candidate` has a `spec`, `sentence`, `label`, `source`, `unit`, `assumptions`, and `warnings`. A warning about one reading sits on that candidate, such as `observations_withdrawn` for a reading shown without its figures, and `print(answer)` shows it under the reading. `truncated` is True when the server left readings out.
+- `CandidatesPart(candidates)` has several, in the server's order. Each `Candidate` has a `spec`, `sentence`, `label`, which is the sentence, `assumptions`, and `warnings`. A warning about one reading sits on that candidate, such as `observations_withdrawn` for a reading shown without its figures, and `print(answer)` shows it under the reading. `truncated` is True when the server left readings out.
 - `NoDataPart(reason)` has no reading. `reason` is a code such as `variable_not_resolved` or `entity_ambiguous`, `message` is the server's explanation, and `options` holds the places or sources that would settle it.
 - `UnsupportedPart(reason)` was understood and is outside what DFO answers.
 - `UnknownPart(status, raw)` has a status newer than this client. Upgrade `development-finance` to read it.

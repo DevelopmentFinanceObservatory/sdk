@@ -71,7 +71,7 @@ import type { Rendering, VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import type { Gap } from "../search/answer.ts";
-import { Dataset, type FetchedMember } from "./dataset.ts";
+import { Dataset, type AnswerStatements, type FetchedMember } from "./dataset.ts";
 import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
 
 /** The longest `Prefer: wait` the contract takes, in seconds. */
@@ -524,8 +524,13 @@ export function memberFromFacts(
   };
 }
 
-/** What a dataset fetched for an answer holds of it: the parts it left out and the question. */
-type Answered = { missing?: readonly Gap[] | undefined; question?: string | null | undefined };
+/** What a dataset fetched for an answer holds of it: the parts it left out, the question, and what
+ *  the answer states of the parts fetched. */
+type Answered = {
+  missing?: readonly Gap[] | undefined;
+  question?: string | null | undefined;
+  statements?: AnswerStatements | undefined;
+};
 
 /**
  * Fetches a dataset's latest version, or the exact `version`, through the `/v2` data path, as a
@@ -591,6 +596,7 @@ export async function fetchVersions(
     signal,
     missing,
     question,
+    statements,
   }: FetchVersionsOptions & Answered = {},
 ): Promise<Dataset> {
   if (versions.length === 0) {
@@ -634,6 +640,7 @@ export async function fetchVersions(
       ...(fetchedAt ? { fetchedAt } : {}),
       missing: missing ?? [],
       question: question ?? null,
+      ...statements,
     },
   );
 }

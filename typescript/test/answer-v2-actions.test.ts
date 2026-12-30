@@ -744,6 +744,68 @@ describe("fetch", () => {
     assert.deepEqual(readBack(provenance.missing), readBack(dataset.missing));
   });
 
+  test("a dataset holds what the answer states of the parts it fetches, and a file keeps it", async () => {
+    const fixture = await v2Of("search-two-parts-candidates.json");
+    const [first, gapped] = partsOf(fixture);
+    const rank = { verb: "rank", phrase: "top 5 donors", over: "origin", period: 2022 };
+    const share = { verb: "share_of", phrase: "what share" };
+    const about = "how:dac2aAidType";
+    const code = "declared_default";
+    const oda = { code, about, detail: "official development assistance" };
+    const place = { code: "place_scope", about: "place:", value: [{ node: "country/KEN" }] };
+    const bilateral = { code: "closest_match", about, detail: "Reads ODA.", asked: "aid" };
+    const other = { code: "scope_limited", about: "origin:", detail: "Official donors." };
+    const stated = (steps: Body[], departures: Body[], assumptions: Body[]): Body => ({
+      steps,
+      departures,
+      assumptions,
+    });
+    const second = { ...first, index: 1, dataset: { ...first!.dataset, id: STORED } };
+    const body = {
+      ...fixture,
+      parts: [
+        { ...first, ...stated([rank], [bilateral], [oda]) },
+        { ...second, ...stated([share, rank], [bilateral, other], [oda, place]) },
+        { ...gapped, index: 2, steps: [{ verb: "forecast", phrase: "in 2030" }] },
+      ],
+    };
+    const { fetch } = mockFetch(...versionsAndEdits(6));
+    const answer = answerFromV2Body(body, { transport: transportOf(fetch) }, "q");
+    const data = await answer.fetch({ partial: true });
+    const read = ({ requestedOperations, departures, assumptions }: Dataset) => ({
+      requestedOperations,
+      departures,
+      assumptions,
+    });
+    assert.deepEqual(read(data), {
+      requestedOperations: [
+        { verb: "rank", phrase: "top 5 donors", over: "origin", target_year: 2022 },
+        { verb: "share_of", phrase: "what share", over: null, target_year: null },
+      ],
+      departures: [
+        {
+          code: "closest_match",
+          binding_ref: about,
+          asked: "aid",
+          shown: null,
+          text: "Reads ODA.",
+        },
+        {
+          code: "scope_limited",
+          binding_ref: "origin:",
+          asked: null,
+          shown: null,
+          text: "Official donors.",
+        },
+      ],
+      assumptions: [
+        { kind: code, binding_ref: about, text: "official development assistance", refs: [] },
+        { kind: "place_scope", binding_ref: "place:", text: "", refs: ["country/KEN"] },
+      ],
+    });
+    assert.deepEqual(read(await Dataset.fromBytes(await data.toBytes())), read(data));
+  });
+
   for (const options of [{ layout: "long" }, { onProgress: () => undefined }]) {
     test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
       const { answer, seen } = await answerOver("search-oda-deu-ken.json");

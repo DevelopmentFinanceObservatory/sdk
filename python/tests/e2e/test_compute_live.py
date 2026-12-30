@@ -14,7 +14,8 @@ are checked on small tables without the network.
 the recipes start from the inputs it names, and the ids and digests must be equal.
 
 `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud
-Run keeps private. The pin needs an account key in `DFO_API_KEY`, and skips without one.
+Run keeps private. The card and the pin need an account key in `DFO_API_KEY`, and skip
+without one.
 """
 
 import json
@@ -212,6 +213,12 @@ def _to(place: str, data: str) -> Recipe:
     return analysis.filter(data, keep={"recipient": [f"country/{place}"]})
 
 
+def _summed_to(place: str, data: str) -> Recipe:
+    """The rows to `place` summed by provider. A recipient column left in would set
+    Kenya against Ghana, and DFO refuses two sides with no member in common."""
+    return _to(place, data).aggregate(by="provider")
+
+
 CASES = {
     "aggregate": Case(
         lambda ids: analysis.aggregate(ids["donors"], by="recipient"),
@@ -261,14 +268,14 @@ CASES = {
         _quotient,
     ),
     "compare": Case(
-        lambda ids: _to("KEN", ids["aid"]).compare(
-            _to("GHA", ids["aid"]), by="provider"
+        lambda ids: _summed_to("KEN", ids["aid"]).compare(
+            _summed_to("GHA", ids["aid"]), by="provider"
         ),
         _two_sides(-1),
     ),
     "sum_of": Case(
-        lambda ids: _to("KEN", ids["aid"]).sum_of(
-            _to("GHA", ids["aid"]), by="provider"
+        lambda ids: _summed_to("KEN", ids["aid"]).sum_of(
+            _summed_to("GHA", ids["aid"]), by="provider"
         ),
         _two_sides(1),
     ),
@@ -415,16 +422,22 @@ def test_a_recipe_gives_the_figures_pandas_does(
         assert recorded[name] == typescript["recipes"][name]
 
 
+needs_key = pytest.mark.skipif(
+    not os.environ.get("DFO_API_KEY"),
+    reason="DFO_API_KEY is unset, and this needs an account key",
+)
+
+
 @pytest.mark.live
+@needs_key
 def test_a_card_draws_a_result(client: Client, inputs: dict[str, str]) -> None:
     data = client.fetch(CASES["share_pooled"].recipe(inputs))
     assert client.cards.line(data).id.startswith("comp_")
 
 
 @pytest.mark.live
+@needs_key
 def test_a_result_is_pinned(client: Client, inputs: dict[str, str]) -> None:
-    if not os.environ.get("DFO_API_KEY"):
-        pytest.skip("DFO_API_KEY is unset, and a pin needs an account key")
     data = client.fetch(CASES["rank_year"].recipe(inputs))
     assert client.pin(data).pinned
 

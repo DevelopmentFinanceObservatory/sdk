@@ -4,7 +4,7 @@
 
 Cards and shares are public. Anyone with a share's link sees its page and can download the data behind each card from its data URLs, with no key. Share only data you would publish.
 
-A card or share belongs to the account key that made it, and only that key can change it or take it down. One made without a key has no owner, so it stays as it is. Set `DFO_API_KEY` before you publish something you want to change later.
+Publishing on `developmentfinance.org` needs an API key, so set `DFO_API_KEY` first. A card or share belongs to the account key that made it, and only that key can change it or take it down.
 
 The examples on this page form one program. Each block after the first continues it.
 

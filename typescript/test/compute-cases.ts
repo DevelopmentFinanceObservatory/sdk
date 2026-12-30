@@ -136,6 +136,11 @@ const GERMANY = "country/DEU";
 const aidTo = (recipient: string, { aid }: Ids): Recipe =>
   analysis.filter(aid, { keep: { recipient: [recipient] } });
 
+/** Aid to one recipient summed by provider. A recipient column left in would set Kenya against
+ *  Ghana, and DFO refuses two sides with no member in common. */
+const fromGermanyTo = (recipient: string, ids: Ids): Recipe =>
+  aidTo(recipient, ids).aggregate({ by: "provider" });
+
 const twoSides = (figure: (a: number, b: number) => number): Case["check"] => {
   return (result, { aid }) => {
     const lines = linesOf(aid, "recipient");
@@ -229,11 +234,12 @@ export const CASES: Readonly<Record<string, Case>> = {
     },
   },
   compare: {
-    recipe: (ids) => aidTo(KENYA, ids).compare(aidTo(GHANA, ids), { by: "provider" }),
+    recipe: (ids) =>
+      fromGermanyTo(KENYA, ids).compare(fromGermanyTo(GHANA, ids), { by: "provider" }),
     check: twoSides((a, b) => a - b),
   },
   sum_of: {
-    recipe: (ids) => aidTo(KENYA, ids).sumOf(aidTo(GHANA, ids), { by: "provider" }),
+    recipe: (ids) => fromGermanyTo(KENYA, ids).sumOf(fromGermanyTo(GHANA, ids), { by: "provider" }),
     check: twoSides((a, b) => a + b),
   },
   join: {

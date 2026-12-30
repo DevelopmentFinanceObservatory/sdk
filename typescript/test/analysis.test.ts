@@ -10,7 +10,7 @@ import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
-import { InvalidRequestError } from "../src/core/errors.ts";
+import { DfoError, InvalidRequestError } from "../src/core/errors.ts";
 import { Match, Node, NodeMember } from "../src/core/lookup-results.ts";
 import { DatasetRef } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
@@ -437,6 +437,18 @@ describe("client.fetch(recipe)", () => {
     await client.fetch(A, { entities: { place: [found] } });
     const { set } = JSON.parse(seen[0]!.body!) as { set: { roles: unknown } };
     assert.deepEqual(set.roles, { place: ["country/KEN"] });
+  });
+
+  test("an error no step is named in keeps its cause", async () => {
+    const reset = new TypeError("connection reset");
+    const { client } = clientOf(() => {
+      throw reset;
+    });
+    await assert.rejects(client.fetch(recipe), (error) => {
+      assert.ok(error instanceof DfoError, String(error));
+      assert.equal(error.cause, reset);
+      return true;
+    });
   });
 
   // Where the server points, whether it refuses to store or to build, and what the message names.

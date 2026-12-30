@@ -37,7 +37,13 @@ import type { ApiKeyOption } from "./config/keys.ts";
 import { Lookup } from "./search/lookups.ts";
 import type { LookupOptions } from "./search/lookups.ts";
 import type { Recipe } from "./datasets/recipe.ts";
-import type { DatasetRef, DerivedRefMember, RefMember, Spec } from "./core/ref.ts";
+import type {
+  DatasetRef,
+  DerivedRefMember,
+  RefMember,
+  Spec,
+  VersionRefMember,
+} from "./core/ref.ts";
 import { search } from "./search/search.ts";
 import type { CodeSearchOptions } from "./search/structured.ts";
 import { Transport } from "./http/transport.ts";
@@ -381,19 +387,21 @@ export class Client {
 
   /**
    * The URL of a member's file, in the member's format: a link a pipeline can commit and read with
-   * any HTTP client, with no key. `member` is one of `data.members`. A Parquet member in the frame
-   * layout links the Parquet file a fetch reads. The call reads the version once and keeps
-   * nothing. The link works for as long as DFO holds the version, and answers 410 once the
-   * version expires. `client.pin(data)` or `client.cite(data)` makes the version permanent, and
-   * the link with it.
+   * any HTTP client, with no key. `member` is one of `data.members` or `data.ref.members`. A
+   * Parquet member in the frame layout links the Parquet file a fetch reads. The call reads the
+   * version once and keeps nothing. The link works for as long as DFO holds the version, and
+   * answers 410 once the version expires. `client.pin(data)` or `client.cite(data)` makes the
+   * version permanent, and the link with it.
    *
    * @throws {VersionUnavailableError} The version expired or was withdrawn.
-   * @throws {InvalidRequestError} `member` is not a member of a dataset, or names a frame DFO
-   *   computed (`invalid_argument`), and no request is sent.
+   * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
+   *   frame DFO computed (`invalid_argument`), and no request is sent.
    * @throws {NotFoundError} DFO never stored the version, or it has no file in the member's
    *   format.
    */
-  fileUrl(member: Member | RefMember | DerivedMember | DerivedRefMember): Promise<string> {
+  fileUrl(
+    member: Member | VersionRefMember | RefMember | DerivedMember | DerivedRefMember,
+  ): Promise<string> {
     return fileUrl(this.#transport, member);
   }
 

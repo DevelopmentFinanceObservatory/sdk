@@ -322,8 +322,8 @@ class Lookup:
             InvalidRequestError: There are no names, more than 25, or one that is
                 not text of 1 to 200 characters (`invalid_argument`); no request
                 is sent.
-            ContractError: The answer lacks a member the client reads
-                (`contract_violation`).
+            ContractError: The answer lacks a member the client reads, or holds
+                another number of results than names (`contract_violation`).
             DfoError: The server refused the request.
         """
         if not 1 <= len(names) <= NAMES_MAX:
@@ -346,7 +346,7 @@ class Lookup:
             params={"name": list(names)},
             schema="NameLookup",
             required=(("items", "array"),),
-            read=read_matches,
+            read=lambda body: read_matches(body, len(names)),
             deadline=transport.deadline(transport.call_timeout(timeout)),
         )
         return matches

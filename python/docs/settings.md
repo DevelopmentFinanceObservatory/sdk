@@ -22,7 +22,7 @@ The client reads `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE
 
 ## Base URL
 
-The base URL is the URL `/v2` paths resolve under, such as `https://developmentfinance.org/v2`. A URL with no path gets `/v2`, so `http://localhost:8000` reads `http://localhost:8000/v2`. Any other path is used as given, which suits a proxy that serves the API under a path of its own.
+The base URL is the URL `/v2` paths resolve under, such as `https://developmentfinance.org/v2`. A URL with no path gets `/v2`, so `http://localhost:8000` reads `http://localhost:8000/v2`. Any other path is used as given for the client's own requests. The links the API returns, such as those to files and jobs, are paths under `/v2` on the origin of `base_url`, so a proxy has to serve the API at `/v2` of its host.
 
 DFO does not serve `/api` or `/api/v1`. A base URL whose path ends in either raises `InvalidRequestError` with `base_url_invalid`, and the message names the `/v2` URL of the same host.
 
@@ -69,6 +69,7 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | `cmp_` cards, or `write_token` on a card or share                                                              | Make the cards and the share again. They belong to the key or guest token that made them, so send the same key to change them.                                                        |
 | `card.series`, `card.series_cut`, `card.pinned`, `card.held_until`, or `pinned` and `held_until` of a `Served` | Read `served.fetchable`, or fetch the version and read `data.pinned` and `data.held_until`.                                                                                           |
 | `error.issues` or `error.alternatives`                                                                         | Read `error.problem`, the problem document as the server sent it.                                                                                                                     |
+| `AssumptionKind`, `DepartureCode`, `NoDataReason` or `DeclinedReason` from `dfo.types`                         | Annotate with `str`. `/v2` lists these codes as open strings.                                                                                                                         |
 | A type in `dfo.types` or `dfo.errors` that the import refuses                                                  | Drop the annotation. These types described the calls above.                                                                                                                           |
 
 The `_label` columns of the parties, the unit, the measurement method and the source keep their names. A version made by an earlier release can lack them until DFO writes its named file, and its table then holds codes alone.

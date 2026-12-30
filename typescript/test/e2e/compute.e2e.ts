@@ -11,7 +11,7 @@
 // recipes start from the inputs it names, and the ids and digests must be equal.
 //
 // `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud Run
-// keeps private. The pin needs an account key in `DFO_API_KEY`, and skips without one.
+// keeps private. The card and the pin need an account key in `DFO_API_KEY`, and skip without one.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -108,6 +108,7 @@ function versionOf(data: Dataset): VersionRefMember {
 }
 
 const TIMEOUT = 300_000;
+const needsKey = apiKey === "" && "DFO_API_KEY is unset, and this needs an account key";
 
 describe(`computing against ${baseUrl}`, { concurrency: false }, () => {
   let python: Run | null = null;
@@ -155,20 +156,13 @@ describe(`computing against ${baseUrl}`, { concurrency: false }, () => {
     });
   }
 
-  test("a card draws a result", { timeout: TIMEOUT }, async () => {
+  test("a card draws a result", { timeout: TIMEOUT, skip: needsKey }, async () => {
     const data = await client.fetch(CASES["share_pooled"]!.recipe(ids));
     assert.match((await client.cards.line(data)).id, /^comp_/);
   });
 
-  test(
-    "a result is pinned",
-    {
-      timeout: TIMEOUT,
-      skip: apiKey === "" && "DFO_API_KEY is unset, and a pin needs an account key",
-    },
-    async () => {
-      const data = await client.fetch(CASES["rank_year"]!.recipe(ids));
-      assert.equal((await client.pin(data)).pinned, true);
-    },
-  );
+  test("a result is pinned", { timeout: TIMEOUT, skip: needsKey }, async () => {
+    const data = await client.fetch(CASES["rank_year"]!.recipe(ids));
+    assert.equal((await client.pin(data)).pinned, true);
+  });
 });

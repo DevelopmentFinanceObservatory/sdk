@@ -182,6 +182,14 @@ async def test_membership_is_read_on_a_date(as_of: Any) -> None:
     assert server.requests == []
 
 
+@pytest.mark.off_contract("a null the contract leaves out", paths="*")
+async def test_a_null_node_reads_as_none() -> None:
+    body = {"items": [{"name": "Atlantis", "status": "not_held", "node": None}]}
+    async with client(Server(json_response(200, body))) as api:
+        (match,) = await api.lookup.resolve("Atlantis")
+    assert match.node is None
+
+
 @pytest.mark.off_contract("nodes the client refuses as malformed", paths="*")
 @pytest.mark.parametrize(
     ("body", "pointer"),
@@ -192,6 +200,9 @@ async def test_membership_is_read_on_a_date(as_of: Any) -> None:
             {"items": [{"name": "K", "status": "ambiguous", "choices": [KENYA, {}]}]},
             "/items/0/choices/1/id",
         ),
+        ({"items": [{"name": "K", "status": "found", "node": 7}]}, "/items/0/node"),
+        ({"items": []}, "/items"),
+        ({"items": [NAMES["items"][0]] * 2}, "/items"),
     ],
 )
 async def test_a_result_the_client_cannot_read_names_what_it_lacks(

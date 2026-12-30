@@ -114,6 +114,17 @@ def test_every_generated_answer_reads(name: str) -> None:
     )
 
 
+def test_a_candidates_label_is_its_sentence() -> None:
+    body = _body("search-two-parts-candidates.json")
+    body["parts"][1]["candidates"][0].pop("sentence")
+    answer = answer_from_v2_body(body, question=body["question"], source=_source)
+    part = answer.parts[1]
+    assert isinstance(part, CandidatesPart)
+    stated = [each.get("sentence") for each in body["parts"][1]["candidates"]]
+    assert stated[0] is None and stated[1]
+    assert [candidate.label for candidate in part.candidates] == stated
+
+
 def test_a_next_request_keeps_the_schema_its_body_is_written_to() -> None:
     body = _body("search-catalogue.json")
     body["refusal"]["next"].append(

@@ -19,8 +19,8 @@ import { invalid } from "./fetch.ts";
 import { versionFileUrl } from "./v2.ts";
 import { DfoError, withHint } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
-import { CONTENT_VERSION, isDerived, isRendering, SPEC_ID } from "../core/ref.ts";
-import type { DerivedRefMember, RefMember } from "../core/ref.ts";
+import { CONTENT_VERSION, FRAME_RENDERING, isDerived, isRendering, SPEC_ID } from "../core/ref.ts";
+import type { DerivedRefMember, RefMember, Rendering, VersionRefMember } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 
 /**
@@ -81,7 +81,8 @@ const typeName = (value: unknown): string =>
 
 /**
  * The URL of a version's file in the member's format, for as long as DFO holds the version. A
- * Parquet member in the frame layout links the Parquet file a fetch reads.
+ * Parquet member in the frame layout, as every ref of a `/v2` version is, links the Parquet file
+ * a fetch reads.
  *
  * @throws {VersionUnavailableError} The version expired or was withdrawn.
  * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
@@ -91,30 +92,38 @@ const typeName = (value: unknown): string =>
  */
 export async function fileUrl(
   transport: Transport,
-  member: Member | RefMember | DerivedMember | DerivedRefMember,
+  member: Member | VersionRefMember | RefMember | DerivedMember | DerivedRefMember,
 ): Promise<string> {
-  const reading = readingOf(member);
-  return versionFileUrl(
-    transport,
-    { dataset: reading.spec.spec_id, version: reading.contentVersion },
-    reading.rendering,
-    { deadline: transport.callDeadline() },
-  );
+  const { version, rendering } = readingOf(member);
+  return versionFileUrl(transport, version, rendering, { deadline: transport.callDeadline() });
 }
 
 /** Whether a value is a string `pattern` matches, so it can stand as a URL path segment. */
-const matches = (pattern: RegExp, value: unknown): boolean =>
+const matches = (pattern: RegExp, value: unknown): value is string =>
   typeof value === "string" && pattern.test(value);
 
-/** `member`, refused unless it is a dataset version's member, with the spec id, version and
- *  rendering its link is built from. */
-function readingOf(member: unknown): Member | RefMember {
+/** The version and rendering `member`'s link is built from, refused unless it is a dataset
+ *  version's member. */
+function readingOf(member: unknown): { version: VersionRefMember; rendering: Rendering } {
   const notMember = () =>
     invalid(
       "fileUrl takes a member of a dataset, such as data.members[0] or data.ref.members[0] " +
         `after const data = await client.fetch(spec), not ${member instanceof Dataset ? "a Dataset" : typeName(member)}.`,
     );
-  if (!isRecord(member) || !isRecord(member["spec"])) throw notMember();
+  // The ids become path segments, so each must have its id's form.
+  const read = (dataset: unknown, version: unknown, rendering: unknown) => {
+    if (
+      !matches(SPEC_ID, dataset) ||
+      !matches(CONTENT_VERSION, version) ||
+      !isRendering(rendering)
+    ) {
+      throw notMember();
+    }
+    return { version: { dataset, version }, rendering };
+  };
+  if (!isRecord(member)) throw notMember();
+  if (!("spec" in member)) return read(member["dataset"], member["version"], FRAME_RENDERING);
+  if (!isRecord(member["spec"])) throw notMember();
   const reading = member as Member | RefMember | DerivedRefMember;
   if (isDerived(reading)) {
     throw invalid(
@@ -123,13 +132,5 @@ function readingOf(member: unknown): Member | RefMember {
         "data.toBytes() keeps its rows.",
     );
   }
-  // The spec id and version become path segments, so each must have its id's form.
-  if (
-    !matches(SPEC_ID, reading.spec.spec_id) ||
-    !matches(CONTENT_VERSION, reading.contentVersion) ||
-    !isRendering(reading.rendering)
-  ) {
-    throw notMember();
-  }
-  return reading;
+  return read(reading.spec.spec_id, reading.contentVersion, reading.rendering);
 }

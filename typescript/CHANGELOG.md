@@ -16,10 +16,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `answer.fetch` of an answer that names several datasets returns them stacked in one table, one member per dataset.
 - `answer.fetch` and `client.fetch` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
 - `@developmentfinance/client/types` exports `EditOptions` and `DatasetIdFetchOptions`.
+- `client.fileUrl` takes a member of a `/v2` ref, such as `data.ref.members[0]` of a fetched dataset, and links its Parquet file.
 - `partyTotals: false` leaves group totals out of a dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
 
 ### Fixed
 
+- A `Dataset` from `answer.fetch()` holds the `requestedOperations`, `departures` and `assumptions` of the parts it fetched, and `data.save` keeps them. They were empty on `/v2`.
+- `client.lookup.members` rejects with `ContractError` when a page names any page already read as the next. It caught only a page that named itself, and read a longer loop without end.
 - An option of a refused part holds the request that settles it in `Option.dataQuery`, where it held null. A saved `Dataset` whose `missing` lists such an option loads.
 - `share` with `latest: false` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
@@ -42,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Breaking: `client.analysis`, whose methods returned a `Dataset`, `recipe(start)`, and `data.statVarsSummed`. `data.leftOut` holds series only for a file an earlier release saved. `client.fetch(analysis.rank(dataset))` runs a calculation, and the options have other names. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists them. A derived dataset saved by an earlier release loads.
 - Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node` and `choices`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`. DFO suggests no near matches.
 - Breaking: the fetch options `layout: "long"`, `latest: "stored"` and `onProgress`, with `data.freshness` and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`. `client.storedVersions` says whether DFO holds newer data.
+- Breaking: the types `AssumptionKind`, `DepartureCode`, `NoDataReason` and `DeclinedReason`. `/v2` lists these codes as open strings, so the fields are `string`.
 - Breaking: write tokens: the `writeToken` option of `share`, `snapshot` and `unshare`, and `Share.writeToken`. The key that made a card or share changes it. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
 - Breaking: `answer.specs`, for which `answer.datasets` gives the ids, `answer.diagnostics`, and `unitConversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the units Search offers.
 - Breaking: `InvalidRequestError.issues` and `alternatives`, and the types `Alternative` and `ProblemIssue` of `@developmentfinance/client/errors`. `error.problem` holds the problem document.

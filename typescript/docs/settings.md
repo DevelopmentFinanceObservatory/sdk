@@ -28,7 +28,7 @@ In a browser page or worker the client refuses a secret `dfo_k_` key unless `dan
 
 ## Base URL
 
-`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. It is the URL `/v2` paths resolve under. A URL with no path gets `/v2`, so `http://localhost:8000` reads `http://localhost:8000/v2`. Any other path is used as given, which suits a proxy that serves the API under a path of its own. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it.
+`baseUrl` wins over `DFO_BASE_URL`, which wins over the public API at `https://developmentfinance.org/v2`. It is the URL `/v2` paths resolve under. A URL with no path gets `/v2`, so `http://localhost:8000` reads `http://localhost:8000/v2`. Any other path is used as given for the client's own requests. The links the API returns, such as those to files and jobs, are paths under `/v2` on the origin of `baseUrl`, so a proxy has to serve the API at `/v2` of its host. In a page, a relative `baseUrl` such as `/v2` resolves against the page. `String(client)` shows the selected base URL and says `(from DFO_BASE_URL)` when that variable set it.
 
 DFO does not serve `/api` or `/api/v1`. A base URL whose path ends in either throws `InvalidRequestError` with `base_url_invalid`, and the message names the `/v2` URL of the same host.
 
@@ -77,6 +77,7 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | `share.dataUrls` read as JSON                                                                               | Read them as CSV.                                                                                                                                                         |
 | `card.series`, `card.seriesCut`, `card.pinned`, `card.heldUntil`, or `pinned` and `heldUntil` of a `Served` | Read `served.fetchable`, or fetch the version and read `data.pinned` and `data.heldUntil`.                                                                                |
 | `error.issues` or `error.alternatives`                                                                      | Read `error.problem`, the problem document as the server sent it.                                                                                                         |
+| `AssumptionKind`, `DepartureCode`, `NoDataReason` or `DeclinedReason` from `@developmentfinance/client/types` | Annotate with `string`. `/v2` lists these codes as open strings. |
 | A type from `@developmentfinance/client/types` or `/errors` that does not resolve                           | Drop the annotation. These types described the calls above.                                                                                                               |
 | A type from `@developmentfinance/client/wire`                                                               | Use the schema of `/v2` with the same role, such as `Problem` for `ProblemDetails`. The entry point holds the schemas of `/v2` alone.                                     |
 

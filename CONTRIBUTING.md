@@ -23,7 +23,7 @@ Both packages group their modules into the same seven layers. A module imports a
 | core             | `dfo/_core/`      | `src/core/`      | errors and warnings, refusal mapping, the public data classes, wire parsing and the DatasetRef format |
 | generated        | `dfo/_generated/` | `src/generated/` | literals and types the generators write from the contract                                             |
 
-The public names sit above every layer. In Python they are `dfo/__init__.py` and the task modules beside it, `dfo/errors.py`, `dfo/types.py`, `dfo/lookup.py` and `dfo/auth.py`. Each layer's `__init__.py` holds only a docstring. In TypeScript they are the entry points at the `src/` root (`index.ts`, `index.node.ts`, `types.ts`, `errors.ts`, `wire.ts` and `arrow.ts`), which re-export from the layers. `_version.py` and `src/version.ts` hold the version constant and sit below every layer. The sync twin of each Python async module, under `dfo/_sync/`, sits in the layer of its source.
+The public names sit above every layer. In Python they are `dfo/__init__.py` and the task modules beside it, `dfo/errors.py`, `dfo/types.py`, `dfo/lookup.py`, `dfo/analysis.py`, `dfo/cards.py` and `dfo/auth.py`. Each layer's `__init__.py` holds only a docstring. In TypeScript they are the entry points at the `src/` root (`index.ts`, `index.node.ts`, `types.ts`, `errors.ts`, `wire.ts` and `arrow.ts`), which re-export from the layers. `_version.py` and `src/version.ts` hold the version constant and sit below every layer. The sync twin of each Python async module, under `dfo/_sync/`, sits in the layer of its source.
 
 Two checks enforce the rule, and each fails on a runtime import from a higher layer:
 
@@ -182,11 +182,11 @@ A separate publish job, in the `pypi` or `npm` GitHub environment, downloads tha
 
 ## Live journeys
 
-`python/tests/e2e/test_journey.py` and `typescript/test/e2e/journey.e2e.ts` run the clients against the `/v2` that `DFO_BASE_URL` names, with no key. `.github/workflows/e2e.yml` runs them every day against the dev API and the dev website. `DFO_E2E_DIR` names a directory the two share, so each fetches a ref the other wrote:
+`python/tests/e2e/test_journey.py` and `typescript/test/e2e/journey.e2e.ts` run the clients against the `/v2` that `DFO_BASE_URL` names, with no key. `.github/workflows/e2e.yml` runs them every day against the dev API and the dev website. `DFO_E2E_DIR` names a directory the two share, so each fetches a ref the other wrote. `python/tests/e2e/test_compute_live.py` and `typescript/test/e2e/compute.e2e.ts` run beside them and check each calculation of `dfo.analysis` against the rows it read. Their card and pin tests need an account key in `DFO_API_KEY` and skip without one:
 
 ```bash
 export DFO_BASE_URL=https://<host>/v2 DFO_E2E_DIR=/tmp/dfo-refs
-uv run --directory python pytest -m live --no-cov -rs tests/e2e/test_journey.py
+uv run --directory python pytest -m live --no-cov -rs tests/e2e/test_journey.py tests/e2e/test_compute_live.py
 pnpm --dir typescript test:e2e
 ```
 

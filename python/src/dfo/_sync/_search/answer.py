@@ -11,7 +11,7 @@ complete, and raises `IncompleteAnswerError` before any build when it has a gap.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, NoReturn, override
 
@@ -217,8 +217,7 @@ class Answer:
         `choose(option)` picks in the only part that awaits a choice;
         `choose(option, part=part)` names the part. A part is named by its
         index or its variable text. An option is named by its index, its label, or its
-        line as `print(answer)` shows it, a candidate's with its source and unit; a key
-        is read without closing full stops.
+        line as `print(answer)` shows it; a key is read without closing full stops.
 
         A chosen candidate posts
         `{"base": <its dataset id>}`, which Search answers with that dataset's
@@ -345,7 +344,8 @@ class Answer:
         """Fetch the latest version of each of the answer's datasets.
 
         Several datasets stack into one table in the frame layout, with a `part`
-        column. Departures, skipped computations and Search's warnings above
+        column. The Dataset holds the departures, requested operations and
+        assumptions of the parts it fetches, as the answer states them. Departures, skipped computations and Search's warnings above
         `info` arrive as one `SearchWarning`. `window`, `entities` and `facets`
         narrow every dataset as `fetch` narrows one, and `currency` converts it.
 
@@ -462,11 +462,16 @@ class Answer:
             strict=strict,
             deadline=deadline,
         )
+        read = _display.answered(self.parts, self.gaps)
+        fetched = [part for index, part in enumerate(self.parts) if index in read]
         return replace(
             dataset,
             complete=not self.gaps,
             missing=saved_gaps(self.gaps),
             question=self.question,
+            departures=_joined(part.departures for part in fetched),
+            requested_operations=_joined(part.operations for part in fetched),
+            assumptions=_joined(part.assumptions for part in fetched),
         )
 
     def _incomplete_error(self) -> IncompleteAnswerError:
@@ -499,6 +504,11 @@ class Answer:
         if gap is None:
             raise client_error(CHOICE_INVALID, f"Part {key!r} already has a reading.")
         return gap
+
+
+def _joined[T](stated: Iterable[Sequence[T]]) -> tuple[T, ...]:
+    """What several parts state, in their order, equal items once."""
+    return tuple(dict.fromkeys(item for items in stated for item in items))
 
 
 def _gap(index: int, part: Part) -> Gap | None:

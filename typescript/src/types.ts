@@ -23,11 +23,7 @@ export type { CodeSearchOptions } from "./search/structured.ts";
 export type { RawRequestOptions } from "./client.ts";
 export type {
   Assumption,
-  AssumptionKind,
-  DeclinedReason,
   Departure,
-  DepartureCode,
-  NoDataReason,
   Notice,
   ParsedInput,
   RequestedOperation,

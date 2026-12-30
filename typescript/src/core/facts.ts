@@ -8,63 +8,10 @@
 /** How much a warning matters. */
 export type Severity = "info" | "warn" | "degraded";
 
-/** What Search filled in that the question left open. */
-export type AssumptionKind = "name_corrected" | "declared_default" | "open_role" | "place_scope";
-
-/** How a reading differs from what the question asked. */
-export type DepartureCode =
-  | "closest_match"
-  | "measure_not_applied"
-  | "codes_summed"
-  | "operation_not_applied"
-  | "breakdown_not_applied"
-  | "entity_unavailable"
-  | "member_unavailable"
-  | "year_unavailable"
-  | "modelled_values"
-  | "group_read_as_members"
-  | "whole_total_read"
-  | "whole_total_unpublished"
-  | "official_donors_read"
-  | "direction_discarded"
-  | "organisation_read_as_source"
-  | "direction_inferred"
-  | "organisation_read_as_party"
-  | "core_contribution_read"
-  | "dataset_defaulted"
-  | "scope_limited";
-
-/** Why a part has no data. */
-export type NoDataReason =
-  | "source_not_resolved"
-  | "source_ambiguous"
-  | "source_code_not_held"
-  | "source_code_ambiguous"
-  | "source_code_shares_variable"
-  | "entity_not_resolved"
-  | "entity_ambiguous"
-  | "entity_set_too_large"
-  | "entity_role_not_admitted"
-  | "variable_not_resolved"
-  | "role_not_resolved"
-  | "unit_not_resolved"
-  | "rate_coverage_gap"
-  | "no_matching_slice"
-  | "binding_mismatch"
-  | "denominator_not_available"
-  | "no_observations"
-  | "facet_not_available"
-  | "role_incompatible"
-  | "role_signature_incompatible"
-  | "qualifier_not_bound"
-  | "timed_out";
-
-/** Why Search declined a question. */
-export type DeclinedReason = "out_of_scope" | "requires_analysis";
-
 /** One thing Search filled in that the question left open, with the words it states for it. */
 export type Assumption = {
-  kind: AssumptionKind | (string & {});
+  /** Its code, such as `name_corrected`. */
+  kind: string;
   /** The binding whose edit replaces the assumption, such as `how:` and a property's dcid. */
   binding_ref: string;
   /** The words the assumption reads as, such as "official development assistance". */
@@ -75,7 +22,8 @@ export type Assumption = {
 
 /** One way a reading differs from what the question asked. */
 export type Departure = {
-  code: DepartureCode | (string & {});
+  /** Its code, such as `closest_match`. */
+  code: string;
   /** The binding whose edit clears the departure; null or absent when no edit does. */
   binding_ref?: string | null;
   /** What the question named, in its own words. */

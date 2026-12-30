@@ -14,20 +14,23 @@ answer = dfo.search("ODA from Germany to Nigeria")
 print(answer)
 data = answer.fetch()
 df = data.to_pandas()
-
-share = dfo.share(dfo.cards.line(data, title="German ODA to Nigeria"), latest=True)
-print(share.url)
 ```
 
 ```text
 Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
-https://developmentfinance.org/s/k3Qx8vTa
 ```
 
-`dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data.
+`dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. Publishing on `developmentfinance.org` needs an API key:
 
-The package imports as `dfo` and needs Python 3.12 or later. It works without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
+<!-- docs-check: skip: needs an account key -->
+
+```python
+share = dfo.share(dfo.cards.line(data, title="German ODA to Nigeria"), latest=True)
+print(share.url)  # https://developmentfinance.org/s/k3Qx8vTa
+```
+
+The package imports as `dfo` and needs Python 3.12 or later. Search and fetch work without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
 
 The client calls the API at `https://developmentfinance.org/v2`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script written for an earlier release has to change.
 
@@ -71,8 +74,8 @@ Some questions have more than one reading. "government education spending Kenya"
 ```text
 Answered 0 of 1 part of your question.
   missing  "government education spending": 2 readings
-    [0] Kenya's percent of total government expenditure on education, 1980 to 2025 · World Development Indicators
-    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators
+    [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators
   Choose: answer.choose(0).fetch()
 Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators.
 ```
@@ -320,7 +323,7 @@ Given a URL or an id, `unshare` withdraws the page alone, and its copies stay pu
 1. Call `unshare` with the URL.
 1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
 
-When `share` fails after it has made copies, the error names the ids the client knows. If any attempt at a create got no reply, a reply the client could not read, or a server error, DFO may hold a copy or page whose id the client never saw, whatever the last attempt answered. The error then says so. When `replace` or `snapshot` may have changed its page, the error names the page, so read it before you withdraw a copy. A create refused with a problem that carries `current` means DFO stored the component but could not draw it, so the client counts that create as one that may have landed, and a `share` that then fails says DFO may hold a copy whose id the client never saw. A component made with a key or guest token is listed at `GET /v2/components?owner=me` and withdrawn with the same credential, or with the account's key once a guest's components have moved to an account. One made without either has no owner and cannot be withdrawn. When an async `share` is cancelled, the `CancelledError` carries the same text as a note. `asyncio.timeout` raises a `TimeoutError` with that exception as its `__cause__`. Before you withdraw copies, check that no page shows them, since DFO may have published the page before the error.
+When `share` fails after it has made copies, the error names the ids the client knows. If any attempt at a create got no reply, a reply the client could not read, or a server error, DFO may hold a copy or page whose id the client never saw, whatever the last attempt answered. The error then says so. When `replace` or `snapshot` may have changed its page, the error names the page, so read it before you withdraw a copy. A create refused with a problem that carries `current` means DFO stored the component but could not draw it, so the client counts that create as one that may have landed, and a `share` that then fails says DFO may hold a copy whose id the client never saw. A component made with a key or guest token is listed at `GET /v2/components?owner=me` and withdrawn with the same credential, or with the account's key once a guest's components have moved to an account. When an async `share` is cancelled, the `CancelledError` carries the same text as a note. `asyncio.timeout` raises a `TimeoutError` with that exception as its `__cause__`. Before you withdraw copies, check that no page shows them, since DFO may have published the page before the error.
 
 A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
 

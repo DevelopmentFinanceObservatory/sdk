@@ -323,20 +323,20 @@ class Option:
 class Candidate:
     """One reading of a part that has several.
 
-    `label`, `unit` and `source` split the sentence. The label is its heading, and
-    the unit and source come from its byline. Choose it with `answer.choose`, or
-    fetch its spec alone with `dfo.fetch(candidate.spec)`.
+    Choose it with `answer.choose`, or fetch its spec alone with
+    `dfo.fetch(candidate.spec)`.
 
     Attributes:
         spec: The reading.
         sentence: Search's sentence for the reading.
-        label: The sentence's heading, which tells the readings apart.
-        source: The provenance the reading draws on.
-        unit: The unit as the byline words it, such as "Current US dollars"; None
-            when the byline names no unit.
-        raw: The server's spec object, decoded and untouched.
-        assumptions: What Search assumed for this reading, from the part's
-            `reading_assumptions`.
+        label: What tells the readings apart, which is the sentence. In a gap a
+            file saved from `/api/v1` holds, the sentence's heading.
+        source: The provenance the reading draws on, in a gap a file saved from
+            `/api/v1` holds; None otherwise.
+        unit: The unit, in a gap a file saved from `/api/v1` holds; None
+            otherwise.
+        raw: The server's object for the reading, decoded and untouched.
+        assumptions: What Search assumed for this reading.
         reason: Why the answer offers the reading, such as `nominated`; None when
             it gives no reason.
         warnings: The warnings the answer states on this reading alone, such as
@@ -828,8 +828,8 @@ def shown_text(text: str, /) -> str:
 
 def option_line(option: Candidate | Option, /) -> str:
     """A choice as an answer prints it: a candidate's label, its sentence standing
-    in for a missing one, then its source and unit, joined by ` · `; or a place
-    or source option's label. Each piece is on one line, the label in
+    in for a missing one, then the source and unit it has, joined by ` · `; or a
+    place or source option's label. Each piece is on one line, the label in
     `shown_text`'s form."""
     if isinstance(option, Option):
         return shown_text(option.label)

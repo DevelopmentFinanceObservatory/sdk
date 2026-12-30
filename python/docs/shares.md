@@ -4,7 +4,7 @@
 
 Cards and shares are public. Anyone with a share's link sees its page and can download the data behind each card from its data URLs, with no key. Share only data you would publish.
 
-A card or share belongs to the account key that made it, and only that key can change it or take it down. One made without a key has no owner, so it stays as it is. Store a key with `dfo auth login`, as [Keys and credentials](keys.md) shows, before you publish something you want to change later.
+Publishing on `developmentfinance.org` needs an API key, so store one with `dfo auth login` first, as [Keys and credentials](keys.md) shows. A card or share belongs to the account key that made it, and only that key can change it or take it down.
 
 The blocks on this page run in order, as cells of one notebook.
 
@@ -19,6 +19,8 @@ Share(live https://developmentfinance.org/s/k3Qx8vTa, 2 slots, revision 1)
 https://developmentfinance.org/s/k3Qx8vTa
 https://developmentfinance.org/embed/k3Qx8vTa
 ```
+
+<!-- docs-check: skip: needs an account key -->
 
 ```python
 import dfo
@@ -101,6 +103,8 @@ print(share)
 ## Get what a share showed on a date
 
 `dfo.fetch(share)` returns the Dataset a slot shows now, `dfo.history(share)` lists what each slot has served, and `dfo.fetch(share, as_of=...)` returns what a slot showed on a past date. Pass `slot=` when the share has more than one:
+
+<!-- docs-check: skip: needs the key that made the share -->
 
 ```python
 import datetime

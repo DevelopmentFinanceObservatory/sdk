@@ -139,25 +139,29 @@ function matchesFault(body: Readonly<Record<string, unknown>>, count: number): F
     }
     const { node, choices } = item;
     const fault =
-      (node === undefined ? null : nodeFault(node, `${pointer}/node`)) ??
+      (node == null ? null : nodeFault(node, `${pointer}/node`)) ??
       (choices === undefined ? null : nodesFault(list(choices), `${pointer}/choices`));
     if (fault !== null) return fault;
   }
   return null;
 }
 
-/** The fault of a page of members read with the token `asked`, or null. A page whose next token is
- *  its own would be read without end. */
+/** The fault of a page of members, or null. A next token among those already `asked` would have
+ *  the pages read without end. */
 function membersFault(
   body: Readonly<Record<string, unknown>>,
-  asked: string | undefined,
+  asked: ReadonlySet<string>,
 ): Fault | null {
   const items = body["items"];
   if (!Array.isArray(items)) {
     return { detail: "The page of members lists no items.", pointer: "/items" };
   }
-  if (asked !== undefined && body["next_page_token"] === asked) {
-    return { detail: "The page of members names itself as the next.", pointer: "/next_page_token" };
+  const next = text(body["next_page_token"]);
+  if (next !== null && asked.has(next)) {
+    return {
+      detail: "The page of members names a page already read as the next.",
+      pointer: "/next_page_token",
+    };
   }
   return nodesFault(items, "/items", ["id", "label"]);
 }
@@ -362,8 +366,9 @@ export class Lookup {
     const gaps = new Set<string>();
     let count: number | null = null;
     let token: string | undefined;
+    const asked = new Set<string>();
     do {
-      const asked = token;
+      if (token !== undefined) asked.add(token);
       const body = await this.#read(
         `${NODE_PATH}/members`,
         [
@@ -372,7 +377,7 @@ export class Lookup {
           ["as_of", asOf],
           ["projection", projection],
           ["page_size", String(MEMBERS_PAGE)],
-          ["page_token", asked],
+          ["page_token", token],
         ],
         wait,
         (read) => membersFault(read, asked),

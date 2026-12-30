@@ -8,11 +8,10 @@ and hashing. `str()` gives the one line a person reads, such as
 name. A line holds at most `LINE_MAX` characters.
 """
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, override
 
-from dfo._core.parse import require_members
+from dfo._core.parse import require_members, violation
 from dfo._core.text import single_line
 from dfo._core.types import Wire, clipped, counted
 
@@ -233,13 +232,19 @@ def read_node(value: object, pointer: str = "") -> Node:
     )
 
 
-def read_matches(body: Wire) -> list[Match]:
-    """One match per name a lookup's response holds, in the order asked.
+def read_matches(body: Wire, count: int) -> list[Match]:
+    """One match for each of the `count` names a lookup asked, in their order.
 
     Raises:
-        ContractError: A result lacks its `name` or `status` string, or a node
+        ContractError: The response holds another number of results, a result lacks its `name` or `status` string, or a node
             lacks what `read_node` reads (`contract_violation`).
     """
+    if len(body["items"]) != count:
+        raise violation(
+            f"the lookup of {counted(count, 'name')} lists "
+            f"{counted(len(body['items']), 'result')}",
+            pointer="/items",
+        )
     found = []
     for index, value in _objects(body["items"]):
         pointer = f"/items/{index}"
@@ -255,9 +260,7 @@ def read_matches(body: Wire) -> list[Match]:
             Match(
                 result["name"],
                 result["status"],
-                read_node(node, f"{pointer}/node")
-                if isinstance(node, Mapping)
-                else None,
+                None if node is None else read_node(node, f"{pointer}/node"),
                 choices,
                 result,
             )

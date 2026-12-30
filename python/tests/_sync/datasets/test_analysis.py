@@ -164,6 +164,31 @@ def test_a_refusal_names_the_call_it_points_at(
     assert named is None or named in str(error)
 
 
+@pytest.mark.parametrize("pointer", ["/derive", "/derive/steps/0"])
+def test_an_error_keeps_the_cause_it_was_raised_with(
+    pointer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hinted copy names the refusal as its cause. Any other error is raised as it
+    was, with its own cause."""
+    cause = OSError("reset")
+    refused = DfoError(
+        "refused", code="derive_step_invalid", problem={"pointer": pointer}
+    )
+
+    def refuse(*args: object, **kwargs: object) -> str:
+        raise refused from cause
+
+    monkeypatch.setattr("dfo._sync._datasets.resolve.stored_edit", refuse)
+    with client(DeriveServer()) as api:
+        with pytest.raises(DfoError) as caught:
+            api.fetch(analysis.rank(DATASET))
+    assert refused.__cause__ is cause
+    if pointer == "/derive":
+        assert caught.value is refused
+    else:
+        assert caught.value.__cause__ is refused
+
+
 @pytest.mark.parametrize(
     "options",
     [

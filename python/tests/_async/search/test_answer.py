@@ -6,10 +6,12 @@ Bodies come from `tests/data-v2/`, some with members the contract allows added.
 so the sync answer passes the same tests.
 """
 
+import copy
 import json
 import types
 import warnings
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -25,7 +27,8 @@ from dfo._core.errors import (
     message_of,
 )
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
-from dfo._core.types import CandidatesPart
+from dfo._core.types import Assumption, CandidatesPart, RequestedOperation
+from dfo._datasets.bundle import load as load_saved
 from dfo._http.transport import AsyncTransport, Session
 from dfo._search.answer import AsyncAnswer
 from dfo._search.search import search
@@ -582,6 +585,54 @@ async def test_differences_from_the_question_arrive_as_one_search_warning() -> N
         await answer.fetch(strict="no")  # ty: ignore[invalid-argument-type]
     assert refused.value.code == "invalid_argument"
     assert len(server.fetched()) == 1
+
+
+async def test_a_dataset_keeps_what_its_parts_state_of_the_question(
+    tmp_path: Path,
+) -> None:
+    """The parts fetched, each fact once, and nothing of a part left out."""
+    ranked = load("search-top5.json")["parts"][0]
+    ranked["assumptions"] = [
+        {"code": "declared_default", "about": "how:x", "detail": "grants"},
+        {
+            "code": "expanded_to_children",
+            "value": [{"id": "Purpose/110", "label": "Education"}],
+        },
+    ]
+    second = copy.deepcopy(ranked)
+    second["dataset"]["id"] = second["dataset"]["id"][:-1] + "0"
+    second["steps"] = [{"verb": "forecast", "phrase": "by 2050", "period": 2050}]
+    left_out = load("search-two-parts-candidates.json")["parts"][1]
+    left_out["steps"] = [{"verb": "explain", "phrase": "why"}]
+    left_out["assumptions"] = [{"code": "open_role", "detail": "unread"}]
+    left_out["departures"] = [{"code": "closest_match", "detail": "unread"}]
+    wire = load("search-top5.json")
+    wire["parts"] = [ranked, {**second, "index": 1}, {**left_out, "index": 2}]
+    wire["status"] = "mixed"
+
+    answer, _ = await ask("top 5 donors", wire)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SearchWarning)
+        data = await answer.fetch(partial=True)
+
+    assert data.requested_operations == (
+        RequestedOperation("rank", "top 5 donors", "origin"),
+        RequestedOperation("forecast", "by 2050", target_year=2050),
+    )
+    (departure,) = data.departures
+    assert (departure.code, departure.asked) == (
+        "operation_not_applied",
+        "top 5 donors",
+    )
+    assert data.assumptions == (
+        Assumption("declared_default", "how:x", "grants"),
+        Assumption("expanded_to_children", "", "", ("Purpose/110",)),
+    )
+    data.save(tmp_path / "saved.parquet")
+    saved = load_saved(tmp_path / "saved.parquet")
+    assert saved.requested_operations == data.requested_operations
+    assert saved.departures == data.departures
+    assert saved.assumptions == data.assumptions
 
 
 async def test_an_answer_holds_no_data_methods() -> None:

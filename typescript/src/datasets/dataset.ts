@@ -367,9 +367,15 @@ function servedRetention(manifest: Readonly<Record<string, unknown>>): Retention
   };
 }
 
-/** What `Dataset.create` reads beside its members: the parts a partial fetch left out, the
- *  question and the fetch time. */
-type DatasetOptions = {
+/** What an answer states of the readings a dataset holds. */
+export type AnswerStatements = Pick<
+  DatasetState,
+  "departures" | "requestedOperations" | "assumptions"
+>;
+
+/** What `Dataset.create` reads beside its members: the parts a partial fetch left out, what the
+ *  answer states of the rest, the question and the fetch time. */
+type DatasetOptions = Partial<AnswerStatements> & {
   readonly missing?: readonly Gap[];
   /** The question the dataset answers, when it came from an answer. */
   readonly question?: string | null;
@@ -434,9 +440,9 @@ function stateOf(members: readonly MemberInput[], options: DatasetOptions): Data
     members: Object.freeze(built),
     citation: mergeCitations(built.map((member) => member.citation)),
     warnings: Object.freeze(warningsOf(manifests)),
-    departures: [],
-    requestedOperations: [],
-    assumptions: [],
+    departures: options.departures ?? [],
+    requestedOperations: options.requestedOperations ?? [],
+    assumptions: options.assumptions ?? [],
     complete: missing.length === 0,
     missing,
     layout: "frame",
@@ -508,11 +514,14 @@ export class Dataset {
   readonly citation: Citation;
   /** The datasets surface's warnings about the members' data. */
   readonly warnings: readonly Notice[];
-  /** How the readings differ from the question. */
+  /** How the readings differ from the question, from the parts `answer.fetch()` fetched; empty
+   *  for any other fetch. */
   readonly departures: readonly Departure[];
-  /** Computations the question asked for, which the data leaves to the caller. */
+  /** Computations the question asked for, which the data leaves to the caller, from the parts
+   *  `answer.fetch()` fetched; empty for any other fetch. */
   readonly requestedOperations: readonly RequestedOperation[];
-  /** What Search assumed to read the question, as the answer parts' sentences state it. */
+  /** What Search assumed to read the question, from the parts `answer.fetch()` fetched; empty for
+   *  any other fetch. */
   readonly assumptions: readonly Assumption[];
   /** Whether every part of the question has a member. */
   readonly complete: boolean;

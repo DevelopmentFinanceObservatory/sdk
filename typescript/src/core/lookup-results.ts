@@ -115,11 +115,13 @@ export class Match {
   /** @internal Matches come from `client.lookup.resolve`. */
   constructor(item: NameLookup["items"][number]) {
     // The result of a status this release does not know can hold either.
-    const { node, choices }: { readonly node?: WireNode; readonly choices?: readonly WireNode[] } =
-      item;
+    const {
+      node,
+      choices,
+    }: { readonly node?: WireNode | null; readonly choices?: readonly WireNode[] } = item;
     this.name = item.name;
     this.status = item.status;
-    this.node = node === undefined ? null : new Node(node);
+    this.node = node == null ? null : new Node(node);
     this.choices = Object.freeze((choices ?? []).map((choice) => new Node(choice)));
     this.raw = item;
     Object.freeze(this);
