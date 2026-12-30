@@ -69,6 +69,7 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
             "severity": _text(warning.get("severity")) or "",
             "message": _text(warning.get("detail")) or "",
             "spec_id": _text(_object(warning.get("dataset")).get("id")),
+            "params": _object(warning.get("params")),
         }
         for warning in map(_object, _list(facts.get("warnings")))
     ]

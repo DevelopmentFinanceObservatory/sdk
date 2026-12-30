@@ -15,7 +15,7 @@ from dfo._core.errors import (
     SearchWarning,
     SeriesLeftOutWarning,
 )
-from dfo._core.lookup_results import Code
+from dfo._core.lookup_results import Code, Match, Members, Node, NodeMember
 from dfo._core.parse import parse_part
 from dfo._core.periods import latest_year
 from dfo._core.raw_response import RawResponse
@@ -39,6 +39,7 @@ from dfo._core.types import (
     UnknownPart,
     UnsupportedPart,
 )
+from dfo._datasets.analysis import rank
 from dfo._datasets.bundle import BundleLimits
 from dfo._datasets.cards import AsyncCards
 from dfo._datasets.dataset import Dataset, LeftOutSeries, LeftOutStep, build_dataset
@@ -98,6 +99,7 @@ def _ref_member() -> object:
     return _dataset().ref.members[0]
 
 
+_KENYA = Node("country/KEN", "place", "Kenya", "base")
 _OPTION = Option("Congo [DRC]", ("Congo",), {})
 
 
@@ -232,15 +234,62 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     (
         "lookup",
         _lookup,
-        "<Lookup: error_code(code), stat_vars()>",
+        "<Lookup: resolve(*names), node(id), members(id), error_code(code), "
+        "stat_vars()>",
         True,
     ),
     (
         "async-lookup",
         _async_lookup,
-        "<AsyncLookup: error_code(code), stat_vars()>",
+        "<AsyncLookup: resolve(*names), node(id), members(id), error_code(code), "
+        "stat_vars()>",
         True,
     ),
+    ("node", lambda: _KENYA, "Node(Kenya  country/KEN  (place))", True),
+    (
+        "match-found",
+        lambda: Match("kenya", "found", _KENYA),
+        "Match(kenya -> Kenya  country/KEN  (place))",
+        True,
+    ),
+    (
+        "match-ambiguous",
+        lambda: Match(LONG, "ambiguous", None, (_KENYA,) * 5),
+        "Match(Kenya's percent of total government exp… -> ambiguous: "
+        "Kenya  country/KEN | Kenya  country/KEN | Kenya  country/KEN | +2 more)",
+        True,
+    ),
+    (
+        "match-not-held",
+        lambda: Match("Atlantis", "not_held"),
+        "Match(Atlantis -> not held)",
+        True,
+    ),
+    (
+        "match-not-held-with-its-node",
+        lambda: Match("Kenya", "not_held", _KENYA),
+        "Match(Kenya -> not held: Kenya  country/KEN  (place))",
+        True,
+    ),
+    (
+        "node-member",
+        lambda: NodeMember("Purpose/11220", "Primary education", "11220"),
+        "NodeMember(Primary education  Purpose/11220  code 11220)",
+        True,
+    ),
+    (
+        "members",
+        lambda: Members((NodeMember("a", "A"),), 1200, ("dates_not_held",)),
+        "Members(1 of 1200 members; gaps: dates_not_held)",
+        True,
+    ),
+    (
+        "members-all",
+        lambda: Members((NodeMember("a", "A"),)),
+        "Members(1 member)",
+        True,
+    ),
+    ("recipe", lambda: rank(SPEC_ID), f"rank({SPEC_ID})", True),
     ("code-undefined", lambda: Code("x_y", None, {}), "Code(x_y)", True),
     (
         "code",

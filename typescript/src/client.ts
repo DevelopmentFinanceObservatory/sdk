@@ -28,6 +28,7 @@ import type {
   CallOptions,
   DatasetIdFetchOptions,
   FetchOptions,
+  RecipeFetchOptions,
   RefFetchOptions,
   ShareFetchOptions,
   SpecFetchOptions,
@@ -35,6 +36,7 @@ import type {
 import type { ApiKeyOption } from "./config/keys.ts";
 import { Lookup } from "./search/lookups.ts";
 import type { LookupOptions } from "./search/lookups.ts";
+import type { Recipe } from "./datasets/recipe.ts";
 import type { DatasetRef, DerivedRefMember, RefMember, Spec } from "./core/ref.ts";
 import { search } from "./search/search.ts";
 import type { CodeSearchOptions } from "./search/structured.ts";
@@ -133,7 +135,8 @@ let adopting: Transport | undefined;
  * `withOptions` copies share.
  */
 export class Client {
-  /** A code's registry entry, and the StatVars Search serves. */
+  /** Names to graph nodes, a node by its id, a node's members, a code's registry entry, and the
+   *  StatVars Search serves. */
   readonly lookup: Lookup;
   /** Charts, tables, headline numbers and source notes DFO stores and draws: `line`, `bar`,
    *  `table`, `stat` and `source`, each from one Dataset or ref. */
@@ -256,9 +259,14 @@ export class Client {
    * `strict`, `timeout` and `signal`, and refuses the options that narrow a dataset and
    * `latest: true`; `client.history(share)` lists what each slot showed.
    *
+   * A `Recipe`, which the functions of `analysis` make, is stored as a dataset of its own and
+   * fetched: `client.fetch(analysis.rank(id, { limit: 5 }))`. Fetching it again reads the newest
+   * data of its inputs, and fetching the result's `ref` the same version. It takes `strict`,
+   * `timeout` and `signal`.
+   *
    * Each target has its own options type, so a type checker refuses an option the target does
-   * not take: `SpecFetchOptions`, `DatasetIdFetchOptions`, `RefFetchOptions` and
-   * `ShareFetchOptions`. A target whose kind is known only at run time takes the options every
+   * not take: `SpecFetchOptions`, `DatasetIdFetchOptions`, `RefFetchOptions`,
+   * `RecipeFetchOptions` and `ShareFetchOptions`. A target whose kind is known only at run time takes the options every
    * target shares: `signal`, `timeout` and `strict`.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `FetchOptions` or one its target
@@ -270,7 +278,8 @@ export class Client {
    * @throws {NotFoundError} DFO does not know the dataset or the share.
    * @throws {VersionUnavailableError} A version can no longer be fetched.
    * @throws {InvalidRequestError} The server refused the edit, such as a role the dataset does
-   *   not take, or a conversion it has no rates for (`rate_coverage_gap`).
+   *   not take, or a conversion it has no rates for (`rate_coverage_gap`); or a step of a recipe
+   *   (`derive_step_invalid`), whose reason is `error.problem.cause`.
    * @throws {DataWarning} `strict` is true and a version carries a warning above `info`.
    * @throws {DfoTimeoutError} The call's `timeout`, or else the client's, passed
    *   (`deadline_exceeded`). The build carries on.
@@ -278,17 +287,18 @@ export class Client {
    */
   fetch(target: Spec, options?: SpecFetchOptions): Promise<Dataset>;
   fetch(target: DatasetRef, options?: RefFetchOptions): Promise<Dataset>;
+  fetch(target: Recipe, options?: RecipeFetchOptions): Promise<Dataset>;
   fetch(target: Share | ShareUrl, options?: ShareFetchOptions): Promise<Dataset>;
   fetch(
     target: `spec_${string}` | `ops_${string}`,
     options?: DatasetIdFetchOptions,
   ): Promise<Dataset>;
   fetch(
-    target: Spec | DatasetRef | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
+    target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
     options?: Pick<CallOptions, "signal" | "timeout" | "strict">,
   ): Promise<Dataset>;
   async fetch(
-    target: Spec | DatasetRef | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
+    target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
     options: FetchOptions = {},
   ): Promise<Dataset> {
     return fetchDataset(this.#transport, target, options);

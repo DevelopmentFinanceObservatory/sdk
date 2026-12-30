@@ -10,7 +10,9 @@ import type { Conversion } from "./convert.ts";
 import { capped, clientError, InvalidRequestError } from "../core/errors.ts";
 import type { ClientErrorCode } from "../core/errors.ts";
 import { manifestWarningsOf } from "../core/parse.ts";
-import type { Spec } from "../core/ref.ts";
+import { Match, Node, NodeMember } from "../core/lookup-results.ts";
+import { isVersionMember } from "../core/ref.ts";
+import type { DatasetRef, Spec, VersionRefMember } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 import { DataWarning } from "../core/warnings.ts";
 import { isRecord, present } from "../core/json.ts";
@@ -19,16 +21,21 @@ import { declareOptions } from "../core/options.ts";
 /** A year range, or every year, or the latest year. */
 export type Window = "all" | "latest" | readonly [startYear: number, endYear: number];
 
+/** A place, party or code: its id, such as `country/KEN`, or what `client.lookup` returned for it,
+ *  a `Node`, a `NodeMember` or a `Match` whose status is `found`. */
+export type Dcid = string | Node | NodeMember | Match;
+
 /** How a fetch narrows a dataset. The server stores a narrowed dataset under its own `spec_id`. */
 export type Narrowing = {
   /** The years, from 1000 to 2200. Null or undefined reads as unset, which keeps the dataset's
    *  own. */
   window?: Window | null | undefined;
   /** Roles to rebind under their `specRoles` keys, as `{ place: ["country/KEN"] }` or
-   *  `{ origin: ["country/FRA"] }`, each dcid read without surrounding white space. null unbinds
+   *  `{ origin: ["country/FRA"] }`, each dcid read without surrounding white space, or as the
+   *  `Node`, `NodeMember` or `found` `Match` that `client.lookup` returned. null unbinds
    *  a role. Every role the dataset binds and this leaves out keeps its dcids, so `{}` narrows
    *  nothing, as do null and undefined. */
-  entities?: Readonly<Record<string, readonly string[] | null>> | null | undefined;
+  entities?: Readonly<Record<string, readonly Dcid[] | null>> | null | undefined;
   /** Facet axes (`provenance`, `measurementMethod`, `unit`) bound to a reference. null binds
    *  the facets that declare no value on the axis. `{}` narrows nothing, as do null and
    *  undefined. */
@@ -70,6 +77,9 @@ export type RefFetchOptions = Omit<CallOptions, "partyTotals"> & {
    *  the ref names. */
   latest?: boolean;
 };
+
+/** The options a recipe takes. */
+export type RecipeFetchOptions = Pick<CallOptions, "signal" | "timeout" | "strict">;
 
 /** The options a share, or its URL, takes. */
 export type ShareFetchOptions = Omit<CallOptions, "partyTotals"> & {
@@ -183,11 +193,52 @@ function described(value: unknown): string {
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
 /** A role's dcids, each without surrounding white space, which no dcid holds; undefined unless
- *  the value is a non-empty list of strings that are not empty once trimmed. */
-export function dcidsOf(value: unknown): readonly string[] | undefined {
+ *  the value is a non-empty list of strings that are not empty once trimmed, or of what
+ *  `client.lookup` returned. `argument` names the list in a refusal. */
+export function dcidsOf(value: unknown, argument: string): readonly string[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
-  const dcids = value.map((dcid: unknown) => (typeof dcid === "string" ? dcid.trim() : ""));
+  const dcids = value.map((item: unknown) => {
+    const dcid = dcidOf(item, argument);
+    return typeof dcid === "string" ? dcid.trim() : "";
+  });
   return dcids.every(isText) ? dcids : undefined;
+}
+
+/**
+ * The id a value from `client.lookup` names; any other value as it is, for its reader to check.
+ *
+ * @throws {InvalidRequestError} A `Match` whose status is not `found` (`invalid_argument`). The
+ *   message names `argument`, the name, and the ids an ambiguous one can mean.
+ */
+export function dcidOf(value: unknown, argument: string): unknown {
+  if (value instanceof Node || value instanceof NodeMember) return value.id;
+  if (!(value instanceof Match)) return value;
+  if (value.status === "found" && value.node !== null) return value.node.id;
+  const fix =
+    value.choices.length > 0
+      ? `pass the id you mean: ${value.choices.map((choice) => choice.id).join(", ")}`
+      : "look up another name, or pass an id";
+  throw invalid(
+    `${argument} holds a match that names no one node: ${JSON.stringify(value.name)} is ` +
+      `${value.status.replaceAll("_", " ")}; ${fix}.`,
+  );
+}
+
+/**
+ * The version members of `ref`.
+ *
+ * @throws {InvalidRequestError} A member was fetched from `/api/v1` (`invalid_argument`).
+ */
+export function versionsOf(ref: DatasetRef): VersionRefMember[] {
+  return ref.members.map((member) => {
+    if (isVersionMember(member)) return member;
+    const id = member.spec.spec_id;
+    throw invalid(
+      `The ref names ${id} at ${member.contentVersion}, fetched from /api/v1, an API DFO no ` +
+        "longer serves. The file data.save wrote still opens with load. For the newest version, " +
+        `fetch the member's id: client.fetch(${JSON.stringify(id)}).`,
+    );
+  });
 }
 
 /** The facets' `scope`, each axis bound to its reference.

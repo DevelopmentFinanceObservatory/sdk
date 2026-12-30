@@ -14,7 +14,7 @@ import { latestYear } from "../src/core/periods.ts";
 import { RawResponse, Transport } from "../src/http/transport.ts";
 import { answerFromV2Body } from "../src/search/answer-v2.ts";
 import { Answer, SearchWarning } from "../src/search/answer.ts";
-import { Code } from "../src/search/lookup-results.ts";
+import { Code, Match, Members, Node, NodeMember } from "../src/core/lookup-results.ts";
 import { StatVar, StatVars } from "../src/search/stat-vars.ts";
 import { FLOWS, member } from "./datasets.ts";
 import { mockFetch, recordedV2 } from "./support.ts";
@@ -65,6 +65,14 @@ const shareOf = (url: ShareUrl): Share =>
     latest: true,
   });
 
+const KENYA = { id: "country/KEN", kind: "place", label: "Kenya", origin: "base" } as const;
+const HEALTH = new NodeMember({
+  id: "purpose/12220",
+  label: "Basic health care",
+  code: "12220",
+  parent: null,
+});
+
 const ROWS: [string, () => { toString(): string }, string, boolean][] = [
   [
     "answer",
@@ -74,7 +82,38 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
   ],
   ["dataset", () => dataset, "<Dataset Germany's gross ODA disbursements to Nigeria.\n", false],
   ["dataset-ref", () => dataset.ref, `DatasetRef(1 member: ${SPEC_ID} at ${VERSION}, exact)`, true],
-  ["lookup", () => client.lookup, "<Lookup: errorCode(code), statVars()>", true],
+  [
+    "lookup",
+    () => client.lookup,
+    "<Lookup: resolve(names), node(id), members(id), errorCode(code), statVars()>",
+    true,
+  ],
+  ["node", () => new Node(KENYA), "Kenya  country/KEN  (place)", true],
+  [
+    "match-found",
+    () => new Match({ name: "Kenya", status: "found", node: KENYA }),
+    "Kenya -> Kenya  country/KEN  (place)",
+    true,
+  ],
+  [
+    "match-ambiguous",
+    () => new Match({ name: "Congo", status: "ambiguous", choices: Array(5).fill(KENYA) as [] }),
+    `Congo -> ambiguous: ${Array(3).fill("Kenya  country/KEN").join(" | ")} | +2 more`,
+    true,
+  ],
+  [
+    "match-not-held",
+    () => new Match({ name: "Germny", status: "not_held" }),
+    "Germny -> not held",
+    true,
+  ],
+  ["node-member", () => HEALTH, "Basic health care  purpose/12220  code 12220", true],
+  [
+    "members",
+    () => new Members({ items: [HEALTH], count: 54, gaps: ["label"] }),
+    "1 of 54 members; gaps: label",
+    true,
+  ],
   [
     "code",
     () =>

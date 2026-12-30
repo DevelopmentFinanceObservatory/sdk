@@ -11,20 +11,33 @@ import pytest
 import release_preflight
 from release_preflight import (
     DONOR,
+    DONOR_KIND,
     RECIPIENT,
     PreflightError,
     check_deployment,
     check_follow,
-    check_rank_per,
+    check_names,
+    check_partitioned_rank,
+    check_party_totals,
+    check_share,
     on_origin,
     request_headers,
 )
 from sync_contract import FetchError
 
 import dfo
-from dfo._core.parse import parse_parts
-from dfo.types import DefinitePart, NoDataPart, Part, PartSource
-from tests._data import load
+from dfo import DatasetRef, Spec
+from dfo.errors import NotFoundError
+from dfo.types import (
+    DefinitePart,
+    Match,
+    NoDataPart,
+    Node,
+    Part,
+    PartSource,
+    Recipe,
+    VersionRefMember,
+)
 
 TOKEN = {"X-Serverless-Authorization": "Bearer id-token"}
 
@@ -42,16 +55,19 @@ def test_a_redirect_off_the_api_origin_carries_no_id_token() -> None:
             )
         return httpx2.Response(200, content=b"bytes")
 
-    hook = on_origin(httpx2.URL("https://api.example/api"), TOKEN)
+    hook = on_origin(httpx2.URL("https://api.example/v2"), TOKEN)
     with httpx2.Client(
         transport=httpx2.MockTransport(answer),
         headers=TOKEN,
         follow_redirects=True,
         event_hooks={"request": [hook]},
     ) as http:
-        http.get("https://api.example/api/datasets/spec_a/cv_a/file")
+        http.get("https://api.example/v2/datasets/spec_a/versions/cv_a/data")
     assert seen == [
-        ("https://api.example/api/datasets/spec_a/cv_a/file", "Bearer id-token"),
+        (
+            "https://api.example/v2/datasets/spec_a/versions/cv_a/data",
+            "Bearer id-token",
+        ),
         ("https://storage.example/file?sig=1", None),
     ]
 
@@ -70,7 +86,7 @@ def test_every_request_names_the_release_check_and_the_sdk_version() -> None:
         with httpx2.Client(
             transport=httpx2.MockTransport(answer), headers=headers
         ) as http:
-            http.get("https://api.example/api")
+            http.get("https://api.example/v2")
     assert seen == [expected, expected]
 
 
@@ -92,32 +108,31 @@ def frame(totals: dict[str, dict[str, float]]) -> pa.Table:
 
 
 class Result:
+    """A dataset of `table`, named by an exact version as a fetched one is."""
+
+    ref = DatasetRef((VersionRefMember("spec_" + "a" * 32, "cv_" + "1" * 32),))
+
     def __init__(self, table: pa.Table) -> None:
         self.table = table
+
+    def __len__(self) -> int:
+        return self.table.num_rows
 
     def to_arrow(self) -> pa.Table:
         return self.table
 
 
-class Client:
+def ranking(data: pa.Table, *, partitioned: pa.Table) -> SimpleNamespace:
     """A client whose control rank returns two rows and whose partitioned rank
     returns `partitioned`."""
 
-    def __init__(self, data: pa.Table, *, partitioned: pa.Table) -> None:
-        self.data = data
-        self.partitioned = partitioned
-        self.analysis = self
+    def fetch(recipe: Recipe) -> Result:
+        *_, rank = recipe.derive()["steps"]
+        assert (rank["op"], rank["period"], rank["limit"]) == ("rank", 2023, 2)
+        return Result(partitioned if "partition_by" in rank else data.slice(0, 2))
 
-    def search(self, _question: str) -> "Client":
-        return self
-
-    def fetch(self) -> Result:
-        return Result(self.data)
-
-    def rank(self, _data: Result, **arguments: object) -> Result:
-        if "per" in arguments:
-            return Result(self.partitioned)
-        return Result(self.data.slice(0, 2))
+    answer = SimpleNamespace(fetch=lambda **_options: Result(data))
+    return SimpleNamespace(search=lambda _question: answer, fetch=fetch)
 
 
 THREE_BY_THREE = {
@@ -133,7 +148,8 @@ TOP_TWO = {
 
 
 def run(data: dict[str, dict[str, float]], kept: dict[str, dict[str, float]]) -> None:
-    check_rank_per(Client(frame(data), partitioned=frame(kept)))  # type: ignore[arg-type]
+    client = ranking(frame(data), partitioned=frame(kept))
+    check_partitioned_rank(client)  # type: ignore[arg-type]
 
 
 def test_a_server_that_ignores_the_limit_fails_the_partitioned_rank_check() -> None:
@@ -182,7 +198,6 @@ def _row(key: str, *, current: bool) -> PartSource:
         kind="equivalent",
         status="offered",
         current=current,
-        request=None if current else {"query": "q"},
     )
 
 
@@ -193,8 +208,7 @@ def _answer(trace: str, parts: tuple[Part, ...]) -> SimpleNamespace:
 def _following(parts: str) -> SimpleNamespace:
     """A client whose search offers source `b` on part 0. `parts` names what
     following `b` answers: `definite`, `no_data` or `none`."""
-    (definite,) = parse_parts(load("search-1.json"))
-    assert isinstance(definite, DefinitePart)
+    definite = DefinitePart(status="definite", spec=Spec("spec_" + "a" * 32, {}))
     was_a = (_row("a", current=True), _row("b", current=False))
     now_b = (_row("a", current=False), _row("b", current=True))
     followed: tuple[Part, ...] = {
@@ -219,37 +233,106 @@ def test_a_followed_answer_without_a_reading_fails(parts: str, says: str) -> Non
         check_follow(_following(parts))  # type: ignore[arg-type]
 
 
+def _totalled(kinds: dict[str, str], *, left_out: set[str]) -> SimpleNamespace:
+    """A client that serves `kinds`, a kind per donor, and the donors but `left_out`
+    under `party_totals=False`."""
+
+    def fetch(*, party_totals: bool) -> Result:
+        donors = [d for d in kinds if party_totals or d not in left_out]
+        return Result(
+            pa.table(
+                {
+                    DONOR_KIND: [kinds[donor] for donor in donors],
+                    DONOR: donors,
+                    "stat_var": ["oda"] * len(donors),
+                    "time_period": ["2022"] * len(donors),
+                }
+            )
+        )
+
+    answer = SimpleNamespace(fetch=fetch)
+    return SimpleNamespace(search=lambda _question: answer)
+
+
+DONORS = {"DEU": "party", "Unallocated": "residual", "DAC": "total", "G7": "total"}
+
+
+def test_totals_left_out_beside_every_single_donor_pass() -> None:
+    check_party_totals(_totalled(DONORS, left_out={"DAC", "G7"}))  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(
-    ("arguments", "routes"), [([], ["v1"]), (["--graph-v2"], ["v1", "v2"])]
+    "left_out",
+    [set(), {"DAC", "DEU"}],
+    ids=["no-total-leaves", "a-donor-leaves"],
 )
-def test_the_statvar_check_reads_v2_only_when_asked(
-    monkeypatch, arguments, routes
-) -> None:
-    """The release check covers the routes a default client reads, whatever
-    DFO_GRAPH_API says, and the v2 Graph route behind its flag."""
-    read: list[str] = []
+def test_totals_left_out_wrongly_fail(left_out: set[str]) -> None:
+    with pytest.raises(PreflightError, match="party totals"):
+        check_party_totals(_totalled(DONORS, left_out=left_out))  # type: ignore[arg-type]
 
-    def record(client: dfo.Client, route: str = "v1") -> None:
-        v2 = client._session.transport.graph_base_url is not None
-        assert v2 is (route == "v2")
-        read.append(route)
 
-    for check in ("structured_search", "file_route", "rank_per", "follow"):
-        monkeypatch.setattr(release_preflight, f"check_{check}", lambda *_: None)
-    monkeypatch.setattr(
-        release_preflight, "check_party_totals", lambda _client: (None, None)
+@pytest.mark.parametrize("germany", ["country/DEU", "country/DDR"])
+def test_a_name_found_as_another_node_fails(germany: str) -> None:
+    def node(id_: str) -> Node:
+        return Node(id=id_, kind="place", label=id_, origin="base")
+
+    matches = [
+        Match(name="Kenya", status="found", node=node("country/KEN")),
+        Match(name="Germany", status="found", node=node(germany)),
+        Match(name="Xyzzyland", status="not_held"),
+    ]
+    client = SimpleNamespace(lookup=SimpleNamespace(resolve=lambda *_names: matches))
+    if germany == "country/DEU":
+        check_names(client)  # type: ignore[arg-type]
+        return
+    with pytest.raises(PreflightError, match="country/DDR"):
+        check_names(client)  # type: ignore[arg-type]
+
+
+def test_the_share_is_withdrawn_when_its_read_fails() -> None:
+    calls: list[str] = []
+
+    def unread(*_arguments: object, **_options: object) -> None:
+        raise NotFoundError("no such page", code="not_found")
+
+    owner = SimpleNamespace(
+        cards=SimpleNamespace(table=lambda _data: "card"),
+        share=lambda _card, latest: "share",
+        unshare=calls.append,
     )
-    monkeypatch.setattr(release_preflight, "check_stat_vars", record)
-    monkeypatch.setenv("DFO_GRAPH_API", "v2")
+    with pytest.raises(PreflightError, match="does not serve a share"):
+        check_share(SimpleNamespace(fetch=unread), owner, Result(frame({})))  # type: ignore[arg-type]
+    assert calls == ["share"]
+
+
+@pytest.mark.parametrize("key", [None, "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"])
+def test_a_run_makes_every_check_on_v2_and_shares_only_with_a_key(
+    monkeypatch: pytest.MonkeyPatch, key: str | None
+) -> None:
+    ran: list[str] = []
+
+    def record(name: str, result: object) -> object:
+        def check(client: dfo.Client, *_arguments: object) -> object:
+            assert client.base_url == "https://api.example/v2"
+            ran.append(name)
+            return result
+
+        return check
+
+    checks = [name for name in vars(release_preflight) if name.startswith("check_")]
+    for name in checks:
+        result = (Result(frame({})), None) if name == "check_default_fetch" else None
+        monkeypatch.setattr(release_preflight, name, record(name, result))
+    if key is None:
+        monkeypatch.delenv(release_preflight.SHARE_KEY, raising=False)
+    else:
+        monkeypatch.setenv(release_preflight.SHARE_KEY, key)
     monkeypatch.setattr(
-        sys,
-        "argv",
-        [
-            "release_preflight.py",
-            "--base-url",
-            "https://api.example/api/v1",
-            *arguments,
-        ],
+        sys, "argv", ["release_preflight.py", "--base-url", "https://api.example/v2"]
     )
     assert release_preflight.main() == 0
-    assert read == routes
+    # The deployment's checks need an API checkout.
+    skipped = {"check_deployment", "check_pin"} | (
+        {"check_share"} if not key else set()
+    )
+    assert sorted(ran) == sorted(set(checks) - skipped)

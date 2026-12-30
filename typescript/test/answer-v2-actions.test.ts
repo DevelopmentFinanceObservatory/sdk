@@ -181,6 +181,9 @@ describe("choose", () => {
       JSON.stringify({ format_version: 4, question: "q", answer: edited }),
       client,
     );
+    const option = answer.gaps[0]?.options[0];
+    assert.ok(option?.kind === "query");
+    assert.deepEqual(option.dataQuery, ask);
     const next = await answer.choose("ODA to Kenya");
     assert.deepEqual(posted(seen[0]!), ask);
     // The review's two-part case: the option on part 1 keeps part 0's reading.
@@ -716,6 +719,10 @@ describe("fetch", () => {
     const fixture = await v2Of("search-codes.json");
     const codes = ["DT.TDS.MLAT.CD", "DT.TDS.DEGG.CD", "XX.NOPE.CD"];
     const id = partsOf(fixture)[0]!.dataset!.id;
+    const ask = { question: "multilateral debt service of Kenya" };
+    Object.assign(partsOf(fixture)[2]!["refusal"] as Body, {
+      alternatives: [{ relation: "edit", label: "Multilateral debt service", ask }],
+    });
     const { fetch, seen } = mockFetch(json(factsOf(id), 201), ...parquet);
     const answer = answerFromV2Body(fixture, { transport: transportOf(fetch) }, null, null, codes);
     await assert.rejects(answer.fetch(), IncompleteAnswerError);
@@ -727,7 +734,10 @@ describe("fetch", () => {
       [1, 2],
     );
     const readBack = (gaps: Dataset["missing"]) =>
-      gaps.map((gap) => [gap.partIndex, gap.kind, gap.message, gap.part.status]);
+      gaps.map((gap) => [gap.partIndex, gap.kind, gap.message, gap.part.status, gap.options]);
+    const [option] = dataset.missing[1]!.options;
+    assert.ok(option?.kind === "query");
+    assert.deepEqual(option.dataQuery, ask);
     const loaded = await Dataset.fromBytes(await dataset.toBytes());
     assert.deepEqual(readBack(loaded.missing), readBack(dataset.missing));
     const provenance = Provenance.fromJSON(JSON.stringify(dataset.provenance));

@@ -16,7 +16,7 @@ Build the data once, in a data step you run by hand or on a schedule, and commit
 
 Every call goes to a path under `https://developmentfinance.org/v2`, apart from a share's data, which sits beside the share's page. What a page may call depends on the method:
 
-- Reads are `GET` requests, and the API answers the browser's cross-origin check on each. They are `client.fetch(ref)`, `client.storedVersions`, `client.lookup.statVars`, `client.history`, `client.shownFrame`, and any `GET` you send with `client.request`, such as a name lookup.
+- Reads are `GET` requests, and the API answers the browser's cross-origin check on each. They are `client.fetch(ref)`, `client.storedVersions`, the methods of `client.lookup`, `client.history`, `client.shownFrame`, and any `GET` you send with `client.request`.
 - Searches, builds and writes are `POST` requests, which the API takes from pages on DFO's own origins and refuses with 403 from any other. They are `client.search`, `answer.choose`, `answer.follow`, `client.edit`, a fetch that narrows, a fetch of a dataset id or with `latest: true`, and every call that makes or changes a card or a share.
 
 For a file, the API answers with a redirect to a signed storage address, and the browser follows it. For a call its origin cannot make, a page calls your own server route, as in [Answer a question from a page](#answer-a-question-from-a-page), or a proxy of the API on the page's own origin.

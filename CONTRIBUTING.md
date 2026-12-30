@@ -4,7 +4,7 @@
 
 - `python/` holds the `development-finance` package, which imports as `dfo`.
 - `typescript/` holds the `@developmentfinance/client` package.
-- `contract/` holds the client contract, a copy of `contract/client` and `contract/v2/openapi.strict.json` from the apis repository at the commit `contract/SOURCE` names. Git tracks only `SOURCE`; `scripts/sync_contract.py` fetches the rest. Both clients generate code from the copy, and their tests check replies against it.
+- `contract/` holds the client contract, a copy of the client files and `contract/v2/openapi.strict.json` from the apis repository at the commit `contract/SOURCE` names. Git tracks only `SOURCE`; `scripts/sync_contract.py` fetches the rest. Both clients generate code from the copy, and their tests check replies against it.
 - `scripts/` holds the tools shared by the clients.
 
 The root holds `.pre-commit-config.yaml` and `.github/workflows/`, which cover both packages.
@@ -96,9 +96,11 @@ To move the clients to a new contract, change it in apis, push the change, and w
 uv run --no-project --python '>=3.12' scripts/sync_contract.py --from ../apis
 ```
 
-That form reads tracked files from a Git archive of the checkout and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the client files or the strict `/v2` document, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
+The client files come from `contract/client` at a commit that has that directory, and from the package `packages/client-contract` at one that does not. `contract/` has the same file names either way.
 
-CI runs `scripts/check_contract_pin.py` on every pull request and push to `v2` or `main`. A stack follows its parent pull requests to the target branch. For a pull request into `v2`, merge the API change into apis `v2` first. The pinned revision must be reachable from that branch. Pull requests into `main` and release builds require that revision on apis `main`, the production deployment branch. Wait for the `contract` and `ci` jobs to pass before merging. Preserve commits when merging upstream changes or repin and regenerate the clients. The release preflight also checks the deployed API commit from `x-dfo-commit` and exercises production endpoints. The pinned commit must contain every required file. The target must still contain the strict `/v2` document, schemas, actions and code lists. Replacing Parquet fixtures upstream does not invalidate an existing pin. The TypeScript build includes the pin in `dist/contract-source` so consumers can verify vendored clients.
+The `--from` form reads tracked files from a Git archive of the checkout and writes the checkout's commit to `SOURCE`. It refuses a checkout with uncommitted changes to the client files or the strict `/v2` document, because `SOURCE` would then name a commit that does not hold them; `--allow-dirty` overrides the refusal, and the copy it writes stays in place until `SOURCE` changes or `contract/.synced` is deleted.
+
+CI runs `scripts/check_contract_pin.py` on every pull request and push to `v2` or `main`. A stack follows its parent pull requests to the target branch. For a pull request into `v2`, merge the API change into apis `v2` first. The pinned revision must be reachable from that branch. Pull requests into `main` and release builds require that revision on apis `main`, the production deployment branch. Wait for the `contract` and `ci` jobs to pass before merging. Preserve commits when merging upstream changes or repin and regenerate the clients. The release preflight also checks the deployed API commit, which `GET /v2` answers in `x-dfo-commit`, and exercises production endpoints. The pinned commit must contain every required file. The target must still contain the strict `/v2` document, schemas, actions and code lists. Replacing Parquet fixtures upstream does not invalidate an existing pin. The TypeScript build includes the pin in `dist/contract-source` so consumers can verify vendored clients.
 
 ## Generated code
 
@@ -174,9 +176,27 @@ A release is a tag on `main`:
 - `python-v<version>` publishes `development-finance` to PyPI. The tag must equal `python-v` plus the version in `python/pyproject.toml`.
 - `typescript-v<version>` publishes `@developmentfinance/client` to npm. The tag must equal `typescript-v` plus the version in `typescript/package.json`.
 
-`.github/workflows/release.yml` runs on the tag and publishes only when three checks pass. `preflight` refuses a tagged commit that is not on `main` and checks that production serves what the release calls. The `ci` job runs `.github/workflows/ci.yml` in full on the tagged commit, with the path filters off, the newest-dependency legs left out, and every test job required to pass. A build job with read-only permissions builds the sdist and wheel, or the npm tarball, and uploads it.
+`.github/workflows/release.yml` runs on the tag and publishes only when three checks pass. `preflight` refuses a tagged commit that is not on `main` and runs `scripts/release_preflight.py`, which checks that production serves what the release calls. Its share check needs a DFO key in `DFO_PREFLIGHT_API_KEY`, since a page has an owner who can withdraw it only when a key makes it. The workflow sets no key, so the script prints that the share check did not run. The `ci` job runs `.github/workflows/ci.yml` in full on the tagged commit, with the path filters off, the newest-dependency legs left out, and every test job required to pass. A build job with read-only permissions builds the sdist and wheel, or the npm tarball, and uploads it.
 
 A separate publish job, in the `pypi` or `npm` GitHub environment, downloads that artifact and publishes it. It holds the `id-token: write` permission that OIDC trusted publishing needs, and it checks out no code and installs no dependencies, so no repository or dependency script can mint a publishing token. PyPI receives PEP 740 attestations from `pypa/gh-action-pypi-publish`, and npm receives provenance. The repository stores no token.
+
+## Live journeys
+
+`python/tests/e2e/test_journey.py` and `typescript/test/e2e/journey.e2e.ts` run the clients against the `/v2` that `DFO_BASE_URL` names, with no key. `.github/workflows/e2e.yml` runs them every day against the dev API and the dev website. `DFO_E2E_DIR` names a directory the two share, so each fetches a ref the other wrote:
+
+```bash
+export DFO_BASE_URL=https://<host>/v2 DFO_E2E_DIR=/tmp/dfo-refs
+uv run --directory python pytest -m live --no-cov -rs tests/e2e/test_journey.py
+pnpm --dir typescript test:e2e
+```
+
+`scripts/local-stack-journeys.sh` runs the calculation, card, share and pin journeys against the local stack of an apis checkout, which needs Docker and `just`. `python`, `typescript` or `both` picks the client, and `proxy` puts the website checkout `DFO_WEBSITE_DIR` names in front of the stack:
+
+```bash
+DFO_APIS_DIR=../apis scripts/local-stack-journeys.sh both
+```
+
+The script seeds the stack and signs an account token for each run with a throwaway key, since a page and a pin need an owner.
 
 ## Replies served in tests
 

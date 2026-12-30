@@ -31,7 +31,7 @@ with_totals = dfo.edit(dataset, party_totals=True)
 An edit replaces what the call names and keeps the rest:
 
 - `window` takes `"all"`, `"latest"`, or a `(start_year, end_year)` pair of years from 1000 to 2200. `(2020, 2020)` is one year.
-- `entities` binds roles to place dcids, such as `country/KEN`. [Look up a place code](../README.md#look-up-a-place-code) finds the code for a name. The roles are `provider`, `recipient` and `place`, and `origin` and `destination` name the first two as well. None drops a role. A dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `party_totals=True` or the dataset keeps them. A dataset of one variable holds the totals.
+- `entities` binds roles to place dcids, such as `country/KEN`. [Look up a name](#look-up-a-name) finds the code for a name. The roles are `provider`, `recipient` and `place`, and `origin` and `destination` name the first two as well. None drops a role. A dataset whose provider or recipient is dropped holds a row for each one, without group totals unless `party_totals=True` or the dataset keeps them. A dataset of one variable holds the totals.
 - `facets` binds the `provenance`, `measurementMethod`, or `unit` axis to a ref. None picks the facets that declare no value on that axis.
 - `currency`, `price_basis` and `base_year` convert amounts, as [Fetch in another currency](#fetch-in-another-currency) describes.
 - `party_totals` keeps group totals (True) or leaves them out (False), as [Sum a column](#sum-a-column) describes. False opens each provider or recipient the dataset says nothing of, since only an open role can leave its totals out. The table then has a row for each one, so Kenya's external debt in one line a year becomes a row a year for each creditor. A dataset of one variable opens no role, so False raises `InvalidRequestError` where it says nothing of a provider or recipient. Fetch that one without `party_totals`, and drop the rows whose `_party_kind` column is `total`.
@@ -41,6 +41,39 @@ The client checks the form of each argument before any request. DFO checks the r
 An edit that leaves no rows returns a dataset with zero rows and the usual columns, and issues a `DataWarning` with the code `empty_result`.
 
 A question that leaves the donor open, such as "ODA to Ethiopia from each donor", comes back with Search's note that no provider was named, so the answer covers every provider. `answer.fetch()` repeats that note as a `SearchWarning`. `dfo.fetch(dataset)` fetches the same reading and issues no `SearchWarning`, so the examples below that leave the donor open fetch the dataset id.
+
+## Look up a name
+
+`dfo.lookup.resolve` turns names into the nodes of DFO's graph, one `Match` per name, in order. A name can mean a place, an organisation, a group or a code of any code list:
+
+```python
+kenya, congo, typo = dfo.lookup.resolve("Kenya", "Congo", "Germny")
+for match in (kenya, congo, typo):
+    print(match)
+```
+
+Read each match by its `status`:
+
+- `found` has its `node`, with the `id`, `kind` and `label`. A found match goes into `entities` as it is, in `dfo.fetch`, `dfo.edit` and `answer.fetch`.
+- `ambiguous` lists the nodes the name could mean in `choices`. Pass the one you mean.
+- `not_held` says that DFO holds no data under the name.
+
+```python
+(aid,) = dfo.search("ODA from Germany to Nigeria, 2015 to 2022").datasets
+data = dfo.fetch(aid, entities={"recipient": [kenya, congo.choices[0]]})
+```
+
+`entities` with a match that is not `found` raises `InvalidRequestError` before any request, and the message lists the ids of its choices. A text in `entities` is always an id, so `"Kenya"` in place of `country/KEN` is refused rather than looked up.
+
+`dfo.lookup.members` lists the members of a group, which go into `entities` too, and `dfo.lookup.node` reads one node by its id:
+
+```python
+union = dfo.lookup.members("EuropeanUnion")
+print(len(union.items), union.gaps)
+print(dfo.lookup.node("country/KEN"))
+```
+
+`gaps` is not empty when the list is incomplete. `relation="child"` lists the nodes below one, `"code"` the codes of a code list, `"variable"` its variables and `"dataset"` its datasets. `as_of` reads the members of a group on a date, for a group whose source states dates.
 
 ## Fetch in another currency
 

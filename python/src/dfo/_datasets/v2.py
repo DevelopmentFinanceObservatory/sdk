@@ -172,7 +172,7 @@ async def _send(
     *,
     deadline: float | None,
     json: Any = None,
-    params: Mapping[str, str] | None = None,
+    params: Mapping[str, str | Sequence[str]] | None = None,
     wait: bool = False,
     attempt_timeout: float | None = None,
 ) -> httpx2.Response:

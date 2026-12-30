@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- `analysis` holds nine functions that describe a calculation over datasets: `filter`, `aggregate`, `growth`, `rank`, `quotientOf`, `shareOf`, `sumOf`, `compare` and `join`. Each returns a `Recipe` with a method of each name, and `client.fetch(recipe)` has DFO store and run it and returns the result as a `Dataset`. `recipe.derive()` gives the request. [Compute a figure](docs/compute.md) shows each one.
+- `client.lookup.members(id, { relation })` lists every member of a group, or the codes of a code list, as a `Members` of `NodeMember` items.
+- `Notice.params` of a `/v2` warning holds what the server says of it, such as the members a step left out.
+- `entities` takes a `Node`, a `NodeMember` or a `Match` that is `found` in place of an id.
 - `client.edit(dataset, options)` stores a changed copy of a dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`.
 - `answer.fetch` of an answer that names several datasets returns them stacked in one table, one member per dataset.
 - `answer.fetch` and `client.fetch` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
@@ -16,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- An option of a refused part holds the request that settles it in `Option.dataQuery`, where it held null. A saved `Dataset` whose `missing` lists such an option loads.
 - `share` with `latest: false` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
 - A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
@@ -34,8 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
-- Breaking: `client.analysis`, `recipe` and the recipe types, `data.statVarsSummed`, and fetching a recipe. [Compute a figure](docs/compute.md) shows the same figures computed on the rows, and as a dataset DFO stores. A derived dataset saved by an earlier release loads.
-- Breaking: `lookup.resolve`, `lookup.node` and `lookup.catalogue`, with the types `Match`, `Node`, `Catalogue`, `Entity` and `ResolveKind`. `client.request("GET", "/graph/node?name=Kenya")` finds the code of a place, and `lookup.statVars` lists every indicator. `entities` takes place codes alone.
+- Breaking: `client.analysis`, whose methods returned a `Dataset`, `recipe(start)`, and `data.statVarsSummed`. `data.leftOut` holds series only for a file an earlier release saved. `client.fetch(analysis.rank(dataset))` runs a calculation, and the options have other names. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists them. A derived dataset saved by an earlier release loads.
+- Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node` and `choices`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`. DFO suggests no near matches.
 - Breaking: the fetch options `layout: "long"`, `latest: "stored"` and `onProgress`, with `data.freshness` and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`. `client.storedVersions` says whether DFO holds newer data.
 - Breaking: write tokens: the `writeToken` option of `share`, `snapshot` and `unshare`, and `Share.writeToken`. The key that made a card or share changes it. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
 - Breaking: `answer.specs`, for which `answer.datasets` gives the ids, `answer.diagnostics`, and `unitConversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the units Search offers.

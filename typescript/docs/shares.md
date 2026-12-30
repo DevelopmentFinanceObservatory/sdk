@@ -63,7 +63,7 @@ Each caller has a daily allowance of cards. Once it is spent, `client.cards` rai
 
 `window` takes `[start, end]`, each a year or a `latestYear(offset)`. `select` maps frame columns to the values the card draws, such as `{ financingRecipient: ["country/KEN"] }`. A stat card's `change: "difference"`, the default, is the shown value minus the earlier one, in the data's unit. `change: "percent"` is that difference as a percentage of the earlier value: 25 is a 25% rise. Without a title, DFO writes one from the data. A title holds at most 120 characters.
 
-To draw a ranking, a share or a growth rate, store the calculation as a dataset first, as [Compute a figure](compute.md#store-the-calculation-on-dfo) shows, and make a card of what `client.fetch` returns.
+To draw a ranking, a share or a growth rate, make a card of what `client.fetch` returns for an `analysis` recipe, as [Compute a figure](compute.md#run-a-calculation) shows.
 
 ## Replace the cards of a live share
 

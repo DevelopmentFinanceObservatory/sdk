@@ -1,11 +1,15 @@
-"""Lookups for codes in the code registry and the StatVars Search serves.
+"""Lookups for names and nodes in the graph, codes in the code registry and the
+StatVars Search serves.
 
 A client carries them as `client.lookup`, and `dfo.lookup` holds the same calls on
 the default client.
 
-`error_code` returns a `Code`, which keeps the decoded response as `raw`. The body
-must be an object holding the members that type reads, each as its JSON type, else
-it raises `ContractError` (`contract_violation`) with the pointer of the member it
+`resolve` reads what names mean at `GET /v2/graph/node?name=`, `node` one node at
+`/detail`, and `members` every page of a node's members at `/members`.
+
+Each lookup returns a small frozen type from `dfo.types`. `Match`, `Node` and `Code`
+keep the decoded response as `raw`. The body must be an object holding the members
+that type reads, each as its JSON type, else it raises `ContractError` (`contract_violation`) with the pointer of the member it
 lacks. Such a body that is a problem document sent with a success status, a string
 `code` and no `kind`, raises as the class the contract maps that code to, else
 `contract_violation`. The client reads the rest tolerantly, so an unknown member or
@@ -17,15 +21,17 @@ answers a signed URL. Each call downloads the file, concurrent calls share one
 download, and the lookup keeps the decoded table while the file is unchanged.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from datetime import date, datetime
+from typing import Any, Literal
 from urllib.parse import urljoin
 
 import httpx2
 from typing_extensions import deprecated
 
 from dfo._core.codes import (
+    CONTRACT_VIOLATION,
     DEADLINE_EXCEEDED,
     INVALID_ARGUMENT,
     NAME_DEPRECATED,
@@ -38,12 +44,23 @@ from dfo._core.errors import (
     client_warning,
     warn,
 )
-from dfo._core.lookup_results import Code, read_code
+from dfo._core.lookup_results import (
+    Code,
+    Match,
+    Members,
+    Node,
+    read_code,
+    read_matches,
+    read_members,
+    read_node,
+)
 from dfo._core.parse import JsonType, require_members
 from dfo._core.refusals import CODE, describing, trace_id_of
+from dfo._core.text import capped, control_fault, has_dot_segment
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout, passed
 from dfo._core.types import matches
 from dfo._datasets.build import response_json, sha256_digest
+from dfo._datasets.v2 import _send, _unexpected
 from dfo._http.hooks import KeyedLock, OverranError, async_offload, async_within
 from dfo._http.transport import AsyncTransport
 from dfo._search.stat_vars import (
@@ -57,6 +74,64 @@ from dfo._search.stat_vars import (
 # The most decoded bytes the StatVar table's body may hold. The table is about
 # 5 MB, so a body past this is a fault, refused before it is all read.
 STAT_VAR_TABLE_MAX_BYTES = 256 * 2**20
+
+# The route of the graph's nodes, under the base URL.
+_NODES = "/graph/node"
+# The most names one lookup takes, and the most characters of each.
+NAMES_MAX = 25
+NAME_LENGTH_MAX = 200
+# The most members a page holds.
+_PAGE_SIZE = "500"
+
+type Relation = Literal["includes", "child", "code", "variable", "dataset"]
+"""How a node's members relate to it."""
+
+
+def _check_id(node_id: object) -> None:
+    """Refuse a node id that no node has: an empty one, or one that holds a control
+    character, a `?`, a `#` or a `.` or `..` segment.
+
+    Raises:
+        InvalidRequestError: `invalid_argument`.
+    """
+    if not isinstance(node_id, str) or not node_id:
+        problem = "is not a non-empty string"
+    elif fault := control_fault(node_id):
+        problem = f"holds {fault}"
+    elif "?" in node_id or "#" in node_id:
+        problem = "holds a ? or a #"
+    elif has_dot_segment(node_id):
+        problem = "holds a . or .. segment"
+    else:
+        return
+    raise client_error(
+        INVALID_ARGUMENT, f"The node id {problem}; pass one such as country/NGA"
+    )
+
+
+async def _graph_body[T](
+    transport: AsyncTransport,
+    route: str,
+    *,
+    params: Mapping[str, str | Sequence[str]],
+    schema: str,
+    read: Callable[[Any], T],
+    required: tuple[tuple[str, JsonType], ...] = (),
+    deadline: float | None,
+) -> tuple[T, Any]:
+    """What `read` makes of a graph route's reply, and the decoded body."""
+    response = await _send(
+        transport,
+        "GET",
+        f"{transport.base_url}{route}",
+        params=params,
+        deadline=deadline,
+    )
+    if response.status_code != 200:
+        raise _unexpected(response)
+    return _lookup_body(
+        transport, response, schema, required, lambda body: (read(body), body)
+    )
 
 
 def _lookup_body[T](
@@ -218,7 +293,8 @@ async def _offload_within[**P, R](
 
 
 class AsyncLookup:
-    """A code's registry entry, and the StatVars Search serves."""
+    """Names to ids, a graph node and its members, a code's registry entry, and the
+    StatVars Search serves."""
 
     def __init__(self, transport: AsyncTransport) -> None:
         """Look up through `transport`."""
@@ -226,7 +302,176 @@ class AsyncLookup:
         self._indicators = _HeldTable()
 
     def __repr__(self) -> str:
-        return f"<{type(self).__name__}: error_code(code), stat_vars()>"
+        return (
+            f"<{type(self).__name__}: resolve(*names), node(id), members(id), "
+            "error_code(code), stat_vars()>"
+        )
+
+    async def resolve(
+        self, *names: str, timeout: CallTimeout = CLIENT_TIMEOUT
+    ) -> list[Match]:
+        """What each name means in the graph, such as "Kenya", "OECD" or "Sahel":
+        one `Match` per name, in order.
+
+        A name can mean a place, an organisation, a group or a code of any code
+        list. Read each match by its `status`: `found` has its `node`, `ambiguous`
+        its `choices`, and `not_held` neither. A found match goes into `entities=`
+        and `dfo.analysis.filter(keep=...)` as it is.
+
+        Args:
+            names: 1 to 25 names, each of 1 to 200 characters.
+            timeout: The longest the call takes, in seconds. Defaults to the
+                client's `timeout`.
+
+        Raises:
+            InvalidRequestError: There are no names, more than 25, or one that is
+                not text of 1 to 200 characters (`invalid_argument`); no request
+                is sent.
+            ContractError: The answer lacks a member the client reads
+                (`contract_violation`).
+            DfoError: The server refused the request.
+        """
+        if not 1 <= len(names) <= NAMES_MAX:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"resolve takes 1 to {NAMES_MAX} names, such as resolve('Kenya', "
+                f"'Ghana'), not {len(names)}",
+            )
+        for name in names:
+            if not isinstance(name, str) or not 1 <= len(name) <= NAME_LENGTH_MAX:
+                raise client_error(
+                    INVALID_ARGUMENT,
+                    f"A name is text of 1 to {NAME_LENGTH_MAX} characters, not "
+                    f"{capped(repr(name))}",
+                )
+        transport = self._transport
+        matches, _ = await _graph_body(
+            transport,
+            _NODES,
+            params={"name": list(names)},
+            schema="NameLookup",
+            required=(("items", "array"),),
+            read=read_matches,
+            deadline=transport.deadline(transport.call_timeout(timeout)),
+        )
+        return matches
+
+    async def node(
+        self,
+        id: str,
+        /,
+        *,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> Node:
+        """One node by its id, such as `country/NGA`. Its `raw` can hold
+        `documentation` for a source, `coverage` for an indicator and `neighbours`.
+
+        Args:
+            id: The node's id.
+            timeout: The longest the call takes, in seconds. Defaults to the
+                client's `timeout`.
+
+        Raises:
+            InvalidRequestError: `id` is empty, or holds a `.` or `..` segment, a
+                `?`, a `#` or a control character (`invalid_argument`); no request
+                is sent.
+            NotFoundError: The graph holds no node with that id (`not_found`).
+            ContractError: The answer lacks a member the client reads
+                (`contract_violation`).
+        """
+        _check_id(id)
+        transport = self._transport
+        node, _ = await _graph_body(
+            transport,
+            f"{_NODES}/detail",
+            params={"id": id},
+            schema="NodeDetail",
+            read=read_node,
+            deadline=transport.deadline(transport.call_timeout(timeout)),
+        )
+        return node
+
+    async def members(
+        self,
+        id: str,
+        /,
+        *,
+        relation: Relation = "includes",
+        as_of: date | None = None,
+        projection: str | None = None,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> Members:
+        """Every member of a node by one relation, such as the countries of a group.
+
+        The client reads every page of the listing. `gaps` is not empty when the
+        listing is incomplete.
+
+        Args:
+            id: The node's id, such as `EuropeanUnion`.
+            relation: `"includes"` gives the members of a group, `"child"` the
+                nodes below one, `"code"` the codes of a code list, `"variable"`
+                the variables and `"dataset"` the datasets of a node.
+            as_of: The date to read membership on, for `"includes"` alone.
+            projection: Which members of a group to list, for `"includes"` alone:
+                `"countries"`, the server's default, `"other_states"`,
+                `"territories"`, `"former_states"` or `"institutions"`.
+            timeout: The longest the whole call takes, in seconds. Defaults to the
+                client's `timeout`.
+
+        Raises:
+            InvalidRequestError: `id` is malformed, as `node` refuses it, or `as_of`
+                is not a date (`invalid_argument`), and no request is sent; or the
+                server refused the request, such as a date for a group whose
+                authority states none (`request_invalid`).
+            NotFoundError: The graph holds no node with that id (`not_found`).
+            ContractError: The answer lacks a member the client reads, or names a
+                page it gave before (`contract_violation`).
+        """
+        _check_id(id)
+        params: dict[str, str | Sequence[str]] = {
+            "id": id,
+            "relation": relation,
+            "page_size": _PAGE_SIZE,
+        }
+        if as_of is not None:
+            if not isinstance(as_of, date) or isinstance(as_of, datetime):
+                raise client_error(
+                    INVALID_ARGUMENT,
+                    f"as_of is a date such as date(2020, 1, 1), not {as_of!r}",
+                )
+            params["as_of"] = as_of.isoformat()
+        if projection is not None:
+            params["projection"] = projection
+        transport = self._transport
+        deadline = transport.deadline(transport.call_timeout(timeout))
+        pages: list[Members] = []
+        tokens: set[str] = set()
+        while True:
+            page, body = await _graph_body(
+                transport,
+                f"{_NODES}/members",
+                params=params,
+                schema="MemberPage",
+                required=(("items", "array"),),
+                read=read_members,
+                deadline=deadline,
+            )
+            pages.append(page)
+            token = body.get("next_page_token")
+            if not isinstance(token, str) or not token:
+                break
+            if token in tokens:
+                raise client_error(
+                    CONTRACT_VIOLATION,
+                    f"The members of {id} name a page they gave before",
+                )
+            tokens.add(token)
+            params["page_token"] = token
+        return Members(
+            tuple(item for page in pages for item in page.items),
+            next((page.count for page in pages if page.count is not None), None),
+            tuple(dict.fromkeys(gap for page in pages for gap in page.gaps)),
+        )
 
     async def error_code(self, code: str, /) -> Code:
         """The registry entry for one of DFO's own error or warning codes, such as

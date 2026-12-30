@@ -1,107 +1,191 @@
 # Compute a figure
 
-Search returns published figures and computes nothing on top. For a ranking, a sum, a share or a growth rate, fetch the figures behind it and compute on the rows, or have DFO store the calculation as a dataset of its own.
+Search returns published figures and computes nothing on top. For a ranking, a sum, a share or a growth rate, `analysis` describes the calculation and `client.fetch` has DFO run it. The result is a dataset like any other, with an id, versions, a citation and a ref.
 
 The examples on this page form one program.
 
-## Compute on the rows
+## Run a calculation
 
-Fetch the amounts with `partyTotals: false`, so a sum counts each provider and recipient once. A provider column can hold group totals, such as "DAC countries", beside their members:
+Each function of `analysis` returns a `Recipe`, which holds no data and sends no request. `client.fetch` stores the calculation on DFO, waits for the result and returns it as a `Dataset`. Aid from Germany per person in Kenya divides one dataset by another:
 
 ```ts
-import { Client } from "@developmentfinance/client";
+import { analysis, Client, latestYear } from "@developmentfinance/client";
 
 const client = new Client();
-const answer = await client.search("ODA to Ethiopia from each donor, 2015 to 2022");
-const data = await answer.fetch({ partyTotals: false });
-const rows = (await data.toRows()).map((row) => ({
-  donor: String(row["financingProvider_label"]),
-  year: String(row["time_period"]),
-  value: Number(row["value"]),
-}));
 
-const in2022 = rows.filter((row) => row.year === "2022").sort((a, b) => b.value - a.value);
+/** The first dataset Search reads in a question. */
+async function datasetOf(question: string) {
+  const answer = await client.search(question);
+  const [dataset] = answer.datasets;
+  if (dataset === undefined) throw new Error(`${answer}`);
+  return dataset;
+}
+
+const aid = await datasetOf("ODA from Germany to Kenya, 2015 to 2022");
+const people = await datasetOf("Kenya population, 2015 to 2022");
+
+const perPerson = await client.fetch(
+  analysis.quotientOf(aid, people, { by: { recipient: "place" } }),
+);
+console.log(`${perPerson}`);
+```
+
+A calculation starts from a dataset id, a `Spec`, a `Dataset`, a `DatasetRef` or another recipe. A `Dataset` or a ref has to hold one dataset, so pass the ids of `answer.datasets` one by one.
+
+## Pick the operation
+
+| Function                                                     | Computes                                                           | Scale of `value`                                              |
+| ------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `filter(data, { keep?, where?, level? })`                    | The rows that meet every condition                                 | The unit of `data`                                            |
+| `aggregate(data, { by, operation?, period?, allowSparse? })` | One value a year for each combination of the `by` columns          | The unit of `data`                                            |
+| `rank(data, { period?, limit?, order?, partitionBy? })`      | The ten largest lines in the newest year by default                | The unit of `data`                                            |
+| `growth(data, { period?, operation? })`                      | The change of each line between two years                          | A fraction, 0.25 for a 25% rise. `"difference"` gives amounts |
+| `shareOf(data, { total?, by?, match? })`                     | Each value as a share of its year's sum, or of the rows of `total` | Per cent, 0 to 100                                            |
+| `quotientOf(data, other, { by? })`                           | `data` divided by `other`                                          | A plain ratio                                                 |
+| `compare(data, other, { by? })`                              | `data` minus `other`, over the years both have                     | The unit of `data`                                            |
+| `sumOf(data, other, { by? })`                                | `data` plus `other`, over the years both have                      | The unit of `data`                                            |
+| `join(data, other, { by })`                                  | The rows of both in one table, told apart by `stat_var`            | Each row in its own unit                                      |
+
+Columns go by the words `provider`, `recipient`, `place`, `period` and `value`, and by the names of code columns such as `crsPurpose`. `origin` and `destination` name `provider` and `recipient` as well.
+
+A share and a relative growth differ in scale: a share of a quarter is `25`, and growth of a quarter is `0.25`.
+
+```ts
+const donors = await datasetOf("ODA to Ethiopia from each donor, 2015 to 2022");
+
+const shares = await client.fetch(analysis.shareOf(donors, { by: "provider" }));
+const growth = await client.fetch(analysis.growth(donors, { period: [2015, 2022] }));
+console.log(`${shares}\n${growth}`);
+```
+
+`time_period` of a growth row, or of a ranking over several years, names both ends, as in `"2015/2022"`.
+
+`period` takes a year, `latestYear(offset)`, or a pair of them. `rank` also takes `"all"`. The latest year is the newest one that at least half the lines have, so it can be older than the newest year in the table. `rank` keeps every line tied at the last place, so a ranking can hold more than `limit` lines, and `limit: "all"` keeps them all.
+
+### Match the rows of two datasets
+
+`by` on a function of two datasets says which rows belong together. It takes a column, an array of columns, or a map from a column of the first dataset to the column of the second with the same members, such as `{ recipient: "place" }`. Without `by`, `quotientOf` and `shareOf` divide the total of one dataset by the total of the other, one line a year, and `compare` and `sumOf` match the columns both name alike.
+
+`shareOf` with a `total` and a `by` can divide two ways. `match: "keyed"` divides each row by the row of `total` with the same members, and `match: "pooled"` divides every row by the year's sum of `total`. DFO chooses when one alone fits, and otherwise refuses with the cause `share_of_key_unknown` until you state one.
+
+## Chain steps
+
+Every function is a method of `Recipe` too, so one calculation can hold several steps. The three donors whose aid grew the most since 2015, and the three largest of those that gave more than 10 million dollars in 2022:
+
+```ts
+const fastest = analysis.growth(donors, { period: [2015, 2022] }).rank({ limit: 3 });
+console.log(`${await client.fetch(fastest)}`);
+
+const large = analysis.filter(donors, { where: ["value", ">", 10_000_000] });
+const top = large.rank({ period: 2022, limit: 3 });
+const result = await client.fetch(top);
+console.log(`${result}`);
+```
+
+DFO runs the steps in one build. A recipe that reads another recipe sends its steps along, and a step two later steps read runs once. Fetch the whole recipe rather than each result in turn, since a step over a stored result settles the latest year from the rows that result kept.
+
+`String(recipe)` shows the calls, `recipe.equals(other)` says whether two recipes describe the same calculation, and `recipe.derive()` gives the request the client sends. The dataset's id follows from that request, so the same recipe gets the same id each time.
+
+## Follow new data, or fix the versions
+
+A calculation over dataset ids follows its inputs. `client.fetch(ref, { latest: true })`, or the same recipe again, returns a version computed from their latest versions:
+
+```ts
+const sameRows = await client.fetch(result.ref);
+const newest = await client.fetch(result.ref, { latest: true });
+console.log(newest.ref.sameData(sameRows.ref)); // true while DFO holds no newer data
+```
+
+A `DatasetRef` as an input fixes the version, so the calculation reads those rows each time it runs:
+
+```ts
+const data = await client.fetch(donors);
+const recent = { period: latestYear(-1), limit: 3 };
+const fixed = await client.fetch(analysis.rank(data.ref, recent));
+```
+
+A `Dataset` as an input follows its dataset's latest version. Pass `data.ref` for the version you hold.
+
+`data.save`, `client.pin`, `client.cite`, `client.cards` and `client.share` take a computed dataset as they take a fetched one.
+
+## Read what a step left out
+
+A step leaves out a member it has no figure for, such as a recipient without a population. `data.warnings` names each one, and the client's `onWarning` receives a `DataWarning` for every warning above `info`:
+
+```ts
+for (const { code, severity, message, params } of perPerson.warnings) {
+  console.log(code, severity, message, params?.["members"] ?? "");
+}
+```
+
+`members_left_out` has the step, the members and the reason in `params`. `stat_vars_summed`, an `info` warning, says that each value is the sum of several variables, which every step but `filter` makes of a dataset that holds more than one. `client.fetch(recipe, { strict: true })` rejects with a warning above `info`. A file `data.save` writes keeps the warnings without `params`.
+
+A calculation DFO cannot run rejects with `InvalidRequestError` and the code `derive_step_invalid`. The message names the call at fault, and `error.problem.cause` holds the reason:
+
+| Cause                                                    | What you do                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `share_of_key_unknown`                                   | State `match: "keyed"` or `match: "pooled"`                                        |
+| `period_ends_before_it_starts`                           | Put the earlier year first in `period`                                             |
+| `cross_frame_unit_mismatch`                              | Convert both datasets to one unit, with `currency` and `priceBasis` of `client.edit` |
+| `comparison_periods_disjoint`, `share_of_grain_mismatch` | Use datasets that have years in common                                             |
+| `share_part_outside`                                     | Divide by a `total` that holds every row of `data`                                 |
+| `series_counted_twice`                                   | Add datasets that share no amounts                                                 |
+
+## Open a party before grouping by it
+
+A dataset that says nothing of a party cannot be grouped by it. "ODA from Germany" can name the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid`. `client.edit` with null for the role stores the dataset with a row for each recipient:
+
+```ts
+const german = await datasetOf("ODA from Germany, 2015 to 2022");
+const byRecipient = await client.edit(german, { entities: { recipient: null } });
+console.log(`${await client.fetch(analysis.rank(byRecipient, { period: 2022, limit: 5 }))}`);
+```
+
+A calculation reads a flow without its group totals, such as "DAC countries", so a sum counts each provider and recipient once.
+
+## Send a raw derive
+
+The API takes a few options the functions leave out, such as `leave_out` on an aggregate and `per_period` on a ranking. `recipe.derive()` gives a body to start from. Change it, send it to `POST /datasets` with `client.request`, and fetch the id that comes back:
+
+```ts
+const { inputs, steps } = analysis.rank(donors, { period: "all", limit: 3 }).derive();
+const derive = { inputs, steps: steps.map((step) => ({ ...step, per_period: true })) };
+
+const reply = await client.request("POST", "/datasets", { json: { derive } });
+const { id } = reply.json() as { id: `spec_${string}` };
+console.log(`${await client.fetch(id)}`);
+```
+
+The three largest donors of each year come back, where the recipe alone ranks the donors over all the years together. A derive holds up to 8 inputs and 20 steps. `DatasetCreateRequest` in `@developmentfinance/client/wire` types the body.
+
+## Compute on the rows
+
+For anything else, compute on the rows. Fetch the amounts with `partyTotals: false`, so a sum counts each provider and recipient once:
+
+```ts
+const rows = await (await client.fetch(donors, { partyTotals: false })).toRows();
+const in2022 = rows
+  .filter((row) => row["time_period"] === "2022")
+  .map((row) => ({ donor: row["financingProvider_label"], value: Number(row["value"]) }))
+  .sort((a, b) => b.value - a.value);
 console.log(in2022.slice(0, 5));
 ```
 
-`time_period` holds text, so compare it with `"2022"`. A dataset names its columns by the codes DFO uses, with names in the `_label` column beside each.
+`time_period` holds text, so compare it with `"2022"`. Check `unit_label` before you divide or add amounts from two datasets. `client.fetch(id, { currency: "EUR", priceBasis: "constant", baseYear: 2022 })` puts amounts in one unit.
 
-A share divides each row by its year's total, and growth compares two years of one donor:
+## Reference
 
-```ts
-const total = in2022.reduce((sum, row) => sum + row.value, 0);
-const shares = in2022.map((row) => ({ donor: row.donor, share: row.value / total }));
-console.log(shares.slice(0, 5));
+`filter` takes at least one of three conditions, and applies them in this order:
 
-const in2015 = new Map(
-  rows.filter((row) => row.year === "2015").map((row) => [row.donor, row.value]),
-);
-const growth = in2022.flatMap((row) => {
-  const before = in2015.get(row.donor);
-  return before ? [{ donor: row.donor, growth: row.value / before - 1 }] : [];
-});
-console.log(growth.sort((a, b) => b.growth - a.growth).slice(0, 5));
-```
+- `keep` binds columns to the ids to keep, such as `{ recipient: ["country/KEN"] }`. A value can be a found match, a node or a member from `client.lookup`, as [Look up names and codes](../README.md#look-up-names-and-codes) shows.
+- `where` takes a comparison `[column, operator, value]`, or an array of them. The operators are `"="`, `"!="`, `"<"`, `"<="`, `">"` and `">="`.
+- `level` binds a column to a level of place, such as `{ place: "Country" }`.
 
-Check the `unit_label` column before you divide or add amounts from two datasets. `answer.fetch({ currency: "EUR", priceBasis: "constant", baseYear: 2022 })` puts amounts in one unit.
+The other options:
 
-## Store the calculation on DFO
-
-A calculation DFO stores has an id, versions and a citation like any dataset, so you can fetch it again, compare its versions, and draw it on a card. The client has no method for it. Send the calculation to `POST /datasets` with `client.request`, and fetch the id that comes back:
-
-```ts
-const reply = await client.request("POST", "/datasets", {
-  json: {
-    derive: {
-      inputs: { aid: answer.datasets[0] },
-      steps: [{ as: "top", input: "aid", op: "rank", by: "value", limit: 5, period: 2022 }],
-    },
-  },
-});
-const { id } = reply.json() as { id: `spec_${string}` };
-const top = await client.fetch(id);
-console.log(String(top));
-```
-
-`inputs` names up to 8 datasets, each by its `spec_` id, which reads the dataset's latest version, or as `{ dataset: "spec_…", version: "cv_…" }`, which reads that version alone. `steps` holds 1 to 20 steps. Each step names its result in `as`, and reads an input or an earlier step in `input`. The last step's result is the dataset. `DatasetCreateRequest` in `@developmentfinance/client/wire` types the body.
-
-| `op`        | Computes                                             | Members beside `as` and `input`                                                                                          |
-| ----------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `filter`    | The rows that match a condition                      | `where`, such as `{ column: "period", comparison: ">=", value: 2020 }` or `{ column: "recipient", in: ["country/KEN"] }` |
-| `aggregate` | One row per combination of the `by` columns and year | `by`, a column or an array; `operation` (`sum`, `mean`, `max`, `min`); `period: "all"` for one row over all years        |
-| `rank`      | The largest or smallest rows                         | `by: "value"`; `order` (`asc`, `desc`); `limit`, 10 by default; `period`, the latest year by default; `partition_by`     |
-| `growth`    | The change between two years                         | `period`, such as `{ from: 2015, to: 2022 }`; `operation` (`relative`, `difference`)                                     |
-| `share`     | Each row of `input` divided by a row of `of`         | `of`; `by`; `operation` (`share`, `quotient`)                                                                            |
-| `compare`   | `input` minus `of`, or their sum                     | `of`; `by`; `operation` (`difference`, `sum`)                                                                            |
-| `join`      | The rows of `input` beside the matching rows of `of` | `of`; `by`                                                                                                               |
-
-Steps call the columns `provider`, `recipient`, `place` and `period`. `by` on a step of two sides takes a column, an array, or a map from a column of `input` to the column of `of` with the same members, such as `{ recipient: "place" }`. Aid per person in one request:
-
-```ts
-const aid = await client.search("ODA from Germany to Kenya, 2015 to 2022");
-const people = await client.search("Kenya population, 2015 to 2022");
-const stored = await client.request("POST", "/datasets", {
-  json: {
-    derive: {
-      inputs: { aid: aid.datasets[0], people: people.datasets[0] },
-      steps: [
-        {
-          as: "per_person",
-          input: "aid",
-          op: "share",
-          operation: "quotient",
-          of: "people",
-          by: { recipient: "place" },
-        },
-      ],
-    },
-  },
-});
-const perPerson = await client.fetch((stored.json() as { id: `spec_${string}` }).id);
-console.log(String(perPerson));
-```
-
-The id follows from the inputs and the steps, so the same calculation gets the same id each time. `client.fetch(top.ref)` reads the version you received, and `client.fetch(top.ref, { latest: true })` its latest version. A step DFO cannot run rejects with `InvalidRequestError` and the code `derive_step_invalid`, whose message names the step, and `error.problem.cause` holds the reason. A member left out for missing data is named in a warning of the dataset.
+- `aggregate`: `operation` is `"sum"`, `"mean"`, `"max"` or `"min"`. `period: "all"` gives one value over all years, for which `by` can be `[]`. `allowSparse: true` serves groups that have a value in under half of their combinations. An object in `by`, such as `{ role: "crsPurpose", level: 0 }`, groups a code list by one of its levels.
+- `growth`: `period: [null, 2022]` starts at the oldest year at least half the lines have, and `[2015, null]` ends at the newest.
+- `rank`: `operation` says how several years become one value, `"sum"` by default. `partitionBy` ranks each combination of its columns on its own, each with its own `limit`, and `order: "asc"` puts the smallest first.
 
 ## Next
 

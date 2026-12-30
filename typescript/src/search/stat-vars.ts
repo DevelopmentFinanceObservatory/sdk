@@ -21,7 +21,7 @@ import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
 import type { V2Call } from "../datasets/v2.ts";
 import { passedDeadline } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
-import { clippedLine } from "./lookup-results.ts";
+import { clippedLine } from "../core/lookup-results.ts";
 import type { StatVarsOptions } from "./lookups.ts";
 
 /** The origin groups a StatVar is served under. */

@@ -67,6 +67,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
         "Spec",
         "StoredTarget",
         "StoredVersions",
+        "analysis",
         "auth",
         "cards",
         "cite",
@@ -95,6 +96,20 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
 @pytest.mark.parametrize(
     ("module", "names"),
     [
+        (
+            dfo.analysis,
+            [
+                "aggregate",
+                "compare",
+                "filter",
+                "growth",
+                "join",
+                "quotient_of",
+                "rank",
+                "share_of",
+                "sum_of",
+            ],
+        ),
         (
             dfo.errors,
             [
@@ -156,11 +171,15 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "LatestYear",
                 "LeftOutSeries",
                 "LeftOutStep",
+                "Match",
                 "MaxRetriesArgument",
                 "Member",
+                "Members",
                 "Moment",
                 "NextRequest",
                 "NoDataPart",
+                "Node",
+                "NodeMember",
                 "Notice",
                 "Option",
                 "Part",
@@ -168,6 +187,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "PartyTotalsLeftOut",
                 "PriceBasis",
                 "RawResponse",
+                "Recipe",
                 "RefMember",
                 "Refusal",
                 "Rendering",
@@ -200,6 +220,9 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
             [
                 "code",
                 "error_code",
+                "members",
+                "node",
+                "resolve",
                 "stat_vars",
             ],
         ),
@@ -214,7 +237,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
             ],
         ),
     ],
-    ids=["errors", "types", "cards", "lookup", "auth"],
+    ids=["analysis", "errors", "types", "cards", "lookup", "auth"],
 )
 def test_each_task_module_exports_its_names(
     module: ModuleType, names: list[str]

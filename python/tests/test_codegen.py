@@ -262,7 +262,7 @@ def test_the_error_map_holds_the_class_a_proxy_row_names() -> None:
 
 _REV = "a" * 40
 _OTHER_REV = "b" * 40
-_ESCAPE = f"{sync_contract.PACKAGE_DATA}/../../ESCAPED.txt"
+_ESCAPE = f"{sync_contract.CLIENT.data}/../../ESCAPED.txt"
 
 
 class _CutOffResponse:
@@ -278,8 +278,16 @@ class _CutOffResponse:
         raise http.client.IncompleteRead(b"partial")
 
 
-def _source_file(checkout: Path, name: str) -> Path:
-    return checkout / sync_contract.apis_path(name)
+@pytest.fixture(params=sync_contract.LAYOUTS, ids=["client", "package"])
+def layout(request: pytest.FixtureRequest) -> sync_contract.Layout:
+    """Each place an apis revision can keep the client contract."""
+    return request.param
+
+
+def _source_file(
+    checkout: Path, name: str, layout: sync_contract.Layout = sync_contract.CLIENT
+) -> Path:
+    return checkout / sync_contract.apis_path(name, layout)
 
 
 def _commit(checkout: Path) -> str:
@@ -300,25 +308,28 @@ def _commit(checkout: Path) -> str:
 
 
 def _apis_archive(
-    tmp_path: Path, rev: str, extra: dict[str, bytes] | None = None
+    tmp_path: Path,
+    rev: str,
+    extra: dict[str, bytes] | None = None,
+    layout: sync_contract.Layout = sync_contract.CLIENT,
 ) -> str:
     """Write an apis archive at `rev` and return a URL template that reaches it.
 
     `extra` maps member paths below the archive's top directory to file content.
     """
     top = tmp_path / f"apis-{rev}"
-    package = top / sync_contract.PACKAGE_DATA
+    package = top / layout.data
     (package / "rules").mkdir(parents=True)
     (package / "rules" / "paths.json").write_text("{}")
     (package / "actions.json").write_text("[]")
-    (top / "contract/v2").mkdir()
+    (top / "contract/v2").mkdir(parents=True)
     (top / "contract/v2/openapi.strict.json").write_text('{"openapi":"3.1.0"}')
     (package / "__init__.py").write_text("")
     (package / "py.typed").write_text("")
-    (top / sync_contract.PACKAGE_README).write_text("# Rules\n")
+    (top / layout.readme).write_text("# Rules\n")
     (top / "README.md").write_text("# apis\n")
     for name in sync_contract.REQUIRED:
-        file = _source_file(top, name)
+        file = _source_file(top, name, layout)
         file.parent.mkdir(parents=True, exist_ok=True)
         if not file.exists():
             file.write_text("{}")
@@ -332,14 +343,15 @@ def _apis_archive(
 
 
 def test_the_fetch_copies_the_contract_files_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: sync_contract.Layout
 ) -> None:
     contract = tmp_path / "repo" / "contract"
     contract.mkdir(parents=True)
     (contract / "SOURCE").write_text(f"{_REV}\n")
     (contract / "stale.json").write_text("{}")
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
+    archive = _apis_archive(tmp_path, _REV, layout=layout)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", archive)
 
     assert sync_contract.ensure_current() == len(sync_contract.REQUIRED) + 1
 
@@ -412,13 +424,15 @@ def test_incomplete_checkout_preserves_previous_contract(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     required: str,
+    layout: sync_contract.Layout,
 ) -> None:
     contract = tmp_path / "contract"
     monkeypatch.setattr(sync_contract, "CONTRACT", contract)
-    monkeypatch.setattr(sync_contract, "ARCHIVE", _apis_archive(tmp_path, _REV))
+    archive_url = _apis_archive(tmp_path, _REV, layout=layout)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", archive_url)
     sync_contract.fetch(_REV)
     checkout = tmp_path / f"apis-{_REV}"
-    _source_file(checkout, required).unlink()
+    _source_file(checkout, required, layout).unlink()
     sync_contract.git(checkout, "init")
     _commit(checkout)
     with tarfile.open(tmp_path / f"{_OTHER_REV}.tar.gz", "w:gz") as archive:
@@ -436,17 +450,72 @@ def test_incomplete_checkout_preserves_previous_contract(
     assert sync_contract.is_current(_REV)
 
 
-def test_checkout_uses_the_same_tracked_files_as_an_archive(tmp_path, monkeypatch):
-    _apis_archive(tmp_path, _REV)
+def test_checkout_uses_the_same_tracked_files_as_an_archive(
+    tmp_path, monkeypatch, layout
+):
+    _apis_archive(tmp_path, _REV, layout=layout)
     checkout = tmp_path / f"apis-{_REV}"
     sync_contract.git(checkout, "init")
     (checkout / ".gitignore").write_text("junk.json\n")
     rev = _commit(checkout)
-    (checkout / sync_contract.PACKAGE_DATA / "rules/junk.json").write_text("{}")
+    (checkout / layout.data / "rules/junk.json").write_text("{}")
     monkeypatch.setattr(sync_contract, "CONTRACT", tmp_path / "contract")
     assert sync_contract.main(["--from", str(checkout)]) == 0
     assert sync_contract.is_current(rev)
     assert not (sync_contract.CONTRACT / "rules/junk.json").exists()
+
+    _source_file(checkout, "actions.json", layout).write_text("[1]")
+    with pytest.raises(SystemExit):
+        sync_contract.main(["--from", str(checkout)])
+    assert sync_contract.main(["--from", str(checkout), "--allow-dirty"]) == 0
+    assert (sync_contract.CONTRACT / "actions.json").read_text() == "[1]"
+    assert (sync_contract.CONTRACT / "README.md").read_text() == "# Rules\n"
+
+
+def _move_to_the_package(checkout: Path) -> None:
+    """Keep the client contract in the package alone, with no copy in contract/client."""
+    package = checkout / sync_contract.PACKAGE.data
+    package.parent.mkdir(parents=True)
+    (checkout / sync_contract.CLIENT.data).rename(package)
+    (package / "README.md").rename(checkout / sync_contract.PACKAGE.readme)
+
+
+def test_a_revision_with_both_copies_is_read_from_contract_client(
+    tmp_path, monkeypatch
+):
+    package_file = sync_contract.PACKAGE.data / "only-in-the-package.json"
+    extra = {
+        str(package_file): b"{}",
+        str(sync_contract.PACKAGE.data / "actions.json"): b"[2]",
+        str(sync_contract.PACKAGE.readme): b"# Package",
+    }
+    archive = _apis_archive(tmp_path, _REV, extra)
+    contract = tmp_path / "contract"
+    monkeypatch.setattr(sync_contract, "CONTRACT", contract)
+    monkeypatch.setattr(sync_contract, "ARCHIVE", archive)
+    sync_contract.fetch(_REV)
+    assert (contract / "actions.json").read_text() == "[]"
+    assert (contract / "README.md").read_text() == "# Rules\n"
+    assert not (contract / package_file.name).exists()
+
+
+def test_the_pin_holds_across_the_move_to_the_package(tmp_path, monkeypatch):
+    _apis_archive(tmp_path, _REV)
+    checkout = tmp_path / f"apis-{_REV}"
+    sync_contract.git(checkout, "init")
+    source = _commit(checkout)
+    _move_to_the_package(checkout)
+    moved = _commit(checkout)
+    monkeypatch.setattr(check_contract_pin, "source_rev", lambda: source)
+    check_contract_pin.check_pin(checkout, moved)
+    monkeypatch.setattr(check_contract_pin, "source_rev", lambda: moved)
+    check_contract_pin.check_pin(checkout, moved)
+
+    name = "dataset-ref.schema.json"
+    _source_file(checkout, name, sync_contract.PACKAGE).unlink()
+    removed = _commit(checkout)
+    with pytest.raises(sync_contract.FetchError, match=f"client_contract/{name}"):
+        check_contract_pin.check_pin(checkout, removed)
 
 
 def test_interrupted_swap_preserves_contract(tmp_path, monkeypatch):

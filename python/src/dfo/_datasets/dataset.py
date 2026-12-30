@@ -1523,7 +1523,7 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
         sentence=" ".join(member.sentence for member in built),
         members=tuple(built),
         citation=_merge_citations(member.citation for member in built),
-        warnings=tuple(_unique(warnings)),
+        warnings=tuple(_unique_notices(warnings)),
         departures=(),
         requested_operations=(),
         complete=True,
@@ -2407,6 +2407,18 @@ def _merge_citations(citations: Iterable[Citation]) -> Citation:
 
 def _unique[T](items: Iterable[T]) -> list[T]:
     return list(dict.fromkeys(items))
+
+
+def _unique_notices(notices: Iterable[Notice]) -> list[Notice]:
+    """`notices` without repeats. Two that differ in `params` alone are both kept,
+    since equality leaves `params` out and a `members_left_out` warning says only
+    there which step left members out."""
+    return list(
+        {
+            (notice, json.dumps(notice.params, sort_keys=True)): notice
+            for notice in notices
+        }.values()
+    )
 
 
 def _dumps(value: object) -> str:

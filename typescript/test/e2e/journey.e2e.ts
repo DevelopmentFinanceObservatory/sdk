@@ -1,147 +1,63 @@
-// The live journey against `DFO_BASE_URL`, through the package's public surface. Each step
-// asserts on what the wire carries: codes, ids, digests, row counts and years. A step the
-// server cannot serve yet is skipped with the server's answer as the reason.
+// The live journey against `DFO_BASE_URL`, the DFO API's `/v2`, through the package's public
+// surface. Each step asserts on what the wire carries: codes, ids, digests, row counts and years.
+// The place choice skips with what the server served when it offers no option. The client sends no
+// key, so step 13 checks that a pin asks for one.
 //
-//   DFO_BASE_URL=https://.../api pnpm test:e2e
+//   DFO_BASE_URL=https://.../v2 pnpm test:e2e
 //
 // `DFO_E2E_DIR` names a directory both clients share: this suite writes `ref-typescript.json` and
 // `provenance-typescript.json` there, and reads `ref-python.json` and `provenance-python.json`
 // when the Python suite has written them.
 //
-// Step 6 builds the spec `tests/live/long-builds.json` assigns to this run by the UTC day's
-// parity, the language and `DFO_E2E_TARGET`, which is `api` or `website`. Each spec there is
-// posted every 48 hours, so its stored head is past the server's 24-hour maximum age and the
-// build runs again as an operation. `DFO_E2E_SCHEDULED=true` marks a scheduled run, where a
-// build served inline fails the step; any other run skips it.
-//
-// `DFO_E2E_ID_TOKEN`, when set, is a Google ID token every client sends, including the one in
-// step 6's second process, for a target Cloud Run keeps private.
+// `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud Run keeps
+// private.
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, test } from "node:test";
-import { promisify } from "node:util";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
 
-import { IncompleteAnswerError, InvalidRequestError, NotFoundError } from "../../src/errors.ts";
-import { Client, Dataset, DatasetRef, Provenance, unitConversion } from "../../src/index.ts";
-import type { Answer, Spec } from "../../src/index.ts";
+import {
+  AuthenticationError,
+  IncompleteAnswerError,
+  InvalidRequestError,
+  NotFoundError,
+} from "../../src/errors.ts";
+import { analysis, Client, Dataset, DatasetRef, Provenance } from "../../src/index.ts";
+import type { Answer } from "../../src/index.ts";
+import { isVersionMember } from "../../src/types.ts";
 import type { Row } from "../../src/types.ts";
-import { firstLogged, idTokenHeaders, specMember } from "../support.ts";
+import { contractJson, idTokenHeaders } from "../support.ts";
 
 const baseUrl = process.env["DFO_BASE_URL"];
 if (baseUrl === undefined || baseUrl === "") {
-  throw new Error("Set DFO_BASE_URL to the API's base URL, such as https://<host>/api.");
+  throw new Error("Set DFO_BASE_URL to the API's base URL, such as https://<host>/v2.");
 }
 const e2eDir = process.env["DFO_E2E_DIR"];
-const LANGUAGE = "typescript";
-const LONG_BUILDS = new URL("../../../tests/live/long-builds.json", import.meta.url);
 
-/** One request the client made and what the server answered. */
-type Exchange = {
-  method: string;
-  url: string;
-  sentAt: number;
-  answeredAt: number;
-  status: number;
-  retryAfterMs: number | null;
-  json: unknown;
-};
+/** One request the client made and the JSON the server answered with. */
+type Exchange = { method: string; url: string; json: unknown };
 
 const wire: Exchange[] = [];
 
 /** The platform's fetch, recording every exchange; JSON bodies are read from a clone. */
 const recording: typeof fetch = async (input, init) => {
   const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
-  const sentAt = performance.now();
   const response = await fetch(input, init);
   const isJson = response.headers.get("content-type")?.includes("json") === true;
   const json: unknown = isJson ? await response.clone().json() : null;
-  // An operation resource carries its pacing as `operation.retry_after_ms`.
-  const hinted = (json as { operation?: { retry_after_ms?: unknown } } | null)?.operation
-    ?.retry_after_ms;
-  const header = response.headers.get("retry-after");
-  wire.push({
-    method: init?.method ?? "GET",
-    url,
-    sentAt,
-    answeredAt: performance.now(),
-    status: response.status,
-    retryAfterMs:
-      typeof hinted === "number" ? hinted : header === null ? null : Number(header) * 1000,
-    json,
-  });
+  wire.push({ method: init?.method ?? "GET", url, json });
   return response;
 };
 
-const client = new Client({ baseUrl, fetch: recording, headers: idTokenHeaders() });
-
-type LongBuild = { day_parity: number; language: string; target: string; spec: Spec };
-
-/** The spec `LONG_BUILDS` assigns to this run's UTC day, language and target. */
-async function longBuild(): Promise<Spec> {
-  const target = process.env["DFO_E2E_TARGET"];
-  assert.ok(target, "DFO_E2E_TARGET is unset; step 6 picks its spec by target");
-  const parity = Math.floor(Date.now() / 86_400_000) % 2;
-  const entries = JSON.parse(await readFile(LONG_BUILDS, "utf8")) as LongBuild[];
-  const found = entries.filter(
-    (entry) =>
-      entry.day_parity === parity && entry.language === LANGUAGE && entry.target === target,
-  );
-  assert.equal(found.length, 1, `long-builds.json entries for ${parity}, ${LANGUAGE}, ${target}`);
-  return found[0]!.spec;
-}
-
-/** The rows Search says a build of `spec` downloads, from resubmitting its identity. */
-async function downloadRows(spec: Spec): Promise<number> {
-  const response = await client.request("POST", "/search/resolve", {
-    json: {
-      schema_version: 1,
-      input: {
-        kind: "dataset_resubmit",
-        entries: [
-          {
-            entry_kind: "identity",
-            variable_text: "dataset",
-            identity: spec.definition["identity"],
-          },
-        ],
-      },
-    },
-  });
-  const { parts } = response.json() as {
-    parts: {
-      status: string;
-      spec?: { spec_id: string; resolved: { download: { rows: number } } };
-    }[];
-  };
-  assert.equal(parts.length, 1);
-  const [part] = parts;
-  assert.ok(part?.status === "definite" && part.spec, `Search read ${spec.spec_id} as definite`);
-  assert.equal(part.spec.spec_id, spec.spec_id);
-  return part.spec.resolved.download.rows;
-}
-
-/** Why the build answered 200, with the age of the version it served. The server publishes no
- *  head age, so this is the age of the served version's `prepared_at`, at least the head's. */
-async function servedInline(spec: Spec, dataset: Dataset): Promise<string> {
-  const [member] = dataset.members;
-  assert.ok(member);
-  const snapshot = await client.request(
-    "GET",
-    `/datasets/${member.spec.spec_id}/${member.contentVersion}`,
-  );
-  const { prepared_at } = snapshot.json() as { prepared_at: string };
-  const hours = (Date.now() - Date.parse(prepared_at)) / 3_600_000;
-  return (
-    `POST /datasets served ${spec.spec_id} inline (200) at ${member.contentVersion}, ` +
-    `prepared ${hours.toFixed(1)} h ago; a 48-hour rotation should find its head past the ` +
-    "server's maximum age"
-  );
-}
+const client = new Client({
+  baseUrl,
+  apiKey: false,
+  fetch: recording,
+  headers: idTokenHeaders(),
+});
 
 /** The exchanges made while `run` ran. */
 async function exchangesOf<T>(run: () => Promise<T>): Promise<{ value: T; exchanges: Exchange[] }> {
@@ -150,31 +66,58 @@ async function exchangesOf<T>(run: () => Promise<T>): Promise<{ value: T; exchan
   return { value, exchanges: wire.slice(start) };
 }
 
-const isResolve = (exchange: Exchange) => exchange.url.endsWith("/search/resolve");
+/** The fields of an answer's part the steps read from the wire. */
+type WirePart = {
+  status: string;
+  question?: string;
+  dataset?: { id: string };
+  names?: { kind: string; text: string; exact?: boolean; node?: string }[];
+  candidates?: { dataset: { id: `spec_${string}` } }[];
+  refusal?: { code: string };
+};
 
-const isBuild = (exchange: Exchange) =>
-  exchange.method === "POST" && new URL(exchange.url).pathname.endsWith("/datasets");
+const wireParts = (answer: Answer): WirePart[] =>
+  (JSON.parse(JSON.stringify(answer.raw)) as { parts: WirePart[] }).parts;
 
-/** The first build POST recorded from `start` on, once the server has answered it. It
- *  rejects when `call` fails or `signal` aborts first. */
-const postedFrom = (
-  start: number,
-  call: Promise<unknown>,
-  signal: AbortSignal,
-): Promise<Exchange> => firstLogged(wire, start, isBuild, call, signal);
+/** The fields of a stored version's facts the steps read. */
+type Facts = {
+  id: string;
+  dataset: { id: string };
+  sentence: string;
+  coverage: { rows: number };
+  files: Record<string, { sha256?: string }>;
+  retention: string;
+  expires_at?: string | null;
+  inputs?: Record<string, string>;
+};
 
-/** The operation id an operation resource names. */
-const operationIdOf = (json: unknown): string | undefined =>
-  (json as { operation?: { operation_id?: string } } | null)?.operation?.operation_id;
+/** The dataset and version ids the one member of `data.ref` names. */
+function versionOf(data: Dataset): [dataset: string, version: string] {
+  const [member] = data.ref.members;
+  assert.ok(member && isVersionMember(member) && data.ref.members.length === 1);
+  return [member.dataset, member.version];
+}
+
+/** What the server says of the stored version `data` holds. */
+async function factsOf(data: Dataset): Promise<Facts> {
+  const [dataset, version] = versionOf(data);
+  return (await client.request("GET", `/datasets/${dataset}/versions/${version}`)).json() as Facts;
+}
+
+const versions = (data: Dataset): string[][] =>
+  data.members.map((member) => [member.spec.spec_id, member.contentVersion, member.digest]);
 
 const sha256 = (bytes: Uint8Array): string =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-// The long layout gives `time_period` as an integer year; a text period starts with its year.
-const yearOf = (row: Row): number => {
-  const period = row["time_period"];
-  return typeof period === "number" ? period : Number((period as string).slice(0, 4));
-};
+// A period starts with its year.
+const yearOf = (row: Row): number => Number(`${row["time_period"] as string | number}`.slice(0, 4));
+
+/** Each row's year and value, in an order both sides of a comparison share. */
+const valuesOf = (rows: readonly Row[]): [year: number, value: number][] =>
+  rows
+    .map((row): [number, number] => [yearOf(row), Number(row["value"])])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
 /** The error a promise rejects with; the step fails when it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
@@ -186,22 +129,25 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
   return assert.fail("the call resolved");
 }
 
-/** A file of the client contract, parsed. */
-const contractJson = async (name: string): Promise<object> =>
-  JSON.parse(
-    await readFile(new URL(`../../../contract/${name}`, import.meta.url), "utf8"),
-  ) as object;
+/** Validates a provenance record against the contract's schema, with the schemas it names. */
+async function provenanceValidator() {
+  const ajv = new Ajv2020({ strict: false, allErrors: true });
+  for (const name of ["actions", "dataset-ref", "saved-file", "stored-versions"]) {
+    ajv.addSchema(await contractJson<object>(`${name}.schema.json`));
+  }
+  const schema = await contractJson<{ $id: string }>("provenance.schema.json");
+  // Some revisions of the contract take the gap kinds from this schema. Ajv resolves every
+  // reference as it compiles, and no gap kind is checked here, since the dataset lacks nothing.
+  ajv.addSchema({
+    $id: schema.$id.replace("provenance.schema.json", "scenario.schema.json"),
+    $defs: { gap_kind: { type: "string" } },
+  });
+  return ajv.compile(schema);
+}
 
-const recordedColumns = async (): Promise<string[]> => {
-  const scenario = JSON.parse(
-    await readFile(
-      new URL("../../../contract/scenarios/answer-definite-fetch.json", import.meta.url),
-      "utf8",
-    ),
-  ) as { expect: [unknown, { dataset: { columns: string[] } }] };
-  return scenario.expect[1].dataset.columns;
-};
-
+const FRAME_COLUMNS = ["stat_var", "time_period", "value", "unit"];
+const SPEC_ID = /^spec_[0-9a-f]{32}$/;
+const CONTENT_VERSION = /^cv_[0-9a-f]{32}$/;
 const STEP_TIMEOUT = 300_000;
 
 // State the later steps read from the earlier ones.
@@ -213,13 +159,17 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     const { value: answer, exchanges } = await exchangesOf(() =>
       client.search("ODA disbursements from Germany to Nigeria for basic health care"),
     );
-    const [resolve] = exchanges.filter(isResolve);
-    assert.ok(resolve, "the search posted to /search/resolve");
-    const body = resolve.json as { status: string; rendered_sentence: string };
+    const search = exchanges.find(({ url }) => new URL(url).pathname.endsWith("/search"));
+    assert.ok(search, "the search posted to /search");
+    const body = search.json as { status: string; sentence: string; parts: WirePart[] };
     assert.equal(body.status, "definite");
     assert.equal(answer.status, "definite");
     assert.ok(answer.complete);
-    assert.equal(answer.sentence, body.rendered_sentence);
+    assert.equal(answer.sentence, body.sentence);
+    assert.deepEqual(
+      answer.datasets,
+      body.parts.map((part) => part.dataset?.id),
+    );
     health = answer;
   });
 
@@ -230,40 +180,38 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       assert.ok(health, "step 1 gave an answer");
       const dataset = await health.fetch();
       healthData = dataset;
-      assert.ok(dataset.rowCount > 0);
-      assert.deepEqual(dataset.columns, await recordedColumns());
       const [member] = dataset.members;
       assert.ok(member);
+      const [id, version] = versionOf(dataset);
+      const facts = await factsOf(dataset);
+      assert.deepEqual(health.datasets, [id]);
+      assert.deepEqual([facts.dataset.id, facts.id], [id, version]);
+      assert.deepEqual([member.spec.spec_id, member.contentVersion], [id, version]);
+      assert.match(version, CONTENT_VERSION);
+      assert.ok(dataset.rowCount > 0);
+      assert.equal(dataset.rowCount, facts.coverage.rows);
+      assert.equal(member.sentence, facts.sentence);
+      for (const column of FRAME_COLUMNS) assert.ok(dataset.columns.includes(column), column);
       assert.equal(sha256(dataset.memberBytes(0)), member.digest);
+      const digests = Object.values(facts.files).map((file) => `sha256:${file.sha256}`);
+      assert.ok(digests.includes(member.digest), member.digest);
 
-      const text = JSON.stringify(dataset.ref);
-      const ref = DatasetRef.fromJSON(text);
-      assert.deepEqual(ref.toJSON(), dataset.ref.toJSON());
-      assert.deepEqual(
-        ref.members.map((m) => specMember(m).sentence),
-        dataset.members.map((m) => m.sentence),
-      );
+      const ref = DatasetRef.fromJSON(JSON.stringify(dataset.ref));
+      assert.ok(ref.equals(dataset.ref));
 
       const { value: again, exchanges } = await exchangesOf(() => client.fetch(ref));
       assert.ok(
         !exchanges.some((exchange) => exchange.method === "POST"),
         "a ref fetch reads the stored version and builds nothing",
       );
-      const [fetched] = again.members;
-      assert.ok(fetched);
-      assert.equal(fetched.contentVersion, member.contentVersion);
-      assert.equal(fetched.digest, member.digest);
+      assert.deepEqual(versions(again), versions(dataset));
       assert.equal(sha256(again.memberBytes(0)), member.digest);
-      t.diagnostic(`${dataset.rowCount} rows, ${member.contentVersion}`);
+      t.diagnostic(`${dataset.rowCount} rows, ${version}`);
     },
   );
 
-  test("2b. a cached ref loads offline", (t) => {
-    t.skip("the TypeScript client keeps no cache, so there is no offline load to check");
-  });
-
   test(
-    "3. several readings, and the first fetched by choice and by its spec",
+    "3. several readings, and the first fetched by choice and by its id",
     { timeout: STEP_TIMEOUT },
     async () => {
       // The step needs a question Search reads several ways.
@@ -271,20 +219,21 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const error = await rejection(answer.fetch());
       assert.ok(error instanceof IncompleteAnswerError, String(error));
       assert.equal(error.code, "answer_incomplete");
+      const candidates = wireParts(answer)[0]?.candidates ?? [];
+      assert.ok(candidates.length >= 2, error.message);
       const numbered = error.message.split("\n").filter((line) => /^\s+\[\d+\] /.test(line));
-      assert.ok(numbered.length >= 2, error.message);
       assert.deepEqual(
         numbered.map((line) => /\[(\d+)\]/.exec(line)?.[1]),
-        numbered.map((_, i) => String(i)),
+        candidates.map((_, i) => String(i)),
         error.message,
       );
 
       const chosen = await (await answer.choose(0)).fetch();
       assert.ok(chosen.rowCount > 0);
-      const candidate = answer.gaps[0]?.options[0];
-      assert.ok(candidate?.kind === "candidate");
-      const direct = await client.fetch(candidate.spec);
-      assert.equal(direct.members[0]?.contentVersion, chosen.members[0]?.contentVersion);
+      const { id } = candidates[0]!.dataset;
+      assert.equal(chosen.members[0]?.spec.spec_id, id);
+      const direct = await client.fetch(id);
+      assert.equal(direct.members[0]?.contentVersion, chosen.members[0].contentVersion);
     },
   );
 
@@ -311,11 +260,10 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
         "ODA disbursements for health and for education from Germany to Kenya, and GDP of Kenya",
       );
       const dataset = await answer.fetch();
-      const specs = answer.specs.map((spec) => spec.spec_id);
-      assert.ok(specs.length > 1, `the answer reads as ${specs.length} spec`);
+      assert.ok(answer.datasets.length > 1, `the answer reads as ${answer.datasets.length}`);
       assert.deepEqual(
         dataset.members.map((member) => member.spec.spec_id),
-        specs,
+        answer.datasets,
       );
       assert.equal(dataset.columns[0], "part");
       const rows = await dataset.toRows();
@@ -326,97 +274,62 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
   );
 
   test(
-    "6. a long build answers 202, polls at the server's pacing, and a second fetch joins it",
-    { timeout: 900_000 },
-    async (t) => {
-      const spec = await longBuild();
-      const capabilities = await client.request("GET", "/datasets/capabilities");
-      const { caps } = capabilities.json() as {
-        caps: { sync_budget_rows: number; sync_budget_requests: number };
-      };
-      assert.equal(typeof caps.sync_budget_requests, "number");
-      // The server publishes a build's row count before it runs, through Search; it publishes no
-      // request count, so only the rows budget is checked here.
-      const estimate = await downloadRows(spec);
-      assert.ok(
-        estimate > caps.sync_budget_rows,
-        `${spec.spec_id} downloads ${estimate} rows, within the ${caps.sync_budget_rows} budget`,
+    "6. a calculation is a dataset of its own, read back by its ref",
+    { timeout: STEP_TIMEOUT },
+    async () => {
+      assert.ok(healthData, "step 2 gave a dataset");
+      const values = valuesOf(await healthData.toRows());
+      const from = Math.max(...values.map(([year]) => year)) - 2;
+      const data = await client.fetch(
+        analysis.filter(healthData.ref, { where: ["period", ">=", from] }),
+      );
+      assert.deepEqual(
+        valuesOf(await data.toRows()),
+        values.filter(([year]) => year >= from),
       );
 
-      const start = wire.length;
-      const fetching = exchangesOf(() => client.fetch(spec));
-      const posted = await postedFrom(start, fetching, t.signal);
-      if (posted.status === 200) {
-        const reason = await servedInline(spec, (await fetching).value);
-        if (process.env["DFO_E2E_SCHEDULED"] === "true") assert.fail(reason);
-        t.skip(reason);
-        return;
-      }
-      assert.equal(posted.status, 202);
-      const operationId = operationIdOf(posted.json);
-      assert.ok(operationId?.startsWith("op_") === true, `operation id ${String(operationId)}`);
+      const [id, version] = versionOf(healthData);
+      const [computed] = versionOf(data);
+      assert.match(computed, SPEC_ID);
+      assert.notEqual(computed, id);
+      // The calculation read the exact version its input ref names.
+      assert.deepEqual(Object.values((await factsOf(data)).inputs ?? {}), [version]);
 
-      // The same build posted from another process joins the running operation.
-      const joined = fetchElsewhere(spec);
-      const { value: dataset, exchanges } = await fetching;
-      const [built] = dataset.members;
-      assert.ok(built);
-      assert.equal(built.spec.spec_id, spec.spec_id);
-      assert.ok(dataset.rowCount > caps.sync_budget_rows, `${dataset.rowCount} rows`);
-
-      const opPolls = [
-        posted,
-        ...exchanges.filter((exchange) => exchange.url.includes("/datasets/operations/")),
-      ];
-      for (const [index, poll] of opPolls.entries()) {
-        if (index === 0) continue;
-        const previous = opPolls[index - 1]!;
-        // With no hint the client backs off from 1 second.
-        const floor = previous.retryAfterMs ?? 1_000;
-        const waited = poll.sentAt - previous.answeredAt;
-        assert.ok(
-          waited >= floor - 50,
-          `poll ${index} came ${Math.round(waited)} ms after a ${floor} ms wait was due`,
-        );
-      }
-      const other = await joined;
-      assert.equal(other.operation_id, operationId);
-      assert.equal(other.spec_id, spec.spec_id);
-      assert.equal(other.content_version, built.contentVersion);
-      assert.equal(other.rows, dataset.rowCount);
-      const hinted = opPolls.filter((poll) => poll.retryAfterMs !== null).length;
-      t.diagnostic(
-        `${operationId}: ${opPolls.length - 1} polls, ${hinted} of ${opPolls.length} ` +
-          `answers paced by the server, ${dataset.rowCount} rows`,
-      );
+      const again = await client.fetch(DatasetRef.fromJSON(JSON.stringify(data.ref)));
+      assert.deepEqual(versions(again), versions(data));
     },
   );
 
   test("7. a place choice settles the Congo", { timeout: STEP_TIMEOUT }, async (t) => {
     const answer = await client.search("ODA disbursements from Germany to Congo");
-    const gap = answer.gaps[0];
-    if (gap !== undefined && gap.options.length === 0) {
-      t.skip(`the server offers no place options: the ${gap.kind} gap says "${gap.message}"`);
+    const [gap] = answer.gaps;
+    assert.ok(gap && answer.gaps.length === 1);
+    assert.equal(gap.kind, "choice");
+    if (gap.options.length === 0) {
+      t.skip(`the server offers no place options: the gap says "${gap.message}"`);
       return;
     }
-    const chosen = await answer.choose("Congo [DRC]", { part: "Congo" });
+    const chosen = await answer.choose("Congo [DRC]", { part: gap.partIndex });
     assert.equal(chosen.status, "definite");
+    const [part] = wireParts(chosen);
+    assert.ok(part?.names?.some((name) => name.node === "country/COD"));
   });
 
   test(
-    "8. a window builds a new spec over those years only",
+    "8. a window builds a new dataset over those years only",
     { timeout: STEP_TIMEOUT },
     async () => {
-      assert.ok(health, "step 1 gave an answer");
-      const spec = health.specs[0]!;
-      const dataset = await client.fetch(spec, { window: [2020, 2023] });
-      const [member] = dataset.members;
-      assert.ok(member);
-      assert.notEqual(member.spec.spec_id, spec.spec_id);
+      const id = health?.datasets[0];
+      assert.ok(id, "step 1 gave a dataset");
+      const dataset = await client.fetch(id, { window: [2020, 2023] });
+      const [narrowed] = versionOf(dataset);
+      assert.match(narrowed, SPEC_ID);
+      assert.notEqual(narrowed, id);
+      assert.equal(dataset.rowCount, (await factsOf(dataset)).coverage.rows);
       const years = new Set((await dataset.toRows()).map(yearOf));
       assert.ok(years.size > 0);
       for (const year of years) assert.ok(year >= 2020 && year <= 2023, `year ${year}`);
-      assert.match(member.sentence, /2020 to 2023/);
+      assert.match(dataset.members[0]!.sentence, /2020 to 2023/);
     },
   );
 
@@ -425,20 +338,14 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     { timeout: STEP_TIMEOUT },
     async () => {
       assert.ok(healthData, "step 2 gave a dataset");
-      const json = healthData.ref.toJSON();
-      const unknown = DatasetRef.fromJSON({
-        ...json,
-        members: json.members.map((member) => ({
-          ...member,
-          content_version: `cv_${"0".repeat(32)}`,
-        })),
-      });
+      const [dataset] = versionOf(healthData);
+      const unknown = new DatasetRef([{ dataset, version: `cv_${"0".repeat(32)}` }]);
       const missing = await rejection(client.fetch(unknown));
       assert.ok(missing instanceof NotFoundError, String(missing));
-      assert.equal(missing.code, "snapshot_not_found");
+      assert.equal(missing.code, "version_unknown");
 
-      const spec = health!.specs[0]!;
-      const malformed = await rejection(client.fetch(spec, { facets: { colour: "blue" } }));
+      const id = health!.datasets[0]!;
+      const malformed = await rejection(client.fetch(id, { facets: { colour: "blue" } }));
       assert.ok(malformed instanceof InvalidRequestError, String(malformed));
       assert.equal(malformed.code, "request_invalid");
     },
@@ -469,10 +376,7 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       }
       const ref = DatasetRef.fromJSON(text);
       const dataset = await client.fetch(ref);
-      assert.deepEqual(
-        dataset.members.map((member) => [member.contentVersion, member.digest]),
-        ref.members.map(specMember).map((member) => [member.contentVersion, member.digest]),
-      );
+      assert.ok(dataset.ref.equals(ref));
       // The provenance Python wrote beside its ref names the same versions.
       let provenance: string;
       try {
@@ -500,21 +404,16 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
         answer.parts.map((part) => part.status),
         ["definite", "definite", "no_data"],
       );
-      // The wire's parts, as JSON, since the part type leaves `stat_vars` unchecked.
-      const wireParts = (
-        JSON.parse(JSON.stringify(answer.raw)) as {
-          parts: { spec?: { resolved: { stat_vars: { source_codes: unknown } } } }[];
-        }
-      ).parts;
-      for (const [index, part] of wireParts.slice(0, 2).entries()) {
-        assert.deepEqual(part.spec?.resolved.stat_vars.source_codes, [
-          {
-            provenance: "provenance/WorldBankInternationalDebtStatistics",
-            code: codes[index],
-            exact: true,
-          },
-        ]);
+      const parts = wireParts(answer);
+      for (const [index, part] of parts.slice(0, 2).entries()) {
+        assert.equal(part.question, codes[index]);
+        const named = part.names?.filter((name) => name.kind === "code");
+        assert.deepEqual(
+          named?.map((name) => [name.text, name.exact]),
+          [[codes[index], true]],
+        );
       }
+      assert.equal(parts[2]?.refusal?.code, "source_code_not_held");
       assert.deepEqual(
         answer.gaps.map((gap) => [gap.partIndex, gap.kind]),
         [[2, "no_data"]],
@@ -545,76 +444,49 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     async () => {
       assert.ok(healthData, "step 2 gave a dataset");
       const text = JSON.stringify(healthData.provenance);
-      const ajv = new Ajv2020({ strict: false, allErrors: true });
-      for (const name of [
-        "dataset-ref.schema.json",
-        "saved-file.schema.json",
-        "scenario.schema.json",
-        "stored-versions.schema.json",
-      ]) {
-        ajv.addSchema(await contractJson(name));
-      }
-      const validate = ajv.compile(await contractJson("provenance.schema.json"));
+      const validate = await provenanceValidator();
       assert.ok(validate(JSON.parse(text)), JSON.stringify(validate.errors));
       const provenance = Provenance.fromJSON(text);
       assert.ok(provenance.equals(healthData.provenance));
       assert.ok(provenance.ref?.equals(healthData.ref));
 
-      // Each member's retention is the one its stored version's manifest serves.
-      const [member] = provenance.members;
-      assert.ok(member && provenance.members.length === 1);
-      const snapshot = await client.request(
-        "GET",
-        `/datasets/${member.spec.spec_id}/${member.contentVersion}`,
-      );
-      const { retention } = snapshot.json() as {
-        retention: { pinned: boolean; held_until?: string | null };
-      };
-      const served = retention.pinned
-        ? [true, null]
-        : [false, retention.held_until?.slice(0, 10) ?? null];
+      // The member's retention is the one its version's facts serve, which give an `expires_at` to
+      // a temporary version alone.
+      const facts = await factsOf(healthData);
+      const served = [facts.retention === "permanent", facts.expires_at?.slice(0, 10) ?? null];
       const record = provenance.toJSON();
-      assert.deepEqual([record.members[0]!.pinned, record.members[0]!.held_until], served);
+      assert.deepEqual(
+        record.members.map((member) => [member.pinned, member.held_until]),
+        [served],
+      );
       assert.deepEqual([record.pinned, record.held_until], served);
     },
   );
 
   test(
-    "13. a reading fetched in constant euros pins, saves and fetches again",
+    "13. a reading fetched in constant euros saves and fetches again",
     { timeout: STEP_TIMEOUT },
     async (t) => {
       const answer = await client.search("bilateral ODA from Germany to Kenya 2015 to 2022");
-      const [spec] = answer.specs;
-      assert.ok(spec, "the answer has a reading");
-      const offer = unitConversion(spec);
-      assert.ok(offer, "the reading offers conversions");
-      const eur = offer.currencies.find((currency) => currency.code === "EUR");
-      assert.ok(eur?.constantYears, "the reading converts to euros at constant prices");
-
       const request = { currency: "EUR", priceBasis: "constant", baseYear: 2022 } as const;
       const dataset = await answer.fetch(request);
       const [member] = dataset.members;
       assert.ok(member && dataset.members.length === 1);
-      assert.notEqual(member.spec.spec_id, spec.spec_id, "the converted reading is a new spec");
+      assert.notEqual(member.spec.spec_id, answer.datasets[0], "the converted reading is new");
       assert.match(member.sentence, /Constant 2022 euros/);
       const rows = await dataset.toRows();
       assert.ok(rows.length > 0);
-      for (const row of rows) {
-        assert.deepEqual(
-          [row["currency"], row["price_basis"], Number(row["base_year"])],
-          ["EUR", "constant", 2022],
-        );
-      }
+      for (const row of rows) assert.match(row["unit_label"] as string, /2022 euros/);
 
-      const kept = await client.pin(dataset);
-      const saved = await Dataset.fromBytes(await kept.toBytes());
-      assert.ok(saved.ref.equals(kept.ref));
+      const saved = await Dataset.fromBytes(await dataset.toBytes());
+      assert.ok(saved.ref.equals(dataset.ref));
       assert.equal(saved.members[0]!.sentence, member.sentence);
       const again = await client.fetch(saved.ref);
-      assert.deepEqual(
-        again.members.map((m) => [m.spec.spec_id, m.contentVersion, m.digest]),
-        [[member.spec.spec_id, member.contentVersion, member.digest]],
-      );
+      assert.deepEqual(versions(again), versions(dataset));
+
+      // A pin belongs to an account, and this client sends no key.
+      const refused = await rejection(client.pin(dataset));
+      assert.ok(refused instanceof AuthenticationError, String(refused));
 
       const gap = await rejection(answer.fetch({ ...request, baseYear: 1900 }));
       assert.ok(gap instanceof InvalidRequestError, String(gap));
@@ -623,51 +495,3 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     },
   );
 });
-
-/** Fetches `spec` from a second Node process and returns the operation id its build POST
- *  answered with and what its dataset holds. */
-async function fetchElsewhere(spec: Spec): Promise<{
-  operation_id: string | undefined;
-  spec_id: string;
-  content_version: string;
-  rows: number;
-}> {
-  const entry = new URL("../../src/index.ts", import.meta.url).href;
-  const support = new URL("../support.ts", import.meta.url).href;
-  const code = `
-    const { Client } = await import(${JSON.stringify(entry)});
-    const { idTokenHeaders } = await import(${JSON.stringify(support)});
-    let operationId;
-    const recording = async (input, init) => {
-      const response = await fetch(input, init);
-      const url = new URL(input instanceof Request ? input.url : input);
-      if (init?.method === "POST" && url.pathname.endsWith("/datasets") && operationId === undefined) {
-        operationId = (await response.clone().json())?.operation?.operation_id ?? null;
-      }
-      return response;
-    };
-    const client = new Client({
-      baseUrl: ${JSON.stringify(baseUrl)},
-      fetch: recording,
-      headers: idTokenHeaders(),
-    });
-    const dataset = await client.fetch(${JSON.stringify(spec)});
-    process.stdout.write(JSON.stringify({
-      operation_id: operationId ?? undefined,
-      spec_id: dataset.members[0].spec.spec_id,
-      content_version: dataset.members[0].contentVersion,
-      rows: dataset.rowCount,
-    }));
-  `;
-  const { stdout } = await promisify(execFile)(
-    process.execPath,
-    ["--input-type=module", "--eval", code],
-    { maxBuffer: 1 << 20, timeout: 900_000 },
-  );
-  return JSON.parse(stdout) as {
-    operation_id: string | undefined;
-    spec_id: string;
-    content_version: string;
-    rows: number;
-  };
-}

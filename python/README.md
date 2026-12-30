@@ -182,27 +182,36 @@ print(data.sentence)
 
 Answer JSON that comes back from a browser can carry any reading, and its build runs on your key. [Answers and choices](docs/answers.md) says how to keep a web app safe with it.
 
-## Look up a place code
+## Compute a ranking, a share or a growth rate
 
-`entities` takes place codes, such as `country/NGA`. `GET /graph/node` turns names into codes, up to 25 in one request. The client has no method for it, so send it with `client.request`:
+`dfo.analysis` describes a calculation, and `dfo.fetch` has DFO run it. The result is a dataset with its own id, citation and ref:
 
 ```python
-with dfo.Client() as client:
-    reply = client.request(
-        "GET", "/graph/node", params={"name": ["Nigeria", "Congo", "Germny"]}
-    )
+from dfo import analysis
 
-for item in reply.json()["items"]:
-    match item["status"]:
-        case "found":
-            print(item["name"], "is", item["node"]["id"])
-        case "ambiguous":
-            print(item["name"], "could be", [node["id"] for node in item["choices"]])
-        case _:
-            print(item["name"], "is not held")
+(donors,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+
+print(dfo.fetch(analysis.rank(donors, period=2022, limit=5)))
+print(dfo.fetch(analysis.share_of(donors, by="provider")))  # per cent
 ```
 
-A name DFO matches to one node is `found`, with the node's `id`, `kind` and `label`. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `id` in place of `name` looks up codes you hold, up to 50 in one request. `GET /graph/node/detail?id=country/NGA` describes one node, and `GET /graph/node/members` lists the members of a group.
+[Compute a figure](docs/compute.md) covers the nine operations, chained steps, and what a step leaves out.
+
+## Look up a place code
+
+`entities` takes place codes, such as `country/NGA`. `dfo.lookup.resolve` turns up to 25 names into codes in one request, and gives one match per name:
+
+```python
+nigeria, congo, typo = dfo.lookup.resolve("Nigeria", "Congo", "Germny")
+
+print(nigeria.status, nigeria.node.id)
+print(congo.status, [node.id for node in congo.choices])
+print(typo.status)
+
+data = dfo.fetch(dataset, entities={"recipient": [nigeria]})
+```
+
+A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
 
 `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes. The result types live in `dfo.types`.
 
@@ -269,7 +278,7 @@ The TypeScript client follows the same contract. It spells "no limit" as `Infini
 - [Datasets and versions](docs/datasets.md): narrowing a fetch, columns, conversions, refs, retention, `save`, and `load`.
 - [Use DFO in a data pipeline](docs/pipelines.md): search by series code, pin, refresh, link a reading, record provenance, and test offline.
 - [Long builds](docs/long-builds.md): deadlines, and what a cancelled fetch leaves running.
-- [Compute a figure on DFO](docs/compute.md): rankings, shares and growth in pandas or polars, and a calculation DFO stores as a dataset.
+- [Compute a figure](docs/compute.md): rankings, shares, growth and ratios with `dfo.analysis`, chained steps, and pandas for the rest.
 - [Cards and shares](docs/shares.md): charts, tables and headline numbers, public share links, snapshots, and what a share showed on a date.
 - [Errors](docs/errors.md): every error class and code, by what you do next.
 - [Keys and credentials](docs/keys.md): the key lookup order, `dfo auth login`, and the credentials file.

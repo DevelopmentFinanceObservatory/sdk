@@ -1072,6 +1072,16 @@ async def test_a_default_share_fetch_reads_the_exact_drawn_v2_version() -> None:
         assert server.calls == ["GET expand", "GET version"]
 
 
+async def test_file_url_links_the_file_a_refs_member_names() -> None:
+    data = dataset()
+    (member,), (named,) = data.members, data.ref.members
+    path = f"/v2/datasets/{member.spec.spec_id}/versions/{member.content_version}"
+    server = PageServer()
+    server.versions[path] = facts(member.spec.spec_id, member.content_version)
+    async with server.client() as api:
+        assert await api.file_url(named) == await api.file_url(member)
+
+
 async def test_file_url_refuses_a_format_the_version_does_not_hold() -> None:
     (member,) = dataset().members
     rendering = dataclasses.replace(member.rendering, bundle=True)

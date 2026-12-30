@@ -12,9 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `answer.fetch` of an answer that names several datasets returns them stacked in one table, one member per dataset.
 - `answer.fetch` and `dfo.fetch` take `window`, `entities`, `facets`, `currency`, `price_basis`, `base_year` and `party_totals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
 - `party_totals=False` leaves group totals out of a dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
+- `dfo.lookup.members(id, relation=...)` lists every member of a group, or the codes of a code list, as a `Members` of `NodeMember` items.
+- `Notice.params` of a `/v2` warning holds what the server says of it, such as the members a step left out.
 
 ### Fixed
 
+- `file_url` takes a member of a ref to a `/v2` version, as in `dfo.file_url(data.ref.members[0])`.
 - `share` with `latest=False` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
 - A `/v2` table with several sources cites every one of them in `sources`, `licence` and the saved file. It cited the first alone.
@@ -24,6 +27,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- **Breaking:** the functions of `dfo.analysis` return a `Recipe`, and `dfo.fetch(recipe)` runs it. DFO stores the calculation as a dataset with a `spec_` id, which follows new data, and which cards, shares, `pin` and `cite` take. `operation` replaces `how` and `change`, `period` replaces `window`, `partition_by` replaces `per`, `by` replaces `on`, and `allow_sparse` replaces `allow_sparse_breakdowns`. `strict` and `timeout` go on `dfo.fetch`. `rank` keeps 10 lines by default, and `limit="all"` keeps them all. [Compute a figure](docs/compute.md) covers the operations.
+- **Breaking:** a `Match` of `lookup.resolve` has `name`, `node` and `choices` in place of `text`, `entity` and `candidates`, and its `status` is `found`, `ambiguous` or `not_held`. A `Node` has `id`, `label`, `kind`, `origin` and `description`. A `Node`, a `NodeMember` or a found `Match` goes into `entities`.
 - `Share.url`, `embed_url` and `data_urls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.to_json()` writes format 2, which clients before this release refuse. `from_json` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - **Breaking:** the client calls `/v2` alone, because DFO does not serve `/api/v1`. `base_url` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `base_url` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` raises `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `base_url`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
@@ -34,8 +39,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Removed
 
-- **Breaking:** `dfo.analysis`, `dfo.types.Recipe` and the recipe types, `data.stat_vars_summed`, and fetching a recipe. [Compute a figure](docs/compute.md) shows the same figures in pandas and polars, and as a dataset DFO stores. A derived dataset saved by an earlier release loads.
-- **Breaking:** `lookup.resolve`, `lookup.node` and `lookup.catalogue`, with the types `Match`, `Node`, `Catalogue`, `Entity` and `ResolveKind`. `client.request("GET", "/graph/node", ...)` finds the code of a place, and `lookup.stat_vars` lists every indicator. `entities` takes place codes alone.
+- **Breaking:** `client.analysis`, `dfo.analysis.recipe`, `Recipe.tree`, `data.stat_vars_summed`, and the `by` of `rank` and `growth`, which `aggregate` before them replaces. A derived dataset saved by an earlier release loads.
+- **Breaking:** `lookup.catalogue`, the options `kinds`, `code_system` and `expand_members` of `lookup.resolve`, the option `as_of` of `lookup.node`, `Match.near_matches`, `Node.types`, and the types `Catalogue`, `Entity` and `ResolveKind`. `lookup.stat_vars` lists every indicator, and `lookup.members` the members of a group.
 - **Breaking:** the fetch options `layout="long"`, `latest="stored"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`. `dfo.stored_versions` says whether DFO holds newer data.
 - **Breaking:** the disk cache, with the client options `cache_dir` and `cache`, the variables `DFO_CACHE_DIR` and `BBLOCKS_CACHE_DIR`, `data.from_cache`, and the command `dfo cache clear`. `data.save(path)` and `dfo.load(path)` keep a dataset on disk.
 - **Breaking:** write tokens: the `write_token` argument of `share`, `snapshot` and `unshare`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.

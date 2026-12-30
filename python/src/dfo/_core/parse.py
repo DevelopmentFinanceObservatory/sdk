@@ -228,6 +228,7 @@ def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
             severity=_text(warning.get("severity")),
             message=_text(warning.get("message")),
             spec_id=_optional_text(warning.get("spec_id")),
+            params=_object(warning.get("params")),
         )
         for warning in _objects(warnings)
     )

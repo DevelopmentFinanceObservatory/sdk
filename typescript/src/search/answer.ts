@@ -90,9 +90,10 @@ export type Option = {
   /** The question's words the choice settles, in a gap a file saved from `/api/v1` holds. Empty for
    *  any other option. */
   readonly mentions: readonly string[];
-  /** The parsed question with the choice pinned, which an option of a saved file's gap can hold.
-   *  Null for an option of an answer, whose choice posts the ask the server sent with it. */
-  readonly dataQuery: ParsedInput | null;
+  /** The request `answer.choose` sends for the option, as the server gave it; in a gap a file saved
+   *  from `/api/v1` holds, a `ParsedInput`, the parsed question with the choice pinned. Null when
+   *  the server gave none. */
+  readonly dataQuery: ParsedInput | Readonly<Record<string, unknown>> | null;
   /** For a choice of place, the index of the ambiguous wording this option settles, shared by that
    *  wording's options, in a gap a file saved from `/api/v1` holds. Null for any other option. */
   readonly entityChoice: number | null;

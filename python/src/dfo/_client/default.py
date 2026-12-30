@@ -22,6 +22,7 @@ import os
 import threading
 import weakref
 from collections.abc import Mapping, Sequence
+from datetime import date
 from typing import Literal, overload
 
 from typing_extensions import deprecated
@@ -29,13 +30,14 @@ from typing_extensions import deprecated
 from dfo._config.keys import ApiKeyArgument
 from dfo._core.codes import NAME_DEPRECATED
 from dfo._core.errors import client_warning, warn
-from dfo._core.lookup_results import Code
+from dfo._core.lookup_results import Code, Match, Members, Node
 from dfo._core.refs import (
     DatasetRef,
     DerivedMember,
     DerivedRefMember,
     Member,
     RefMember,
+    VersionRefMember,
 )
 from dfo._core.timeouts import (
     CLIENT_TIMEOUT,
@@ -45,6 +47,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import PriceBasis, Spec, Window
+from dfo._datasets.analysis import Recipe
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.publication import (
@@ -58,6 +61,7 @@ from dfo._datasets.publication import (
 )
 from dfo._datasets.stored_versions import StoredTarget, StoredVersions
 from dfo._http.hooks import HeaderProvider
+from dfo._search.lookups import Relation
 from dfo._search.stat_vars import StatVarOrigin, StatVars
 from dfo._sync._client.client import Client
 from dfo._sync._datasets.resolve import fetch as _fetch
@@ -265,6 +269,16 @@ def fetch(
 
 @overload
 def fetch(
+    target: Recipe,
+    /,
+    *,
+    strict: bool = False,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Dataset: ...
+
+
+@overload
+def fetch(
     target: ShareTarget,
     /,
     *,
@@ -297,7 +311,7 @@ def fetch(
 # A target typed as a union takes the options every target takes.
 @overload
 def fetch(
-    target: Spec | DatasetRef | ShareTarget,
+    target: Spec | DatasetRef | Recipe | ShareTarget,
     /,
     *,
     strict: bool = False,
@@ -306,7 +320,7 @@ def fetch(
 
 
 def fetch(
-    target: Spec | DatasetRef | ShareTarget,
+    target: Spec | DatasetRef | Recipe | ShareTarget,
     /,
     *,
     as_of: Moment | None = None,
@@ -324,8 +338,8 @@ def fetch(
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, the exact versions a ref names, the latest
-    versions of a ref's datasets with `latest=True`, or the exact version a
-    share's slot shows, with the default client.
+    versions of a ref's datasets with `latest=True`, the result of a `dfo.analysis`
+    recipe, or the exact version a share's slot shows, with the default client.
 
     Takes `Client.fetch`'s arguments, including its timeout behaviour: left out,
     `timeout` is the one given to `dfo.configure`, else a non-empty
@@ -336,7 +350,7 @@ def fetch(
 
     Raises:
         InvalidRequestError: The target is not a dataset id, a `Spec`, a
-            `DatasetRef`, or a `Share` or its URL; a ref names versions of the
+            `DatasetRef`, a `Recipe`, or a `Share` or its URL; a ref names versions of the
             API DFO no longer serves; or an option is malformed or one the
             target does not take (`invalid_argument`).
         VersionUnavailableError: A ref's version can no longer be fetched.
@@ -424,14 +438,16 @@ def pin(data: Dataset, /) -> Dataset:
 
     Raises:
         InvalidRequestError: `data` is not a Dataset, names no version, or holds
-            a frame DFO computed for an analysis (`invalid_argument`); no request
+            a frame an earlier release computed (`invalid_argument`); no request
             is sent.
         QuotaExceededError: The daily pin allowance is spent (`allowance_exhausted`).
     """
     return default_client().pin(data)
 
 
-def file_url(member: Member | RefMember | DerivedMember | DerivedRefMember, /) -> str:
+def file_url(
+    member: Member | VersionRefMember | RefMember | DerivedMember | DerivedRefMember, /
+) -> str:
     """The URL of a member's file, with the default client: a link a pipeline can
     commit and read with any HTTP client, with no key.
 
@@ -442,7 +458,7 @@ def file_url(member: Member | RefMember | DerivedMember | DerivedRefMember, /) -
     Raises:
         VersionUnavailableError: The version expired or was withdrawn.
         InvalidRequestError: `member` is not a member of a Dataset or a ref, or
-            names a frame DFO computed for an analysis (`invalid_argument`), and
+            names a frame an earlier release computed (`invalid_argument`), and
             no request is sent.
         NotFoundError: DFO never stored the version, or it has no file in the
             member's format.
@@ -532,6 +548,62 @@ def stored_versions(
             (`contract_violation`).
     """
     return default_client().stored_versions(targets, timeout=timeout)
+
+
+def resolve(*names: str, timeout: CallTimeout = CLIENT_TIMEOUT) -> list[Match]:
+    """What each name means in the graph, such as "Kenya", "OECD" or "Sahel", with
+    the default client: one `Match` per name, in order.
+
+    Takes `client.lookup.resolve`'s arguments. A name that is ambiguous or not held
+    raises nothing. Its match says so in `status`.
+
+    Raises:
+        InvalidRequestError: There are no names, more than 25, or one that is not
+            text of 1 to 200 characters (`invalid_argument`); no request is sent.
+        DfoError: The server refused the request.
+    """
+    return default_client().lookup.resolve(*names, timeout=timeout)
+
+
+def node(
+    id: str,
+    /,
+    *,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Node:
+    """One graph node by its id, such as `country/NGA`, with the default client.
+
+    Raises:
+        InvalidRequestError: `id` is empty, or holds a `.` or `..` segment, a `?`,
+            a `#` or a control character (`invalid_argument`); no request is sent.
+        NotFoundError: The graph holds no node with that id (`not_found`).
+    """
+    return default_client().lookup.node(id, timeout=timeout)
+
+
+def members(
+    id: str,
+    /,
+    *,
+    relation: Relation = "includes",
+    as_of: date | None = None,
+    projection: str | None = None,
+    timeout: CallTimeout = CLIENT_TIMEOUT,
+) -> Members:
+    """Every member of a node by one relation, such as the countries of a group or
+    the codes of a code list, with the default client.
+
+    Takes `client.lookup.members`'s arguments.
+
+    Raises:
+        InvalidRequestError: `id` is malformed or `as_of` is not a date
+            (`invalid_argument`), and no request is sent; or the server refused the
+            request (`request_invalid`).
+        NotFoundError: The graph holds no node with that id (`not_found`).
+    """
+    return default_client().lookup.members(
+        id, relation=relation, as_of=as_of, projection=projection, timeout=timeout
+    )
 
 
 def error_code(code: str, /) -> Code:

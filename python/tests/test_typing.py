@@ -133,6 +133,11 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch(share, slot=1, as_of="2026-10-28")
         dfo.fetch(SHARE_URL, slot=1)
         dfo.fetch(either, strict=True)
+        recipe = dfo.analysis.rank(ref, period=(2018, dfo.latest_year())).growth()
+        dfo.fetch(recipe, strict=True, timeout=30)
+        client.fetch(dfo.analysis.share_of(recipe, by=["provider"]))
+        dfo.fetch(spec, entities={"recipient": dfo.lookup.resolve("Kenya")})
+        dfo.file_url(ref.members[0])
         client.fetch(spec, facets={"unit": None})
 
 
@@ -147,6 +152,10 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch(ref, layout="frame")  # error
         dfo.fetch(ref, latest="stored")  # error
         dfo.fetch(share, latest=True)  # error
+        dfo.fetch(dfo.analysis.rank(spec), latest=True)  # error
+        dfo.fetch(dfo.analysis.rank(spec), window="latest")  # error
+        dfo.analysis.join(spec, spec)  # error
+        dfo.analysis.growth(spec, operation="sum")  # error
 
 
     def the_client_forms_refuse_too(
@@ -217,7 +226,7 @@ def pyright_errors(source: str, directory: Path) -> list[int]:
 
 @pytest.mark.parametrize(
     ("source", "count"),
-    [(CANDIDATES, 3), (CHOICES, 8), (FETCH_TARGETS, 11), (FORWARDED_TARGETS, 0)],
+    [(CANDIDATES, 3), (CHOICES, 8), (FETCH_TARGETS, 15), (FORWARDED_TARGETS, 0)],
     ids=[
         "answer-forms",
         "closed-inputs-open-outputs",

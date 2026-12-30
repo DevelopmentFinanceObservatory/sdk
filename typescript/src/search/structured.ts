@@ -11,6 +11,7 @@ import { partFacts } from "../core/parse.ts";
 import { isKnownPart } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
 import { dcidsOf, invalid, windowScope } from "../datasets/fetch.ts";
+import type { Dcid } from "../datasets/fetch.ts";
 import type { Window } from "../datasets/fetch.ts";
 import { FLOW_KEYS, ROLE_KEYS } from "../generated/role-keys.ts";
 
@@ -25,7 +26,7 @@ export type CodeSearchOptions = SearchOptions & {
   /** Role keys bound to dcids, such as `{ destination: ["country/KEN"] }`, as `client.fetch`
    *  takes them. `origin` reads as the giving
    *  side and `destination` as the receiving side; `place` names no side. */
-  readonly entities?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly entities?: Readonly<Record<string, readonly Dcid[]>> | undefined;
   /** `"all"`, `"latest"` or `[startYear, endYear]`, as `client.fetch` takes it. */
   readonly window?: Window | undefined;
   /** Flow role keys, `origin` or `destination`, to answer member by member, such as
@@ -217,7 +218,7 @@ function entitiesOf(entities: unknown): { role: string; dcid: string }[] {
       );
     }
     // The same rule `client.fetch` reads a role by, so one form of `entities` serves both.
-    const dcids = dcidsOf(given);
+    const dcids = dcidsOf(given, `entities.${role}`);
     if (dcids === undefined) {
       throw invalid(
         `entities.${role} is not a list of dcids; bind the role to a list such as ` +

@@ -4,7 +4,7 @@
 `pin` cites each member's version, one after another, which makes the version
 permanent. It cannot be undone. A call that fails part-way leaves the members before
 the failing one pinned, and its error names their versions in `pinned` and in its
-message. A frame DFO computed for an analysis is refused before any request.
+message. A frame an earlier release computed is refused before any request.
 
 `file_url` gives a member's file as a link a pipeline can commit and read with any
 HTTP client, `GET /v2/datasets/{id}/versions/{cv}/data`. It reads the version's
@@ -21,8 +21,9 @@ from dfo._core.refs import (
     DerivedRefMember,
     Member,
     RefMember,
+    VersionRefMember,
 )
-from dfo._datasets.dataset import Dataset
+from dfo._datasets.dataset import V2_RENDERING, Dataset
 from dfo._sync._datasets.components import cite_version
 from dfo._sync._datasets.v2 import version_file_url
 from dfo._sync._http.transport import Transport
@@ -88,7 +89,7 @@ def _dataset_members(data: object, caller: str) -> tuple[Member, ...]:
         raise client_error(
             INVALID_ARGUMENT,
             f"pin keeps dataset versions, and {derived.spec.spec_id} at "
-            f"{derived.content_version} is a frame DFO computed for an analysis. "
+            f"{derived.content_version} is a frame an earlier release computed. "
             "data.save(path) keeps its rows",
         )
     return tuple(member for member in data.members if isinstance(member, Member))
@@ -96,23 +97,28 @@ def _dataset_members(data: object, caller: str) -> tuple[Member, ...]:
 
 def file_url(transport: Transport, member: object) -> str:
     """The URL of a version's file in the member's format, for as long as DFO holds
-    the version. A Parquet member in the frame layout links the Parquet file a
-    fetch reads.
+    the version. A Parquet member in the frame layout, as every ref of a `/v2`
+    version is, links the Parquet file a fetch reads.
 
     Raises:
         VersionUnavailableError: The version expired or was withdrawn.
-        InvalidRequestError: `member` is not a Member or RefMember, or names a
+        InvalidRequestError: `member` is no member of a Dataset or a ref, or names a
             frame DFO computed (`invalid_argument`), and no request is sent.
         NotFoundError: DFO never stored the version, or it has no file in the
             member's format.
         DfoError: Whatever else reading the version's facts raised.
     """
-    reading = _reading(member, transport.caller)
+    if isinstance(member, VersionRefMember):
+        dataset, version, rendering = member.dataset, member.version, V2_RENDERING
+    else:
+        reading = _reading(member, transport.caller)
+        dataset, version = reading.spec.spec_id, reading.content_version
+        rendering = reading.rendering
     return version_file_url(
         transport,
-        reading.spec.spec_id,
-        reading.content_version,
-        reading.rendering,
+        dataset,
+        version,
+        rendering,
         deadline=transport.deadline(transport.timeout),
     )
 

@@ -13,8 +13,7 @@ from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
 from dfo._core.errors import client_error
 from dfo._core.text import WHITESPACE, cited
 from dfo._core.types import Gap, Notice, Part, Window
-from dfo._datasets.build import Entities, listed_entities, scope
-from dfo._datasets.edits import V2_ROLES
+from dfo._datasets.build import V2_ROLES, Entities, listed_entities, scope
 from dfo._generated.role_keys import FLOW_KEYS, ROLE_KEYS
 
 # The warning Search gives a `time_text` it cannot read, which then reads every year.

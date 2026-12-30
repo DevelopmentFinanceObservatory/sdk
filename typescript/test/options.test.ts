@@ -55,6 +55,21 @@ describe("an options key a call does not take", async () => {
       () => client.lookup.errorCode("not_found", { singal: 1 } as never),
       "signal",
     ],
+    [
+      "client.lookup.resolve",
+      () => client.lookup.resolve(["Kenya"], { tiemout: 5 } as never),
+      "timeout",
+    ],
+    [
+      "client.lookup.node",
+      () => client.lookup.node("country/KEN", { singal: 1 } as never),
+      "signal",
+    ],
+    [
+      "client.lookup.members",
+      () => client.lookup.members("country/KEN", { as_of: "2020-01-01" } as never),
+      "asOf",
+    ],
     ["client.lookup.statVars", () => client.lookup.statVars({ orgin: "dfo" } as never), "origin"],
   ];
   for (const [call, run, suggested] of rows) {

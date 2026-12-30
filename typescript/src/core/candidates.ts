@@ -4,7 +4,7 @@
  * one.
  */
 import { isRecord, objects, strings, text } from "./json.ts";
-import { parsedInputOf, partFacts, warningsOf } from "./parse.ts";
+import { partFacts, warningsOf } from "./parse.ts";
 import type { CandidatesPart, DefinitePart, NoDataPart } from "./parts.ts";
 import type { Candidate, Option } from "../search/answer.ts";
 import type { Assumption, Notice } from "./facts.ts";
@@ -67,13 +67,13 @@ function candidateFrom(
 }
 
 /** A refusal's choices, from `no_data.options`, read tolerantly. Each option's `data_query` is
- *  the input that settles it. */
+ *  the request that settles it. */
 export function queryOptions(noData: NoDataPart["no_data"]): Option[] {
   return objects(noData.options).map((option) => ({
     kind: "query",
     label: text(option["label"]) ?? "",
     mentions: strings(option["mentions"]),
-    dataQuery: parsedInputOf(option["data_query"]),
+    dataQuery: isRecord(option["data_query"]) ? option["data_query"] : null,
     entityChoice: indexOf(option["entity_choice"]),
   }));
 }

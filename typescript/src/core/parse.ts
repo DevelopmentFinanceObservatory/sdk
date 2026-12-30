@@ -8,7 +8,7 @@
  */
 import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
 import type { Frozen } from "./json.ts";
-import type { Assumption, Departure, Notice, ParsedInput, RequestedOperation } from "./facts.ts";
+import type { Assumption, Departure, Notice, RequestedOperation } from "./facts.ts";
 
 /** What a source row stands for: the row back to the part's first answer (`default`), a dataset
  *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
@@ -268,22 +268,6 @@ function operationOf(item: Record<string, unknown>): RequestedOperation | null {
   };
 }
 
-type NoticeText = "code" | "severity" | "message";
-
-/** A warning's notice, or null when it lacks a member in `required`. The members a rule reads are
- *  required. Any other reads as `""` when it is absent or not a string, as the Python client
- *  reads it. `spec_id` is kept when it is a string or null. */
-function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]): Notice | null {
-  if (required.some((name) => typeof item[name] !== "string")) return null;
-  const read = (name: NoticeText): string => text(item[name]) ?? "";
-  return {
-    code: read("code"),
-    severity: read("severity"),
-    message: read("message"),
-    ...present({ spec_id: optionalString(item["spec_id"]) }),
-  };
-}
-
 type Param = NonNullable<Notice["params"]>[string];
 
 /** A warning's `params` with every JSON value kept, as the Python client keeps them. The
@@ -292,46 +276,36 @@ function paramsOf(value: Record<string, unknown>): Record<string, Param> {
   return { ...value } as Record<string, Param>;
 }
 
+type NoticeText = "code" | "severity" | "message";
+
+/** A warning's notice, or null when it lacks a member in `required`. The members a rule reads are
+ *  required. Any other reads as `""` when it is absent or not a string, as the Python client
+ *  reads it. `spec_id` is kept when it is a string or null,
+ *  and `params` when it is an object or null. */
+function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]): Notice | null {
+  if (required.some((name) => typeof item[name] !== "string")) return null;
+  const read = (name: NoticeText): string => text(item[name]) ?? "";
+  const params = item["params"];
+  return {
+    code: read("code"),
+    severity: read("severity"),
+    message: read("message"),
+    ...present({
+      spec_id: optionalString(item["spec_id"]),
+      params: params === null ? null : isRecord(params) ? paramsOf(params) : undefined,
+    }),
+  };
+}
+
 /** Search's warnings in a JSON array: an answer's or a part's. A warning
  *  needs the `severity` and `message` the `SearchWarning` condition reads. */
-export function warningsOf(value: unknown): readonly Notice[] {
-  return itemsOf(value, (item) => {
-    const notice = noticeOf(item, ["severity", "message"]);
-    if (notice === null) return null;
-    const params = item["params"];
-    return {
-      ...notice,
-      ...present({
-        params: params === null ? null : isRecord(params) ? paramsOf(params) : undefined,
-      }),
-    };
-  });
-}
+export const warningsOf = (value: unknown): readonly Notice[] =>
+  itemsOf(value, (item) => noticeOf(item, ["severity", "message"]));
 
 /** The datasets surface's warnings in a manifest's JSON array. A warning needs the `severity`
  *  the `DataWarning` condition reads. */
 export const manifestWarningsOf = (value: unknown): readonly Notice[] =>
   itemsOf(value, (item) => noticeOf(item, ["severity"]));
-
-/** A parsed part, or null when the value is not an object with string `variable_text`. */
-function parsedPartOf(value: unknown): ParsedInput["parts"][number] | null {
-  if (!isRecord(value)) return null;
-  const variableText = text(value["variable_text"]);
-  return variableText === null ? null : { ...value, variable_text: variableText };
-}
-
-/** The parsed question an option of a saved gap holds as its `data_query`, or null when the
- *  value is not an object whose `kind` is `parsed` and whose `parts` are an array of parsed parts. */
-export function parsedInputOf(value: unknown): ParsedInput | null {
-  if (!isRecord(value) || value["kind"] !== "parsed" || !Array.isArray(value["parts"])) return null;
-  const parts: ParsedInput["parts"] = [];
-  for (const item of value["parts"]) {
-    const part = parsedPartOf(item);
-    if (part === null) return null;
-    parts.push(part);
-  }
-  return { ...value, kind: "parsed", parts };
-}
 
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 

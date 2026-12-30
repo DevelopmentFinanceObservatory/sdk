@@ -1,145 +1,173 @@
 # Compute a figure
 
-Search returns published figures and computes nothing on top. For a ranking, a sum, a share or a growth rate, fetch the figures behind it and compute in pandas or polars, or have DFO store the calculation as a dataset of its own.
+Search returns published figures and computes nothing on top. For a ranking, a sum, a share or a growth rate, `dfo.analysis` describes the calculation and `dfo.fetch` has DFO run it. The result is a dataset like any other, with an id, versions, a citation and a ref.
 
 The blocks on this page run in order, as cells of one notebook.
 
-## Compute in pandas
+## Run a calculation
 
-Fetch the amounts with `party_totals=False`, so a sum counts each provider and recipient once. A provider column can hold group totals, such as "DAC countries", beside their members:
+Each function of `dfo.analysis` returns a `Recipe`, which holds no data and sends no request. `dfo.fetch` stores the calculation on DFO, waits for the result and returns it as a `Dataset`. Aid from Germany per person in Kenya divides one dataset by another:
 
 ```python
 import dfo
+from dfo import analysis
 
-answer = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022")
-data = answer.fetch(party_totals=False)
-df = data.to_pandas()
+(aid,) = dfo.search("ODA from Germany to Kenya, 2015 to 2022").datasets
+(people,) = dfo.search("Kenya population, 2015 to 2022").datasets
 
-in_2022 = df[df["time_period"] == "2022"]
-print(in_2022.nlargest(5, "value")[["financingProvider_label", "value"]])
-```
-
-`time_period` holds text, so compare it with `"2022"`. A dataset names its columns by the codes DFO uses, with names in the `_label` column beside each, as [Read the columns](datasets.md#read-the-columns) lists them.
-
-A share divides each row by its year's total, and growth compares two columns of a pivot:
-
-```python
-df["share"] = df["value"] / df.groupby("time_period")["value"].transform("sum")
-
-by_year = df.pivot_table(
-    index="financingProvider_label",
-    columns="time_period",
-    values="value",
-    aggfunc="sum",
-)
-growth = by_year["2022"] / by_year["2015"] - 1
-print(growth.nlargest(5))
-```
-
-Two datasets merge on a role and the year. Aid from Germany per person in Kenya divides one by the other:
-
-```python
-aid = dfo.search("ODA from Germany to Kenya, 2015 to 2022").fetch().to_pandas()
-people = dfo.search("Kenya population, 2015 to 2022").fetch().to_pandas()
-
-both = aid.merge(
-    people,
-    left_on=["financingRecipient", "time_period"],
-    right_on=["observationAbout", "time_period"],
-    suffixes=("", "_people"),
-)
-both["per_person"] = both["value"] / both["value_people"]
-print(both[["time_period", "per_person"]])
-```
-
-Check `unit_label` before you divide or add amounts from two datasets. `fetch(currency="EUR", price_basis="constant", base_year=2022)` puts amounts in one unit, as [Fetch in another currency](datasets.md#fetch-in-another-currency) describes.
-
-The same ranking in polars:
-
-```python
-import polars as pl
-
-frame = data.to_polars()
-print(
-    frame.filter(pl.col("time_period") == "2022")
-    .top_k(5, by="value")
-    .select("financingProvider_label", "value")
-)
-```
-
-## Store the calculation on DFO
-
-A calculation DFO stores has an id, versions and a citation like any dataset, so you can fetch it again, compare its versions, and draw it on a card. The client has no method for it. Send the calculation to `POST /datasets` with `client.request`, and fetch the id that comes back:
-
-```python
-with dfo.Client() as client:
-    reply = client.request(
-        "POST",
-        "/datasets",
-        json={
-            "derive": {
-                "inputs": {"aid": answer.datasets[0]},
-                "steps": [
-                    {
-                        "as": "top",
-                        "input": "aid",
-                        "op": "rank",
-                        "by": "value",
-                        "limit": 5,
-                        "period": 2022,
-                    }
-                ],
-            }
-        },
-    )
-    top = client.fetch(reply.json()["id"])
-
-print(top)
-```
-
-`inputs` names up to 8 datasets, each by its `spec_` id, which reads the dataset's latest version, or as `{"dataset": "spec_…", "version": "cv_…"}`, which reads that version alone. `steps` holds 1 to 20 steps. Each step names its result in `as`, and reads an input or an earlier step in `input`. The last step's result is the dataset.
-
-| `op`        | Computes                                             | Members beside `as` and `input`                                                                                                |
-| ----------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `filter`    | The rows that match a condition                      | `where`, such as `{"column": "period", "comparison": ">=", "value": 2020}` or `{"column": "recipient", "in": ["country/KEN"]}` |
-| `aggregate` | One row per combination of the `by` columns and year | `by`, a column or a list; `operation` (`sum`, `mean`, `max`, `min`); `period: "all"` for one row over all years                |
-| `rank`      | The largest or smallest rows                         | `by: "value"`; `order` (`asc`, `desc`); `limit`, 10 by default; `period`, the latest year by default; `partition_by`           |
-| `growth`    | The change between two years                         | `period`, such as `{"from": 2015, "to": 2022}`; `operation` (`relative`, `difference`)                                         |
-| `share`     | Each row of `input` divided by a row of `of`         | `of`; `by`; `operation` (`share`, `quotient`)                                                                                  |
-| `compare`   | `input` minus `of`, or their sum                     | `of`; `by`; `operation` (`difference`, `sum`)                                                                                  |
-| `join`      | The rows of `input` beside the matching rows of `of` | `of`; `by`                                                                                                                     |
-
-Steps call the columns `provider`, `recipient`, `place` and `period`. `by` on a step of two sides takes a column, a list, or a map from a column of `input` to the column of `of` with the same members, such as `{"recipient": "place"}`. Aid per person in one request:
-
-```python
-with dfo.Client() as client:
-    (aid_id,) = client.search("ODA from Germany to Kenya, 2015 to 2022").datasets
-    (people_id,) = client.search("Kenya population, 2015 to 2022").datasets
-    reply = client.request(
-        "POST",
-        "/datasets",
-        json={
-            "derive": {
-                "inputs": {"aid": aid_id, "people": people_id},
-                "steps": [
-                    {
-                        "as": "per_person",
-                        "input": "aid",
-                        "op": "share",
-                        "operation": "quotient",
-                        "of": "people",
-                        "by": {"recipient": "place"},
-                    }
-                ],
-            }
-        },
-    )
-    per_person = client.fetch(reply.json()["id"])
-
+per_person = dfo.fetch(analysis.quotient_of(aid, people, by={"recipient": "place"}))
 print(per_person)
 ```
 
-The id follows from the inputs and the steps, so the same calculation gets the same id each time. `dfo.fetch(top.ref)` reads the version you received, and `dfo.fetch(top.ref, latest=True)` its latest version. A step DFO cannot run raises `InvalidRequestError` with the code `derive_step_invalid`, whose message names the step, and `error.problem["cause"]` holds the reason. A member left out for missing data is named in a warning of the dataset.
+A calculation starts from a dataset id, a `Spec`, a `Dataset`, a `DatasetRef` or another recipe. A `Dataset` or a ref has to hold one dataset, so pass the ids of `answer.datasets` one by one.
+
+## Pick the operation
+
+| Function                                                    | Computes                                                           | Scale of `value`                                              |
+| ----------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `filter(data, keep=, where=, level=)`                       | The rows that meet every condition                                 | The unit of `data`                                            |
+| `aggregate(data, by=, operation="sum")`                     | One value a year for each combination of the `by` columns          | The unit of `data`                                            |
+| `rank(data, period=, limit=10, order="desc")`               | The largest or smallest lines, in the newest year by default       | The unit of `data`                                            |
+| `growth(data, period=, operation="relative")`               | The change of each line between two years                          | A fraction, 0.25 for a 25% rise. `"difference"` gives amounts |
+| `share_of(data, by=)`, `share_of(data, total, by=, match=)` | Each value as a share of its year's sum, or of the rows of `total` | Per cent, 0 to 100                                            |
+| `quotient_of(data, other, by=)`                             | `data` divided by `other`                                          | A plain ratio                                                 |
+| `compare(data, other, by=)`                                 | `data` minus `other`, over the years both have                     | The unit of `data`                                            |
+| `sum_of(data, other, by=)`                                  | `data` plus `other`, over the years both have                      | The unit of `data`                                            |
+| `join(data, other, by=)`                                    | The rows of both in one table, told apart by `stat_var`            | Each row in its own unit                                      |
+
+Columns go by the words `provider`, `recipient`, `place`, `period` and `value`, and by the names of code columns such as `crsPurpose`. `origin` and `destination` name `provider` and `recipient` as well.
+
+A share and a relative growth differ in scale: a share of a quarter is `25.0`, and growth of a quarter is `0.25`.
+
+```python
+(donors,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+
+shares = dfo.fetch(analysis.share_of(donors, by="provider"))
+growth = dfo.fetch(analysis.growth(donors, period=(2015, 2022)))
+```
+
+`time_period` of a growth row, or of a ranking over several years, names both ends, as in `"2015/2022"`.
+
+`period` takes a year, `dfo.latest_year(offset)`, or a pair of them. `rank` also takes `"all"`. The latest year is the newest one that at least half the lines have, so it can be older than the newest year in the table. `rank` keeps every line tied at the last place, so a ranking can hold more than `limit` lines, and `limit="all"` keeps them all.
+
+### Match the rows of two datasets
+
+`by` on a function of two datasets says which rows belong together. It takes a column, a list of columns, or a map from a column of the first dataset to the column of the second with the same members, such as `{"recipient": "place"}`. Without `by`, `quotient_of` and `share_of` divide the total of one dataset by the total of the other, one line a year, and `compare` and `sum_of` match the columns both name alike.
+
+`share_of` with a `total` and a `by` can divide two ways. `match="keyed"` divides each row by the row of `total` with the same members, and `match="pooled"` divides every row by the year's sum of `total`. DFO chooses when one alone fits, and otherwise refuses with the cause `share_of_key_unknown` until you state one.
+
+## Chain steps
+
+Every function is a method of `Recipe` too, so one calculation can hold several steps. The three donors whose aid grew the most since 2015, and the three largest of those that gave more than 10 million dollars in 2022:
+
+```python
+fastest = analysis.growth(donors, period=(2015, 2022)).rank(limit=3)
+print(dfo.fetch(fastest))
+
+large = analysis.filter(donors, where=("value", ">", 10_000_000))
+top = large.rank(period=2022, limit=3)
+print(dfo.fetch(top))
+```
+
+DFO runs the steps in one build. A recipe that reads another recipe sends its steps along, and a step two later steps read runs once. Fetch the whole recipe rather than each result in turn, since a step over a stored result settles the latest year from the rows that result kept.
+
+`print(recipe)` shows the calls, two recipes that describe the same calculation are equal, and `recipe.derive()` gives the request the client sends. The dataset's id follows from that request, so the same recipe gets the same id each time.
+
+## Follow new data, or fix the versions
+
+A calculation over dataset ids follows its inputs. `dfo.fetch(ref, latest=True)`, or the same recipe again, returns a version computed from their latest versions:
+
+```python
+result = dfo.fetch(top)
+same_rows = dfo.fetch(result.ref)
+newest = dfo.fetch(result.ref, latest=True)
+print(newest.ref == result.ref)  # True while DFO holds no newer data
+```
+
+A `DatasetRef` as an input fixes the version, so the calculation reads those rows each time it runs:
+
+```python
+data = dfo.fetch(donors)
+fixed = dfo.fetch(analysis.rank(data.ref, limit=3))
+```
+
+A `Dataset` as an input follows its dataset's latest version. Pass `data.ref` for the version you hold.
+
+`data.save`, `dfo.pin`, `dfo.cite`, `dfo.cards` and `dfo.share` take a computed dataset as they take a fetched one.
+
+## Read what a step left out
+
+A step leaves out a member it has no figure for, such as a recipient without a population. `data.warnings` names each one, and the fetch issues a `DataWarning` for every warning above `info`:
+
+```python
+for warning in per_person.warnings:
+    print(warning.code, warning.severity, warning.message)
+    for member in warning.params.get("members", ()):
+        print(" ", member["id"], member["label"])
+```
+
+`members_left_out` has the step, the members and the reason in `params`. `stat_vars_summed`, an `info` warning, says that each value is the sum of several variables, which every step but `filter` makes of a dataset that holds more than one. `dfo.fetch(recipe, strict=True)` raises a warning above `info` in place of issuing it.
+
+A calculation DFO cannot run raises `InvalidRequestError`, whose message names the call at fault. [Errors](errors.md#a-calculation-dfo-cannot-run) covers the causes.
+
+## Open a party before grouping by it
+
+A dataset that says nothing of a party cannot be grouped by it. "ODA from Germany" can name the provider alone, and a step that reads `recipient` is then refused with `derive_step_invalid`. `dfo.edit` with None for the role stores the dataset with a row for each recipient:
+
+```python
+(german,) = dfo.search("ODA from Germany, 2015 to 2022").datasets
+by_recipient = dfo.edit(german, entities={"recipient": None})
+
+print(dfo.fetch(analysis.rank(by_recipient, period=2022, limit=5)))
+```
+
+A calculation reads a flow without its group totals, such as "DAC countries", so a sum counts each provider and recipient once.
+
+## Send a raw derive
+
+The API takes a few options the functions leave out, such as `leave_out` on an aggregate and `per_period` on a ranking. `recipe.derive()` gives a body to start from. Change it, send it to `POST /datasets` with `client.request`, and fetch the id that comes back:
+
+```python
+body = analysis.rank(donors, period="all", limit=3).derive()
+body["steps"][0]["per_period"] = True
+
+with dfo.Client() as client:
+    reply = client.request("POST", "/datasets", json={"derive": body})
+    each_year = client.fetch(reply.json()["id"])
+
+print(each_year)
+```
+
+The three largest donors of each year come back, where the recipe alone ranks the donors over all the years together. A derive holds up to 8 inputs and 20 steps.
+
+## Compute in pandas
+
+For anything else, compute on the rows. Fetch the amounts with `party_totals=False`, so a sum counts each provider and recipient once:
+
+```python
+df = dfo.fetch(donors, party_totals=False).to_pandas()
+
+in_2022 = df[df["time_period"] == "2022"]
+print(in_2022.nlargest(5, "value")[["financingProvider_label", "value"]])
+
+df["share"] = df["value"] / df.groupby("time_period")["value"].transform("sum")
+```
+
+`time_period` holds text, so compare it with `"2022"`. Check `unit_label` before you divide or add amounts from two datasets. `fetch(currency="EUR", price_basis="constant", base_year=2022)` puts amounts in one unit, as [Fetch in another currency](datasets.md#fetch-in-another-currency) describes. [Read the columns](datasets.md#read-the-columns) lists the columns of a table.
+
+## Reference
+
+`filter` takes at least one of three conditions, and applies them in this order:
+
+- `keep` binds columns to the ids to keep, such as `{"recipient": ["country/KEN"]}`. A value can be a found match, a node or a member from `dfo.lookup`, as [Look up a name](datasets.md#look-up-a-name) shows.
+- `where` takes a comparison `(column, operator, value)`, or a list of them. The operators are `"="`, `"!="`, `"<"`, `"<="`, `">"` and `">="`.
+- `level` binds a column to a level of place, such as `{"place": "Country"}`.
+
+The other options:
+
+- `aggregate`: `operation` is `"sum"`, `"mean"`, `"max"` or `"min"`. `period="all"` gives one value over all years, for which `by` can be `[]`. `allow_sparse=True` counts a group as present in a year when any part of it has a value. A mapping in `by`, such as `{"role": "crsPurpose", "level": 0}`, groups a code list by one of its levels.
+- `growth`: `period=(None, 2022)` starts at the oldest year at least half the lines have, and `(2015, None)` ends at the newest.
+- `rank`: `operation` says how several years become one value, `"sum"` by default. `partition_by` ranks each combination of its columns on its own, each with its own `limit`, and `order="asc"` puts the smallest first.
 
 ## Next
 

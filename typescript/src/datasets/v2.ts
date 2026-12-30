@@ -454,6 +454,7 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
       severity: text(warning["severity"]) ?? "",
       message: text(warning["detail"]) ?? "",
       ...(about === null ? {} : { spec_id: about }),
+      ...(isRecord(warning["params"]) ? { params: warning["params"] } : {}),
     };
   });
   const retention = facts["retention"];
@@ -485,8 +486,8 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
  * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
  * by its `source`, with its `licence` and `url`, and the citation text is empty. Each warning
- * becomes a notice whose message is its `detail` and whose `spec_id` is the id of the `dataset`
- * it is about, absent when it names none. `retention` becomes `state`, and with `expires_at` the
+ * becomes a notice whose message is its `detail`, whose `params` are its own, and whose `spec_id`
+ * is the id of the `dataset` it is about, absent when it names none. `retention` becomes `state`, and with `expires_at` the
  * `pinned` flag (true for `permanent` only) and `heldUntil` (the date a `temporary` version
  * expires).
  *

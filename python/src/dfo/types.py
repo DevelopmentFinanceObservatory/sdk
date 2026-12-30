@@ -15,8 +15,12 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 `MaxRetriesArgument` type a client's `timeout` and `max_retries`, and
 `FROM_ENVIRONMENT`, their default, reads `DFO_TIMEOUT` and `DFO_MAX_RETRIES`.
 
-`StatVars` is what `dfo.lookup.stat_vars` returns, and `StatVarOrigin` the
-origin groups its `origin` takes.
+`Recipe` is what the functions of `dfo.analysis` return.
+
+`Match`, `Node` and `Members` are what `dfo.lookup.resolve`, `node` and `members`
+return. A `NodeMember` is one of `Members.items`, and `Member` one version inside a
+`Dataset`. `StatVars` is what `dfo.lookup.stat_vars` returns, and `StatVarOrigin`
+the origin groups its `origin` takes.
 
 A file saved by an earlier client can hold what no fetch returns today, and
 `dfo.load` fills `DerivedMember`, `RefMember`, `Root` and `LeftOutSeries` from it.
@@ -26,7 +30,7 @@ values DFO gives each field. Such a field takes `Name | str`, since a newer serv
 send a value this client does not list.
 """
 
-from dfo._core.lookup_results import Code
+from dfo._core.lookup_results import Code, Match, Members, Node, NodeMember
 from dfo._core.periods import LatestYear, Year
 from dfo._core.raw_response import RawResponse
 from dfo._core.refs import (
@@ -76,6 +80,7 @@ from dfo._core.types import (
     UnsupportedPart,
     Window,
 )
+from dfo._datasets.analysis import Recipe
 from dfo._datasets.bundle import BundleLimits
 from dfo._datasets.dataset import (
     KeptSeries,
@@ -130,11 +135,15 @@ __all__ = [
     "LatestYear",
     "LeftOutSeries",
     "LeftOutStep",
+    "Match",
     "MaxRetriesArgument",
     "Member",
+    "Members",
     "Moment",
     "NextRequest",
     "NoDataPart",
+    "Node",
+    "NodeMember",
     "Notice",
     "Option",
     "Part",
@@ -142,6 +151,7 @@ __all__ = [
     "PartyTotalsLeftOut",
     "PriceBasis",
     "RawResponse",
+    "Recipe",
     "RefMember",
     "Refusal",
     "Rendering",

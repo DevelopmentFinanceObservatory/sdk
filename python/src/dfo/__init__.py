@@ -21,12 +21,13 @@ follows new data or stays fixed; `dfo.snapshot`, `dfo.unshare` and
 now, a `StoredVersions` whose `changed_since` names the specs whose version
 changed since a build saved an earlier one.
 
-The task modules hold the rest: `dfo.cards` the charts, tables and numbers DFO
-draws, `dfo.errors` the errors and warnings, `dfo.types` what answers and datasets
-contain, `dfo.lookup` codes and StatVars, and `dfo.auth` keys and headers.
+The task modules hold the rest: `dfo.analysis` the calculations DFO runs, each a
+recipe `dfo.fetch` takes, `dfo.cards` the charts, tables and numbers DFO draws,
+`dfo.errors` the errors and warnings, `dfo.types` what answers and datasets contain,
+`dfo.lookup` names, codes and StatVars, and `dfo.auth` keys and headers.
 """
 
-from dfo import auth, cards, errors, lookup, types
+from dfo import analysis, auth, cards, errors, lookup, types
 from dfo._client.client import AsyncClient
 from dfo._client.default import (
     cite,
@@ -65,6 +66,7 @@ __all__ = [
     "StoredTarget",
     "StoredVersions",
     "__version__",
+    "analysis",
     "auth",
     "cards",
     "cite",

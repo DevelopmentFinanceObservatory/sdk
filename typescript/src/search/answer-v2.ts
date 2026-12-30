@@ -202,12 +202,8 @@ export async function chooseV2(
     const codes = cleared(carried.codes, gap.partIndex);
     return inPlace(answer, carried, gap.partIndex, chosen.spec.spec_id, codes, options);
   }
-  // A `/v2` option's ask is the `data_query` of the refusal option it was read from.
-  const at = gap.options.indexOf(chosen);
-  const noData = answer.parts[gap.partIndex]!["no_data"];
-  const ask = isRecord(noData) ? list(noData["options"])[at] : undefined;
-  const query = isRecord(ask) ? ask["data_query"] : undefined;
-  if (!isRecord(query)) {
+  const query = chosen.dataQuery;
+  if (query === null) {
     throw clientError("contract_violation", {
       detail: `The option ${JSON.stringify(chosen.label)} carries no ask to post.`,
       traceId: answer.traceId,

@@ -4,6 +4,8 @@ import type { Answer } from "../src/search/answer.ts";
 import type { Client } from "../src/client.ts";
 import type { DatasetRef, Spec } from "../src/core/ref.ts";
 import type { Share } from "../src/datasets/publication.ts";
+import { analysis } from "../src/index.ts";
+import type { Match, Recipe } from "../src/types.ts";
 
 export async function specOptions(client: Client, spec: Spec): Promise<void> {
   await client.fetch(spec, {
@@ -51,6 +53,24 @@ export async function refOptions(client: Client, ref: DatasetRef): Promise<void>
   await client.fetch(ref, { slot: 1 });
 }
 
+export async function recipeOptions(client: Client, recipe: Recipe): Promise<void> {
+  await client.fetch(recipe, { strict: true, timeout: 60_000 });
+  // @ts-expect-error A recipe takes no window; a filter step or an edit narrows its inputs.
+  await client.fetch(recipe, { window: "latest" });
+  // @ts-expect-error A recipe reads the latest version of its result.
+  await client.fetch(recipe, { latest: true });
+}
+
+export function recipeCalls(match: Match, id: `spec_${string}`): Recipe[] {
+  // @ts-expect-error A join states the columns it matches on.
+  analysis.join(id, id, {});
+  // @ts-expect-error A calculation reads a dataset, and a question is not one.
+  analysis.rank("ODA to Kenya");
+  // @ts-expect-error The comparison is one of six.
+  analysis.filter(id, { where: ["period", "==", 2015] });
+  return [analysis.filter(id, { keep: { recipient: [match, "country/GHA"] } }).growth()];
+}
+
 export async function shareOptions(client: Client, share: Share): Promise<void> {
   await client.fetch(share, { slot: 1, asOf: new Date() });
   await client.fetch("https://developmentfinance.org/s/k3Qx8vTa", { slot: 2 });
@@ -64,7 +84,10 @@ export async function shareOptions(client: Client, share: Share): Promise<void> 
   await client.fetch("https://developmentfinance.org/s/k3Qx8vTa", { layout: "long" });
 }
 
-export async function anyTarget(client: Client, target: Spec | DatasetRef | Share): Promise<void> {
+export async function anyTarget(
+  client: Client,
+  target: Spec | DatasetRef | Recipe | Share,
+): Promise<void> {
   await client.fetch(target, { timeout: 60_000, strict: true });
   // @ts-expect-error A target of unknown kind takes only the options every target shares.
   await client.fetch(target, { latest: true });

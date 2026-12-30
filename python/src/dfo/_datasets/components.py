@@ -162,7 +162,7 @@ def stored_version(ref: DatasetRef) -> tuple[str, str]:
         raise client_error(
             INVALID_ARGUMENT,
             f"A card or citation names a dataset version, and {dataset} at "
-            f"{version} is data DFO computed for an analysis. data.save(path) "
+            f"{version} is data an earlier release computed. data.save(path) "
             "keeps its rows",
         )
     return dataset, version

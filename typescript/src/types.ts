@@ -56,13 +56,33 @@ export type { CardOptions, CardSelection, StatChange, StatOptions } from "./data
 export { Card, Served, Share } from "./datasets/publication.ts";
 export type { CardKind, ShareUrl, ShownFrame } from "./datasets/publication.ts";
 export type { ShareOptions, ShownFrameOptions } from "./datasets/shares.ts";
+export { Recipe } from "./datasets/recipe.ts";
+export type {
+  AggregateOptions,
+  Aggregation,
+  ColumnLevel,
+  Columns,
+  Comparison,
+  Derive,
+  DeriveInput,
+  FilterOptions,
+  GrowthOptions,
+  JoinOptions,
+  PairOptions,
+  Pairing,
+  RankOptions,
+  RecipeInput,
+  ShareOfOptions,
+} from "./datasets/recipe.ts";
 export { LatestYear } from "./core/periods.ts";
 export type { Year } from "./core/periods.ts";
 export type {
   CallOptions,
   DatasetIdFetchOptions,
+  Dcid,
   FetchOptions,
   Narrowing,
+  RecipeFetchOptions,
   RefFetchOptions,
   ShareFetchOptions,
   SpecFetchOptions,
@@ -71,11 +91,17 @@ export type {
 export { ApiKey } from "./config/keys.ts";
 export type { ApiKeyOption } from "./config/keys.ts";
 export { Lookup } from "./search/lookups.ts";
-export type { LookupOptions, StatVarsOptions } from "./search/lookups.ts";
+export type {
+  LookupOptions,
+  MembersOptions,
+  NodeRelation,
+  StatVarsOptions,
+} from "./search/lookups.ts";
 export { StatVar, StatVars } from "./search/stat-vars.ts";
 export type { StatVarOrigin } from "./search/stat-vars.ts";
-export { Code } from "./search/lookup-results.ts";
-export type { CodeRegistryEntry } from "./search/lookup-results.ts";
+export { Code, Match, Members, Node, NodeMember } from "./core/lookup-results.ts";
+export type { CodeRegistryEntry } from "./core/lookup-results.ts";
+export type { NameLookup, NodeDetail } from "./wire.ts";
 export type { Row, Value } from "./datasets/parquet.ts";
 export { partFacts } from "./core/parse.ts";
 export type {

@@ -2,6 +2,7 @@
 of a reply's body and dates. It does no I/O, and both clients share it."""
 
 import hashlib
+import inspect
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -16,6 +17,7 @@ from dfo._core.codes import (
 )
 from dfo._core.errors import client_error
 from dfo._core.json_text import loads
+from dfo._core.lookup_results import Match, Node, NodeMember
 from dfo._core.refusals import sent_key, trace_id_of
 from dfo._core.text import capped, cited, redacted_json
 from dfo._core.types import (
@@ -31,6 +33,10 @@ WINDOW_LAST_YEAR = 2200
 
 # A currency `fetch(currency=...)` takes: an ISO 4217 code, as the server reads it.
 _CURRENCY = re.compile(r"[A-Z]{3}")
+
+# The `/v2` role each role key of a search, an edit or a calculation names. Any other
+# key is sent as given.
+V2_ROLES = {"origin": "provider", "destination": "recipient"}
 
 _PRICE_BASES: tuple[PriceBasis, ...] = ("current", "constant")
 
@@ -82,21 +88,77 @@ def scope(
     return result or None
 
 
-type Entities = Mapping[str, list[str] | tuple[str, ...] | None]
-"""A fetch's `entities`: role keys, such as `recipient`, bound to dcids, or to None
-to drop the role."""
+type EntityId = str | Node | NodeMember | Match
+"""What a role binds: a dcid, or a node, member or found match of `lookup`."""
+
+type Entities = Mapping[
+    str,
+    list[str]
+    | list[Node]
+    | list[NodeMember]
+    | list[Match]
+    | list[EntityId]
+    | tuple[EntityId, ...]
+    | None,
+]
+"""A fetch's `entities`: role keys, such as `recipient`, bound to dcids or to what
+`lookup` returns, or to None to drop the role. A list of one kind is spelled out,
+since a `list[Match]` is no `list[EntityId]` to a type checker."""
+
+
+def dcid_of(bound: object, where: str) -> Any:
+    """The dcid `bound` names when it is a `Node`, a `NodeMember` or a found
+    `Match`; any other value as it is, for the caller to check.
+
+    Args:
+        bound: One value a role or column is bound to.
+        where: What holds it, as a refusal names it, such as
+            `entities['recipient']`.
+
+    Raises:
+        InvalidRequestError: A match was not found, and the message names the ids
+            of its choices; or `bound` is an awaitable, such as
+            `AsyncClient.lookup.resolve(...)` without its `await`
+            (`invalid_argument`).
+    """
+    if isinstance(bound, Node | NodeMember):
+        return bound.id
+    if inspect.isawaitable(bound):
+        if inspect.iscoroutine(bound):
+            bound.close()  # it never runs, so Python need not warn
+        raise client_error(
+            INVALID_ARGUMENT,
+            f"{where} holds an awaitable, not what it returns. Await "
+            "client.lookup.resolve(...) before passing its result.",
+        )
+    if not isinstance(bound, Match):
+        return bound
+    if bound.status == "found" and bound.node is not None:
+        return bound.node.id
+    fix = (
+        f"pass the id you mean: {', '.join(node.id for node in bound.choices)}"
+        if bound.choices
+        else "look up another name, or pass an id"
+    )
+    raise client_error(
+        INVALID_ARGUMENT,
+        f"{where} holds a match that names no one node: {cited(bound.name)} is "
+        f"{bound.status.replace('_', ' ')}; {fix}.",
+    )
 
 
 def listed_entities(entities: Entities | None) -> Mapping[str, list[str] | None] | None:
     """`entities` with each role's sequence or one-shot iterator, such as a
-    generator, read into a list once, so the role can be read more than once.
-    Text, bytes, values that are not iterable and a value that is not a map pass
-    through, for `scope` to refuse.
+    generator, read into a list once, so the role can be read more than once, and
+    each node, member and found match replaced by its dcid (`dcid_of`). Text, bytes,
+    values that are not iterable and a value that is not a map pass through, for
+    `scope` to refuse.
 
     Raises:
         InvalidRequestError: A role is bound to a set, a map, a map's view or
             another collection with no fixed order, whose entities would post in
-            an order that changes between runs (`invalid_argument`).
+            an order that changes between runs, or holds what `dcid_of` refuses
+            (`invalid_argument`).
     """
     if not isinstance(entities, Mapping):
         return entities
@@ -105,7 +167,7 @@ def listed_entities(entities: Entities | None) -> Mapping[str, list[str] | None]
         if isinstance(bound, str | bytes) or not isinstance(bound, Iterable):
             listed[role] = bound
         elif isinstance(bound, Sequence | Iterator):
-            listed[role] = list(bound)
+            listed[role] = [dcid_of(each, f"entities[{role!r}]") for each in bound]
         else:
             raise client_error(
                 INVALID_ARGUMENT,

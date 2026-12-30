@@ -212,6 +212,31 @@ except InvalidRequestError as error:
     print(error.problem["cause"])
 ```
 
+### A calculation DFO cannot run
+
+A `dfo.analysis` recipe with a step its inputs cannot take raises `InvalidRequestError` with the code `derive_step_invalid`. The message names the call at fault, and `error.problem["cause"]` holds the reason:
+
+```python
+from dfo import analysis
+
+try:
+    dfo.fetch(analysis.growth(dataset, period=(2022, 2015)))
+except InvalidRequestError as error:
+    print(error)
+    print(error.problem["cause"], error.problem["pointer"])
+```
+
+| Cause                                                    | What you do                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `share_of_key_unknown`                                   | State `match="keyed"` or `match="pooled"`                                          |
+| `period_ends_before_it_starts`                           | Put the earlier year first in `period`                                             |
+| `cross_frame_unit_mismatch`                              | Convert both datasets to one unit, with `currency` and `price_basis` of `dfo.edit` |
+| `comparison_periods_disjoint`, `share_of_grain_mismatch` | Use datasets that have years in common                                             |
+| `share_part_outside`                                     | Divide by a `total` that holds every row of `data`                                 |
+| `series_counted_twice`                                   | Add datasets that share no amounts                                                 |
+
+`error.problem["next"]`, when the server sends it, is a request that settles the refusal, such as the edit that opens a party a step reads. [Open a party before grouping by it](compute.md#open-a-party-before-grouping-by-it) shows that edit.
+
 ## Reference
 
 ### What an error carries

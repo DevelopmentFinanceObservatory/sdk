@@ -31,6 +31,7 @@ from dfo._core.errors import (
 from dfo._core.refusals import trace_id_of
 from dfo._core.types import SPEC_ID, PriceBasis, Window
 from dfo._datasets.build import (
+    V2_ROLES,
     Entities,
     listed_entities,
     scope,
@@ -48,9 +49,6 @@ from dfo._sync._http.transport import Transport
 
 # Route 5, which stores a definition or applies an edit.
 DATASETS_PATH = "/datasets"
-# The `/v2` role each role key of a search or an edit names. Any other key is sent as
-# given.
-V2_ROLES = {"origin": "provider", "destination": "recipient"}
 # The roles a definition can leave open.
 _PARTIES = frozenset(V2_ROLES.values())
 # The `/v2` facet axis each axis key names.

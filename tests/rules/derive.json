@@ -1,0 +1,1215 @@
+{
+  "format_version": 1,
+  "rule": "derive",
+  "cases": [
+    {
+      "name": "filter keep",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "in": [
+                "country/KEN"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter keep of two ids",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "in": [
+                "country/KEN",
+                "country/GHA"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter where",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "period",
+              "comparison": ">=",
+              "value": 2015
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter where of two comparisons",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "period",
+              "comparison": ">=",
+              "value": 2015
+            }
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "filter",
+            "where": {
+              "column": "value",
+              "comparison": "!=",
+              "value": 0.5
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter where a text value",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "crsPurpose",
+              "comparison": "=",
+              "value": "11220"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter where latest_year(-4)",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "period",
+              "comparison": ">=",
+              "value": {
+                "latest": -4
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter level",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "place",
+              "place_level": "Country"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter keep, where and level",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "in": [
+                "country/KEN"
+              ]
+            }
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "filter",
+            "where": {
+              "column": "period",
+              "comparison": ">=",
+              "value": 2015
+            }
+          },
+          {
+            "as": "step2",
+            "input": "step1",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "place_level": "Country"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider"
+            ],
+            "operation": "sum"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate by a list",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "period"
+            ],
+            "operation": "sum"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate by a level",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "period",
+              {
+                "role": "crsPurpose",
+                "level": 0
+              }
+            ],
+            "operation": "sum"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate over all years, by nothing",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [],
+            "operation": "mean",
+            "period": "all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "aggregate allowing sparse groups",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "period"
+            ],
+            "operation": "sum",
+            "allow_sparse": true
+          }
+        ]
+      }
+    },
+    {
+      "name": "growth defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "growth",
+            "operation": "relative"
+          }
+        ]
+      }
+    },
+    {
+      "name": "growth over a span",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "growth",
+            "operation": "relative",
+            "period": {
+              "from": 2018,
+              "to": 2023
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "growth from a year",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "growth",
+            "operation": "relative",
+            "period": {
+              "from": 2018
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "growth to latest_year(-1)",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "growth",
+            "operation": "relative",
+            "period": {
+              "to": {
+                "latest": -1
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "growth as a difference",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "growth",
+            "operation": "difference"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank at a year",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": 2022
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank at latest_year(0)",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": {
+              "latest": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank at latest_year(-4)",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": {
+              "latest": -4
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank the mean of a span",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": {
+              "from": 2018,
+              "to": 2023
+            },
+            "operation": "mean"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank the last five years",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": {
+              "from": {
+                "latest": -4
+              },
+              "to": {
+                "latest": 0
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank all years",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "period": "all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank ascending, limit 3",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "asc",
+            "limit": 3
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank without a limit",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": "all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank by one partition",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "partition_by": [
+              "recipient"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "rank by two partitions",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "partition_by": [
+              "recipient",
+              "crsPurpose"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "quotient_of defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "quotient",
+            "of": "in1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "quotient_of by a map",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "quotient",
+            "of": "in1",
+            "by": {
+              "recipient": "place"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "share_of its own total",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "share",
+            "of": "in0",
+            "by": "provider",
+            "match": "pooled"
+          }
+        ]
+      }
+    },
+    {
+      "name": "share_of a total",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "share",
+            "of": "in1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "share_of a total, by a list, keyed",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "share",
+            "of": "in1",
+            "by": [
+              "provider",
+              "recipient"
+            ],
+            "match": "keyed"
+          }
+        ]
+      }
+    },
+    {
+      "name": "share_of a total, by a map",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "share",
+            "of": "in1",
+            "by": {
+              "provider": "recipient"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "sum_of defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "sum",
+            "of": "in1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sum_of by a list",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "sum",
+            "of": "in1",
+            "by": [
+              "recipient"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "compare defaults",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "difference",
+            "of": "in1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "compare by a name",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "difference",
+            "of": "in1",
+            "by": "recipient"
+          }
+        ]
+      }
+    },
+    {
+      "name": "join by a name",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "join",
+            "of": "in1",
+            "by": "recipient"
+          }
+        ]
+      }
+    },
+    {
+      "name": "join by a map",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "join",
+            "of": "in1",
+            "by": {
+              "recipient": "place"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin and destination in keep and where",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "provider",
+              "in": [
+                "country/DEU"
+              ]
+            }
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "comparison": "!=",
+              "value": "country/KEN"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin and destination in level",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "place_level": "Country"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin and destination in aggregate",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "recipient"
+            ],
+            "operation": "sum"
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin in partition_by",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10,
+            "partition_by": [
+              "provider"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "origin and destination in a pairing map",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "join",
+            "of": "in1",
+            "by": {
+              "provider": "recipient"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "a fixed input",
+      "derive": {
+        "inputs": {
+          "in0": {
+            "dataset": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "version": "cv_11111111111111111111111111111111"
+          }
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 10
+          }
+        ]
+      }
+    },
+    {
+      "name": "a live and a fixed input of one dataset",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": {
+            "dataset": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "version": "cv_11111111111111111111111111111111"
+          }
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "difference",
+            "of": "in1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the same input twice",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "share",
+            "operation": "quotient",
+            "of": "in0"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a recipe as other",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "recipient",
+              "period"
+            ],
+            "operation": "sum"
+          },
+          {
+            "as": "step1",
+            "input": "in1",
+            "op": "aggregate",
+            "by": [
+              "place",
+              "period"
+            ],
+            "operation": "sum"
+          },
+          {
+            "as": "step2",
+            "input": "step0",
+            "op": "share",
+            "operation": "quotient",
+            "of": "step1",
+            "by": {
+              "recipient": "place"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "one recipe read twice",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "period"
+            ],
+            "operation": "sum"
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 5
+          },
+          {
+            "as": "step2",
+            "input": "step1",
+            "op": "share",
+            "operation": "share",
+            "of": "step0",
+            "by": "provider"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a recipe as a share of its own total",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "period"
+            ],
+            "operation": "sum"
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "share",
+            "operation": "share",
+            "of": "step0",
+            "by": "provider",
+            "match": "pooled"
+          }
+        ]
+      }
+    },
+    {
+      "name": "three inputs",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "in1": "spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "in2": "spec_cccccccccccccccccccccccccccccccc"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "compare",
+            "operation": "sum",
+            "of": "in1"
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "share",
+            "operation": "quotient",
+            "of": "in2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a chain of five steps",
+      "derive": {
+        "inputs": {
+          "in0": "spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "steps": [
+          {
+            "as": "step0",
+            "input": "in0",
+            "op": "filter",
+            "where": {
+              "column": "recipient",
+              "in": [
+                "country/KEN",
+                "country/GHA"
+              ]
+            }
+          },
+          {
+            "as": "step1",
+            "input": "step0",
+            "op": "filter",
+            "where": {
+              "column": "period",
+              "comparison": ">=",
+              "value": 2018
+            }
+          },
+          {
+            "as": "step2",
+            "input": "step1",
+            "op": "aggregate",
+            "by": [
+              "provider",
+              "period"
+            ],
+            "operation": "sum"
+          },
+          {
+            "as": "step3",
+            "input": "step2",
+            "op": "growth",
+            "operation": "relative",
+            "period": {
+              "from": 2018,
+              "to": 2023
+            }
+          },
+          {
+            "as": "step4",
+            "input": "step3",
+            "op": "rank",
+            "by": "value",
+            "order": "desc",
+            "limit": 5
+          }
+        ]
+      }
+    }
+  ]
+}

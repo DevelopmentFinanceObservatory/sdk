@@ -5,7 +5,7 @@ A client asks Search what a question means (`search`), fetches datasets (`fetch`
 edits a dataset's definition (`edit`), makes versions permanent (`pin`) and links
 to their files (`file_url`), stores cards DFO draws (`cards`), publishes them as
 links (`share`, `snapshot`, `unshare`, `history`), checks which versions DFO holds
-now (`stored_versions`), and lists StatVars and explains codes (`lookup`).
+now (`stored_versions`), and looks up names, StatVars and codes (`lookup`).
 `request` reaches any route the client does not wrap. The client owns its
 connection pool: `with_options` returns a copy that shares the pool, and only the
 client that built the pool closes it.
@@ -24,6 +24,7 @@ from dfo._core.refs import (
     DerivedRefMember,
     Member,
     RefMember,
+    VersionRefMember,
 )
 from dfo._core.refusals import caller_refusal
 from dfo._core.timeouts import (
@@ -34,6 +35,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
 )
 from dfo._core.types import PriceBasis, Spec, Window
+from dfo._datasets.analysis import Recipe
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.publication import (
@@ -70,7 +72,8 @@ class Client:
     """A connection to the DFO API, with its key, used as a context manager.
 
     Attributes:
-        lookup: A code's registry entry, and the StatVars Search serves.
+        lookup: Names to ids, a graph node and its members, a code's registry
+            entry, and the StatVars Search serves.
         cards: Cards DFO stores and draws from a Dataset: line, bar, table,
             stat and source.
     """
@@ -314,6 +317,16 @@ class Client:
     @overload
     def fetch(
         self,
+        target: Recipe,
+        /,
+        *,
+        strict: bool = False,
+        timeout: CallTimeout = CLIENT_TIMEOUT,
+    ) -> Dataset: ...
+
+    @overload
+    def fetch(
+        self,
         target: ShareTarget,
         /,
         *,
@@ -346,7 +359,7 @@ class Client:
     @overload
     def fetch(
         self,
-        target: Spec | DatasetRef | ShareTarget,
+        target: Spec | DatasetRef | Recipe | ShareTarget,
         /,
         *,
         strict: bool = False,
@@ -355,7 +368,7 @@ class Client:
 
     def fetch(
         self,
-        target: Spec | DatasetRef | ShareTarget,
+        target: Spec | DatasetRef | Recipe | ShareTarget,
         /,
         *,
         as_of: Moment | None = None,
@@ -373,14 +386,19 @@ class Client:
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset:
         """Fetch a dataset's latest version, the exact versions a ref names, or with
-        `latest=True` the latest versions of a ref's datasets, or the exact
-        version a share's slot shows. The Dataset is in the frame layout, whose
-        `_label` columns name the codes.
+        `latest=True` the latest versions of a ref's datasets, the result of a
+        `dfo.analysis` recipe, or the exact version a share's slot shows. The
+        Dataset is in the frame layout, whose `_label` columns name the codes.
 
         A fetch asks for the version, waits for the job DFO hands back when the
         build outlasts the request, and reads the version's Parquet file. A fetch
         that narrows or converts a dataset, or states `party_totals`, first edits
         it as `edit` does, and fetches the dataset the edit stored.
+
+        A recipe is stored as a dataset, whose latest version the fetch reads. It
+        takes `strict` and `timeout` alone. The result has an id and versions as any
+        dataset has, so `fetch(result.ref)` reads the same rows again and
+        `fetch(result.ref, latest=True)` the result on newer data.
 
         A share reads the version its slot shows now, or with `as_of` the one it
         showed then, and the Dataset's repr names the share, slot, card title and
@@ -394,6 +412,7 @@ class Client:
         Args:
             target: A dataset id, a `spec_` id of either identity version or an
                 `ops_` id; a `Spec` that holds one; a `DatasetRef` to read back;
+                a `Recipe`, as the functions of `dfo.analysis` return;
                 or a `Share` or the URL of its page or embed, such as
                 `https://developmentfinance.org/s/k3Qx8vTa`.
             as_of: For a share, a date, a datetime with its time zone, a date
@@ -452,7 +471,8 @@ class Client:
                 slots is given no `slot`, or one past its last, or `as_of` is
                 before the slot first served data (`invalid_argument`); or DFO
                 refused the edit, such as a conversion it has no rates for
-                (`rate_coverage_gap`), and the error's `problem` holds the
+                (`rate_coverage_gap`), or a step of the recipe
+                (`derive_step_invalid`), and the error's `problem` holds the
                 refusal's `cause`.
             NotFoundError: DFO does not know the dataset or the share.
             VersionUnavailableError: A ref's version can no longer be fetched.
@@ -563,7 +583,7 @@ class Client:
         """Keep the exact version in an unpublished source component.
 
         Raises:
-            InvalidRequestError: `data` is data DFO computed for an analysis
+            InvalidRequestError: `data` is data an earlier release computed
                 (`invalid_argument`), and no request is sent.
         """
         return self.cards.keep(data)
@@ -572,7 +592,7 @@ class Client:
         """Cite the exact version and return its permanent link and citation.
 
         Raises:
-            InvalidRequestError: `data` is data DFO computed for an analysis
+            InvalidRequestError: `data` is data an earlier release computed
                 (`invalid_argument`), and no request is sent.
         """
         return self.cards.cite(data)
@@ -587,7 +607,7 @@ class Client:
 
         Raises:
             InvalidRequestError: `data` is not a Dataset, names no version, or
-                holds a frame DFO computed for an analysis
+                holds a frame an earlier release computed
                 (`invalid_argument`); no request is sent.
             QuotaExceededError: The daily pin allowance is spent
                 (`allowance_exhausted`); `retry_after` says when it resets.
@@ -595,7 +615,13 @@ class Client:
         return pin_versions(self._session.transport, data)
 
     def file_url(
-        self, member: Member | RefMember | DerivedMember | DerivedRefMember, /
+        self,
+        member: Member
+        | VersionRefMember
+        | RefMember
+        | DerivedMember
+        | DerivedRefMember,
+        /,
     ) -> str:
         """The URL of a member's file, a link a pipeline can commit and read with
         any HTTP client, with no key.
@@ -613,7 +639,7 @@ class Client:
         Raises:
             VersionUnavailableError: The version expired or was withdrawn.
             InvalidRequestError: `member` is not a member of a Dataset or a ref,
-                or names a frame DFO computed for an analysis
+                or names a frame an earlier release computed
                 (`invalid_argument`), and no request is sent.
             NotFoundError: DFO never stored the version, or the version has no
                 file in the member's format.

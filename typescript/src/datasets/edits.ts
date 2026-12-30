@@ -110,7 +110,7 @@ export function changeOf(
       dropped.push(role);
       continue;
     }
-    const dcids = dcidsOf(given);
+    const dcids = dcidsOf(given, `entities.${key}`);
     if (dcids === undefined) {
       throw invalid(
         `entities.${key} is not a list of dcids; bind the role to a list such as ` +

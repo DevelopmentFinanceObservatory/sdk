@@ -10,7 +10,7 @@ The package is ESM only. It runs on Node 22.18 and later, Bun, Deno, Workers, an
 
 ### Imports
 
-The package root holds what Python's `dfo` holds at its top level: `Client`, `Answer`, `Dataset`, `DatasetRef`, `Provenance`, `StoredVersions`, `Spec`, `load`, `latestYear`, `VERSION`, and `ClientOptions`. Five subpaths hold the rest:
+The package root holds what Python's `dfo` holds at its top level: `Client`, `Answer`, `Dataset`, `DatasetRef`, `Provenance`, `StoredVersions`, `Spec`, `analysis`, `load`, `latestYear`, `VERSION`, and `ClientOptions`. Five subpaths hold the rest:
 
 - `@developmentfinance/client/errors`: every error and warning, with `isDfoError` and the types their fields carry, as Python's `dfo.errors` holds them.
 - `@developmentfinance/client/types`: what answers, datasets, cards, shares and lookups contain, the options each call takes, and the helpers that read parts, members and specs, such as `specRoles`, `partFacts` and `isDerived`. Python keeps these in `dfo.types`.
@@ -139,7 +139,7 @@ const ghana = await client.fetch(dataset, { entities: { recipient: ["country/GHA
 The options work as follows:
 
 - `window` is `"all"`, `"latest"`, or `[startYear, endYear]`, with years from 1000 to 2200. One year is `[2020, 2020]`.
-- `entities` rebinds a role to the dcids it names: `place` for the place a measure is about, `provider` and `recipient` for a flow, as here. A GDP reading narrows to two countries with `{ entities: { place: ["country/NGA", "country/GHA"] } }`. A role you leave out keeps its places. [Look up names and codes](#look-up-names-and-codes) finds the dcid of a name.
+- `entities` rebinds a role to the dcids it names: `place` for the place a measure is about, `provider` and `recipient` for a flow, as here. A GDP reading narrows to two countries with `{ entities: { place: ["country/NGA", "country/GHA"] } }`. A role you leave out keeps its places. It also takes a node, a member or a found `Match` from `client.lookup`, as [Look up names and codes](#look-up-names-and-codes) shows.
 - `facets` binds an axis, such as `{ provenance: "provenance/OECDCreditorReportingSystem" }`.
 - `currency`, `priceBasis` and `baseYear` convert amounts, as in `{ currency: "EUR", priceBasis: "constant", baseYear: 2022 }`. The `unit_label` column states the unit of each row, and an answer lists the units Search offers for a part among its alternatives on the axis `unit`.
 - `partyTotals: true` keeps the rows of totals such as "DAC countries" beside their members, and `false` leaves them out.
@@ -288,27 +288,57 @@ An answer to a search by series codes holds them, one per part. `toJSON()` write
 
 `fromJSON` checks that the JSON is well formed. It cannot tell whether it came from Search. `choose` and `fetch` post what the answer holds, so a forged answer can send any dataset id or question to the API under your key. With a public-tier key that costs quota, as a question route does, so rate-limit both per visitor. With a key scoped beyond the public tier, keep the answer on the server under a random id and send the page the id. See [Use it in a web app](docs/web-apps.md) for the server-side version.
 
+## Compute a ranking, a share or a growth rate
+
+`analysis` describes a calculation, and `client.fetch` has DFO run it. The result is a dataset with its own id, citation and ref:
+
+```ts
+import { analysis, Client } from "@developmentfinance/client";
+
+const client = new Client();
+const answer = await client.search("ODA to Ethiopia from each donor, 2015 to 2022");
+const [donors] = answer.datasets;
+if (donors === undefined) throw new Error(`${answer}`);
+
+console.log(`${await client.fetch(analysis.rank(donors, { period: 2022, limit: 5 }))}`);
+console.log(`${await client.fetch(analysis.shareOf(donors, { by: "provider" }))}`); // per cent
+```
+
+[Compute a figure](docs/compute.md) covers the nine operations, chained steps, and what a step leaves out.
+
 ## Look up names and codes
 
-`entities` takes place codes, such as `country/NGA`. `GET /graph/node` turns names into codes, up to 25 in one request. The client has no method for it, so send it with `client.request`:
+`client.lookup.resolve` turns names into the nodes of DFO's graph, up to 25 names in one call. It returns one `Match` per name, in the order given:
 
 ```ts
 import { Client } from "@developmentfinance/client";
-import type { NameLookup } from "@developmentfinance/client/wire";
 
 const client = new Client();
-const names = new URLSearchParams(["Nigeria", "Congo", "Germny"].map((name) => ["name", name]));
-const reply = await client.request("GET", `/graph/node?${names}`);
-
-for (const item of (reply.json() as NameLookup).items) {
-  if (item.status === "found") console.log(item.name, "is", item.node.id);
-  else if (item.status === "ambiguous") {
-    console.log(item.name, "could be", item.choices.map((node) => node.id).join(", "));
-  } else console.log(item.name, "is not held");
-}
+const [nigeria, congo, germny] = await client.lookup.resolve(["Nigeria", "Congo", "Germny"]);
+console.log(`${nigeria}\n${congo}\n${germny}`);
 ```
 
-A name DFO matches to one node is `found`, with the node's `id`, `kind` and `label`. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `id` in place of `name` looks up codes you hold, up to 50 in one request. `GET /graph/node/detail?id=country/NGA` describes one node, and `GET /graph/node/members` lists the members of a group.
+A name that fits one node is `found`, and `match.node` holds its `id`, `kind` and `label`. A name that fits several is `ambiguous` and lists them in `match.choices`. One DFO does not know is `not_held`. A name can mean a place, an organisation, a group or a code of a code list, so check `node.kind` when the name is a common word.
+
+`entities` and the `keep` of a filter step take a found `Match` in place of its id, and refuse any other before any request:
+
+```ts
+if (nigeria?.status !== "found") throw new Error(`${nigeria}`);
+const answer = await client.search("ODA from Germany by recipient, 2015 to 2022");
+const data = await answer.fetch({ entities: { recipient: [nigeria] } });
+```
+
+For an ambiguous name, pick one of `choices` and pass it: `congo.choices[0]` is a node, which `entities` takes too.
+
+`client.lookup.node(id)` describes one node. `client.lookup.members(id)` lists the members of a group, from every page of the listing:
+
+```ts
+const members = await client.lookup.members("EuropeanUnion");
+console.log(`${members}`);
+const union = await answer.fetch({ entities: { recipient: members.items } });
+```
+
+`gaps` names what the listing lacks, and is empty when it is complete. `relation: "child"` lists the nodes below one, `"code"` the codes of a code list, `"variable"` its variables and `"dataset"` its datasets. `asOf` reads the members of a group on a date, for a group whose source states dates.
 
 `client.lookup.errorCode` explains one of DFO's own error or warning codes, as a `Code` with its `code` and `definition`:
 

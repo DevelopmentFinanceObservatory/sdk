@@ -8,6 +8,10 @@ When the call narrows or converts it, the dataset is first edited in one request
 the ref's order. A ref whose members were fetched from `/api/v1`, which DFO does
 not serve, is refused before any request.
 
+A recipe is stored in one request, which answers a dataset id, and that dataset's
+latest version is fetched. A refusal that points at a step or an input of the recipe
+names it.
+
 A share fetch finds the version a slot shows
 (`dfo._datasets.components.shown_frame_v2`) and reads that exact version. The
 Dataset's repr names the share, slot, card title and day.
@@ -18,15 +22,16 @@ from dataclasses import replace
 from typing import Literal
 
 from dfo._core.codes import INVALID_ARGUMENT
-from dfo._core.errors import client_error
+from dfo._core.errors import DfoError, client_error
 from dfo._core.refs import OPS_ID, DatasetRef, VersionRefMember
 from dfo._core.text import capped
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import SPEC_ID, PriceBasis, Spec, Window
+from dfo._datasets.analysis import Recipe, step_hint
 from dfo._datasets.build import Entities, check_strict
 from dfo._datasets.components import shown_frame_v2
 from dfo._datasets.dataset import Dataset
-from dfo._datasets.edits import change_of, edited_datasets
+from dfo._datasets.edits import change_of, edited_datasets, stored_edit
 from dfo._datasets.publication import Moment, ShareTarget, share_id_in
 from dfo._datasets.v2 import fetch_version, fetch_versions
 from dfo._http.transport import AsyncTransport
@@ -34,7 +39,7 @@ from dfo._http.transport import AsyncTransport
 
 async def fetch(
     transport: AsyncTransport,
-    target: Spec | DatasetRef | ShareTarget,
+    target: Spec | DatasetRef | Recipe | ShareTarget,
     *,
     as_of: Moment | None = None,
     slot: int | None = None,
@@ -51,13 +56,13 @@ async def fetch(
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, the exact versions a ref names, the latest
-    versions of a ref's datasets with `latest=True`, or the exact version a
-    share's slot shows, each in the frame layout.
+    versions of a ref's datasets with `latest=True`, the result of a recipe, or the
+    exact version a share's slot shows, each in the frame layout.
 
     Args:
         transport: The transport requests go through.
-        target: A `Spec` or a `spec_` or `ops_` id, a `DatasetRef` to read back,
-            or a `Share` or its page or embed URL.
+        target: A `Spec` or a `spec_` or `ops_` id, a `DatasetRef` to read back, a
+            `Recipe` to compute, or a `Share` or its page or embed URL.
         as_of: For a share, the moment whose frame to read: the newest the slot
             first served on or before it. None reads what the slot shows now.
         slot: For a share, the slot to read, from 1; None for a share of one.
@@ -143,6 +148,24 @@ async def fetch(
         price_basis=price_basis,
         base_year=base_year,
     )
+    if isinstance(target, Recipe):
+        given += [
+            name
+            for name, value in (
+                ("latest", latest),
+                ("as_of", as_of is not None),
+                ("slot", slot is not None),
+            )
+            if value
+        ]
+        if given:
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"A fetch of a recipe takes no {', '.join(given)}. It reads the "
+                f"latest version of the result. Change what goes in first, with "
+                f"{caller}.edit or a filter step",
+            )
+        return await _computed(transport, target, strict=strict, deadline=deadline)
     if share_id_in(target) is not None:
         if latest:
             given.append("latest=True")
@@ -167,7 +190,7 @@ async def fetch(
         raise client_error(
             INVALID_ARGUMENT,
             "fetch takes a dataset id or a Spec of one, such as answer.datasets[0], "
-            f"a DatasetRef, or a Share or its URL, not {_named(target)}",
+            f"a DatasetRef, a Recipe, or a Share or its URL, not {_named(target)}",
         )
     versions = _versions(target, caller)
     if given:
@@ -240,6 +263,22 @@ def _given(
     if layout not in (None, "frame"):
         given.append(f"layout={layout!r}")
     return given
+
+
+async def _computed(
+    transport: AsyncTransport, recipe: Recipe, *, strict: bool, deadline: float | None
+) -> Dataset:
+    """The latest version of the dataset DFO stores `recipe` as."""
+    check_strict(strict)
+    try:
+        dataset_id = await stored_edit(
+            transport, {"derive": recipe.derive()}, deadline=deadline
+        )
+        return await fetch_version(
+            transport, dataset_id, strict=strict, deadline=deadline
+        )
+    except DfoError as error:
+        raise step_hint(recipe, error) from error
 
 
 async def _fetch_shown(

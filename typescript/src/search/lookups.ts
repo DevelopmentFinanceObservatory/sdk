@@ -1,23 +1,27 @@
 /**
- * Lookups: DFO's code registry and the StatVars it serves.
+ * Lookups: the nodes of DFO's graph by name and by id, its code registry and the StatVars it
+ * serves.
  *
- * `errorCode` returns a frozen object from `lookup-results.ts` whose `raw` holds the decoded
- * response body. The body must be an object with a string `code` and an array `mappings`, which
- * tell it from a problem document. A body that is not, and is a problem document, raises the class
+ * `resolve`, `node`, `members` and `errorCode` return the frozen objects of
+ * `core/lookup-results.ts`. A body must hold the members the client acts on, which tell it from a
+ * problem document. A body that does not, and is a problem document, raises the class
  * `errorClassFor` gives its code, or `ContractError` (`contract_violation`) for a code the contract
  * does not map; any other body raises `contract_violation`. The client reads no more of it. An
  * options key a lookup does not take raises `InvalidRequestError` (`invalid_argument`) before any
  * request. `statVars` reads a Parquet table through `stat-vars.ts`.
  */
 
-import { clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
+import { capped, clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { clientWarning, warnOnce } from "../core/warnings.ts";
-import { isRecord } from "../core/json.ts";
-import { describing } from "../core/trace.ts";
+import { isRecord, list, objects, strings, text } from "../core/json.ts";
+import { Code, Match, Members, Node, NodeMember } from "../core/lookup-results.ts";
+import type { CodeRegistryEntry } from "../core/lookup-results.ts";
+import { controlFault, hasDotSegment, quoted } from "../core/text.ts";
+import { describing, traceIdOf } from "../core/trace.ts";
+import { send, unexpected } from "../datasets/v2.ts";
 import type { Transport } from "../http/transport.ts";
-import { Code } from "./lookup-results.ts";
-import type { CodeRegistryEntry } from "./lookup-results.ts";
+import type { NameLookup, NodeDetail } from "../wire.ts";
 import {
   checkStatVarDeadline,
   checkStatVarFilters,
@@ -44,6 +48,38 @@ export type StatVarsOptions = LookupOptions & {
   readonly dataset?: string;
 };
 
+/** How the members of a node relate to it: the places or parties a group `includes`, the nodes
+ *  one level below it (`child`), the codes of a code system (`code`), the variables of a source or
+ *  dataset (`variable`), or its datasets (`dataset`). */
+export type NodeRelation = "includes" | "child" | "code" | "variable" | "dataset";
+
+export type MembersOptions = LookupOptions & {
+  /** `includes` by default. */
+  readonly relation?: NodeRelation;
+  /** Reads the membership on this date, `YYYY-MM-DD`. It goes with `includes` alone, and a group
+   *  whose authority records no membership dates refuses it. */
+  readonly asOf?: string;
+  /** Which of a group's members to list, such as `territories`; its countries by default. It goes
+   *  with `includes` alone. */
+  readonly projection?:
+    "countries" | "other_states" | "territories" | "former_states" | "institutions" | (string & {});
+};
+
+const RESOLVE_OPTIONS = declareOptions<LookupOptions>("client.lookup.resolve", {
+  signal: true,
+  timeout: true,
+});
+const NODE_OPTIONS = declareOptions<LookupOptions>("client.lookup.node", {
+  signal: true,
+  timeout: true,
+});
+const MEMBERS_OPTIONS = declareOptions<MembersOptions>("client.lookup.members", {
+  signal: true,
+  timeout: true,
+  relation: true,
+  asOf: true,
+  projection: true,
+});
 const ERROR_CODE_OPTIONS = declareOptions<LookupOptions>("client.lookup.errorCode", {
   signal: true,
   timeout: true,
@@ -55,6 +91,100 @@ const STAT_VARS_OPTIONS = declareOptions<StatVarsOptions>("client.lookup.statVar
   source: true,
   dataset: true,
 });
+
+const NODE_PATH = "/graph/node";
+/** The most names one lookup takes, and the most characters of a name. */
+const NAMES_MAX = 25;
+const NAME_MAX = 200;
+/** The most members the API lists on a page. */
+const MEMBERS_PAGE = 500;
+
+/** What went wrong with a body, and the pointer of the member at fault. */
+type Fault = { readonly detail: string; readonly pointer: string };
+
+/** The fault of a node at `pointer` that lacks a member the client reads, or null. */
+function nodeFault(
+  value: unknown,
+  pointer: string,
+  members: readonly string[] = ["id", "kind", "label", "origin"],
+): Fault | null {
+  if (!isRecord(value))
+    return { detail: `The node at ${pointer || "/"} is not an object.`, pointer };
+  const lacked = members.find((member) => typeof value[member] !== "string");
+  return lacked === undefined
+    ? null
+    : {
+        detail: `The node at ${pointer || "/"} holds no text at ${lacked}.`,
+        pointer: `${pointer}/${lacked}`,
+      };
+}
+
+/** The first fault among the nodes of an array at `pointer`, or null. */
+const nodesFault = (nodes: readonly unknown[], pointer: string, members?: readonly string[]) =>
+  nodes.reduce<Fault | null>(
+    (found, node, index) => found ?? nodeFault(node, `${pointer}/${index}`, members),
+    null,
+  );
+
+/** The fault of a name lookup's body for `count` names, or null. */
+function matchesFault(body: Readonly<Record<string, unknown>>, count: number): Fault | null {
+  const items = body["items"];
+  if (!Array.isArray(items) || items.length !== count) {
+    return { detail: `The lookup of ${count} names lists no result for each.`, pointer: "/items" };
+  }
+  for (const [index, item] of (items as unknown[]).entries()) {
+    const pointer = `/items/${index}`;
+    if (!isRecord(item) || typeof item["name"] !== "string" || typeof item["status"] !== "string") {
+      return { detail: `The result at ${pointer} names no name and status.`, pointer };
+    }
+    const { node, choices } = item;
+    const fault =
+      (node === undefined ? null : nodeFault(node, `${pointer}/node`)) ??
+      (choices === undefined ? null : nodesFault(list(choices), `${pointer}/choices`));
+    if (fault !== null) return fault;
+  }
+  return null;
+}
+
+/** The fault of a page of members read with the token `asked`, or null. A page whose next token is
+ *  its own would be read without end. */
+function membersFault(
+  body: Readonly<Record<string, unknown>>,
+  asked: string | undefined,
+): Fault | null {
+  const items = body["items"];
+  if (!Array.isArray(items)) {
+    return { detail: "The page of members lists no items.", pointer: "/items" };
+  }
+  if (asked !== undefined && body["next_page_token"] === asked) {
+    return { detail: "The page of members names itself as the next.", pointer: "/next_page_token" };
+  }
+  return nodesFault(items, "/items", ["id", "label"]);
+}
+
+/**
+ * Refuses an id that is empty, holds a control character, `?` or `#`, or has a `.` or `..`
+ * segment, percent-encoded or not.
+ *
+ * @throws {InvalidRequestError} (`invalid_argument`).
+ */
+function checkNodeId(id: unknown): asserts id is string {
+  if (typeof id !== "string") {
+    throw clientError("invalid_argument", {
+      detail: `A node's id is text such as country/NGA, not ${quoted(id)}.`,
+    });
+  }
+  const fault = controlFault(id);
+  let problem: string;
+  if (id === "") problem = "is empty";
+  else if (fault !== null) problem = `holds ${fault}`;
+  else if (/[?#]/.test(id)) problem = "holds a ? or a #";
+  else if (hasDotSegment(id)) problem = "holds a . or .. segment";
+  else return;
+  throw clientError("invalid_argument", {
+    detail: `The node id ${problem}; pass one such as country/NGA.`,
+  });
+}
 
 /**
  * The registry entry a response body holds.
@@ -71,7 +201,7 @@ function codeEntryOf(body: unknown, traceId: string | null): CodeRegistryEntry {
 }
 
 /** The first member of a registry entry the client reads that `body` lacks, or null. */
-function entryFault(body: unknown): { detail: string; pointer: string } | null {
+function entryFault(body: unknown): Fault | null {
   if (!isRecord(body)) {
     return { detail: "The CodeRegistryEntry at / is not an object.", pointer: "" };
   }
@@ -100,7 +230,8 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
   deadline: transport.callDeadline(timeout),
 });
 
-/** The lookups: a code's registry entry, and the StatVars DFO serves. */
+/** The lookups: names to graph nodes, a node by its id, a node's members, a code's registry entry,
+ *  and the StatVars DFO serves. */
 export class Lookup {
   readonly #transport: Transport;
   /** The newest StatVar table read, which a call that downloads the same bytes reuses. */
@@ -111,9 +242,9 @@ export class Lookup {
     this.#transport = transport;
   }
 
-  /** The lookups' calls, as `<Lookup: errorCode(code), statVars()>`. */
+  /** The lookups' calls, as `<Lookup: resolve(names), node(id), …>`. */
   toString(): string {
-    return "<Lookup: errorCode(code), statVars()>";
+    return "<Lookup: resolve(names), node(id), members(id), errorCode(code), statVars()>";
   }
 
   /** Node's `console.log` and `util.inspect` show the lookups as `String(client.lookup)` does. */
@@ -121,10 +252,153 @@ export class Lookup {
     return this.toString();
   }
 
+  /** The body of `GET path`, once `faultOf` finds no fault in it.
+   *
+   *  @throws {ContractError} The body is not an object, or has a fault (`contract_violation`).
+   *  @throws {DfoError} The server refused the request, or the body is a problem document. */
+  async #read(
+    path: string,
+    query: readonly (readonly [name: string, value: string | undefined])[],
+    { signal, deadline }: { signal: AbortSignal | undefined; deadline: number },
+    faultOf: (body: Readonly<Record<string, unknown>>) => Fault | null,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const url = new URL(`${this.#transport.baseUrl.href}${path}`);
+    for (const [name, value] of query) {
+      if (value !== undefined) url.searchParams.append(name, value);
+    }
+    const sent = await send(this.#transport, "GET", url, { signal, deadline });
+    if (sent.response.status !== 200) throw unexpected(sent, "GET");
+    let body: unknown;
+    try {
+      body = sent.response.json();
+    } catch {
+      body = undefined;
+    }
+    const fault = isRecord(body)
+      ? faultOf(body)
+      : { detail: `${url.pathname} answered a body that is not a JSON object.`, pointer: "" };
+    if (fault === null) return body as Readonly<Record<string, unknown>>;
+    const traceId = traceIdOf(sent.response.headers, body);
+    throw problemAt200(body, traceId) ?? clientError("contract_violation", { ...fault, traceId });
+  }
+
+  /**
+   * Resolves names, such as "Nigeria" or "Sahel", to nodes of the graph: places, groups,
+   * organisations and publishers' codes. One to 25 names resolve in one request, with one `Match`
+   * per name in their order. An ambiguous name and a name DFO does not hold raise nothing: read
+   * `match.status`. `entities` takes a `Match` whose status is `found`.
+   *
+   * @throws {InvalidRequestError} `names` is not an array of 1 to 25 names of 1 to 200 characters
+   *   each (`invalid_argument`); no request is sent.
+   */
+  async resolve(names: readonly string[], options: LookupOptions = {}): Promise<Match[]> {
+    const call = checkOptions(RESOLVE_OPTIONS, options);
+    // Read as unknown: a JavaScript caller's names need not hold the declared types.
+    const given: unknown = names;
+    if (!Array.isArray(given) || given.length < 1 || given.length > NAMES_MAX) {
+      throw clientError("invalid_argument", {
+        detail:
+          `resolve takes an array of 1 to ${NAMES_MAX} names, such as ["Kenya"], not ` +
+          `${Array.isArray(given) ? given.length : quoted(given)}.`,
+      });
+    }
+    for (const name of given as unknown[]) {
+      const length = typeof name === "string" ? Array.from(name).length : 0;
+      if (length < 1 || length > NAME_MAX) {
+        throw clientError("invalid_argument", {
+          detail: `A name is text of 1 to ${NAME_MAX} characters, not ${capped(quoted(name))}.`,
+        });
+      }
+    }
+    const body = await this.#read(
+      NODE_PATH,
+      names.map((name) => ["name", name] as const),
+      callOptions(this.#transport, call),
+      (read) => matchesFault(read, names.length),
+    );
+    return (body["items"] as NameLookup["items"]).map((item) => new Match(item));
+  }
+
+  /**
+   * One node of the graph by its id, such as `country/NGA`. `raw` also holds its
+   * `documentation`, `coverage` and `neighbours`, where the graph has them.
+   *
+   * @throws {InvalidRequestError} The id is empty, has a `.` or `..` segment, or holds `?`, `#`
+   *   or a control character (`invalid_argument`); no request is sent.
+   * @throws {NotFoundError} The graph holds no node with that id (`not_found`).
+   */
+  async node(id: string, options: LookupOptions = {}): Promise<Node> {
+    const call = checkOptions(NODE_OPTIONS, options);
+    checkNodeId(id);
+    const body = await this.#read(
+      `${NODE_PATH}/detail`,
+      [["id", id]],
+      callOptions(this.#transport, call),
+      (read) => nodeFault(read, ""),
+    );
+    // The body holds the members `nodeFault` checks; the rest is the server's, as the type says.
+    return new Node(body as NodeDetail);
+  }
+
+  /**
+   * The members of a node, such as the countries of a group or the codes of a code system, from
+   * every page of the listing. `gaps` names what the listing lacks, and is empty when it is whole.
+   *
+   * @throws {InvalidRequestError} The id is empty, has a `.` or `..` segment, or holds `?`, `#`
+   *   or a control character (`invalid_argument`), and no request is sent; or the node takes no
+   *   such `relation`, `asOf` or `projection` (`request_invalid`).
+   * @throws {NotFoundError} The graph holds no node with that id (`not_found`).
+   */
+  async members(id: string, options: MembersOptions = {}): Promise<Members> {
+    const {
+      relation = "includes",
+      asOf,
+      projection,
+      ...call
+    } = checkOptions(MEMBERS_OPTIONS, options);
+    checkNodeId(id);
+    const wait = callOptions(this.#transport, call);
+    const items: NodeMember[] = [];
+    const gaps = new Set<string>();
+    let count: number | null = null;
+    let token: string | undefined;
+    do {
+      const asked = token;
+      const body = await this.#read(
+        `${NODE_PATH}/members`,
+        [
+          ["id", id],
+          ["relation", relation],
+          ["as_of", asOf],
+          ["projection", projection],
+          ["page_size", String(MEMBERS_PAGE)],
+          ["page_token", asked],
+        ],
+        wait,
+        (read) => membersFault(read, asked),
+      );
+      for (const item of objects(body["items"])) {
+        items.push(
+          new NodeMember({
+            id: item["id"] as string,
+            label: item["label"] as string,
+            code: text(item["code"]),
+            parent: text(item["parent"]),
+          }),
+        );
+      }
+      for (const gap of strings(body["gaps"])) gaps.add(gap);
+      if (count === null && Number.isInteger(body["count"])) count = body["count"] as number;
+      token = text(body["next_page_token"]) ?? undefined;
+    } while (token !== undefined);
+    return new Members({ items, count, gaps: [...gaps] });
+  }
+
   /**
    * The registry entry for one of DFO's own error or warning codes, such as `spec_not_found`:
    * what a refusal or warning code means. The registry sits at the API host's root, the page an
-   * error's `docsUrl` names. It does not look up a publisher's codes.
+   * error's `docsUrl` names. It does not look up a publisher's codes,
+   * which `resolve` finds.
    *
    * @throws {InvalidRequestError} The code is not lower-case snake case (`invalid_argument`).
    * @throws {NotFoundError} The registry holds no such code.

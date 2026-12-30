@@ -23,7 +23,6 @@ import { candidatesOf, queryOptions } from "../core/candidates.ts";
 import { clientError, DfoError, isDfoError } from "../core/errors.ts";
 import type { ClientErrorCode } from "../core/errors.ts";
 import { parseJson } from "../core/json.ts";
-import { parsedInputOf } from "../core/parse.ts";
 import type { CandidatesPart, NoDataPart, Part } from "../core/parts.ts";
 import {
   checkKeys,
@@ -541,7 +540,7 @@ function loadOption(value: unknown, pointer: string, closed: boolean): Option {
     kind: "query",
     label: stringAt(option["label"], `${pointer}/label`),
     mentions,
-    dataQuery: parsedInputOf(objectAt(option["data_query"], `${pointer}/data_query`)),
+    dataQuery: objectAt(option["data_query"], `${pointer}/data_query`),
     entityChoice: null,
   };
 }

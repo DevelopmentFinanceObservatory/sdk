@@ -8,10 +8,11 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 // The node entry point installs the file-system credentials reader the key lookup uses.
-import "../src/index.node.ts";
+import { analysis } from "../src/index.node.ts";
 import { envFrom } from "../src/config/env.ts";
 import { resolveApiKey } from "../src/config/keys.ts";
 import { Client } from "../src/client.ts";
+import { Recipe } from "../src/datasets/recipe.ts";
 import { VERSION } from "../src/version.ts";
 
 const readJson = async <T>(path: string): Promise<T> =>
@@ -58,6 +59,7 @@ test("each entry point exports these names and no others", async () => {
       "Provenance",
       "StoredVersions",
       "VERSION",
+      "analysis",
       "latestYear",
       "load",
     ],
@@ -111,8 +113,13 @@ test("each entry point exports these names and no others", async () => {
       "LatestYear",
       "LeftOutSeries",
       "Lookup",
+      "Match",
+      "Members",
+      "Node",
+      "NodeMember",
       "PART_STATUSES",
       "RawResponse",
+      "Recipe",
       "Served",
       "Share",
       "StatVar",
@@ -125,6 +132,8 @@ test("each entry point exports these names and no others", async () => {
       "specRoles",
     ],
     types: [
+      "AggregateOptions",
+      "Aggregation",
       "Alternative",
       "AnswerFetchOptions",
       "AnswerJson",
@@ -145,45 +154,63 @@ test("each entry point exports these names and no others", async () => {
       "CitationSource",
       "CodeRegistryEntry",
       "CodeSearchOptions",
+      "ColumnLevel",
+      "Columns",
+      "Comparison",
       "ComponentCitation",
       "Conversion",
       "DatasetId",
       "DatasetIdFetchOptions",
       "DatasetRefJson",
+      "Dcid",
       "DeclinedReason",
       "DefinitePart",
       "Departure",
       "DepartureCode",
+      "Derive",
+      "DeriveInput",
       "DerivedMember",
       "DerivedRefMember",
       "DerivedSpec",
       "EditOptions",
       "FetchOptions",
+      "FilterOptions",
       "FollowOptions",
       "Frozen",
       "Gap",
       "GapKind",
       "Groupby",
+      "GrowthOptions",
       "HeaderProvider",
+      "JoinOptions",
       "KeptSeries",
       "KnownPart",
       "Layout",
       "LeftOutStep",
       "LookupOptions",
       "Member",
+      "MembersOptions",
+      "NameLookup",
       "Narrowing",
       "NextRequest",
       "NoDataPart",
       "NoDataReason",
+      "NodeDetail",
+      "NodeRelation",
       "Notice",
       "Option",
+      "PairOptions",
+      "Pairing",
       "ParsedInput",
       "Part",
       "PartFacts",
       "PartSource",
       "PartyTotalsLeftOut",
       "ProvenanceJson",
+      "RankOptions",
       "RawRequestOptions",
+      "RecipeFetchOptions",
+      "RecipeInput",
       "RefFetchOptions",
       "RefMember",
       "Refusal",
@@ -196,6 +223,7 @@ test("each entry point exports these names and no others", async () => {
       "SettledBy",
       "Severity",
       "ShareFetchOptions",
+      "ShareOfOptions",
       "ShareOptions",
       "ShareUrl",
       "ShownFrame",
@@ -221,6 +249,26 @@ test("each entry point exports these names and no others", async () => {
       "Year",
     ],
   });
+});
+
+test("analysis holds these nine functions, and a recipe a method of each name", () => {
+  // Python's `dfo.analysis` holds the same nine, in snake case.
+  const names = [
+    "aggregate",
+    "compare",
+    "filter",
+    "growth",
+    "join",
+    "quotientOf",
+    "rank",
+    "shareOf",
+    "sumOf",
+  ];
+  assert.deepEqual(Object.keys(analysis).sort(), names);
+  const methods = Object.getOwnPropertyNames(Recipe.prototype).filter(
+    (name) => !["constructor", "derive", "equals", "toString"].includes(name),
+  );
+  assert.deepEqual(methods.sort(), names);
 });
 
 test("a client has these methods and no others", () => {
