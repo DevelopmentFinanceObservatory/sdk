@@ -463,7 +463,7 @@ class AsyncLookup:
             if token in tokens:
                 raise client_error(
                     CONTRACT_VIOLATION,
-                    f"The members of {id} name a page they gave before",
+                    "The page of members names a page already read as the next.",
                 )
             tokens.add(token)
             params["page_token"] = token

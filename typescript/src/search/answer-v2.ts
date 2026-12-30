@@ -785,7 +785,7 @@ function assumptionOf(item: Record<string, unknown>): Record<string, unknown>[] 
     {
       kind: code,
       binding_ref: text(item["about"]) ?? "",
-      text: text(item["detail"]) ?? text(item["value"]) ?? "",
+      text: text(item["detail"]) || text(item["value"]) || "",
       ...(nodes.length > 0 ? { refs: nodes } : {}),
     },
   ];

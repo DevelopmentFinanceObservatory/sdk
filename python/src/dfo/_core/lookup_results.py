@@ -242,8 +242,8 @@ def read_matches(body: Wire, count: int) -> list[Match]:
     """
     if len(body["items"]) != count:
         raise violation(
-            f"the lookup of {counted(count, 'name')} lists "
-            f"{counted(len(body['items']), 'result')}",
+            f"The lookup of {counted(count, 'name')} lists "
+            f"{counted(len(body['items']), 'result')}.",
             pointer="/items",
         )
     found = []

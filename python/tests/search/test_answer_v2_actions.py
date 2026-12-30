@@ -679,6 +679,21 @@ async def test_fetch_stacks_every_dataset_of_an_answer() -> None:
     ]
 
 
+async def test_members_that_answer_the_same_words_are_told_apart_by_sentence() -> None:
+    body = fixture("probe-resubmit-candidate-chosen.json")
+    body["parts"] = [{**part, "question": "aid"} for part in body["parts"]]
+    answer = answer_from_v2_body(
+        body, question=None, source=v2_client(VersionServer())._current
+    )
+
+    data = await answer.fetch()
+
+    assert [member.parts for member in data.members] == [("aid",), ("aid",)]
+    labels = list(dict.fromkeys(data.to_arrow().column("part").to_pylist()))
+    assert labels == [member.sentence for member in data.members]
+    assert len(set(labels)) == 2
+
+
 @pytest.mark.parametrize("second", ["education ODA", None])
 async def test_parts_that_share_a_dataset_share_a_member_that_names_them(
     second: str | None, tmp_path: Path

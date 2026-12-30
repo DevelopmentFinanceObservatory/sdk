@@ -768,23 +768,21 @@ def _common(part: Mapping[str, Any], status: str) -> dict[str, Any]:
         "warnings": _notices(part.get("warnings")),
         "departures": tuple(
             Departure(
-                code=_text(item.get("code")) or "",
+                code=item["code"],
                 text=_text(item.get("detail")) or "",
                 asked=_text(item.get("asked")),
                 shown=_text(item.get("served")),
                 binding_ref=_text(item.get("about")),
             )
             for item in _objects(part.get("departures"))
+            if isinstance(item.get("code"), str)
         ),
         "operations": tuple(
             RequestedOperation(
                 verb=step["verb"],
                 phrase=step["phrase"],
                 over=_text(step.get("over")),
-                target_year=period
-                if isinstance(period := step.get("period"), int)
-                and not isinstance(period, bool)
-                else None,
+                target_year=_integer(step.get("period")),
             )
             for step in _objects(part.get("steps"))
             if isinstance(step.get("verb"), str) and isinstance(step.get("phrase"), str)
@@ -972,6 +970,13 @@ def _alternatives(value: object) -> tuple[Alternative, ...]:
         )
         for item in _objects(value)
     )
+
+
+def _integer(value: object) -> int | None:
+    """`value` as an integer, a number with no fractional part included, or None."""
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _assumptions(value: object) -> tuple[Assumption, ...]:

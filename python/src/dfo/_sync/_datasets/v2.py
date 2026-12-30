@@ -517,7 +517,7 @@ def fetch_versions(
     Returns:
         The versions as one Dataset in the frame layout. Several versions stack
         under a first column `part`, each member's rows holding its parts, or its
-        sentence when it has none.
+        sentence when it has none or another version answers the same words.
 
     Raises:
         InvalidRequestError: No versions, or a malformed id

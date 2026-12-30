@@ -22,7 +22,7 @@ print(answer.complete)  # True: `gaps` is empty
 print(len(answer.datasets))  # 2: one dataset per distinct reading
 ```
 
-`answer.fetch()` builds each reading once and stacks the members into one long table, with a `part` column that holds the words of the question each row answers, such as `GDP`. `member.parts` lists the same words for each of `data.members`. Readings that share a dataset share a member, whose `part` joins the words of both, and a table of one member gets no `part` column.
+`answer.fetch()` builds each reading once and stacks the members into one long table, with a `part` column that holds the words of the question each row answers, such as `GDP`. Where two readings answer the same words, as in "aid from Germany to Kenya and aid from France to Ghana", the column holds each reading's sentence. `member.parts` lists the same words for each of `data.members`. Readings that share a dataset share a member, whose `part` joins the words of both, and a table of one member gets no `part` column.
 
 | Attribute   | Holds                                                                    |
 | ----------- | ------------------------------------------------------------------------ |

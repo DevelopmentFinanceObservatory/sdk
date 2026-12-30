@@ -201,6 +201,17 @@ describe("DECIMAL values", async () => {
     assert.equal(table.getChild("narrow")?.get(2), -0.01);
   });
 
+  test("members that answer the same words are told apart by their sentences", async () => {
+    const data = FLOWS;
+    const spec = { spec_id: "s2", definition: {} };
+    const dataset = await Dataset.create([
+      member(data, { parts: ["aid"], sentence: "Aid to Kenya." }),
+      member(data, { parts: ["aid"], sentence: "Aid to Ghana.", spec }),
+    ]);
+    const parts = (await dataset.toRows()).map((row) => row["part"]);
+    assert.deepEqual([...new Set(parts)], ["Aid to Kenya.", "Aid to Ghana."]);
+  });
+
   test("a stacked decimal rescales each member's unscaled integers to the stacked scale", async () => {
     const other = new Uint8Array(
       parquetWriteBuffer({
@@ -1210,7 +1221,7 @@ describe("members whose column types differ", () => {
       member(first, { parts: ["aid"] }),
       member(second, { parts: ["aid"], spec: { spec_id: "s2", definition: {} } }),
     ]);
-    const rows = [2022, 2024, 2021, 2023].map((year) => ({ part: "aid", year }));
+    const rows = [2022, 2024, 2021, 2023].map((year) => ({ part: "A sentence.", year }));
     assert.deepEqual(await dataset.toRows(), rows);
     const saved = readSaved(await dataset.toBytes());
     assert.deepEqual(await saved.rows(), rows);

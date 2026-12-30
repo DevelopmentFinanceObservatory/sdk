@@ -607,10 +607,11 @@ export class Dataset {
   ): Promise<Dataset> {
     if (members.length === 0) throw new TypeError("A dataset needs at least one member.");
     const data = members.map((member) => new Uint8Array(member.data));
-    const parts = data.map((bytes, index) => {
-      const member = members[index]!;
-      return { file: readParquet(bytes), label: member.parts.join("; ") || member.sentence };
-    });
+    const labels = partLabels(members);
+    const parts = data.map((bytes, index) => ({
+      file: readParquet(bytes),
+      label: labels[index]!,
+    }));
     // Stacking the columns checks the members stack before any value is decoded. A pair of
     // column types that does not widen raises ContractError.
     stackedColumns(parts);
@@ -1266,6 +1267,20 @@ function provenanceMember(
   if (!isVersionMember(stored)) return { ...stored, citation, ...retention };
   const parts = loadParts(entry["parts"], `${pointer}/parts`);
   return versionMember(stored, loadVersionFile(entry, pointer), citation, retention, parts);
+}
+
+/**
+ * The `part` value of each member's rows: the words of the question it answers. Members that
+ * answer the same words, as in "aid to Kenya and aid to Ghana", take their sentences, which tell
+ * their rows apart.
+ */
+function partLabels(members: readonly FetchedMember[]): string[] {
+  const words = members.map((member) => member.parts.join("; "));
+  return words.map((text, index) =>
+    text !== "" && words.indexOf(text) === words.lastIndexOf(text)
+      ? text
+      : members[index]!.sentence || text,
+  );
 }
 
 /** The ref to a dataset's members: a version member's ids for a version fetched through

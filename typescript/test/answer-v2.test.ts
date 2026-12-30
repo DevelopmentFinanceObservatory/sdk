@@ -2,8 +2,8 @@
  * The bodies `client.search` posts and the reader of an answer, as the Python client's
  * tests/search/test_answer_v2.py checks them.
  *
- * The answers in `python/tests/data-v2/`, which the Python client's tests read too, are generated
- * by dfo-apis's `scripts/project_consumer_fixtures.py`.
+ * The answers in `python/tests/data-v2/`, which the Python client's tests read too, are what `/v2`
+ * serves.
  */
 
 import assert from "node:assert/strict";
@@ -48,7 +48,7 @@ type WirePart = {
 };
 
 const ANSWERS = (await readdir(new URL("../../python/tests/data-v2/", import.meta.url)))
-  .filter((name) => name.endsWith(".json") && !["manifest.json", "equality.json"].includes(name))
+  .filter((name) => name.endsWith(".json"))
   .sort();
 
 /** A context whose transport fails any request. */

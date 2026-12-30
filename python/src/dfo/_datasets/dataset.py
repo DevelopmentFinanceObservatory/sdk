@@ -1463,7 +1463,7 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
     no rows to a stacked table.
 
     Several members stack into one table in member order, each member's rows
-    together, a `part` column first, holding each member's sentence, then the
+    together, a `part` column first, which `_part_labels` fills, then the
     members' columns gathered in member order, each once. Columns one member lacks
     are null in its rows, and a column whose types differ in width widens, as an
     int32 with an int64 to int64 and an integer with a double to double. The
@@ -1519,8 +1519,8 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
 
     if len(tables) > 1:
         tables = [
-            _with_part(table, "; ".join(member.parts) or member.sentence)
-            for table, member in zip(tables, built, strict=True)
+            _with_part(table, label)
+            for table, label in zip(tables, _part_labels(built), strict=True)
         ]
         # An empty member adds no rows, and its all-text columns would not
         # widen to the others' types.
@@ -2398,6 +2398,19 @@ def _load_assumption(value: object, pointer: str) -> Assumption:
             _string(ref, f"{pointer}/refs/{index}") for index, ref in enumerate(refs)
         ),
     )
+
+
+def _part_labels(members: Sequence[Member]) -> list[str]:
+    """The `part` value of each member's rows: the words of the question it answers.
+
+    Members that answer the same words, as in "aid to Kenya and aid to Ghana", take
+    their sentences, which tell their rows apart.
+    """
+    words = ["; ".join(member.parts) for member in members]
+    return [
+        text if text and words.count(text) == 1 else member.sentence or text
+        for text, member in zip(words, members, strict=True)
+    ]
 
 
 def _with_part(table: pa.Table, label: str) -> pa.Table:
