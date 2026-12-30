@@ -28,12 +28,11 @@ import type {
   VersionRefMember,
 } from "../core/ref.ts";
 import { manifestWarningsOf } from "../core/parse.ts";
-import type { PartFacts } from "../core/parse.ts";
-import type { Assumption, Departure, Notice, RequestedOperation } from "../wire.ts";
-import { canonicalJson, isRecord, list, objects, parseJson, text } from "../core/json.ts";
+import type { Assumption, Departure, Notice, RequestedOperation } from "../core/facts.ts";
+import { canonicalJson, isRecord, list, parseJson, text } from "../core/json.ts";
 import { inline } from "../core/text.ts";
 import { clientError } from "../core/errors.ts";
-import { partyTotalsLine, partyTotalsOf, rootPartyTotalsOf } from "./party-totals.ts";
+import { partyTotalsLine } from "./party-totals.ts";
 import type { PartyTotalsLeftOut } from "./party-totals.ts";
 import { platformFileWriter } from "./save.ts";
 import {
@@ -150,8 +149,8 @@ export type LeftOutFields = {
  *
  * `String(series)` leads with the entity, as
  * `LeftOutSeries(destination=country/NGA: growth dropped 1 row from data, endpoint_missing)`. A
- * dataset a recipe from this client made names each column by the role the call used, such as
- * `destination`; one read from a ref names DFO's column, such as `financingRecipient`. The
+ * file names each column by the role the recipe used, such as `destination`, or as DFO's column,
+ * such as `financingRecipient`. The
  * `stat_var` of a frame an earlier step computed, `dcid:ops_…`, is left out of the text.
  *
  * `reason` is one of DFO's data-gap codes:
@@ -183,26 +182,21 @@ export class LeftOutSeries {
   readonly reason: string;
   /** The rows of the series the step left out. */
   readonly rows: number;
-  /** The role word the call named each column by, for the text form alone. */
-  readonly #roles: Readonly<Record<string, string>>;
 
   /** @internal A series comes from a derived dataset's `leftOut`. */
-  constructor(fields: LeftOutFields, roles: Readonly<Record<string, string>> = {}) {
+  constructor(fields: LeftOutFields) {
     this.coordinates = Object.freeze({ ...fields.coordinates });
     this.step = Object.freeze({ verb: fields.step.verb, node: fields.step.node });
     this.side = fields.side;
     this.reason = fields.reason;
     this.rows = fields.rows;
-    this.#roles = Object.freeze({ ...roles });
     Object.freeze(this);
   }
 
-  /** The series as `LeftOutSeries(destination=country/NGA: growth dropped 1 row from data,
+  /** The series as `LeftOutSeries(financingRecipient=country/NGA: growth dropped 1 row from data,
    *  endpoint_missing)`. */
   toString(): string {
-    const entity = Object.entries(this.coordinates)
-      .filter(([key]) => key !== "stat_var")
-      .map(([key, value]) => [this.#roles[key] ?? key, value]);
+    const entity = Object.entries(this.coordinates).filter(([key]) => key !== "stat_var");
     const variable = this.coordinates["stat_var"];
     if (variable !== undefined && !variable.startsWith("dcid:ops_")) {
       entity.push(["stat_var", variable]);
@@ -245,38 +239,6 @@ export function stepsText(steps: readonly DerivedStep[], source: string): string
   return done === "" ? `from ${source}` : `${done}, from ${source}`;
 }
 
-/** A reading a recipe read summed over its StatVars, with how many StatVars with rows DFO
- *  summed into its one series. */
-export type SummedReading = {
-  /** The reading's spec, `spec_…`. */
-  readonly specId: string;
-  /** The version of the reading DFO summed. */
-  readonly contentVersion: string;
-  /** How many StatVars with rows the sum added together, more than one. */
-  readonly count: number;
-};
-
-/** How many StatVars DFO summed each reading over, as `Summed: 1,598 StatVars`, or
- *  `Summed: 1,598 and 40 StatVars in 2 readings`; undefined when it summed none. */
-function summedLine(summed: readonly SummedReading[]): string | undefined {
-  const counts = summed.map(({ count }) => count.toLocaleString("en-GB"));
-  const last = counts.at(-1);
-  if (last === undefined) return undefined;
-  if (counts.length === 1) return `Summed: ${last} StatVars`;
-  return `Summed: ${counts.slice(0, -1).join(", ")} and ${last} StatVars in ${counts.length} readings`;
-}
-
-/** What a derived dataset adds to its member: every series its recipe left out, whether that
- *  list is whole, its steps in the order they ran, the role word the call named each column
- *  by, and the readings DFO summed over their StatVars. */
-export type DerivedFacts = {
-  readonly leftOut: readonly LeftOutFields[];
-  readonly leftOutComplete: boolean;
-  readonly steps: readonly DerivedStep[];
-  readonly roles?: Readonly<Record<string, string>>;
-  readonly statVarsSummed?: readonly SummedReading[];
-};
-
 /** A built version, downloaded and checked against its digest, ready to join a dataset. */
 export type FetchedMember = {
   readonly parts: readonly string[];
@@ -288,21 +250,10 @@ export type FetchedMember = {
   readonly digest: string;
   readonly rendering: Rendering;
   readonly data: Uint8Array;
-  /** What the answer parts the member answers state, as `partFacts` reads them, when it came
-   *  from an answer. Their departures, requested computations and assumptions reach the
-   *  dataset. */
-  readonly answerFacts?: readonly PartFacts[];
-  /** Present when the version came through the `/v2` data path. */
-  readonly v2?: true;
+  /** Marks the version as one the `/v2` data path served, as `Member.v2` does. */
+  readonly v2: true;
   /** The exact versions a `/v2` fetch asked for that the server moved to this one. */
   readonly movedFrom?: readonly VersionRefMember[];
-};
-
-/** A derived frame, downloaded and checked against its digest, ready to join a dataset. */
-export type FetchedDerivedMember = DerivedRefMember & {
-  /** The manifest the server answered for the frame, as parsed JSON. */
-  readonly manifest: Readonly<Record<string, unknown>>;
-  readonly data: Uint8Array;
 };
 
 /** A cited source as the server sent it, with the two members every source carries. */
@@ -316,18 +267,14 @@ function citationOf(manifest: Readonly<Record<string, unknown>>): Citation {
   if (!isRecord(citation)) return { text: "", sources: [] };
   return {
     text: text(citation["text"]) ?? "",
-    // Read `licence*`, the preferred spelling, and fall back to the deprecated `license*` a
-    // server from before the rename serves.
     sources: list(citation["sources"])
       .filter(isServedSource)
       .map((source) =>
         Object.freeze({
           ref: source.ref,
           label: source.label,
-          licence: text(Object.hasOwn(source, "licence") ? source["licence"] : source["license"]),
-          licenceUrl: text(
-            Object.hasOwn(source, "licence_url") ? source["licence_url"] : source["license_url"],
-          ),
+          licence: text(source["licence"]),
+          licenceUrl: text(source["licence_url"]),
           url: text(source["url"]),
         }),
       ),
@@ -420,45 +367,18 @@ function servedRetention(manifest: Readonly<Record<string, unknown>>): Retention
   };
 }
 
-/**
- * How new the versions a `latest: "stored"` fetch read are, from best to worst, as DFO's
- * `x-dfo-freshness` header states it for each member:
- *
- * - `current`: DFO confirmed the version is the newest within its recheck window.
- * - `pending`: the window has passed and DFO is checking for newer data, so the version is the
- *   one its last check found.
- * - `stale`: the window has passed and DFO is not checking, as after a check failed, so the
- *   version may be older than the newest data.
- */
-export const FRESHNESS = ["current", "pending", "stale"] as const;
-
-/** How new the versions a `latest: "stored"` fetch read are; `FRESHNESS` lists the values. */
-export type Freshness = (typeof FRESHNESS)[number];
-
-/** The worst of the freshness each version states, or null when any states none or none is
- *  given. */
-export function worstFreshness(stated: readonly (Freshness | null)[]): Freshness | null {
-  if (stated.some((freshness) => freshness === null)) return null;
-  const rank = Math.max(...stated.map((freshness) => FRESHNESS.indexOf(freshness!)));
-  return FRESHNESS[rank] ?? null;
-}
-
-/** How `Dataset.create` assembles its members: the layout, the parts a partial fetch left out,
- *  and for a derived dataset what its manifest adds. */
+/** What `Dataset.create` reads beside its members: the parts a partial fetch left out, the
+ *  question and the fetch time. */
 type DatasetOptions = {
-  readonly layout: Layout;
   readonly missing?: readonly Gap[];
-  readonly derived?: DerivedFacts;
   /** The question the dataset answers, when it came from an answer. */
   readonly question?: string | null;
   /** When the data left the server. Now by default. */
   readonly fetchedAt?: Date;
-  /** How new a `latest: "stored"` fetch's versions are. Null by default. */
-  readonly freshness?: Freshness | null;
 };
 
 /** A member a dataset is made from, without its bytes, which the dataset holds itself. */
-type MemberInput = Omit<FetchedMember, "data"> | Omit<FetchedDerivedMember, "data">;
+type MemberInput = Omit<FetchedMember, "data">;
 
 /**
  * What a dataset holds beside its rows, as a fetch reads it from the members' manifests or a
@@ -481,83 +401,52 @@ export type DatasetState = {
   readonly fetchedAt: Date | null;
   readonly leftOut: readonly LeftOutFields[];
   readonly leftOutComplete: boolean;
-  /** The recipe's steps in the order they ran, each column named as `roles` names it. */
+  /** The recipe's steps in the order they ran. */
   readonly steps: readonly DerivedStep[];
-  /** The role word the call named each column by, for the text forms alone. */
-  readonly roles: Readonly<Record<string, string>>;
   readonly partyTotalsLeftOut: readonly PartyTotalsLeftOut[];
   /** The share slot a share fetch read, as the text form's "Shown by" line names it:
    *  `share k3Qx8vTa, slot 2 "Malaria grants", on 3 October 2026`. */
   readonly shownBy?: string;
-  /** How new a `latest: "stored"` fetch's versions are. A saved file holds none. */
-  readonly freshness?: Freshness | null;
-  /** The readings DFO summed over their StatVars, from the analysis answer. A saved file holds
-   *  none. */
-  readonly statVarsSummed?: readonly SummedReading[];
 };
 
 /** What a dataset reads from its members' manifests and the fetch's options. */
 function stateOf(members: readonly MemberInput[], options: DatasetOptions): DatasetState {
-  const built = members.map((member): Member | DerivedMember => {
-    const citation = citationOf(member.manifest);
-    const parts = Object.freeze([...member.parts]);
-    const retention = servedRetention(member.manifest);
-    if (isDerived(member)) {
-      return { ...derivedRefMember(member), parts, citation, ...retention };
-    }
+  const built = members.map((member): Member => {
+    const retention = servedRetentionState(member.manifest);
     return {
-      parts,
+      parts: Object.freeze([...member.parts]),
       spec: member.spec,
       contentVersion: member.contentVersion,
       sentence: member.sentence,
-      citation,
+      citation: citationOf(member.manifest),
       digest: member.digest,
       rendering: member.rendering,
-      ...retention,
-      ...(servedRetentionState(member.manifest) === undefined
-        ? {}
-        : { retention: servedRetentionState(member.manifest)! }),
-      ...(member.v2 === true ? { v2: true } : {}),
+      ...servedRetention(member.manifest),
+      ...(retention === undefined ? {} : { retention }),
+      v2: true,
       ...(member.movedFrom === undefined ? {} : { movedFrom: member.movedFrom }),
     };
   });
   const manifests = members.map((member) => member.manifest);
-  const facts = members.flatMap((member) => (isDerived(member) ? [] : (member.answerFacts ?? [])));
   const missing = Object.freeze([...(options.missing ?? [])]);
-  const derived = options.derived;
-  const roles = derived?.roles ?? {};
   return {
     sentence: built.map((member) => member.sentence).join(" "),
     members: Object.freeze(built),
     citation: mergeCitations(built.map((member) => member.citation)),
     warnings: Object.freeze(warningsOf(manifests)),
-    departures: Object.freeze(unique(facts.flatMap((part) => part.departures))),
-    requestedOperations: Object.freeze(unique(facts.flatMap((part) => part.operations))),
-    // Each assumption keeps the four members both clients save, so equal ones count once.
-    assumptions: Object.freeze(unique(facts.flatMap((part) => part.assumptions ?? []))),
+    departures: [],
+    requestedOperations: [],
+    assumptions: [],
     complete: missing.length === 0,
     missing,
-    layout: options.layout,
-    layoutVersion: [
-      ...new Set(members.map((member) => artifactLayout(member, options.layout))),
-    ].join("; "),
+    layout: "frame",
+    layoutVersion: "frame",
     question: options.question ?? null,
     fetchedAt: options.fetchedAt ?? new Date(),
-    freshness: options.freshness ?? null,
-    leftOut: derived?.leftOut ?? [],
-    leftOutComplete: derived?.leftOutComplete ?? true,
-    steps: (derived?.steps ?? []).map((step) => ({
-      ...step,
-      by: step.by.map((column) => roles[column] ?? column),
-      per: step.per.map((column) => roles[column] ?? column),
-    })),
-    roles,
-    statVarsSummed: derived?.statVarsSummed ?? [],
-    partyTotalsLeftOut: members.flatMap((member) =>
-      isDerived(member)
-        ? rootPartyTotalsOf(member)
-        : partyTotalsOf(member.manifest, member.spec.spec_id),
-    ),
+    leftOut: [],
+    leftOutComplete: true,
+    steps: [],
+    partyTotalsLeftOut: [],
   };
 }
 
@@ -642,13 +531,6 @@ export class Dataset {
   /** When the data left the server, to the second, or null when a saved file does not say, as
    *  one Python wrote for a dataset read from a website bundle does not. */
   readonly fetchedAt: Date | null;
-  /** How new the versions are, for a dataset a `latest: "stored"` fetch read: the worst of a
-   *  ref's members' freshness, or of the datasets a recipe read, `stale` before `pending` before
-   *  `current`. Null for
-   *  every other dataset, for one read from a server that does not state freshness, and for one
-   *  read from a saved file, since freshness holds at the moment of the read. `dataset.ref`
-   *  leaves it out. */
-  readonly freshness: Freshness | null;
   /** Each member's file as the server built it, in member order, or null for a dataset read
    *  from a saved file, which holds one table for every member. */
   readonly #data: readonly Uint8Array[] | null;
@@ -670,12 +552,6 @@ export class Dataset {
    *  the server could not read a reading, so an empty list there leaves open whether every total
    *  stayed. */
   readonly partyTotalsLeftOut: readonly PartyTotalsLeftOut[];
-  /** Each reading the recipe behind a derived dataset read summed over its StatVars, as DFO
-   *  answered the analysis: the reading's spec and version and how many StatVars with rows it
-   *  summed into one series. DFO sums a reading of several StatVars by itself when no step names
-   *  `stat_var`. Empty for a dataset of dataset versions, for a recipe that summed nothing, for
-   *  a derived ref read at its exact version, which posts no analysis, and for a saved file. */
-  readonly statVarsSummed: readonly SummedReading[];
   /** What the dataset holds beside its rows, for a copy. */
   readonly #state: DatasetState;
 
@@ -716,18 +592,10 @@ export class Dataset {
    * @throws {ContractError} The members do not stack, or a file is not one the client can read.
    */
   static async create(
-    members: readonly (FetchedMember | FetchedDerivedMember)[],
-    options: DatasetOptions,
+    members: readonly FetchedMember[],
+    options: DatasetOptions = {},
   ): Promise<Dataset> {
     if (members.length === 0) throw new TypeError("A dataset needs at least one member.");
-    // An `/api/v1` frame holds one reading; `/v2` versions, each a frame, stack.
-    if (
-      options.layout === "frame" &&
-      members.length > 1 &&
-      !members.every((member) => "v2" in member)
-    ) {
-      throw new TypeError("The frame layout holds one member, or several /v2 versions.");
-    }
     const data = members.map((member) => new Uint8Array(member.data));
     const parts = data.map((bytes, index) => {
       const member = members[index]!;
@@ -784,19 +652,13 @@ export class Dataset {
     this.layout = state.layout;
     this.layoutVersion = state.layoutVersion;
     this.question = state.question;
-    this.freshness = state.freshness ?? null;
     // Seconds precision, as the saved file's `dfo.fetched_at` holds it.
     this.fetchedAt =
       state.fetchedAt === null
         ? null
         : new Date(Math.floor(state.fetchedAt.getTime() / 1000) * 1000);
-    this.leftOut = Object.freeze(
-      state.leftOut.map((series) => new LeftOutSeries(series, state.roles)),
-    );
+    this.leftOut = Object.freeze(state.leftOut.map((series) => new LeftOutSeries(series)));
     this.partyTotalsLeftOut = Object.freeze([...state.partyTotalsLeftOut]);
-    this.statVarsSummed = Object.freeze(
-      (state.statVarsSummed ?? []).map((summed) => Object.freeze({ ...summed })),
-    );
   }
 
   /**
@@ -903,7 +765,7 @@ export class Dataset {
     lines.push(`Rows: ${this.rowCount.toLocaleString("en-GB")}${this.#periodType()}`);
     if (!this.complete) lines.push(`Incomplete: ${this.missing.length} part(s) left out`);
     lines.push(
-      versions.length > 0
+      versions.length > 0 && this.members.every((member) => !isDerived(member) && member.v2)
         ? "Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })"
         : "Keep: await data.toBytes()",
     );
@@ -925,16 +787,14 @@ export class Dataset {
     return `, time_period as ${column.type.kind}`;
   }
 
-  /** The lines of a derived dataset: its steps, the StatVars it summed, the period its latest
-   *  years settled on, and the series it left out. Empty for dataset versions. */
+  /** The lines of a derived dataset: its steps, the period its latest years settled on, and
+   *  the series it left out. Empty for dataset versions. */
   #derivedSummary(): string[] {
     const derived = this.members.filter((member): member is DerivedMember => isDerived(member));
     if (derived.length === 0) return [];
     const roots = unique(derived.flatMap((member) => member.roots));
     const readings = `${roots.length} reading${roots.length === 1 ? "" : "s"}`;
     const lines = [`Derived: ${stepsText(this.#state.steps, readings)}`];
-    const summed = summedLine(this.statVarsSummed);
-    if (summed !== undefined) lines.push(summed);
     const period = periodLine(derived[0]!.resolvedPeriods);
     if (period !== undefined) lines.push(period);
     if (this.leftOut.length > 0) {
@@ -1450,19 +1310,6 @@ export const dayText = (date: Date): string =>
 /** A dataset's table, for the `arrow` entry point. */
 export function datasetTable(dataset: Dataset): Table {
   return readTable(dataset);
-}
-
-/** The layout a member's manifest names for its artifact, else the fetch's layout. */
-function artifactLayout(
-  member: Pick<FetchedMember, "manifest" | "digest">,
-  layout: Layout,
-): string {
-  const artifact = objects(member.manifest["artifacts"]).find(
-    (entry) => entry["artifact_digest"] === member.digest,
-  );
-  const rendering = artifact?.["rendering"];
-  const named = isRecord(rendering) ? rendering["layout"] : undefined;
-  return typeof named === "string" || typeof named === "number" ? String(named) : layout;
 }
 
 /** A citation as Python's `Dataset.save` writes it, its sources' licence spelled `licence`. */

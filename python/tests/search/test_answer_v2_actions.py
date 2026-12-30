@@ -3,20 +3,18 @@
 
 The answers are the generated fixtures in `tests/data-v2/`. Route 5
 (`POST /v2/datasets`) is served from the contract's own example of a scope
-alternative's edit. With `DFO_V2_OPENAPI` naming the packaged `/v2` contract,
-every request body the client sends and every body the mock answers is
-checked against it.
+alternative's edit. Every request body the client sends and every body the mock
+answers is checked against the strict contract.
 """
 
 import copy
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 from typing import Any
 
 import httpx2
+import jsonschema
 import pytest
 
 from dfo._client.client import AsyncClient
@@ -27,20 +25,11 @@ from dfo._core.errors import (
 )
 from dfo._core.types import Alternative, CandidatesPart, DefinitePart, NoDataPart
 from dfo._datasets.bundle import load
-from dfo._datasets.cache import Cache
 from dfo._datasets.dataset import Provenance
-from dfo._datasets.fetch import Session
-from dfo._http.transport import AsyncTransport
+from dfo._http.transport import AsyncTransport, Session
 from dfo._search.answer import AsyncAnswer
 from dfo._search.answer_v2 import answer_from_v2_body, replace_part
-from tests._async.datasets.test_v2 import (
-    FILE,
-    FIRST_EDIT,
-    EditServer,
-    VersionServer,
-    facts,
-    v2_client,
-)
+from tests._async.datasets.test_v2 import FIRST_EDIT, EditServer, v2_client
 from tests._data import DATA
 from tests._fetch_support import (
     BASE,
@@ -51,6 +40,8 @@ from tests._fetch_support import (
     parquet,
     redirect,
 )
+from tests._replies import STRICT_CONTRACT
+from tests._versions import FILE, VersionServer, facts
 
 pytestmark = pytest.mark.anyio
 
@@ -59,7 +50,7 @@ V2 = f"{ORIGIN}/v2"
 RESOLVE = f"{V2}/search/resolve"
 DATASETS = f"{V2}/datasets"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
-OPENAPI = os.environ.get("DFO_V2_OPENAPI")
+SCHEMAS = json.loads(STRICT_CONTRACT.read_text())["components"]
 # The dataset an edit stores, as route 5 names it.
 EDITED = "spec_8e410000000000000000000000000001"
 # The request schema of each `/v2` route a test posts to.
@@ -71,8 +62,7 @@ REQUESTS = {
 
 @pytest.fixture(autouse=True)
 def plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DFO_DATA_API", "DFO_V2_BASE_URL", "DFO_SEARCH_API", "DFO_OFFLINE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DFO_OFFLINE", raising=False)
 
 
 def fixture(name: str) -> dict[str, Any]:
@@ -80,14 +70,9 @@ def fixture(name: str) -> dict[str, Any]:
 
 
 def conforms(value: object, schema: str) -> None:
-    """Check `value` against a schema of the packaged `/v2` contract, when
-    `DFO_V2_OPENAPI` names it."""
-    if OPENAPI is None:
-        return
-    jsonschema = pytest.importorskip("jsonschema")
-    contract = json.loads(Path(OPENAPI).read_text())
+    """Check `value` against a schema of the strict contract."""
     jsonschema.Draft202012Validator(
-        {"$ref": f"#/components/schemas/{schema}", "components": contract["components"]}
+        {"$ref": f"#/components/schemas/{schema}", "components": SCHEMAS}
     ).validate(value)
 
 
@@ -127,12 +112,10 @@ def client(server: Server) -> AsyncClient:
     transport = AsyncTransport(
         api_key=KEY,
         base_url=BASE,
-        data_api="v2",
-        search_api="v2",
         max_retries=0,
         http_transport=httpx2.MockTransport(server),
     )
-    return AsyncClient._over(Session(transport, Cache(None, enabled=False)))
+    return AsyncClient._over(Session(transport))
 
 
 def read(body: Mapping[str, Any], server: Server) -> AsyncAnswer:
@@ -651,13 +634,12 @@ async def test_fetch_reads_the_one_dataset_through_the_v2_version_path() -> None
     assert got.question == answer.question
 
 
-@pytest.mark.parametrize("options", [{"layout": "long"}, {"progress": False}], ids=str)
-async def test_fetch_refuses_what_v2_does_not_serve(options: dict[str, Any]) -> None:
+async def test_fetch_refuses_another_layout_unsent() -> None:
     server = Server()
     answer = read(fixture("search-oda-deu-ken.json"), server)
 
     with pytest.raises(InvalidRequestError) as caught:
-        await answer.fetch(**options)
+        await answer.fetch(layout="long")  # ty: ignore[invalid-argument-type]
 
     assert caught.value.code == "invalid_argument"
     assert server.requests == []

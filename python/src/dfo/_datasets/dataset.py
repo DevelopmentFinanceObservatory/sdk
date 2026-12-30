@@ -1,7 +1,7 @@
 """The `Dataset` a fetch returns, and how fetched members become one.
 
 A dataset holds its table and its provenance and carries no client, so its
-conversions run offline. Several members stack into one long table with a leading
+conversions run offline. Several members stack into one table with a leading
 `part` column labelling each row's member, and the dataset holds each member's row
 count, in member order, so a member's rows are known without reading the labels,
 which two members may share. Every table a dataset holds presents its
@@ -9,10 +9,13 @@ columns and rows in the contract's reading order, `READING_COLUMNS` first and
 `stat_var` last, after the member's file was hashed, so the digest and the ref name
 the server's file. `save` writes one Parquet file, the bytes `to_bytes` returns,
 whose key-value metadata carries the provenance and the ref, which `dfo.load` reads
-back, and, for a dataset DFO computed, the series its recipe left out. That file is
-the durable form. A dataset also pickles, for transfer between
+back. That file is the durable form. A dataset also pickles, for transfer between
 processes that run the same client version, as `multiprocessing` does. Another
 version may fail to load the pickle or load it wrong.
+
+A saved file can also hold a frame DFO's `/api/v1` computed from a recipe of steps.
+It opens with its steps, the series they left out, and the group totals the fetch
+left out of the readings.
 
 Both clients call this module. It is sync and works on local data only. It imports
 pyarrow inside the functions that read or build a table, so `import dfo` stays light.
@@ -25,12 +28,11 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from contextlib import suppress
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime
 from itertools import accumulate
 from os import PathLike
-from typing import TYPE_CHECKING, Any, Literal, Never, override
+from typing import TYPE_CHECKING, Any, Never, override
 
 from dfo._core.codes import (
     CONTRACT_VIOLATION,
@@ -48,7 +50,6 @@ from dfo._core.refs import (
     Member,
     RefMember,
     ResolvedPeriod,
-    Root,
     VersionRefMember,
     derived_member,
     load_ref,
@@ -66,11 +67,9 @@ from dfo._core.types import (
     Departure,
     FormatError,
     Gap,
-    Layout,
     NoDataPart,
     Notice,
     Option,
-    Part,
     Rendering,
     RequestedOperation,
     Spec,
@@ -83,13 +82,7 @@ from dfo._core.types import (
     matches,
     object_at,
 )
-from dfo._datasets.build import (
-    Cache,
-    counted_rows,
-    layout_of,
-    read_held_until,
-    rendering_for,
-)
+from dfo._datasets.build import counted_rows, read_held_until
 from dfo._generated.reading_order import READING_COLUMNS
 from dfo._generated.role_keys import COLUMN_ROLE_KEYS
 
@@ -140,35 +133,9 @@ SAVED_PER_FORMAT_VERSION = 3
 SAVED_VERSION_FORMAT_VERSION = 4
 # The rendering of a version fetched through `/v2`: the rows of the Parquet frame,
 # every party total kept.
-V2_RENDERING = rendering_for("frame", party_totals=True)
+V2_RENDERING = Rendering("parquet", False, "frame")
 # The format of the record `Provenance.to_json` writes.
 PROVENANCE_FORMAT_VERSION = 1
-
-# How new the versions a `latest="stored"` fetch read are, as DFO's
-# `x-dfo-freshness` header states it for each member of a ref, and the
-# `resolved_roots` of an analysis answer for each dataset a recipe read:
-#
-# - `current`: DFO confirmed the version is the newest within its recheck window.
-# - `pending`: the window has passed and DFO is checking for newer data, so the
-#   version is the one its last check found.
-# - `stale`: the window has passed and DFO is not checking, as after a check
-#   failed, so the version may be older than the newest data.
-type Freshness = Literal["current", "pending", "stale"]
-
-# The freshness values from best to worst, so a dataset's is its worst member's.
-FRESHNESS: tuple[Freshness, ...] = ("current", "pending", "stale")
-
-
-def worst_freshness(stated: Sequence[Freshness | None]) -> Freshness | None:
-    """The worst of the stated freshness, or None when any is unknown or none
-    is stated."""
-    if not stated or any(freshness is None for freshness in stated):
-        return None
-    return max(
-        (freshness for freshness in stated if freshness is not None),
-        key=FRESHNESS.index,
-    )
-
 
 # A member's retention: whether its version is pinned and the date it is held
 # until, each None when unknown.
@@ -198,6 +165,34 @@ def day_text(day: date) -> str:
     return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
+@dataclass(frozen=True, slots=True)
+class FetchedMember:
+    """One version, downloaded and ready to become part of a dataset.
+
+    Attributes:
+        spec: The version's spec.
+        sentence: Search's sentence for the version.
+        content_version: The version's id.
+        manifest: The version's citation, warnings, retention and row count, as
+            `dfo._datasets.version_facts.facts_manifest` writes them.
+        digest: The digest of the downloaded artifact, `sha256:<hex>`.
+        data: The artifact's bytes, a bare Parquet file, already checked against
+            `digest`. `build_dataset` decodes it.
+        fetched_at: When `data` left the server, in UTC to the second.
+        moved_from: The exact versions the fetch asked for that the server moved
+            to this one.
+    """
+
+    spec: Spec
+    sentence: str
+    content_version: str
+    manifest: Mapping[str, Any] = field(repr=False)
+    digest: str
+    data: bytes = field(repr=False)
+    fetched_at: datetime
+    moved_from: tuple[VersionRefMember, ...] = ()
+
+
 def fetch_time() -> datetime:
     """The current UTC time to the second, as a dataset's `fetched_at` holds it."""
     return datetime.now(UTC).replace(microsecond=0)
@@ -216,54 +211,8 @@ def _iso_time(moment: datetime) -> str:
 
 
 @dataclass(frozen=True, slots=True)
-class FetchedMember:
-    """One built version, downloaded and ready to become part of a dataset.
-
-    Attributes:
-        parts: The variable text of each answer part the member answers, in query
-            order; empty for a spec fetched outside an answer.
-        spec: The built reading, as the build response named it.
-        sentence: Search's sentence for the built reading.
-        content_version: The built version's id.
-        manifest: The build's manifest, decoded and untouched.
-        digest: The digest of the downloaded artifact, `sha256:<hex>`, one of the
-            manifest's `artifacts[].artifact_digest`.
-        data: The artifact's bytes, a bare Parquet file, already checked against
-            `digest`. A download that misses it raises `ServerError`
-            (`digest_mismatch`), and a cache entry that misses it is a miss.
-            `build_dataset` decodes it.
-        answer_parts: The answer parts the member answers, when it came from an
-            answer; their departures and requested operations reach the dataset.
-        rendering: The rendering the artifact is: the one a `DatasetRef`
-            member stores, or the one a fetch built. It names the artifact's
-            layout when the manifest does not list `digest`. None reads as the
-            bare Parquet rendering of the dataset's layout.
-        fetched_at: When `data` left the server, in UTC to the second; None
-            when the cache recorded no time for it.
-        from_cache: Whether `data` was read from the cache.
-        v2: Whether the version came through the `/v2` data path.
-        moved_from: The exact versions a `/v2` fetch asked for that the server
-            moved to this one.
-    """
-
-    parts: tuple[str, ...]
-    spec: Spec
-    sentence: str
-    content_version: str
-    manifest: Mapping[str, Any] = field(repr=False)
-    digest: str
-    data: bytes = field(repr=False)
-    answer_parts: tuple[Part, ...] = field(default=(), repr=False)
-    rendering: Rendering | None = None
-    fetched_at: datetime | None = None
-    from_cache: bool = False
-    v2: bool = False
-    moved_from: tuple[VersionRefMember, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
 class LeftOutStep:
-    """The step of a recipe that dropped a series.
+    """The step of a saved frame's recipe that dropped a series.
 
     Attributes:
         verb: The step's operation, such as `growth`.
@@ -276,43 +225,15 @@ class LeftOutStep:
 
 
 @dataclass(frozen=True, slots=True)
-class SummedReading:
-    """A reading DFO summed over its StatVars before a recipe's steps ran.
-
-    A reading whose rows hold several StatVars, such as aid by purpose, flow and
-    finance type, is read as their sum when no step names `stat_var`, keeping
-    the breakdowns a step names, such as `crsPurpose`. The repr reads
-    `SummedReading(spec_… at cv_…, 1,598 StatVars)`.
-
-    Attributes:
-        spec_id: The reading's spec.
-        content_version: The dataset version DFO read.
-        count: The StatVars with rows DFO added together, more than one.
-    """
-
-    spec_id: str
-    content_version: str
-    count: int
-
-    @override
-    def __repr__(self) -> str:
-        return single_line(
-            f"SummedReading({self.spec_id} at {self.content_version}, "
-            f"{self.count:,} StatVars)"
-        )
-
-
-@dataclass(frozen=True, slots=True)
 class LeftOutSeries:
-    """A series a step of the recipe behind a Dataset dropped for missing data.
+    """A series a step of the recipe behind a saved frame dropped for missing data.
 
     The repr leads with the entity, as
     `LeftOutSeries(destination=country/NGA: growth dropped 1 row from data,
-    endpoint_missing)`. A Dataset a recipe from this client made names each
-    column by the role the call used, such as `destination`; one read from a
-    ref or a saved file names DFO's column, such as `financingRecipient`. The
-    `stat_var` of a frame an earlier step computed, `dcid:ops_…`, is left out
-    of the repr.
+    endpoint_missing)`. The file names a column as the fetch that saved it did, by
+    a role such as `destination` or by DFO's column, such as
+    `financingRecipient`. The `stat_var` of a frame an earlier step computed,
+    `dcid:ops_…`, is left out of the repr.
 
     `reason` is one of DFO's data-gap codes:
 
@@ -330,8 +251,6 @@ class LeftOutSeries:
     - `unit_unbound`: the rows declare no unit, so the step could not check
       that both readings share one.
 
-    A newer DFO can send a code this list lacks.
-
     Attributes:
         coordinates: The value of each column that names the series, by DFO's
             column names, such as `{"financingRecipient": "country/NGA"}`,
@@ -348,8 +267,6 @@ class LeftOutSeries:
     side: str
     reason: str
     rows: int
-    # The role word the call named each column by, for the repr alone.
-    _roles: Mapping[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     @override
     def __hash__(self) -> int:
@@ -366,9 +283,7 @@ class LeftOutSeries:
     @override
     def __repr__(self) -> str:
         entity = [
-            (self._roles.get(key, key), value)
-            for key, value in self.coordinates.items()
-            if key != "stat_var"
+            (key, value) for key, value in self.coordinates.items() if key != "stat_var"
         ]
         variable = self.coordinates.get("stat_var")
         if variable is not None and not variable.startswith("dcid:ops_"):
@@ -406,15 +321,13 @@ class KeptSeries:
 
 @dataclass(frozen=True, slots=True)
 class PartyTotalsLeftOut:
-    """Group totals on one party role that a fetch left out of one member's rows.
+    """Group totals on one party role that a saved file's fetch left out of one
+    member's rows.
 
-    A fetch leaves party totals out by default, so a sum over `value` counts each
-    flow once. `party_totals=True` keeps them. DFO names what the cut dropped in
-    the version's manifest, one entry per party role, provenance and set of kept
-    series and periods, and the Dataset gathers those entries in member order,
-    then in the manifest's order. Two entries can share a role and a provenance.
-    A derived Dataset's entries describe each reading its recipe ran on, in the
-    order of its roots.
+    There is one entry per party role, provenance and set of kept series and
+    periods, in member order. Two entries can share a role and a provenance. The
+    entries of a frame DFO computed describe each reading its recipe ran on, in
+    the order of its roots.
 
     Attributes:
         spec_id: The spec of the member whose rows lost the totals, or for a
@@ -446,7 +359,7 @@ class PartyTotalsLeftOut:
 
 @dataclass(frozen=True, slots=True)
 class DerivedStep:
-    """One step of a recipe, as a derived Dataset's repr names it.
+    """One step of a saved frame's recipe, as the repr names it.
 
     Attributes:
         verb: The operation.
@@ -887,21 +800,19 @@ def _load_warning(value: object, pointer: str) -> Notice:
 class Dataset:
     """A table of data with its provenance, one exact version per member.
 
-    The type of `time_period` follows the layout. The long layout holds it as
-    an integer calendar year, such as 2022. The frame layout, which a derived
-    Dataset and a share fetch hold, writes it as text: a year such as
-    `"2022"`, or for a growth an interval of its first and last years, such as
-    `"2021/2022"`. So `df[df.time_period == 2022]` finds no rows in a frame,
-    and a merge of a frame with a long table must cast one side first. The
-    repr's Rows line names the type.
+    A fetch writes `time_period` as text: a year such as `"2022"`, or for a
+    growth an interval of its first and last years, such as `"2021/2022"`. So
+    `df[df.time_period == 2022]` finds no rows. A file saved in the long layout
+    holds it as an integer year, and a merge of the two must cast one side first.
+    The repr's Rows line names the type.
 
     Attributes:
         sentence: What the data shows, in Search's words, or the members' sentences
             in order when there are several.
         members: One member per built spec, each an exact version; readings
-            that narrow to one spec share a member. A dataset DFO computed holds
-            derived members instead. Empty for a website bundle opened from a
-            folder, which names no artifact.
+            that narrow to one spec share a member. A saved file of a frame DFO
+            computed holds derived members instead. Empty for a website bundle opened
+            from a folder, which names no artifact.
         citation: How to cite the data, every member's sources together.
         warnings: The datasets surface's warnings about the members' data.
         departures: How the readings differ from the question.
@@ -920,45 +831,25 @@ class Dataset:
             without being pinned. None when every member is pinned or the server
             does not say.
         pinned: Whether every member's version is kept without a time limit.
-        stale: Whether the data came from the cache without asking the server for
-            a newer version, as `DFO_OFFLINE=1` reads it.
-        from_cache: Whether this fetch read any member's data from the cache,
-            whether or not it asked the server for a newer version. False for a
-            dataset `dfo.load` read.
+        stale: Whether a saved file's data came from a cache without asking the
+            server for a newer version. False for every fetch.
         fetched_at: When the data left the server, in UTC to the second: the
-            earliest member's time. A cache hit keeps the time of the download
-            that stored it. None when the cache recorded no time for a member,
-            for a file saved without one, and for a website bundle.
+            earliest member's time. None for a file saved without one, and for a
+            website bundle.
         question: The question the data answers, when it was fetched from an
             answer to one; None otherwise.
-        freshness: How new the versions are, for a dataset
-            `dfo.fetch(ref, latest="stored")` read, the worst of its members'
-            freshness, and for one `dfo.fetch(recipe, latest="stored")` ran, the
-            worst DFO states for the datasets its roots read, `stale` before
-            `pending` before `current`.
-            None for every other dataset, for one read from a server that does
-            not state freshness, and for one `dfo.load` read, since freshness
-            holds at the moment of the read. `dataset.ref` and the saved file
-            leave it out.
-        layout_version: The column set of the table: the long layout's version,
-            `frame` for the pipeline frame, or a bundle's rendition.
-        left_out: Every series a step of the recipe behind a derived Dataset
-            dropped for missing data, at any step, each naming its step. Empty
-            for a Dataset of dataset versions. DFO lists at most 2,000; the repr
+        layout_version: The column set of the table: `frame` for a fetch, a
+            bundle's rendition, or a saved file's long layout version.
+        left_out: Every series a step of the recipe behind a saved frame DFO
+            computed dropped for missing data, at any step, each naming its step.
+            Empty for a Dataset of dataset versions. DFO lists at most 2,000; the repr
             says "at least" when it dropped more.
-        stat_vars_summed: Each reading of a recipe DFO read as the sum of its
-            StatVars, with how many it added, from the analysis DFO answered.
-            Empty for a Dataset of dataset versions, for a derived ref read
-            without running its recipe, and for one `dfo.load` read. The saved
-            file leaves it out.
-        party_totals_left_out: The group totals a fetch left out of each
-            member's rows, one entry per member, party role, provenance and set
-            of kept series and periods. For a derived Dataset, the totals each
-            reading's read left out, named by the reading's spec. Empty when
-            nothing was left out and when the fetch passed
-            `party_totals=True`. A derived Dataset's tuple is also empty against
-            a server older than the per-reading report, or when DFO could not
-            read a reading.
+        party_totals_left_out: The group totals a saved file says its fetch left
+            out of each member's rows, one entry per member, party role,
+            provenance and set of kept series and periods. For a frame DFO
+            computed, the totals each reading's read left out, named by the
+            reading's spec. Empty for every fetch, whose definition states
+            whether its totals are left out.
     """
 
     sentence: str
@@ -988,11 +879,8 @@ class Dataset:
     # The share slot a share fetch read, as the repr's "Shown by" line names it:
     # `share k3Qx8vTa, slot 2 "Malaria grants", on 3 October 2026`. None otherwise.
     _shown_by: str | None = field(default=None, repr=False)
-    from_cache: bool = False
     fetched_at: datetime | None = None
     question: str | None = None
-    freshness: Freshness | None = None
-    stat_vars_summed: tuple[SummedReading, ...] = ()
     # `held_until` and `pinned`, from the members once, when the dataset is made.
     _retention_of_members: tuple[date | None, bool] = field(
         init=False, repr=False, compare=False
@@ -1176,7 +1064,7 @@ class Dataset:
 
     def _summary(self) -> list[str]:
         """The repr's lines after the sentence, ending with the line that keeps
-        the data and the one that later fetches its newest versions."""
+        the data and, for versions a fetch reads, later fetches their newest."""
         lines: list[str] = []
         if self.sources:
             lines.append("Source: " + "; ".join(self.sources))
@@ -1199,27 +1087,22 @@ class Dataset:
         lines.append(f"Rows: {len(self):,}{self._period_type()}")
         if not self.complete:
             lines.append(f"Incomplete: {len(self.missing)} part(s) left out")
-        if self.from_cache or self.stale:
-            lines.append(self._cache_line())
+        if self.stale:
+            lines.append(self._stale_line())
         keep = "Keep: data.save(path)"
-        if versions:
+        if versions and all(isinstance(m, Member) and m._v2 for m in self.members):
             keep += f" · newest later: {self._caller}.fetch(data.ref, latest=True)"
         lines.append(keep)
         return lines
 
-    def _cache_line(self) -> str:
-        """The repr's line for data read from the cache, with its fetch time."""
+    def _stale_line(self) -> str:
+        """The repr's line for data read from a cache, with its fetch time."""
         fetched = (
             "fetch time unknown"
             if self.fetched_at is None
             else f"fetched {_time_text(self.fetched_at)}"
         )
-        if self.stale:
-            return (
-                "Stale: read from the cache without asking for a newer version, "
-                + fetched
-            )
-        return f"Cached: read from the cache, {fetched}"
+        return f"Stale: read from a cache without asking for a newer version, {fetched}"
 
     def _period_type(self) -> str:
         """The type `time_period` holds, as the Rows line names it."""
@@ -1245,8 +1128,6 @@ class Dataset:
         roots = _unique(root for member in derived for root in member.roots)
         readings = f"{len(roots)} reading" + ("" if len(roots) == 1 else "s")
         lines = [f"Derived: {steps_text(self._steps, readings)}"]
-        if summed := _summed_line(self.stat_vars_summed):
-            lines.append(summed)
         if period := _period_line(derived[0].resolved_periods):
             lines.append(period)
         if self.left_out:
@@ -1382,19 +1263,6 @@ def _party_totals_line(
         "Party totals left out of the readings" if derived else "Party totals left out"
     )
     return f"{label}: {counts} · data.party_totals_left_out"
-
-
-def _summed_line(summed: Sequence[SummedReading]) -> str | None:
-    """How many StatVars DFO summed each reading over, as `Summed: 1,598
-    StatVars`, or `Summed: 1,598 and 40 StatVars in 2 readings`; None when it
-    summed none."""
-    counts = [f"{reading.count:,}" for reading in summed]
-    if not counts:
-        return None
-    if len(counts) == 1:
-        return f"Summed: {counts[0]} StatVars"
-    listed = ", ".join(counts[:-1]) + f" and {counts[-1]}"
-    return f"Summed: {listed} StatVars in {len(counts)} readings"
 
 
 def _period_line(periods: Sequence[ResolvedPeriod]) -> str | None:
@@ -1569,92 +1437,55 @@ def _member_runs(table: pa.Table, member_rows: Sequence[int]) -> list[pa.Table]:
     ]
 
 
-def build_dataset(
-    members: Sequence[FetchedMember],
-    *,
-    layout: Layout,
-    complete: bool,
-    missing: Sequence[Gap],
-    stale: bool,
-    cache: Cache | None = None,
-    caller: str = "dfo",
-    question: str | None = None,
-    freshness: Freshness | None = None,
-) -> Dataset:
-    """Make one dataset from the members a fetch built and downloaded.
+def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> Dataset:
+    """Make one dataset from the members a fetch downloaded.
 
     Each member's artifact must decode as Parquet, hold `time_period` and
     `value` columns of distinct names, hold rows when its manifest's coverage
-    counts some, and, when it holds rows, a numeric `value`. One that does not
-    leaves `cache`, so the next fetch downloads it again. An empty member adds
+    counts some, and, when it holds rows, a numeric `value`. An empty member adds
     no rows to a stacked table.
 
-    Each member's layout comes from the manifest's artifact for its digest, else
-    from the member's rendering. Several members stack into one long table in
-    member order, each member's rows together, a `part` column first, holding
-    each member's parts joined by "; " (its sentence when it answers no part),
-    then the members' columns gathered in
-    member order, each once. Columns one member lacks are null in its rows, and a
-    column whose types differ in width widens, as an int32 with an int64 to int64
-    and an integer with a double to double. The dataset presents the columns
-    and rows by `in_reading_order`.
+    Several members stack into one table in member order, each member's rows
+    together, a `part` column first, holding each member's sentence, then the
+    members' columns gathered in member order, each once. Columns one member lacks
+    are null in its rows, and a column whose types differ in width widens, as an
+    int32 with an int64 to int64 and an integer with a double to double. The
+    dataset presents the columns and rows by `in_reading_order`.
 
     Args:
-        members: The members, in query order, each with a distinct spec id.
-        layout: The layout the artifacts were rendered in.
-        complete: Whether every part of the question has a member.
-        missing: The parts a partial fetch left out.
-        stale: Whether the members came from the cache without asking the server.
-        cache: The cache the members' bytes were read from or stored in, or None.
+        members: The members, in the order given to the fetch.
         caller: The fetching client's hint name, `client` or `dfo`, which the
             repr's newest-versions line names.
-        question: The question of the answer the members answer, or None.
-        freshness: How new a `latest="stored"` fetch's versions are, or None.
 
     Raises:
-        ValueError: No members, or several members in the frame layout that
-            are not all `/v2` versions.
+        ValueError: No members.
         ContractError: A member's artifact is not Parquet
-            (`unexpected_response`); an artifact breaks the rules above, a
-            member's manifest does not list its artifact and the member names
-            no rendering, or two members hold a column whose types cannot widen
-            to one (`contract_violation`).
+            (`unexpected_response`); an artifact breaks the rules above, or two
+            members hold a column whose types cannot widen to one
+            (`contract_violation`).
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     if not members:
         raise ValueError("a dataset needs at least one member")
-    # An `/api/v1` frame holds one reading; `/v2` versions, each a frame, stack.
-    if layout == "frame" and len(members) > 1 and not all(m.v2 for m in members):
-        raise ValueError("the frame layout holds one member, or several /v2 versions")
-    # A member with no rendering of its own reads as the plain rendering. Fetches,
-    # mints and resolves always pass one, so only hand-built members reach this.
-    plain = rendering_for(layout, party_totals=True)
-
     tables: list[pa.Table] = []
     built: list[Member] = []
-    layouts: list[str] = []
     warnings: list[Notice] = []
-    party_totals: list[PartyTotalsLeftOut] = []
     for fetched in members:
-        layouts.append(_layout_version(fetched, layout))
-        party_totals.extend(
-            served_party_totals(fetched.manifest, spec_id=fetched.spec.spec_id)
-        )
         pinned, held_until = served_retention(fetched.manifest)
         built.append(
             Member(
-                parts=fetched.parts,
+                parts=(),
                 spec=fetched.spec,
                 content_version=fetched.content_version,
                 sentence=fetched.sentence,
                 citation=parse_citation(fetched.manifest.get("citation")),
                 digest=fetched.digest,
-                rendering=fetched.rendering or plain,
+                rendering=V2_RENDERING,
                 pinned=pinned,
                 held_until=held_until,
                 retention=served_retention_state(fetched.manifest),
-                _v2=fetched.v2,
+                _v2=True,
                 _moved_from=fetched.moved_from,
             )
         )
@@ -1665,14 +1496,13 @@ def build_dataset(
                 digest=fetched.digest,
                 spec_id=fetched.spec.spec_id,
                 manifest=fetched.manifest,
-                cache=cache,
             )
         )
     member_rows = tuple(table.num_rows for table in tables)
 
     if len(tables) > 1:
         tables = [
-            _with_part(table, "; ".join(member.parts) or member.sentence)
+            _with_part(table, member.sentence)
             for table, member in zip(tables, built, strict=True)
         ]
         # An empty member adds no rows, and its all-text columns would not
@@ -1689,125 +1519,11 @@ def build_dataset(
     else:
         table = tables[0]
 
-    answer_parts = [part for fetched in members for part in fetched.answer_parts]
     return Dataset(
         sentence=" ".join(member.sentence for member in built),
         members=tuple(built),
         citation=_merge_citations(member.citation for member in built),
         warnings=tuple(_unique(warnings)),
-        departures=tuple(_unique(d for part in answer_parts for d in part.departures)),
-        requested_operations=tuple(
-            _unique(op for part in answer_parts for op in part.operations)
-        ),
-        assumptions=tuple(
-            _unique(item for part in answer_parts for item in part.assumptions)
-        ),
-        complete=complete,
-        missing=tuple(missing),
-        stale=stale,
-        layout_version="; ".join(_unique(layouts)),
-        _table=table.replace_schema_metadata(None),
-        _member_rows=member_rows,
-        _caller=caller,
-        party_totals_left_out=tuple(party_totals),
-        from_cache=any(fetched.from_cache for fetched in members),
-        fetched_at=_earliest(fetched.fetched_at for fetched in members),
-        question=question,
-        freshness=freshness,
-    )
-
-
-def _earliest(times: Iterable[datetime | None]) -> datetime | None:
-    """The earliest of `times`, or None when any is unknown."""
-    known = list(times)
-    if any(moment is None for moment in known):
-        return None
-    return min(moment for moment in known if moment is not None)
-
-
-def derived_dataset(
-    member: DerivedRefMember,
-    manifest: Mapping[str, Any],
-    data: bytes,
-    *,
-    cache: Cache | None = None,
-    caller: str = "dfo",
-    roles: Mapping[str, str] | None = None,
-    fetched_at: datetime | None = None,
-    from_cache: bool = False,
-    stat_vars_summed: tuple[SummedReading, ...] = (),
-) -> Dataset:
-    """Make a dataset from a derived frame: its ref member, the derived manifest
-    DFO serves for it and its stored frame, the bare Parquet file whose digest
-    the ref names.
-
-    The member keeps every field of the ref. The manifest gives the citation,
-    the retention, the series the recipe left out and the steps the repr names,
-    read from the recipe's tree in the order they ran. `roles` maps a column to
-    the role word the call named it by, which the repr's steps and left-out
-    series print in its place. The file reads through `read_artifact`, as a
-    dataset version's does, and leaves `cache` when it does not read.
-    `fetched_at` is when the file left the server, None when unknown, and
-    `from_cache` whether it was read from the cache. `stat_vars_summed` is
-    what the analysis that answered the member summed.
-
-    Raises:
-        ContractError: The manifest names another frame, or its `left_out` or
-            `left_out_complete` breaks the served shape, or a step of its
-            recipe has a `per` a saved file could not hold
-            (`contract_violation`); the file is not Parquet
-            (`unexpected_response`) or holds no `time_period` or numeric
-            `value` column (`contract_violation`).
-    """
-    frame = f"{member.spec.spec_id} at {member.content_version}"
-    if (manifest.get("spec_id"), manifest.get("content_version")) != (
-        member.spec.spec_id,
-        member.content_version,
-    ):
-        raise client_error(
-            CONTRACT_VIOLATION,
-            f"The derived manifest names {manifest.get('spec_id')} at "
-            f"{manifest.get('content_version')}, not {frame}",
-        )
-    left_out, complete = _served_left_out(manifest)
-    roles = dict(roles or {})
-    if roles:
-        left_out = tuple(replace(series, _roles=roles) for series in left_out)
-    table = read_artifact(
-        data,
-        digest=member.digest,
-        spec_id=member.spec.spec_id,
-        manifest=manifest,
-        cache=cache,
-    )
-    member_pinned, member_held_until = served_retention(manifest)
-    built = derived_member(
-        member,
-        parse_citation(manifest.get("citation")),
-        pinned=member_pinned,
-        held_until=member_held_until,
-    )
-    recipe = manifest.get("recipe")
-    tree = recipe.get("tree") if isinstance(recipe, Mapping) else None
-    steps = tuple(
-        replace(
-            step,
-            by=tuple(roles.get(column, column) for column in step.by),
-            per=tuple(roles.get(column, column) for column in step.per),
-        )
-        for step in (_tree_steps(tree) if isinstance(tree, Mapping) else ())
-    )
-    for step in steps:
-        if step.per:
-            try:
-                _check_per(step.per, verb=step.verb, by=step.by, pointer="/recipe/tree")
-            except FormatError as error:
-                raise _manifest_violation("/recipe/tree") from error
-    return Dataset(
-        sentence=member.sentence,
-        members=(built,),
-        citation=built.citation,
-        warnings=(),
         departures=(),
         requested_operations=(),
         complete=True,
@@ -1815,118 +1531,20 @@ def derived_dataset(
         stale=False,
         layout_version="frame",
         _table=table.replace_schema_metadata(None),
-        _member_rows=(table.num_rows,),
+        _member_rows=member_rows,
         _caller=caller,
-        left_out=left_out,
-        party_totals_left_out=_root_party_totals(manifest, member.roots),
-        _left_out_complete=complete,
-        _steps=steps,
-        from_cache=from_cache,
-        fetched_at=fetched_at,
-        stat_vars_summed=stat_vars_summed,
+        fetched_at=min(fetched.fetched_at for fetched in members),
     )
-
-
-def _served_left_out(
-    manifest: Mapping[str, Any],
-) -> tuple[tuple[LeftOutSeries, ...], bool]:
-    """A derived manifest's `left_out` and `left_out_complete`. Both are null for
-    a recipe stored without them, which reads as none left out.
-
-    Raises:
-        ContractError: Either breaks the served shape (`contract_violation`).
-    """
-    served, complete = manifest.get("left_out"), manifest.get("left_out_complete")
-    if served is None:
-        return (), True
-    try:
-        series = tuple(
-            read_left_out_series(item, f"/left_out/{index}")
-            for index, item in enumerate(_array(served, "/left_out"))
-        )
-    except FormatError as error:
-        raise _manifest_violation(error.pointer) from error
-    if not isinstance(complete, bool):
-        raise _manifest_violation("/left_out_complete")
-    return series, complete
-
-
-def served_party_totals(
-    manifest: Mapping[str, Any], *, spec_id: str
-) -> tuple[PartyTotalsLeftOut, ...]:
-    """The totals a manifest's `trace.party_totals_left_out` names for the
-    member of `spec_id`, or none when the trace names none. A trace that is no
-    object names none, as `_lenient_party_totals` reads the member."""
-    trace = manifest.get("trace")
-    served = trace.get("party_totals_left_out") if isinstance(trace, Mapping) else None
-    return _lenient_party_totals(
-        served, "/trace/party_totals_left_out", spec_id=spec_id
-    )
-
-
-def _root_party_totals(
-    manifest: Mapping[str, Any], roots: Sequence[Root]
-) -> tuple[PartyTotalsLeftOut, ...]:
-    """The totals each root's read left out, as a derived manifest's
-    `roots[].party_totals_left_out` names them, each entry under its root's spec
-    id, in the order of the ref's `roots`, which a saved file keeps. Each ref root
-    takes the first manifest root of its spec id and content version not taken
-    yet, and a manifest root that matches no ref root, that is no object, or
-    whose spec id or content version is no string, names none. Empty against a
-    server older than the per-root report, and when DFO could not read a root,
-    so an empty tuple leaves open whether the reads kept every total."""
-    served = manifest.get("roots")
-    if not isinstance(served, list):
-        return ()
-    by_key: dict[tuple[str, str], list[int]] = {}
-    for index, root in enumerate(served):
-        if not isinstance(root, Mapping):
-            continue
-        spec_id, content_version = root.get("spec_id"), root.get("content_version")
-        if isinstance(spec_id, str) and isinstance(content_version, str):
-            by_key.setdefault((spec_id, content_version), []).append(index)
-    totals: list[PartyTotalsLeftOut] = []
-    for root in roots:
-        indices = by_key.get((root.spec_id, root.content_version))
-        if not indices:
-            continue
-        index = indices.pop(0)
-        totals.extend(
-            _lenient_party_totals(
-                served[index].get("party_totals_left_out"),
-                f"/roots/{index}/party_totals_left_out",
-                spec_id=root.spec_id,
-            )
-        )
-    return tuple(totals)
-
-
-def _lenient_party_totals(
-    served: object, pointer: str, *, spec_id: str
-) -> tuple[PartyTotalsLeftOut, ...]:
-    """Served party-totals entries read as no strict pointer names them: a value
-    that is no list names none, an entry that is malformed is dropped while the
-    entries beside it still read, and a key an entry holds beyond `role`,
-    `entities`, `provenance` and `kept_in` is ignored. Entries keep their order
-    and stay unmerged, since two can share a role and a provenance."""
-    if not isinstance(served, list):
-        return ()
-    totals: list[PartyTotalsLeftOut] = []
-    for index, item in enumerate(served):
-        with suppress(FormatError):
-            totals.append(
-                read_party_totals(item, f"{pointer}/{index}", spec_id=spec_id)
-            )
-    return tuple(totals)
 
 
 def read_party_totals(
     value: object, pointer: str, *, spec_id: str
 ) -> PartyTotalsLeftOut:
-    """One entry of `party_totals_left_out` as the manifest's trace serves it
-    and a saved file keeps it: `{role, entities, provenance, kept_in}`, where an
-    absent `provenance` means every dataset's rows and an absent `kept_in` means
-    the totals left every series in every period.
+    """One entry of `party_totals_left_out` as a saved file keeps it.
+
+    It is `{role, entities, provenance, kept_in}`, where an absent `provenance`
+    means every dataset's rows and an absent `kept_in` means the totals left every
+    series in every period.
 
     Raises:
         FormatError: A key of that shape is missing or of the wrong type, `role`
@@ -2089,82 +1707,14 @@ def _load_party_totals(
     return tuple(loaded)
 
 
-def _manifest_violation(pointer: str) -> ContractError:
-    error = client_error(
-        CONTRACT_VIOLATION,
-        f"The derived manifest's {pointer} breaks the shape this client reads",
-    )
-    error.pointer = pointer
-    return error
-
-
-# The parameter each operation names the columns it keeps apart in.
-_BY_PARAMETERS = ("group_by", "entity_by", "rank_by", "numerator_by", "join_keys")
-
-
-def _tree_steps(node: Mapping[str, Any]) -> Iterator[DerivedStep]:
-    """The steps of a stored recipe's tree in the order they ran: each step
-    after its inputs, the primary input first. A part of the tree this client
-    cannot read names no step, since only the repr reads them.
-
-    Raises:
-        ContractError: A rank's `partition_by` is present and is not a non-empty
-            array of distinct strings (`contract_violation`).
-    """
-    op_spec = node.get("op_spec")
-    verb = op_spec.get("verb") if isinstance(op_spec, Mapping) else None
-    inputs = node.get("inputs")
-    if isinstance(inputs, Mapping):
-        # Compare reads its primary input as the right frame, as DFO's runner
-        # places it.
-        primary = "right_frame_ref" if verb == "compare" else "frame_ref"
-        for slot in sorted(inputs, key=lambda slot: (slot != primary, slot)):
-            if isinstance(child := inputs[slot], Mapping):
-                yield from _tree_steps(child)
-    if not isinstance(op_spec, Mapping) or not isinstance(verb, str):
-        return
-    parameters = op_spec.get("parameters")
-    parameters = parameters if isinstance(parameters, Mapping) else {}
-    by = next(
-        (
-            parameters[name]
-            for name in _BY_PARAMETERS
-            if isinstance(parameters.get(name), list)
-        ),
-        [],
-    )
-    limit = parameters.get("limit")
-    per: tuple[str, ...] = ()
-    if verb == "rank" and "partition_by" in parameters:
-        raw = parameters["partition_by"]
-        if (
-            not isinstance(raw, list)
-            or not raw
-            or not all(isinstance(column, str) for column in raw)
-            or len(set(raw)) != len(raw)
-        ):
-            raise _manifest_violation("/recipe/tree")
-        per = tuple(raw)
-    yield DerivedStep(
-        verb=verb,
-        by=tuple(column for column in by if isinstance(column, str)),
-        limit=limit if type(limit) is int else None,
-        per=per,
-    )
-
-
 def read_artifact(
     data: bytes,
     *,
     digest: str,
     spec_id: str,
     manifest: Mapping[str, Any],
-    cache: Cache | None,
 ) -> pa.Table:
-    """An artifact's bytes as a table, removed from `cache` when they do not read.
-
-    A dataset version's file and a derived frame's file both read through it;
-    `manifest` is the one that lists the artifact, whose coverage counts its rows.
+    """An artifact's bytes as a table. The coverage of `manifest` counts its rows.
 
     Raises:
         ContractError: The bytes are not Parquet (`unexpected_response`), or
@@ -2178,15 +1728,11 @@ def read_artifact(
         table = pq.ParquetFile(pa.BufferReader(data)).read()
     # pyarrow raises OSError, outside ArrowException, for a damaged footer or page
     except (pa.ArrowException, OSError) as error:
-        if cache is not None:
-            cache.discard(digest)
         raise client_error(
             UNEXPECTED_RESPONSE, f"{name} is not a Parquet file this client reads"
         ) from error
     if (fault := _artifact_fault(table, manifest)) is None:
         return table
-    if cache is not None:
-        cache.discard(digest)
     raise client_error(CONTRACT_VIOLATION, f"{name} {fault}")
 
 
@@ -2631,8 +2177,7 @@ def _check_per(
 ) -> tuple[str, ...]:
     """Check a step's `per` and return it as a tuple. It must be a non-empty
     array of distinct, non-empty strings that names no column `by` names, on a
-    rank step. The saved-file loader and the steps built from a recipe's tree
-    share this check, so a file this client writes loads.
+    rank step.
 
     Raises:
         FormatError: `per` breaks one of those rules, at `pointer`.
@@ -2799,28 +2344,6 @@ def _load_assumption(value: object, pointer: str) -> Assumption:
         refs=tuple(
             _string(ref, f"{pointer}/refs/{index}") for index, ref in enumerate(refs)
         ),
-    )
-
-
-def _layout_version(fetched: FetchedMember, layout: Layout) -> str:
-    """The layout a member's artifact holds, from its manifest or else its rendering.
-
-    Raises:
-        ContractError: The manifest lists no artifact with the member's digest
-            and the member names no rendering (`contract_violation`).
-    """
-    artifacts = fetched.manifest.get("artifacts")
-    for artifact in artifacts if isinstance(artifacts, list) else ():
-        if (
-            isinstance(artifact, Mapping)
-            and artifact.get("artifact_digest") == fetched.digest
-            and isinstance(rendering := artifact.get("rendering"), Mapping)
-        ):
-            return str(rendering.get("layout", layout))
-    if fetched.rendering is not None:
-        return layout_of(fetched.rendering)
-    raise client_error(
-        CONTRACT_VIOLATION, f"the manifest lists no artifact {fetched.digest}"
     )
 
 

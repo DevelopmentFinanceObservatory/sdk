@@ -1,4 +1,4 @@
-"""The `dfo` command: `dfo auth login`, `dfo auth status` and `dfo cache clear`.
+"""The `dfo` command: `dfo auth login` and `dfo auth status`.
 
 `login()` is the notebook form of `dfo auth login`. `dfo auth status` names the
 key a client built with no options sends, and the base URL it sends it to when
@@ -8,7 +8,6 @@ key a client built with no options sends, and the base URL it sends it to when
 import argparse
 import getpass
 import os
-import shutil
 import sys
 from collections.abc import Sequence
 
@@ -17,7 +16,6 @@ from dfo._config.keys import check_key_format, mask, resolve_key
 from dfo._config.paths import credentials_path
 from dfo._core.codes import CREDENTIALS_FILE_INVALID, KEY_EMPTY
 from dfo._core.errors import DfoError, client_error
-from dfo._datasets.cache import cache_path
 from dfo._sync._http.transport import Transport
 
 _PROMPT = "Paste your DFO API key: "
@@ -84,7 +82,7 @@ def _auth_status(_: argparse.Namespace) -> None:
             (`base_url_invalid`).
     """
     with Transport(api_key=False) as transport:
-        base_url = transport.v2_base_url or transport.base_url
+        base_url = transport.base_url
         source = transport.base_url_source
     resolved = resolve_key()
     if resolved.key is None:
@@ -102,29 +100,6 @@ def _auth_status(_: argparse.Namespace) -> None:
         print(f"Requests go to {base_url}, from the DFO_BASE_URL environment variable.")
     else:
         print(f"Requests go to {base_url}, the public API.")
-
-
-def _cache_clear(_: argparse.Namespace) -> None:
-    """Empty the cache directory, or the directory it links to, and keep it.
-
-    Raises:
-        ValueError: The cache path names a file.
-    """
-    directory = cache_path()
-    if not directory.exists():
-        print(f"The cache at {directory} is already empty.")
-        return
-    if not directory.is_dir():
-        raise ValueError(
-            f"The cache path {directory} is a file, not a directory; remove it, "
-            "or set DFO_CACHE_DIR to another directory"
-        )
-    for entry in directory.iterdir():
-        if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
-        else:
-            entry.unlink()
-    print(f"Cleared the cache at {directory}.")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -147,10 +122,6 @@ def _parser() -> argparse.ArgumentParser:
     status = auth_commands.add_parser("status", help="show which key the client sends")
     status.set_defaults(run=_auth_status)
 
-    cache = commands.add_parser("cache", help="manage the download cache")
-    cache_commands = cache.add_subparsers(required=True, metavar="command")
-    clear = cache_commands.add_parser("clear", help="empty the cache")
-    clear.set_defaults(run=_cache_clear)
     return parser
 
 

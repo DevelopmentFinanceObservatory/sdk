@@ -1,31 +1,15 @@
 /**
- * The facts the client reads from a Search part beyond its strict members: what Search assumed,
+ * The facts the client reads from a Search part beside its reading: what Search assumed,
  * how the reading departs from the question, the computations it left undone, and the part's
- * warnings. Answer, Candidate, hints, fetch and Dataset all read them here, so one rule
+ * warnings. `Answer`, a saved gap's part and a version's facts are all read here, so one rule
  * applies to each field. A holder of the wrong type reads as absent, and an item that lacks a
- * required member or holds one of the wrong type is dropped. A read item holds its schema's
- * members alone, an optional member of another type left out, and the resubmit echo posts these
- * read forms. The strict check (`strict.ts`) owns the strict members and raises `ContractError`
- * at their pointer.
+ * required member or holds one of the wrong type is dropped. A read item holds the members its
+ * type names alone, an optional member of another type left out.
  */
 import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
 import type { Frozen } from "./json.ts";
-import type {
-  Assumption,
-  DatasetResubmitInput,
-  Departure,
-  ParsedInput,
-  ParsedPart,
-  RequestedOperation,
-  Warning,
-  WarningModel,
-} from "../wire.ts";
+import type { Assumption, Departure, Notice, ParsedInput, RequestedOperation } from "./facts.ts";
 
-/**
- * One source a part's answer can read from, as Search lists it in the part's `sources`. Follow an
- * offered row with `answer.follow`, which posts its `request` to Search and returns the answer
- * from that source. The current row and a greyed row carry no request.
- */
 /** What a source row stands for: the row back to the part's first answer (`default`), a dataset
  *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
  *  (`same_series`); another string from a newer server. */
@@ -47,9 +31,13 @@ export type SourceReason =
   | "mint_failed"
   | (string & {});
 
+/**
+ * One source a part's answer can read from. Follow an offered row with `answer.follow`, named by
+ * its `key`, its `label` or its index, which returns the answer from that source.
+ */
 export type PartSource = {
-  /** The source's ref, unique within the part's rows, such as `provenance/OECDDAC2A`; `default`
-   *  for the row back to the part's first answer. */
+  /** The source's graph node, such as `provenance/OECDDAC2A`, else its label. A row of a saved
+   *  file's gap can hold `default`, for the row back to the part's first answer. */
   readonly key: string;
   /** The source's name, such as "OECD DAC2a". */
   readonly label: string;
@@ -63,17 +51,17 @@ export type PartSource = {
   readonly current: boolean;
   /** Why a greyed row cannot answer, such as `role_not_published`; null on an offered row. */
   readonly reason: SourceReason | null;
-  /** The measure an answer from this source shows, such as "gross disbursements"; null on a
-   *  greyed row. */
+  /** The measure an answer from this source shows, such as "gross disbursements". Only a row of a
+   *  saved file's gap names one; null on every other row. */
   readonly measureLabel: string | null;
-  /** Whether that measure differs from the part's first answer's. */
+  /** Whether that measure differs from the part's first answer's; false where it names none. */
   readonly measureDiffers: boolean;
   /** Codes for how the source's figures differ from the first answer's beyond the measure, such
    *  as `concept_narrower`. */
   readonly caveats: readonly string[];
-  /** The Search input `answer.follow` posts, a frozen copy of the one the server sent, readonly
-   *  to its leaves; null on the current row and on a greyed row. */
-  readonly request: Frozen<DatasetResubmitInput> | null;
+  /** The Search request a row of a saved file's gap holds, a frozen copy, readonly to its
+   *  leaves; null on every row of an answer. */
+  readonly request: Frozen<Record<string, unknown>> | null;
 };
 
 /** What one part states beside its reading, as `Answer.facts` and `partFacts` give it. */
@@ -84,12 +72,12 @@ export type PartFacts = {
   readonly readingAssumptions: ReadonlyMap<string, readonly Assumption[]>;
   readonly departures: readonly Departure[];
   readonly operations: readonly RequestedOperation[];
-  readonly warnings: readonly Warning[];
+  readonly warnings: readonly Notice[];
   /** The sources the part's answer can read from, one per item of its `sources` in order, so a
    *  row's index is its index in the response; empty when Search lists none. */
   readonly sources: readonly PartSource[];
   /** The other readings an answer from `/v2/search/resolve` offers beside the part, in the
-   *  server's order; empty for a `/api/v1` answer. */
+   *  server's order; empty for a part of a saved file's gap that holds none. */
   readonly alternatives: readonly Alternative[];
   /** Whether the server left out alternatives it found. */
   readonly alternativesTruncated: boolean;
@@ -188,7 +176,7 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
     assumptions: assumptionsOf(part["assumptions"]),
     readingAssumptions: readings,
     departures: itemsOf(part["departures"], departureOf),
-    operations: operationsOf(part["operations"]),
+    operations: itemsOf(part["operations"], operationOf),
     warnings: warningsOf(part["warnings"]),
     sources: sourcesOf(part["sources"]),
     alternatives: alternativesOf(part["alternatives"]),
@@ -200,7 +188,7 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
 /** A part's source rows, one per item of the list. An item that is not an object reads as a row
  *  with no members, and a member of another JSON type as absent: `key`, `label`, `kind` and
  *  `status` as "", and a `request` that is not an object as null. */
-export function sourcesOf(value: unknown): readonly PartSource[] {
+function sourcesOf(value: unknown): readonly PartSource[] {
   return Object.freeze(
     list(value).map((item): PartSource => {
       const row = isRecord(item) ? item : {};
@@ -215,8 +203,7 @@ export function sourcesOf(value: unknown): readonly PartSource[] {
         measureLabel: text(row["measure_label"]),
         measureDiffers: row["measure_differs"] === true,
         caveats: Object.freeze(strings(row["caveats"])),
-        // Posted back verbatim, so a caller's edit to the part cannot change it; Search checks it.
-        request: isRecord(request) ? frozenJson(request as DatasetResubmitInput) : null,
+        request: isRecord(request) ? frozenJson(request) : null,
       });
     }),
   );
@@ -241,31 +228,15 @@ const optionalString = (value: unknown): string | null | undefined =>
 /** A list of assumptions, or undefined when the value is not a list. Each item holds `refs`, `[]`
  *  when the wire item holds no list, as the Python client's `Assumption` does. */
 function assumptionsOf(value: unknown): readonly Assumption[] | undefined {
-  return Array.isArray(value)
-    ? itemsOf(value, (item) => {
-        const read = assumptionReadOf(item);
-        return read === null ? null : { ...read, refs: read.refs ?? [] };
-      })
-    : undefined;
+  return Array.isArray(value) ? itemsOf(value, assumptionOf) : undefined;
 }
 
-/** A list of assumptions in their read forms, as a resubmit echoes them, or undefined when the
- *  value is not a list. A read form holds `refs` only when the wire item holds a list. */
-export function assumptionsReadOf(value: unknown): readonly Assumption[] | undefined {
-  return Array.isArray(value) ? itemsOf(value, assumptionReadOf) : undefined;
-}
-
-function assumptionReadOf(item: Record<string, unknown>): Assumption | null {
+function assumptionOf(item: Record<string, unknown>): Assumption | null {
   const { kind, binding_ref: bindingRef, text: said, refs } = item;
   if (typeof kind !== "string" || typeof bindingRef !== "string" || typeof said !== "string") {
     return null;
   }
-  return {
-    kind,
-    binding_ref: bindingRef,
-    text: said,
-    ...(Array.isArray(refs) ? { refs: strings(refs) } : {}),
-  };
+  return { kind, binding_ref: bindingRef, text: said, refs: strings(refs) };
 }
 
 function departureOf(item: Record<string, unknown>): Departure | null {
@@ -280,11 +251,6 @@ function departureOf(item: Record<string, unknown>): Departure | null {
       shown: optionalString(item["shown"]),
     }),
   };
-}
-
-/** A list of operations, each in its read form; empty when the value is not a list. */
-export function operationsOf(value: unknown): readonly RequestedOperation[] {
-  return itemsOf(value, operationOf);
 }
 
 function operationOf(item: Record<string, unknown>): RequestedOperation | null {
@@ -302,7 +268,6 @@ function operationOf(item: Record<string, unknown>): RequestedOperation | null {
   };
 }
 
-type Notice = { code: string; severity: string; message: string; spec_id?: string | null };
 type NoticeText = "code" | "severity" | "message";
 
 /** A warning's notice, or null when it lacks a member in `required`. The members a rule reads are
@@ -319,17 +284,17 @@ function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]
   };
 }
 
-type Param = NonNullable<Warning["params"]>[string];
+type Param = NonNullable<Notice["params"]>[string];
 
 /** A warning's `params` with every JSON value kept, as the Python client keeps them. The
- *  generated type lists only the shapes the API sends today; the wire holds any JSON. */
+ *  type lists only the shapes the API sends today; the wire holds any JSON. */
 function paramsOf(value: Record<string, unknown>): Record<string, Param> {
   return { ...value } as Record<string, Param>;
 }
 
-/** Search's warnings in a JSON array: an answer's `diagnostics.warnings` or a part's. A warning
+/** Search's warnings in a JSON array: an answer's or a part's. A warning
  *  needs the `severity` and `message` the `SearchWarning` condition reads. */
-export function warningsOf(value: unknown): readonly Warning[] {
+export function warningsOf(value: unknown): readonly Notice[] {
   return itemsOf(value, (item) => {
     const notice = noticeOf(item, ["severity", "message"]);
     if (notice === null) return null;
@@ -345,35 +310,21 @@ export function warningsOf(value: unknown): readonly Warning[] {
 
 /** The datasets surface's warnings in a manifest's JSON array. A warning needs the `severity`
  *  the `DataWarning` condition reads. */
-export function manifestWarningsOf(value: unknown): readonly WarningModel[] {
-  return itemsOf(value, (item) => {
-    const notice = noticeOf(item, ["severity"]);
-    if (notice === null) return null;
-    const count = item["contributing_member_count"];
-    return {
-      ...notice,
-      ...present({
-        contributing_member_count: typeof count === "number" || count === null ? count : undefined,
-        stat_var_ref: optionalString(item["stat_var_ref"]),
-        stat_var_label: optionalString(item["stat_var_label"]),
-      }),
-    };
-  });
-}
+export const manifestWarningsOf = (value: unknown): readonly Notice[] =>
+  itemsOf(value, (item) => noticeOf(item, ["severity"]));
 
-/** A parsed part Search sent to post back, such as a part's `restatement`, or null when the value
- *  is not an object with string `variable_text`. Its other members pass to Search unchanged. */
-export function parsedPartOf(value: unknown): ParsedPart | null {
+/** A parsed part, or null when the value is not an object with string `variable_text`. */
+function parsedPartOf(value: unknown): ParsedInput["parts"][number] | null {
   if (!isRecord(value)) return null;
   const variableText = text(value["variable_text"]);
   return variableText === null ? null : { ...value, variable_text: variableText };
 }
 
-/** A parsed input Search sent to post back, such as an option's `data_query`, or null when the
+/** The parsed question an option of a saved gap holds as its `data_query`, or null when the
  *  value is not an object whose `kind` is `parsed` and whose `parts` are an array of parsed parts. */
 export function parsedInputOf(value: unknown): ParsedInput | null {
   if (!isRecord(value) || value["kind"] !== "parsed" || !Array.isArray(value["parts"])) return null;
-  const parts: ParsedPart[] = [];
+  const parts: ParsedInput["parts"] = [];
   for (const item of value["parts"]) {
     const part = parsedPartOf(item);
     if (part === null) return null;

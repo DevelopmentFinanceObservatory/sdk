@@ -18,77 +18,47 @@ import pytest
 
 import dfo._datasets.dataset as dataset_module
 from dfo._core.errors import ContractError, DfoError
-from dfo._core.parse import parse_parts
 from dfo._core.refs import (
-    DatasetRef,
     DerivedMember,
     DerivedRefMember,
     Groupby,
     Member,
     ResolvedPeriod,
 )
-from dfo._core.types import (
-    Assumption,
-    CandidatesPart,
-    DefinitePart,
-    Departure,
-    FormatError,
-    Gap,
-    Layout,
-    Rendering,
-    RequestedOperation,
-)
+from dfo._core.types import FormatError
+from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import BundleError
 from dfo._datasets.bundle import load as load_saved
-from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import (
     Dataset,
     FetchedMember,
+    KeptSeries,
     LeftOutSeries,
     LeftOutStep,
     PartyTotalsLeftOut,
-    SummedReading,
     build_dataset,
-    derived_dataset,
     in_reading_order,
 )
-from tests._data import DATA, load
-from tests._datasets import PARQUET, manifest, other_member, recorded_member, scenario
-from tests._fetch_support import FakeCache
-from tests.contract.test_replay import (
-    BASE_URLS,
-    SCENARIOS,
-    Clock,
-    Exchanges,
-    Pollers,
-    _client,
-    _run,
+from tests._data import DATA
+from tests._datasets import (
+    COLUMNS,
+    FETCHED,
+    PARQUET,
+    SENTENCE,
+    VERSION,
+    other_member,
+    recorded_member,
+    saved_v1,
 )
 from tests.rule_vectors import ids, vectors
 
-EXPECTED = scenario()["expect"][0]["dataset"]
-AID_TYPE = Assumption(
-    kind="declared_default",
-    binding_ref="how:dac2aAidType",
-    text="official development assistance",
-    refs=("DAC2aAidType206",),
-)
-
-
-FETCHED = datetime(2026, 11, 13, 9, 14, 5, tzinfo=UTC)
 LATER = datetime(2026, 11, 13, 10, 0, 0, tzinfo=UTC)
 QUESTION = "Germany's \"ODA\" to Côte d'Ivoire"
 
 
-def built(*members: FetchedMember, layout: Layout = "long") -> Dataset:
-    """A complete, fresh dataset of `members`, or of the recorded member."""
-    return build_dataset(
-        members or [recorded_member()],
-        layout=layout,
-        complete=True,
-        missing=(),
-        stale=False,
-    )
+def built(*members: FetchedMember) -> Dataset:
+    """A dataset of `members`, or of the recorded member."""
+    return build_dataset(members or [recorded_member()])
 
 
 def with_retention(
@@ -106,70 +76,9 @@ def _parquet(table: pa.Table) -> bytes:
 
 
 def with_table(member: FetchedMember, table: pa.Table) -> FetchedMember:
-    """`member` holding `table`, its manifest listing the new artifact."""
+    """`member` holding `table`."""
     data = _parquet(table)
-    body = copy.deepcopy(dict(member.manifest))
-    body["artifacts"][0]["artifact_digest"] = sha256_digest(data)
-    return replace(member, manifest=body, digest=sha256_digest(data), data=data)
-
-
-def test_one_member_matches_the_recorded_expectation() -> None:
-    data = built()
-    assert len(data) == EXPECTED["rows"]
-    assert data.to_arrow().column_names == EXPECTED["columns"]
-    assert data.complete is EXPECTED["complete"]
-    assert data.missing == ()
-    (member,) = data.members
-    (expected,) = EXPECTED["members"]
-    assert member.parts == tuple(expected["parts"])
-    assert member.spec.spec_id == expected["spec_id"]
-    assert member.content_version == expected["content_version"]
-    assert member.sentence == data.sentence == expected["sentence"]
-    assert member.rendering == Rendering("parquet", False)
-
-
-def test_provenance_comes_from_the_manifest() -> None:
-    member = recorded_member()
-    body = copy.deepcopy(dict(member.manifest))
-    body["warnings"] = [
-        {"code": "coverage_below_scope", "severity": "warn", "message": "Short."}
-    ]
-    data = built(replace(member, manifest=body))
-    assert data.citation.text == manifest()["citation"]["text"]
-    assert data.sources == ("OECD Creditor Reporting System (CRS)",)
-    assert data.licence == "OECD Terms and Conditions"
-    assert [notice.code for notice in data.warnings] == ["coverage_below_scope"]
-    assert data.layout_version == str(manifest()["artifacts"][0]["rendering"]["layout"])
-    assert data.assumptions == ()
-    assert data.departures == data.requested_operations == ()
-
-
-def test_the_ref_holds_the_exact_version() -> None:
-    data = built()
-    assert data.ref is not None
-    (stored,) = DatasetRef.from_json(data.ref.to_json()).members
-    assert stored.digest == manifest()["artifacts"][0]["artifact_digest"]
-    assert stored.content_version == manifest()["content_version"]
-    assert stored.rendering == Rendering("parquet", False)
-
-
-def test_the_frame_layout_names_its_rendering() -> None:
-    member = recorded_member()
-    member.manifest["artifacts"][0]["rendering"] = {
-        "format": "parquet",
-        "bundle": False,
-        "layout": "frame",
-    }
-    data = built(member, layout="frame")
-    assert data.layout_version == "frame"
-    assert data.members[0].rendering == Rendering("parquet", False, "frame")
-
-
-def test_the_recorded_retention_reads_its_date() -> None:
-    data = built()
-    held_until = manifest()["retention"]["held_until"]
-    assert data.held_until == datetime.fromisoformat(held_until).date()
-    assert data.pinned is False
+    return replace(member, digest=sha256_digest(data), data=data)
 
 
 # The forms of `held_until` both clients read alike, and values both read as
@@ -225,9 +134,9 @@ def test_retention_is_read_from_the_members_once(
 
 
 def test_retention_absent_reads_none_and_is_not_shown() -> None:
-    body = manifest()
-    del body["retention"]
-    data = built(recorded_member(manifest=body))
+    member = recorded_member()
+    del member.manifest["retention"]
+    data = built(member)
     assert data.held_until is None
     assert data.pinned is False
     assert (data.members[0].pinned, data.members[0].held_until) == (None, None)
@@ -269,19 +178,17 @@ def test_pinned_when_every_member_is_pinned() -> None:
 
 
 def test_several_members_stack_with_a_part_column() -> None:
-    first = recorded_member(parts=("ODA disbursements", "health ODA"))
-    second = other_member()
+    first, second = recorded_member(), other_member()
     data = built(first, second)
     table = data.to_arrow()
     # The second member's `observationAbout` fills the subject slot, after the
     # recipient; the rest keep the recorded order.
-    subject = EXPECTED["columns"].index("financingRecipient_label") + 1
-    columns = list(EXPECTED["columns"])
+    subject = COLUMNS.index("financingRecipient_label") + 1
+    columns = list(COLUMNS)
     columns.insert(subject, "observationAbout")
     assert table.column_names == ["part", *columns]
     assert (
-        table.column("part").to_pylist()
-        == ["ODA disbursements; health ODA"] * 4 + ["GDP"] * 4
+        table.column("part").to_pylist() == [first.sentence] * 4 + [second.sentence] * 4
     )
     assert table.column("financingProvider").to_pylist()[4:] == [None] * 4
     assert table.column("observationAbout").to_pylist()[:4] == [None] * 4
@@ -291,7 +198,6 @@ def test_several_members_stack_with_a_part_column() -> None:
         "World Development Indicators",
     )
     assert data.licence == "OECD Terms and Conditions; CC BY 4.0"
-    assert [member.parts for member in data.members] == [first.parts, ("GDP",)]
 
 
 def _vector_member(base: FetchedMember, served: dict[str, Any]) -> FetchedMember:
@@ -306,7 +212,7 @@ def _vector_member(base: FetchedMember, served: dict[str, Any]) -> FetchedMember
     )
     member = with_table(base, table)
     member.manifest["coverage"]["rows"] = len(rows)
-    return replace(member, parts=(served["part"],) if "part" in served else ())
+    return replace(member, sentence=served.get("part", "One member."))
 
 
 @pytest.mark.parametrize("vector", vectors("reading-order"), ids=ids("reading-order"))
@@ -356,7 +262,7 @@ def test_member_boundaries_come_from_the_members_not_the_part_label(
 ) -> None:
     """Members whose label is one keep their own rows apart, and a lone member's
     `part` column sorts as any varying column, before and after a save."""
-    bases = [recorded_member(parts=("ODA",)), other_member(parts=("ODA",))]
+    bases = [recorded_member(sentence="ODA"), other_member(sentence="ODA")]
     data = built(
         *(with_table(base, table) for base, table in zip(bases, tables, strict=False))
     )
@@ -525,14 +431,9 @@ def test_the_preview_and_the_digest_keep_their_order() -> None:
     data = built(member)
     markup = data._repr_html_()
     headers = markup.split("<thead>")[1].split("</thead>")[0]
-    assert (
-        headers
-        == "<tr>"
-        + "".join(f"<th>{name}</th>" for name in EXPECTED["columns"])
-        + "</tr>"
-    )
+    assert headers == "<tr>" + "".join(f"<th>{name}</th>" for name in COLUMNS) + "</tr>"
     server_order = pq.read_table(pa.BufferReader(member.data)).column_names
-    assert server_order != EXPECTED["columns"]
+    assert server_order != COLUMNS
     assert data.members[0].digest == sha256_digest(PARQUET.read_bytes())
 
 
@@ -627,37 +528,18 @@ _MALFORMED = "contract_violation"
         pytest.param(_empty_as_served(), _MALFORMED, id="no-rows-counted-4"),
     ],
 )
-def test_an_artifact_that_is_not_a_dataset_raises_and_leaves_the_cache(
-    data: bytes, code: str
-) -> None:
-    member = recorded_member(
-        data=data, digest=sha256_digest(data), rendering=Rendering("parquet", False)
-    )
-    cache = FakeCache(files={member.digest: data})
+def test_an_artifact_that_is_not_a_dataset_raises(data: bytes, code: str) -> None:
+    member = recorded_member(data=data, digest=sha256_digest(data))
     with pytest.raises(ContractError) as caught:
-        build_dataset(
-            [member],
-            layout="long",
-            complete=True,
-            missing=(),
-            stale=False,
-            cache=cache,
-        )
+        built(member)
     assert caught.value.code == code
     assert member.digest in str(caught.value)
-    assert cache.files == {}
 
 
 def test_an_empty_artifact_whose_manifest_counts_no_rows_is_empty_and_stacks() -> None:
     data = _empty_as_served()
-    body = manifest()
-    body["coverage"]["rows"] = 0
-    empty = recorded_member(
-        data=data,
-        digest=sha256_digest(data),
-        rendering=Rendering("parquet", False),
-        manifest=body,
-    )
+    empty = recorded_member(data=data, digest=sha256_digest(data))
+    empty.manifest["coverage"]["rows"] = 0
     assert len(built(empty)) == 0
     beside = other_member()
     stacked = built(empty, beside)
@@ -674,59 +556,9 @@ def test_a_member_file_with_a_part_column_raises_only_when_members_stack() -> No
     assert caught.value.code == "contract_violation"
 
 
-def test_a_member_with_no_part_is_labelled_by_its_sentence() -> None:
-    data = built(recorded_member(), other_member())
-    assert data.to_arrow().column("part")[0].as_py() == recorded_member().sentence
-
-
-def test_departures_operations_and_assumptions_come_from_the_answer_parts() -> None:
-    (part,) = parse_parts(load("search-1.json"))
-    assert isinstance(part, DefinitePart)
-    departure = Departure(code="closest_match", text="The closest reading.")
-    operation = RequestedOperation(verb="rank", phrase="top 5 donors")
-    asked = DefinitePart(
-        status=part.status,
-        spec=part.spec,
-        departures=(departure,),
-        operations=(operation, operation),
-        assumptions=(AID_TYPE, AID_TYPE),
-    )
-    data = built(recorded_member(answer_parts=(asked,)))
-    assert data.departures == (departure,)
-    assert data.requested_operations == (operation,)
-    assert data.assumptions == (AID_TYPE,)
-
-
-def test_a_manifest_without_the_artifact_is_refused() -> None:
-    member = recorded_member()
-    member.manifest["artifacts"] = member.manifest["artifacts"][1:]
-    with pytest.raises(ContractError) as caught:
-        built(member)
-    assert caught.value.code == "contract_violation"
-
-
-@pytest.mark.parametrize(
-    "rendering",
-    [
-        Rendering("parquet", False),
-        Rendering("parquet", False, without_party_totals=True),
-    ],
-)
-def test_a_ref_member_the_manifest_does_not_list_takes_the_refs_rendering(
-    rendering: Rendering,
-) -> None:
-    member = recorded_member(rendering=rendering)
-    member.manifest["artifacts"] = member.manifest["artifacts"][1:]
-    data = built(member)
-    assert data.layout_version == "long"
-    assert data.members[0].rendering == rendering
-
-
-def test_the_frame_layout_refuses_several_members() -> None:
-    with pytest.raises(ValueError, match="one member"):
-        built(recorded_member(), other_member(), layout="frame")
+def test_a_dataset_needs_a_member() -> None:
     with pytest.raises(ValueError, match="at least one"):
-        build_dataset([], layout="long", complete=True, missing=(), stale=False)
+        build_dataset([])
 
 
 def test_to_arrow_carries_the_provenance() -> None:
@@ -744,25 +576,18 @@ def test_pandas_gets_the_provenance_in_attrs() -> None:
     pytest.importorskip("pandas")
     frame = built().to_pandas()
     assert len(frame) == 4
-    assert frame.attrs["sentence"] == EXPECTED["members"][0]["sentence"]
+    assert frame.attrs["sentence"] == SENTENCE
     assert frame.attrs["sources"] == ["OECD Creditor Reporting System (CRS)"]
     assert (frame.attrs["complete"], frame.attrs["missing"]) == (True, [])
 
 
 def test_pandas_attrs_carry_the_parts_a_partial_fetch_left_out() -> None:
     pytest.importorskip("pandas")
-    gaps = _gaps()
-    data = build_dataset(
-        [recorded_member()],
-        layout="long",
-        complete=False,
-        missing=gaps,
-        stale=False,
-    )
+    data = _saved()
     attrs = data.to_pandas().attrs
     assert attrs["complete"] is False
     assert attrs["missing"] == [
-        {"kind": gap.kind, "message": gap.message} for gap in gaps
+        {"kind": gap.kind, "message": gap.message} for gap in data.missing
     ]
 
 
@@ -770,7 +595,7 @@ def test_polars_gets_the_table() -> None:
     polars = pytest.importorskip("polars")
     frame = built().to_polars()
     assert isinstance(frame, polars.DataFrame)
-    assert frame.columns == EXPECTED["columns"]
+    assert frame.columns == COLUMNS
 
 
 @pytest.mark.parametrize(
@@ -798,7 +623,7 @@ def test_pandas_reads_the_arrow_stream() -> None:
     if not hasattr(pandas.DataFrame, "from_arrow"):
         pytest.skip("this pandas has no DataFrame.from_arrow")
     frame = pandas.DataFrame.from_arrow(built())
-    assert list(frame.columns) == EXPECTED["columns"]
+    assert list(frame.columns) == COLUMNS
     assert len(frame) == 4
 
 
@@ -821,7 +646,7 @@ def test_reading_a_dataset_as_rows_or_columns_names_the_conversions(
 def test_polars_reads_the_arrow_stream() -> None:
     polars = pytest.importorskip("polars")
     frame = polars.DataFrame(built())
-    assert frame.columns == EXPECTED["columns"]
+    assert frame.columns == COLUMNS
     assert frame.height == 4
 
 
@@ -832,18 +657,13 @@ def test_duckdb_reads_the_arrow_stream() -> None:
 
 
 def test_a_dataset_pickles() -> None:
-    data = build_dataset(
-        [recorded_member(parts=("ODA",)), other_member()],
-        layout="long",
-        complete=False,
-        missing=_gaps(),
-        stale=True,
-    )
+    data = _saved()
     loaded = pickle.loads(pickle.dumps(data))
     _assert_same(loaded, data)
 
 
 def test_save_then_load_returns_an_equal_dataset(tmp_path: Path) -> None:
+    """The file an earlier client saved, loaded and saved again, keeps format 1."""
     data = _saved()
     path = tmp_path / "saved.parquet"
     data.save(path)
@@ -861,7 +681,6 @@ def test_save_then_load_returns_an_equal_dataset(tmp_path: Path) -> None:
     for loaded in (load_saved(path), load_saved(data.to_bytes())):
         _assert_same(loaded, data)
         assert (loaded.fetched_at, loaded.question) == (FETCHED, QUESTION)
-        assert loaded.from_cache is False
 
 
 def test_save_streams_to_pyarrow_without_building_the_bytes(
@@ -883,8 +702,7 @@ def _no_bytes(_: object) -> bytes:
 def test_a_file_saved_without_question_or_fetch_time_loads_them_as_unknown(
     tmp_path: Path,
 ) -> None:
-    data = built()
-    assert (data.question, data.fetched_at, data.from_cache) == (None, None, False)
+    data = replace(built(), fetched_at=None)
     path = tmp_path / "saved.parquet"
     data.save(path)
     stored = pq.read_metadata(path).metadata
@@ -892,68 +710,6 @@ def test_a_file_saved_without_question_or_fetch_time_loads_them_as_unknown(
     assert b"dfo.fetched_at" not in stored
     loaded = load_saved(path)
     assert (loaded.question, loaded.fetched_at) == (None, None)
-
-
-@pytest.mark.parametrize(
-    ("times", "cached", "fetched_at", "from_cache"),
-    [
-        ((LATER, FETCHED), (False, False), FETCHED, False),
-        ((LATER, None), (False, True), None, True),
-        ((FETCHED,), (True,), FETCHED, True),
-    ],
-    ids=["earliest", "one-unknown", "one-cached"],
-)
-def test_a_dataset_holds_its_earliest_fetch_time_and_any_cache_hit(
-    times: tuple[datetime | None, ...],
-    cached: tuple[bool, ...],
-    fetched_at: datetime | None,
-    *,
-    from_cache: bool,
-) -> None:
-    members = [recorded_member(parts=("ODA",)), other_member()][: len(times)]
-    data = built(
-        *(
-            replace(member, fetched_at=time, from_cache=hit)
-            for member, time, hit in zip(members, times, cached, strict=True)
-        )
-    )
-    assert (data.fetched_at, data.from_cache) == (fetched_at, from_cache)
-
-
-@pytest.mark.parametrize(
-    ("fetched_at", "from_cache", "stale", "line"),
-    [
-        (FETCHED, False, False, None),
-        (
-            FETCHED,
-            True,
-            False,
-            "Cached: read from the cache, fetched 13 November 2026 09:14 UTC",
-        ),
-        (None, True, False, "Cached: read from the cache, fetch time unknown"),
-        (
-            FETCHED,
-            True,
-            True,
-            "Stale: read from the cache without asking for a newer version, "
-            "fetched 13 November 2026 09:14 UTC",
-        ),
-    ],
-    ids=["fresh", "cached", "cached-unknown", "offline"],
-)
-def test_the_repr_says_when_the_data_came_from_the_cache(
-    fetched_at: datetime | None, *, from_cache: bool, stale: bool, line: str | None
-) -> None:
-    member = replace(recorded_member(), fetched_at=fetched_at, from_cache=from_cache)
-    data = build_dataset(
-        [member], layout="long", complete=True, missing=(), stale=stale
-    )
-    cached = [
-        text.strip()
-        for text in repr(data).splitlines()
-        if text.strip().startswith(("Cached:", "Stale:"))
-    ]
-    assert cached == ([] if line is None else [line])
 
 
 def test_load_refuses_bytes_that_are_not_a_parquet_file() -> None:
@@ -996,39 +752,22 @@ def test_a_saved_file_of_another_format_version_is_refused(
     assert caught.value.pointer == "/dfo.format_version"
 
 
-def _derived(name: str = "chain") -> Dataset:
-    """The derived dataset of a recorded analysis: aid per person, then its
-    growth, which dropped three series over its two steps."""
-    member = _derived_member(name)
-    data = (DATA / f"analysis-{name}-frame.parquet").read_bytes()
-    return derived_dataset(member, load(f"analysis-{name}-manifest.json"), data)
+def _derived() -> Dataset:
+    """A saved analysis: aid per person, then its growth, which dropped three
+    series over its two steps."""
+    return saved_v1("derived")
 
 
-def _derived_member(name: str = "chain") -> DerivedRefMember:
-    ready = load(f"analysis-{name}-ready.json")
-    (member,) = DatasetRef.from_json(json.dumps(ready["ref"])).members
-    assert isinstance(member, DerivedRefMember)
-    return member
-
-
-def test_a_derived_dataset_reads_the_left_out_series_the_manifest_serves() -> None:
+def test_a_saved_derived_dataset_holds_the_series_its_steps_left_out() -> None:
     data = _derived()
-    served = load("analysis-chain-manifest.json")["left_out"]
     assert [
-        (s.step.verb, s.step.node, s.side, s.reason, s.rows, dict(s.coordinates))
-        for s in data.left_out
+        (s.step.verb, s.step.node, s.side, s.reason, s.rows) for s in data.left_out
     ] == [
-        (
-            row["step"]["verb"],
-            row["step"]["node"],
-            row["side"],
-            row["reason"],
-            row["rows"],
-            row["coordinates"],
-        )
-        for row in served
+        ("growth", 0, "data", "endpoint_missing", 1),
+        ("quotient_of", 1, "data", "unmatched_key", 2),
+        ("quotient_of", 1, "data", "period_unmatched", 1),
     ]
-    assert data.ref == DatasetRef((_derived_member(),))
+    assert data.left_out[0].coordinates["financingRecipient"] == "country/NGA"
     assert (data.held_until, data.pinned, data.layout_version) == (
         date(2026, 11, 27),
         False,
@@ -1037,7 +776,7 @@ def test_a_derived_dataset_reads_the_left_out_series_the_manifest_serves() -> No
 
 
 def test_a_derived_dataset_prints_its_steps_period_and_left_out_series() -> None:
-    chain, ranked = _derived(), _derived("rank")
+    chain, ranked = _derived(), saved_v1("rank")
     assert repr(chain).splitlines()[1:] == [
         "  Derived: quotient_of by financingRecipient, then growth by "
         "financingRecipient, from 2 readings",
@@ -1046,7 +785,8 @@ def test_a_derived_dataset_prints_its_steps_period_and_left_out_series() -> None
         "November 2026, not pinned",
         # A frame holds time_period as text, which a filter on 2022 would miss.
         '  Rows: 1, time_period as text, such as "2022" or "2021/2022"',
-        "  Keep: data.save(path) · newest later: dfo.fetch(data.ref, latest=True)>",
+        # No fetch reads the ref of a frame DFO computed.
+        "  Keep: data.save(path)>",
     ]
     assert repr(ranked).splitlines()[1:3] == [
         "  Derived: rank by financingRecipient, limit 2, from 1 reading",
@@ -1055,10 +795,8 @@ def test_a_derived_dataset_prints_its_steps_period_and_left_out_series() -> None
 
 
 def _partitioned() -> Dataset:
-    """The rank dataset with its step split per destination."""
-    data = _derived("rank")
-    (step,) = data._steps
-    return replace(data, _steps=(replace(step, per=("destination",)),))
+    """A saved ranking split per destination."""
+    return saved_v1("rank-per")
 
 
 def test_a_ranking_split_per_column_prints_its_per() -> None:
@@ -1066,62 +804,6 @@ def test_a_ranking_split_per_column_prints_its_per() -> None:
         "  Derived: rank by financingRecipient per destination, limit 2, from 1 reading"
         in repr(_partitioned()).splitlines()
     )
-
-
-def test_a_served_rank_reads_its_partition_by_into_per() -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    parameters = manifest["recipe"]["tree"]["op_spec"]["parameters"]
-    parameters["partition_by"] = ["destination", "time_period"]
-    member = _derived_member("rank")
-    data = (DATA / "analysis-rank-frame.parquet").read_bytes()
-    (step,) = derived_dataset(member, manifest, data)._steps
-    assert step.per == ("destination", "time_period")
-
-
-@pytest.mark.parametrize(
-    "partition_by",
-    ["financingProvider", ["financingProvider", 7], [], ["a", "a"]],
-    ids=["string", "mixed-array", "empty-array", "repeated"],
-)
-def test_a_served_rank_with_a_malformed_partition_by_is_refused(
-    partition_by: object,
-) -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    manifest["recipe"]["tree"]["op_spec"]["parameters"]["partition_by"] = partition_by
-    with pytest.raises(ContractError) as caught:
-        derived_dataset(
-            _derived_member("rank"),
-            manifest,
-            (DATA / "analysis-rank-frame.parquet").read_bytes(),
-        )
-    assert caught.value.code == "contract_violation"
-
-
-def test_a_served_rank_without_partition_by_prints_a_global_rank() -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    manifest["recipe"]["tree"]["op_spec"]["parameters"].pop("partition_by", None)
-    data = derived_dataset(
-        _derived_member("rank"),
-        manifest,
-        (DATA / "analysis-rank-frame.parquet").read_bytes(),
-    )
-    assert (
-        "  Derived: rank by financingRecipient, limit 2, from 1 reading"
-        in repr(data).splitlines()
-    )
-
-
-def test_a_derived_dataset_prints_the_statvars_it_summed_before_its_period() -> None:
-    summed = replace(
-        _derived("rank"), stat_vars_summed=(SummedReading("spec_a", "cv_a", 1598),)
-    )
-    lines = repr(summed).splitlines()
-    end = next(i for i, line in enumerate(lines) if line.startswith("  Version:"))
-    assert lines[1:end] == [
-        "  Derived: rank by financingRecipient, limit 2, from 1 reading",
-        "  Summed: 1,598 StatVars",
-        "  Period: 2022, the newest year at least half the series hold",
-    ]
 
 
 @pytest.mark.parametrize(
@@ -1147,7 +829,7 @@ def test_the_period_line_counts_back_from_the_newest_year(
     resolved = tuple(
         ResolvedPeriod("latest", offset, "half1", period) for offset, period in periods
     )
-    data = _derived("rank")
+    data = saved_v1("rank")
     (member,) = data.members
     assert isinstance(member, DerivedMember)
     changed = replace(data, members=(replace(member, resolved_periods=resolved),))
@@ -1180,10 +862,9 @@ def test_a_derived_dataset_saves_its_ref_left_out_series_and_steps(
     # A client that reads format 1 alone refuses the file as a later format.
     assert stored[b"dfo.format_version"] == b"2"
     assert json.loads(stored[b"dfo.ref"])["format_version"] == 2
-    assert json.loads(stored[b"dfo.left_out"]) == {
-        "series": load("analysis-chain-manifest.json")["left_out"],
-        "complete": complete,
-    }
+    first = pq.read_metadata(DATA / "saved-v1-derived.parquet").metadata
+    left_out = json.loads(first[b"dfo.left_out"])
+    assert json.loads(stored[b"dfo.left_out"]) == {**left_out, "complete": complete}
     loaded = load_saved(path)
     _assert_same(loaded, data)
     assert repr(loaded) == repr(data)
@@ -1206,16 +887,6 @@ def test_a_partitioned_ranking_saves_format_3_and_loads_back(tmp_path: Path) -> 
     loaded = load_saved(path)
     assert loaded._steps == data._steps
     _assert_same(loaded, data)
-
-
-def test_a_derived_dataset_without_per_saves_format_2_steps(tmp_path: Path) -> None:
-    path = tmp_path / "derived.parquet"
-    _derived("rank").save(path)
-    stored = pq.read_metadata(path).metadata
-    assert stored[b"dfo.format_version"] == b"2"
-    assert json.loads(stored[b"dfo.steps"]) == [
-        {"verb": "rank", "by": ["financingRecipient"], "limit": 2}
-    ]
 
 
 @pytest.mark.parametrize(
@@ -1242,7 +913,7 @@ def test_a_per_the_format_does_not_allow_is_refused(
 ) -> None:
     path = tmp_path / "derived.parquet"
     # Format 2 refuses any per; format 3 refuses a per that breaks its rule.
-    (_derived("rank") if per == ["destination"] else _partitioned()).save(path)
+    (saved_v1("rank") if per == ["destination"] else _partitioned()).save(path)
     table = pq.read_table(path)
     steps = [{"verb": "rank", "by": ["financingRecipient"], "limit": 2, "per": per}]
     metadata = {**table.schema.metadata, b"dfo.steps": json.dumps(steps).encode()}
@@ -1273,82 +944,18 @@ def test_a_step_is_checked_in_key_order_so_both_clients_give_one_pointer(
     assert caught.value.pointer == "/dfo.steps/0/verb"
 
 
-_ROLES = {"financingProvider": "origin", "financingRecipient": "destination"}
-
-
-@pytest.mark.parametrize(
-    ("partition_by", "roles"),
-    [
-        (["financingProvider"], {"financingProvider": "origin"}),
-        (["financingProvider", "time_period"], {"financingProvider": "origin"}),
-    ],
-    ids=["one-column", "two-columns"],
-)
-def test_a_written_format_3_file_always_loads_back(
-    tmp_path: Path, partition_by: list[str], roles: dict[str, str]
-) -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    manifest["recipe"]["tree"]["op_spec"]["parameters"]["partition_by"] = partition_by
-    data = derived_dataset(
-        _derived_member("rank"),
-        manifest,
-        (DATA / "analysis-rank-frame.parquet").read_bytes(),
-        roles=roles,
-    )
-    path = tmp_path / "derived.parquet"
-    data.save(path)
-    assert load_saved(path)._steps == data._steps
-
-
-@pytest.mark.parametrize(
-    "partition_by",
-    [["financingRecipient"], ["financingProvider", "financingProvider"], [""]],
-    ids=["names-by", "repeated", "empty-column"],
-)
-def test_a_tree_whose_per_a_saved_file_could_not_hold_is_refused_at_build(
-    partition_by: list[str],
-) -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    manifest["recipe"]["tree"]["op_spec"]["parameters"]["partition_by"] = partition_by
-    with pytest.raises(ContractError) as caught:
-        derived_dataset(
-            _derived_member("rank"),
-            manifest,
-            (DATA / "analysis-rank-frame.parquet").read_bytes(),
-        )
-    assert caught.value.code == "contract_violation"
-
-
-def test_two_columns_called_by_one_role_give_a_per_that_names_by() -> None:
-    manifest = copy.deepcopy(load("analysis-rank-manifest.json"))
-    manifest["recipe"]["tree"]["op_spec"]["parameters"]["partition_by"] = [
-        "financingProvider"
-    ]
-    with pytest.raises(ContractError) as caught:
-        derived_dataset(
-            _derived_member("rank"),
-            manifest,
-            (DATA / "analysis-rank-frame.parquet").read_bytes(),
-            roles={
-                "financingProvider": "destination",
-                "financingRecipient": "destination",
-            },
-        )
-    assert caught.value.code == "contract_violation"
-
-
 def test_a_saved_derived_dataset_keeps_its_roots_groupby(tmp_path: Path) -> None:
-    member = _derived_member()
+    data = _derived()
+    (member,) = data.members
+    assert isinstance(member, DerivedMember)
     groupby = Groupby(by=("time_period",), op="sum")
-    grouped = replace(member, roots=(replace(member.roots[0], groupby=groupby),))
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    manifest = load("analysis-chain-manifest.json")
+    roots = (replace(member.roots[0], groupby=groupby), *member.roots[1:])
     path = tmp_path / "derived.parquet"
-    derived_dataset(grouped, manifest, data).save(path)
+    replace(data, members=(replace(member, roots=roots),)).save(path)
     (loaded,) = load_saved(path).ref.members
     assert isinstance(loaded, DerivedRefMember)
     assert loaded.roots[0].groupby == groupby
-    assert loaded.roots == grouped.roots
+    assert loaded.roots == roots
 
 
 @pytest.mark.parametrize(
@@ -1407,60 +1014,6 @@ def test_a_damaged_derived_key_raises_format_error(
     assert (caught.value.reason, caught.value.pointer) == ("format_invalid", pointer)
 
 
-@pytest.mark.parametrize(
-    ("change", "pointer"),
-    [
-        ({"content_version": "ocv_" + "0" * 32}, None),
-        ({"left_out": {}}, "/left_out"),
-        ({"left_out": [{"step": {}}]}, "/left_out/0/coordinates"),
-        (
-            {
-                "left_out": [
-                    {
-                        "coordinates": {},
-                        "step": {"verb": "growth", "node": "0"},
-                        "side": "data",
-                        "reason": "endpoint_missing",
-                        "rows": 1,
-                    }
-                ]
-            },
-            "/left_out/0/step/node",
-        ),
-        ({"left_out_complete": None}, "/left_out_complete"),
-    ],
-    ids=[
-        "another-frame",
-        "left-out-not-a-list",
-        "series-damaged",
-        "node-mistyped",
-        "complete-null",
-    ],
-)
-def test_a_derived_manifest_the_client_cannot_read_raises_contract_error(
-    change: dict[str, Any], pointer: str | None
-) -> None:
-    manifest_body = {**load("analysis-chain-manifest.json"), **change}
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    with pytest.raises(ContractError) as caught:
-        derived_dataset(_derived_member(), manifest_body, data)
-    assert caught.value.code == "contract_violation"
-    assert getattr(caught.value, "pointer", None) == pointer
-
-
-def test_a_derived_manifest_s_added_left_out_keys_are_ignored() -> None:
-    manifest_body = load("analysis-chain-manifest.json")
-    added = copy.deepcopy(manifest_body)
-    for series in added["left_out"]:
-        series["unit"] = "USDollar"
-        series["step"]["op_id"] = "op_1"
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    assert (
-        derived_dataset(_derived_member(), added, data).left_out
-        == derived_dataset(_derived_member(), manifest_body, data).left_out
-    )
-
-
 def test_left_out_series_hash_alike_whatever_the_coordinate_order() -> None:
     def series(coordinates: dict[str, str]) -> LeftOutSeries:
         return LeftOutSeries(
@@ -1471,138 +1024,6 @@ def test_left_out_series_hash_alike_whatever_the_coordinate_order() -> None:
     second = series({"destination": "country/NGA", "origin": "country/DEU"})
     assert first == second
     assert len({first, second}) == 1
-
-
-def test_a_compare_lists_its_primary_input_s_steps_first() -> None:
-    def step(verb: str, parameters: dict[str, Any], **inputs: Any) -> dict[str, Any]:
-        return {"op_spec": {"verb": verb, "parameters": parameters}, "inputs": inputs}
-
-    tree = step(
-        "compare",
-        {},
-        # Compare reads `data`, its primary input, as the right frame.
-        frame_ref=step("rank", {"rank_by": ["financingSource"], "limit": 5}),
-        right_frame_ref=step("growth", {"entity_by": ["financingSource"]}),
-    )
-    manifest_body = {**load("analysis-chain-manifest.json"), "recipe": {"tree": tree}}
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    dataset = derived_dataset(_derived_member(), manifest_body, data)
-    assert [step.verb for step in dataset._steps] == ["growth", "rank", "compare"]
-
-
-# A kept series whose unit is an object, as a frame in constant prices holds it.
-_KEPT_IN = [
-    {
-        "series": {
-            "measurementMethod": None,
-            "stat_var": "dfo/grossOdaDisbursements",
-            "unit": {"base_year": 2021, "currency": "USD", "prices": "constant"},
-        },
-        "time_periods": ["2020", "2021"],
-    }
-]
-_ROOT_TOTALS = [
-    {"role": "financingProvider", "entities": ["GroupOfSeven"], "provenance": "p/A"},
-    {"role": "observationAbout", "entities": ["World"], "kept_in": _KEPT_IN},
-]
-
-
-def _kept_in(entry: PartyTotalsLeftOut) -> list[dict[str, Any]]:
-    return [
-        {"series": dict(kept.series), "time_periods": list(kept.time_periods)}
-        for kept in entry.kept_in
-    ]
-
-
-@pytest.mark.parametrize(
-    ("first", "second", "expected"),
-    [
-        (_ROOT_TOTALS, None, [(0, 0), (0, 1)]),
-        ([_ROOT_TOTALS[0]], [_ROOT_TOTALS[1]], [(0, 0), (1, 1)]),
-        (None, None, []),
-        ({"role": "x"}, [[], _ROOT_TOTALS[0]], [(1, 0)]),
-    ],
-    ids=["one-root", "each-root", "older-server", "malformed-entries-dropped"],
-)
-def test_a_derived_dataset_reports_its_roots_party_totals(
-    tmp_path: Path,
-    first: object,
-    second: object,
-    expected: list[tuple[int, int]],
-) -> None:
-    manifest_body = copy.deepcopy(load("analysis-chain-manifest.json"))
-    for root, served in zip(manifest_body["roots"], (first, second), strict=True):
-        if served is not None:
-            root["party_totals_left_out"] = served
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    member = _derived_member()
-    dataset = derived_dataset(member, manifest_body, data)
-    assert [
-        (entry.spec_id, entry.role, _kept_in(entry), entry.role_key)
-        for entry in dataset.party_totals_left_out
-    ] == [
-        (
-            member.roots[root].spec_id,
-            _ROOT_TOTALS[index]["role"],
-            _ROOT_TOTALS[index].get("kept_in", []),
-            ("origin", None)[index],
-        )
-        for root, index in expected
-    ]
-    lines = [line for line in repr(dataset).splitlines() if "Party totals" in line]
-    if expected:
-        assert lines[0].startswith("  Party totals left out of the readings: ")
-    else:
-        assert lines == []
-    path = tmp_path / "derived.parquet"
-    dataset.save(path)
-    assert load_saved(path).party_totals_left_out == dataset.party_totals_left_out
-    assert "party_totals_left_out" not in json.dumps(
-        json.loads(pq.read_metadata(path).metadata[b"dfo.ref"])
-    )
-
-
-@pytest.mark.parametrize(
-    "unmatched",
-    [None, "content_version", "spec_id"],
-    ids=["reversed", "reversed-beside-unmatched", "reversed-beside-list-spec-id"],
-)
-def test_a_derived_dataset_orders_root_party_totals_by_the_ref_s_roots(
-    tmp_path: Path, unmatched: str | None
-) -> None:
-    manifest_body = copy.deepcopy(load("analysis-chain-manifest.json"))
-    for root, served in zip(manifest_body["roots"], _ROOT_TOTALS, strict=True):
-        root["party_totals_left_out"] = [served]
-    manifest_body["roots"].reverse()
-    if unmatched is not None:
-        first = manifest_body["roots"][0]
-        changed = (
-            "cv_" + "4" * 32 if unmatched == "content_version" else [first["spec_id"]]
-        )
-        manifest_body["roots"].insert(0, {**first, unmatched: changed})
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    member = _derived_member()
-    dataset = derived_dataset(member, manifest_body, data)
-    assert [(entry.spec_id, entry.role) for entry in dataset.party_totals_left_out] == [
-        (root.spec_id, served["role"])
-        for root, served in zip(member.roots, _ROOT_TOTALS, strict=True)
-    ]
-    path = tmp_path / "derived.parquet"
-    dataset.save(path)
-    assert load_saved(path).party_totals_left_out == dataset.party_totals_left_out
-
-
-def test_a_manifest_without_left_out_reads_as_none_left_out() -> None:
-    manifest_body = {
-        **load("analysis-chain-manifest.json"),
-        "left_out": None,
-        "left_out_complete": None,
-        "recipe": None,
-    }
-    data = (DATA / "analysis-chain-frame.parquet").read_bytes()
-    dataset = derived_dataset(_derived_member(), manifest_body, data)
-    assert dataset.left_out == ()
-    assert "  Derived: from 2 readings" in repr(dataset).splitlines()
 
 
 # The keys the 0.1.0 loader requires in `dfo.dataset` and refuses beyond.
@@ -1622,71 +1043,62 @@ DATASET_KEYS_0_1_0 = {
 }
 
 
-def test_a_fetch_that_left_party_totals_out_names_them_and_saves_them(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    record = SCENARIOS["fetch-spec-party-totals-left-out"]
-    exchanges = Exchanges(record, BASE_URLS["api-path"])
-    clock = Clock(Pollers(monkeypatch).poll_waits)
-    client = _client("sync", BASE_URLS["api-path"], exchanges, clock)
-    (step,) = record["call"]
-    data = _run(step, client, None, None)
-    (served,) = record["exchanges"][0]["response"]["json"]["trace"][
-        "party_totals_left_out"
-    ]
-    assert isinstance(served["provenance"], str)
-    assert data.party_totals_left_out == (
-        PartyTotalsLeftOut(
-            spec_id=data.members[0].spec.spec_id,
-            role="financingProvider",
-            entities=tuple(served["entities"]),
-            provenance=served["provenance"],
+@pytest.mark.parametrize(
+    ("entry", "role_key", "saved"),
+    [
+        ({"provenance": "provenance/OECD_DAC2a"}, "destination", {"provenance"}),
+        ({"provenance": None}, "destination", {"provenance"}),
+        ({"every_provenance": True}, "destination", set()),
+        (
+            {
+                "role": "observationAbout",
+                # A unit that is an object, as a frame in constant prices holds it.
+                "kept_in": (
+                    KeptSeries(
+                        {
+                            "measurementMethod": None,
+                            "stat_var": "dfo/grossOdaDisbursements",
+                            "unit": {"base_year": 2021, "currency": "USD"},
+                        },
+                        ("2020", "2021"),
+                    ),
+                ),
+            },
+            None,
+            {"provenance", "kept_in"},
         ),
+    ],
+    ids=["named", "rows-without-provenance", "every-provenance", "kept-in"],
+)
+@pytest.mark.parametrize("name", ["answer", "derived"])
+def test_party_totals_left_out_are_named_and_kept_through_save_and_load(
+    tmp_path: Path, name: str, entry: dict[str, Any], role_key: str, saved: set[str]
+) -> None:
+    data = saved_v1(name)
+    (member, *_) = data.members
+    spec_id = member.roots[0].spec_id if name == "derived" else member.spec.spec_id
+    totals = PartyTotalsLeftOut(
+        **{
+            "spec_id": spec_id,
+            "role": "financingRecipient",
+            "entities": ("AfricaTotal", "World"),
+            **entry,
+        }
     )
-    count = len(served["entities"])
-    assert (
-        f"  Party totals left out: {count} on financingProvider (origin) · "
-        "data.party_totals_left_out"
-    ) in repr(data).splitlines()
+    assert totals.role_key == role_key
+    data = replace(data, party_totals_left_out=(totals,))
+    (line,) = [text for text in repr(data).splitlines() if "Party totals" in text]
+    lead = "  Party totals left out" + (" of the readings" * (name == "derived"))
+    assert line.startswith(f"{lead}: 2 on {totals.role}")
 
     path = tmp_path / "saved.parquet"
     data.save(path)
     stored = pq.read_metadata(path).metadata
     assert set(json.loads(stored[b"dfo.dataset"])) == DATASET_KEYS_0_1_0
-    assert b"dfo.party_totals_left_out" in stored
-    _assert_same(load_saved(path), data)
-
-
-@pytest.mark.parametrize(
-    ("served", "provenance", "every"),
-    [
-        ({"provenance": "provenance/OECD_DAC2a"}, "provenance/OECD_DAC2a", False),
-        ({"provenance": None}, None, False),
-        ({}, None, True),
-        (
-            {"provenance": "provenance/OECD_DAC2a", "kept_in": _KEPT_IN},
-            "provenance/OECD_DAC2a",
-            False,
-        ),
-    ],
-    ids=["named", "rows-without-provenance", "every-provenance", "kept-in"],
-)
-def test_party_totals_keep_the_provenance_through_save_and_load(
-    tmp_path: Path, served: dict[str, Any], provenance: str | None, *, every: bool
-) -> None:
-    body = manifest()
-    entry = {"role": "financingRecipient", "entities": ["AfricaTotal"], **served}
-    body["trace"] = {"party_totals_left_out": [entry], "other": 1}
-    data = built(recorded_member(manifest=body))
-    (read,) = data.party_totals_left_out
-    assert (read.provenance, read.every_provenance) == (provenance, every)
-    assert _kept_in(read) == served.get("kept_in", [])
-    assert read.role_key == "destination"
-    path = tmp_path / "saved.parquet"
-    data.save(path)
-    saved = json.loads(pq.read_metadata(path).metadata[b"dfo.party_totals_left_out"])
-    assert saved[0].get("kept_in") == served.get("kept_in")
-    assert load_saved(path).party_totals_left_out == data.party_totals_left_out
+    (written,) = json.loads(stored[b"dfo.party_totals_left_out"])
+    assert set(written) == {"spec_id", "role", "entities", *saved}
+    assert b"party_totals_left_out" not in stored[b"dfo.ref"]
+    assert load_saved(path).party_totals_left_out == (totals,)
 
 
 def test_a_dataset_without_party_totals_left_out_saves_no_key(tmp_path: Path) -> None:
@@ -1698,144 +1110,10 @@ def test_a_dataset_without_party_totals_left_out_saves_no_key(tmp_path: Path) ->
     assert b"dfo.party_totals_left_out" not in pq.read_metadata(path).metadata
 
 
-_TOTALS = {"role": "financingProvider", "entities": ["DACWorldBank"]}
-
-
-def _with_kept_in(*items: object) -> dict[str, Any]:
-    """A trace of one `_TOTALS` entry with `kept_in` holding `items`."""
-    return {"party_totals_left_out": [{**_TOTALS, "kept_in": list(items)}]}
-
-
-def _kept(unit: object, *periods: str) -> dict[str, Any]:
-    """A kept series of one `unit` cell in `periods`, `1968` by default."""
-    return {"series": {"unit": unit}, "time_periods": list(periods or ["1968"])}
-
-
-@pytest.mark.parametrize(
-    ("trace", "expected"),
-    [
-        ([], 0),
-        ({"party_totals_left_out": {}}, 0),
-        ({"party_totals_left_out": [[]]}, 0),
-        ({"party_totals_left_out": [{"entities": []}]}, 0),
-        ({"party_totals_left_out": [{"role": "financingProvider"}]}, 0),
-        (
-            {"party_totals_left_out": [{"role": "financingProvider", "entities": [1]}]},
-            0,
-        ),
-        (
-            {
-                "party_totals_left_out": [
-                    {"role": "financingProvider", "entities": [], "provenance": 2}
-                ]
-            },
-            0,
-        ),
-        ({"party_totals_left_out": [[], _TOTALS, {"role": 1, "entities": []}]}, 1),
-        ({"party_totals_left_out": [{**_TOTALS, "role": ""}]}, 0),
-        ({"party_totals_left_out": [{**_TOTALS, "entities": ["G7", ""]}]}, 0),
-        ({"party_totals_left_out": [{**_TOTALS, "kept_in": {}}]}, 0),
-        (_with_kept_in(), 0),
-        (_with_kept_in([]), 0),
-        (_with_kept_in({**_kept("USD"), "rows": 2}), 0),
-        (_with_kept_in({**_kept("USD"), "series": []}), 0),
-        (_with_kept_in(_kept(2)), 0),
-        (_with_kept_in(_kept("USD") | {"time_periods": []}), 0),
-        (_with_kept_in(_kept("USD") | {"time_periods": [1968]}), 0),
-        (_with_kept_in(_kept("USD", "")), 0),
-        (_with_kept_in(_kept("USD", "2", "1")), 0),
-        (_with_kept_in(_kept("USD", "1", "1")), 0),
-        (_with_kept_in(_kept({"currency": "USD"}), _kept("USD")), 0),
-        (_with_kept_in(_kept("USD"), _kept(None)), 0),
-        (_with_kept_in(_kept({"b": 1}), _kept({"a": 2})), 0),
-        (_with_kept_in(_kept("USD"), _kept("USD", "1969")), 0),
-        (_with_kept_in(_kept(None), _kept("EUR"), _kept("USD"), _kept({"a": 2})), 1),
-        (
-            _with_kept_in(
-                {"series": {"a": "x", "b": "z"}, "time_periods": ["1"]},
-                {"series": {"a": "y", "b": "a"}, "time_periods": ["1"]},
-            ),
-            1,
-        ),
-        (
-            {
-                "party_totals_left_out": [
-                    _TOTALS,
-                    {**_TOTALS, "kept_in": [_kept("USD")]},
-                    {**_TOTALS, "kept_in": [_kept("USD")]},
-                ]
-            },
-            3,
-        ),
-    ],
-    ids=[
-        "trace-not-object",
-        "list-not-array",
-        "entry-not-object",
-        "role-missing",
-        "entities-missing",
-        "entity-not-text",
-        "provenance-not-text",
-        "good-entry-beside-bad-ones",
-        "role-empty",
-        "entity-empty",
-        "kept-in-not-array",
-        "kept-in-empty",
-        "kept-item-not-object",
-        "kept-item-extra-key",
-        "kept-series-not-object",
-        "kept-cell-a-number",
-        "kept-periods-empty",
-        "kept-period-not-text",
-        "kept-period-empty",
-        "kept-periods-unsorted",
-        "kept-period-repeated",
-        "kept-object-before-string",
-        "kept-string-before-null",
-        "kept-objects-out-of-jcs-order",
-        "kept-series-repeated",
-        "kept-in-contract-order",
-        "kept-in-ordered-by-first-column",
-        "entries-sharing-role-and-provenance-kept-apart",
-    ],
-)
-def test_a_malformed_party_totals_trace_reads_leniently(
-    trace: object, expected: int
-) -> None:
-    body = manifest()
-    body["trace"] = trace
-    data = built(recorded_member(manifest=body))
-    assert [entry.role for entry in data.party_totals_left_out] == [
-        "financingProvider"
-    ] * expected
-
-
 def _saved() -> Dataset:
-    """A dataset of two members and two gaps, with every provenance member filled."""
-    (part,) = parse_parts(load("search-1.json"))
-    assert isinstance(part, DefinitePart)
-    asked = DefinitePart(
-        status=part.status,
-        spec=part.spec,
-        departures=(Departure(code="closest_match", text="The closest reading."),),
-        operations=(RequestedOperation(verb="rank", phrase="top 5", over="origin"),),
-        assumptions=(AID_TYPE,),
-    )
-    first = with_retention(
-        recorded_member(parts=("ODA",), answer_parts=(asked,)),
-        {"pinned": False, "held_until": "2026-11-18T00:00:00Z"},
-    )
-    return build_dataset(
-        [
-            replace(first, fetched_at=LATER),
-            replace(other_member(), fetched_at=FETCHED, from_cache=True),
-        ],
-        layout="long",
-        complete=False,
-        missing=_gaps(),
-        stale=False,
-        question=QUESTION,
-    )
+    """A saved dataset of two members and two gaps, with every provenance member
+    filled."""
+    return saved_v1("answer")
 
 
 def _dataset_edit(
@@ -1995,10 +1273,10 @@ def test_a_damaged_saved_file_raises_format_error(
 
 def test_repr_leads_with_the_sentence() -> None:
     text = repr(built())
-    assert text.startswith("<Dataset " + EXPECTED["members"][0]["sentence"])
+    assert text.startswith("<Dataset " + SENTENCE)
     assert "Source: OECD Creditor Reporting System (CRS)" in text
-    assert "Version: cv_bf242138f8d0a892c97da9373d1626f4" in text
-    # The long layout holds time_period as integers, which the Rows line names.
+    assert f"Version: {VERSION} (exact), held until 11 January 2027" in text
+    # The recorded file is in the long layout, which holds integer years.
     assert "  Rows: 4, time_period as integer years\n" in text
     assert "(exact)" in text
     assert text.splitlines()[-1].startswith("  Keep: data.save(")
@@ -2012,14 +1290,7 @@ def test_repr_leads_with_the_sentence() -> None:
 def test_the_repr_names_the_newest_fetch_on_the_client_that_fetched_it(
     tmp_path: Path, caller: str, *, loaded: bool, names: str
 ) -> None:
-    data = build_dataset(
-        [recorded_member()],
-        layout="long",
-        complete=True,
-        missing=(),
-        stale=False,
-        caller=caller,
-    )
+    data = build_dataset([recorded_member()], caller=caller)
     if loaded:
         data.save(tmp_path / "saved.parquet")
         data = load_saved(tmp_path / "saved.parquet")
@@ -2043,27 +1314,6 @@ def test_the_html_display_escapes_every_server_string() -> None:
     assert "Aid &lt;script&gt;" in markup
     assert "&amp; more" in markup
     assert "Source &lt;script&gt;" in markup
-
-
-def _gaps() -> tuple[Gap, ...]:
-    parts = parse_parts(load("search-4.json"))
-    (candidates,) = parse_parts(load("search-2.json"))
-    assert isinstance(candidates, CandidatesPart)
-    return (
-        Gap(
-            part_index=0,
-            part=candidates,
-            kind="choice",
-            message="3 readings",
-            options=candidates.candidates,
-        ),
-        Gap(
-            part_index=1,
-            part=parts[1],
-            kind="no_data",
-            message="No data for this part.",
-        ),
-    )
 
 
 def _assert_same(loaded: Dataset, data: Dataset) -> None:

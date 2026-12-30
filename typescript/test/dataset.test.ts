@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, test } from "node:test";
@@ -10,43 +9,23 @@ import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { toArrow } from "../src/datasets/arrow.ts";
 import { Dataset, datasetTable, pinnedDataset } from "../src/datasets/dataset.ts";
-import type { FetchedMember } from "../src/datasets/dataset.ts";
 import { decodeRows, decodeStored, readParquet, widen } from "../src/datasets/parquet.ts";
-import { partFacts } from "../src/core/parse.ts";
 import type { ColumnType, Row, StoredColumn, Table } from "../src/datasets/parquet.ts";
-import { derivedDataset } from "../src/datasets/derived.ts";
 import { DatasetRef, isDerived } from "../src/core/ref.ts";
-import type { DerivedRefMember } from "../src/core/ref.ts";
 import type { Gap } from "../src/search/answer.ts";
-import { replay, scenario, scenarioBytes, stepOf } from "./replay.ts";
-import { clientOver } from "../src/client.ts";
 import { InvalidRequestError } from "../src/core/errors.ts";
 import { installFileWriter } from "../src/datasets/save.ts";
 import { writeDatasetFile } from "../src/datasets/save-node.ts";
-import { recordedBytes, recordedJson } from "./support.ts";
-
-const SCENARIOS = new URL("../../contract/scenarios/", import.meta.url);
-
-const digestOf = (data: Uint8Array): string =>
-  `sha256:${createHash("sha256").update(data).digest("hex")}`;
-
-function member(
-  data: Uint8Array,
-  overrides: Partial<FetchedMember> & { manifest?: Record<string, unknown> } = {},
-): FetchedMember {
-  const specId = `spec_${"0".repeat(32)}`;
-  return {
-    parts: [],
-    spec: { spec_id: specId, definition: { schema_version: 1, spec_id: specId, identity: {} } },
-    sentence: "A sentence.",
-    contentVersion: `cv_${"0".repeat(32)}`,
-    manifest: {},
-    digest: digestOf(data),
-    rendering: { format: "parquet", bundle: false },
-    data,
-    ...overrides,
-  };
-}
+import {
+  dataFile,
+  FLOWS,
+  INDICATOR,
+  member,
+  metadataOf,
+  oldDataset,
+  savedMetadata,
+  withKeys,
+} from "./datasets.ts";
 
 /** A file `toBytes()` wrote, read as it stands: its columns and rows in file order, and the
  *  member row counts its `dfo.dataset` records, which Python's `dfo.load` splits it by. */
@@ -68,37 +47,22 @@ function readSaved(bytes: Uint8Array): {
   return { rows: () => decodeRows(table), stored: () => decodeStored(table), memberRows };
 }
 
-const parquetFiles = async (): Promise<string[]> => {
-  const names = (await readdir(SCENARIOS)).filter((name) => name.endsWith(".parquet"));
-  assert.ok(names.length > 0, "the contract holds no Parquet bodies");
-  return names;
-};
+test("a version's Parquet file reads to rows and to Arrow alike", async () => {
+  const dataset = await Dataset.create([member(await dataFile("v2-dataset-zstd.parquet"))]);
+  const rows = await dataset.toRows();
+  assert.equal(rows.length, dataset.rowCount);
+  assert.ok(dataset.rowCount > 0);
+  assert.deepEqual(Object.keys(rows[0]!), dataset.columns);
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), rows);
 
-describe("every scenario Parquet body decodes", async () => {
-  for (const name of await parquetFiles()) {
-    test(name, async () => {
-      const dataset = await Dataset.create([member(await scenarioBytes(name))], { layout: "long" });
-      const rows = await dataset.toRows();
-      assert.equal(rows.length, dataset.rowCount);
-      assert.ok(dataset.rowCount > 0);
-      assert.deepEqual(Object.keys(rows[0]!), dataset.columns);
-      // INT64 columns arrive as numbers, so the rows serialise as JSON: a bigint would throw.
-      assert.deepEqual(JSON.parse(JSON.stringify(rows)), rows);
-
-      const table = await toArrow(dataset);
-      assert.equal(table.numRows, dataset.rowCount);
-      assert.deepEqual(
-        table.schema.fields.map((field) => field.name),
-        dataset.columns,
-      );
-      // The long layout stores time_period as INT64, the frame layout as a string.
-      const period = rows[0]!["time_period"];
-      const int64 = typeof period === "number";
-      assert.equal(String(table.getChild("time_period")?.type), int64 ? "Int64" : "Utf8");
-      assert.equal(table.getChild("time_period")?.get(0), int64 ? BigInt(period) : period);
-      assert.equal(table.getChild("value")?.get(0), rows[0]!["value"]);
-      assert.equal(table.getChild("stat_var")?.get(0), rows[0]!["stat_var"]);
-    });
+  const table = await toArrow(dataset);
+  assert.equal(table.numRows, dataset.rowCount);
+  assert.deepEqual(
+    table.schema.fields.map((field) => field.name),
+    dataset.columns,
+  );
+  for (const name of ["time_period", "value", "stat_var"]) {
+    assert.equal(table.getChild(name)?.get(0), rows[0]![name], name);
   }
 });
 
@@ -107,12 +71,9 @@ describe("Parquet types", () => {
   // flag bool, label string, stamp timestamp[us, UTC], day date32, amount decimal128(10, 2),
   // blob binary, nothing null; three rows with a null in the second, which sorts last by year.
   const types = async () =>
-    await Dataset.create(
-      [member(new Uint8Array(await readFile(new URL("data/types.parquet", import.meta.url))))],
-      {
-        layout: "long",
-      },
-    );
+    await Dataset.create([
+      member(new Uint8Array(await readFile(new URL("data/types.parquet", import.meta.url)))),
+    ]);
 
   test("toArrow keeps each type, every int64 bit and the timestamp's microseconds", async () => {
     const table = await toArrow(await types());
@@ -155,7 +116,7 @@ describe("Parquet types", () => {
         ],
       }),
     );
-    const dataset = await Dataset.create([member(data)], { layout: "long" });
+    const dataset = await Dataset.create([member(data)]);
     // The reading-order rule puts the reading column `value` first.
     assert.deepEqual(dataset.columns, ["value", name]);
     const rows = await dataset.toRows();
@@ -193,7 +154,7 @@ describe("Parquet types", () => {
         ],
       }),
     );
-    await assert.rejects(() => Dataset.create([member(data)], { layout: "long" }), {
+    await assert.rejects(() => Dataset.create([member(data)]), {
       name: "ContractError",
       code: "contract_violation",
     });
@@ -218,9 +179,9 @@ describe("DECIMAL values", async () => {
     );
 
   test("toBytes() writes each decimal exact, as the unscaled integer the file stores", async () => {
-    const dataset = await Dataset.create([member(data)], { layout: "long" });
+    const dataset = await Dataset.create([member(data)]);
     assert.deepEqual(await valuesOf(dataset), unscaled);
-    const written = await Dataset.create([member(await dataset.toBytes())], { layout: "long" });
+    const written = await Dataset.create([member(await dataset.toBytes())]);
     assert.deepEqual(await valuesOf(written), unscaled);
     assert.deepEqual(written.columns, dataset.columns);
   });
@@ -228,7 +189,7 @@ describe("DECIMAL values", async () => {
   test("toRows() and toArrow() give each decimal the nearest float", async () => {
     // Number() parses decimal text to the nearest float.
     const nearest = { wide: Number("12345678901234567.8912"), mid: Number("123456789012345.678") };
-    const dataset = await Dataset.create([member(data)], { layout: "long" });
+    const dataset = await Dataset.create([member(data)]);
     const rows = await dataset.toRows();
     assert.deepEqual(rows[1], {
       ...nearest,
@@ -261,13 +222,10 @@ describe("DECIMAL values", async () => {
         ],
       }),
     );
-    const dataset = await Dataset.create(
-      [
-        member(data, { parts: ["one"] }),
-        member(other, { parts: ["two"], spec: { spec_id: "s2", definition: {} } }),
-      ],
-      { layout: "long" },
-    );
+    const dataset = await Dataset.create([
+      member(data, { parts: ["one"] }),
+      member(other, { parts: ["two"], spec: { spec_id: "s2", definition: {} } }),
+    ]);
     const expected = {
       part: ["one", "one", "one", "two"],
       wide: [...unscaled.wide, 15000n],
@@ -291,51 +249,12 @@ describe("DECIMAL values", async () => {
 });
 
 describe("a dataset of several members", async () => {
-  const health = await scenarioBytes("answer-several-readings-folded.parquet");
-  const gdp = await scenarioBytes("answer-several-readings-folded-2.parquet");
+  const [health, gdp] = [FLOWS, INDICATOR];
   const gdpSpec = `spec_${"2".repeat(32)}`;
-  const assumed = {
-    kind: "declared_default",
-    binding_ref: "how:dac2aAidType",
-    text: "official development assistance",
-    refs: ["DAC2aAidType206"],
-  };
-  const answered = (assumptions: unknown[]) => [partFacts({ status: "definite", assumptions })];
-  const dataset = await Dataset.create(
-    [
-      member(health, {
-        parts: ["health ODA", "education ODA"],
-        sentence: "Health.",
-        answerFacts: answered([assumed]),
-        manifest: {
-          artifacts: [
-            {
-              artifact_digest: digestOf(health),
-              rendering: { format: "parquet", bundle: false, layout: "long_v2" },
-            },
-          ],
-        },
-      }),
-      member(gdp, {
-        sentence: "GDP.",
-        spec: {
-          spec_id: gdpSpec,
-          definition: { schema_version: 1, spec_id: gdpSpec, identity: {} },
-        },
-        answerFacts: answered([
-          { ...assumed },
-          { kind: "place_scope", binding_ref: "where:", text: "every country" },
-        ]),
-      }),
-    ],
-    { layout: "long" },
-  );
-  const placeScope = {
-    kind: "place_scope",
-    binding_ref: "where:",
-    text: "every country",
-    refs: [],
-  };
+  const dataset = await Dataset.create([
+    member(health, { parts: ["health ODA", "education ODA"], sentence: "Health." }),
+    member(gdp, { sentence: "GDP.", spec: { spec_id: gdpSpec, definition: {} } }),
+  ]);
 
   test("stacks into one table with the part column first", async () => {
     const rows = await dataset.toRows();
@@ -360,11 +279,6 @@ describe("a dataset of several members", async () => {
   test("joins the members' sentences and gives each member's file on its own", () => {
     assert.equal(dataset.sentence, "Health. GDP.");
     assert.deepEqual(dataset.memberBytes(1), gdp);
-  });
-
-  test("collects the parts' assumptions once each, and the members' layouts", () => {
-    assert.deepEqual(dataset.assumptions, [assumed, placeScope]);
-    assert.equal(dataset.layoutVersion, "long_v2; long");
   });
 
   test("toBytes() writes one Parquet file of the stacked table, with the provenance", async () => {
@@ -397,8 +311,9 @@ describe("a dataset of several members", async () => {
       "dfo.retention",
       "dfo.sentence",
       "dfo.sources",
+      "dfo.version_files",
     ]);
-    assert.equal(metadata["dfo.format_version"], "1");
+    assert.equal(metadata["dfo.format_version"], "4");
     assert.equal(metadata["dfo.sentence"], "Health. GDP.");
     const ref = DatasetRef.fromJSON(JSON.parse(metadata["dfo.ref"]!));
     assert.deepEqual(ref.toJSON(), dataset.ref.toJSON());
@@ -418,20 +333,16 @@ describe("a dataset of several members", async () => {
       "warnings",
     ]);
     assert.equal(saved["complete"], true);
-    assert.deepEqual(saved["assumptions"], [assumed, placeScope]);
-    assert.equal(saved["layout_version"], "long_v2; long");
+    assert.equal(saved["layout_version"], "frame");
   });
 });
 
 test("a stacked file keeps every column type the members store", async () => {
   const data = new Uint8Array(await readFile(new URL("data/types.parquet", import.meta.url)));
-  const dataset = await Dataset.create(
-    [
-      member(data, { parts: ["one"] }),
-      member(data, { parts: ["two"], spec: { spec_id: "s2", definition: {} } }),
-    ],
-    { layout: "long" },
-  );
+  const dataset = await Dataset.create([
+    member(data, { parts: ["one"] }),
+    member(data, { parts: ["two"], spec: { spec_id: "s2", definition: {} } }),
+  ]);
   const stacked = await dataset.toBytes();
   const original = await decodeStored(datasetTable(dataset));
   const written = await readSaved(stacked).stored();
@@ -449,22 +360,19 @@ describe("an empty member beside a member with rows", async () => {
   const empty = new Uint8Array(
     await readFile(new URL("data/empty-build.parquet", import.meta.url)),
   );
-  const filled = await scenarioBytes("answer-several-readings-folded.parquet");
+  const filled = FLOWS;
   const emptySpec = `spec_${"3".repeat(32)}`;
-  const dataset = await Dataset.create(
-    [
-      member(filled, { sentence: "Health." }),
-      member(empty, {
-        sentence: "No data.",
-        spec: {
-          spec_id: emptySpec,
-          definition: { schema_version: 1, spec_id: emptySpec, identity: {} },
-        },
-      }),
-    ],
-    { layout: "long" },
-  );
-  const alone = await Dataset.create([member(filled)], { layout: "long" });
+  const dataset = await Dataset.create([
+    member(filled, { sentence: "Health." }),
+    member(empty, {
+      sentence: "No data.",
+      spec: {
+        spec_id: emptySpec,
+        definition: { schema_version: 1, spec_id: emptySpec, identity: {} },
+      },
+    }),
+  ]);
+  const alone = await Dataset.create([member(filled)]);
 
   test("stacks, keeping the empty member and the other member's column types", async () => {
     assert.deepEqual(
@@ -482,14 +390,12 @@ describe("an empty member beside a member with rows", async () => {
   });
 
   test("an empty member alone keeps its own columns", async () => {
-    assert.ok(
-      (await Dataset.create([member(empty)], { layout: "long" })).columns.includes("value"),
-    );
+    assert.ok((await Dataset.create([member(empty)])).columns.includes("value"));
   });
 });
 
 describe("provenance", async () => {
-  const data = await scenarioBytes("fetch-ref.parquet");
+  const data = FLOWS;
   const manifest = {
     citation: {
       text: "WDI; CRS.",
@@ -497,42 +403,19 @@ describe("provenance", async () => {
         {
           ref: "dc:WDI",
           label: "World Development Indicators",
-          license: "CC BY 4.0",
-          license_url: "https://creativecommons.org/licenses/by/4.0/",
+          licence: "CC BY 4.0",
+          licence_url: "https://creativecommons.org/licenses/by/4.0/",
           url: "https://data.worldbank.org",
-          processing_level: "raw",
         },
         { ref: "dc:CRS", label: "Creditor Reporting System" },
-        { ref: "dc:WDI2", label: "WDI again", license: "CC BY 4.0" },
+        { ref: "dc:WDI2", label: "WDI again", licence: "CC BY 4.0" },
       ],
     },
   };
   const fetchedAt = new Date("2026-11-13T09:15:42.678Z");
   const dataset = await Dataset.create([member(data, { manifest })], {
-    layout: "long",
     question: "Aid to Nigeria",
     fetchedAt,
-  });
-
-  test("reads licence members and falls back to the license spelling", async () => {
-    const data = await scenarioBytes("fetch-ref.parquet");
-    const served = {
-      citation: {
-        text: "t",
-        sources: [
-          { ref: "a", label: "A", licence: "new", licence_url: "new-url", license: "old" },
-          { ref: "b", label: "B", license: "old", license_url: "old-url" },
-        ],
-      },
-    };
-    const read = await Dataset.create([member(data, { manifest: served })], { layout: "long" });
-    assert.deepEqual(
-      read.citation.sources.map((source) => [source.licence, source.licenceUrl]),
-      [
-        ["new", "new-url"],
-        ["old", "old-url"],
-      ],
-    );
   });
 
   test("spells each source's licence as Python does, and joins the distinct licences", () => {
@@ -582,7 +465,7 @@ describe("provenance", async () => {
 
   test("a dataset with no question has none, and is stamped when it was made", async () => {
     const before = Math.floor(Date.now() / 1000) * 1000;
-    const plain = await Dataset.create([member(data)], { layout: "long" });
+    const plain = await Dataset.create([member(data)]);
     assert.equal(plain.question, null);
     const fetchedAt = plain.fetchedAt?.getTime() ?? NaN;
     assert.ok(fetchedAt >= before && fetchedAt <= Date.now());
@@ -617,18 +500,14 @@ describe("provenance", async () => {
 });
 
 describe("retention", () => {
-  const bytes = () => scenarioBytes("fetch-ref.parquet");
-  const retained = async (...retentions: unknown[]) =>
-    await Dataset.create(
-      await Promise.all(
-        retentions.map(async (retention, index) =>
-          member(await bytes(), {
-            spec: { spec_id: `spec_${index}`, definition: {} },
-            manifest: retention === undefined ? {} : { retention },
-          }),
-        ),
+  const retained = (...retentions: unknown[]) =>
+    Dataset.create(
+      retentions.map((retention, index) =>
+        member(FLOWS, {
+          spec: { spec_id: `spec_${index}`, definition: {} },
+          manifest: retention === undefined ? {} : { retention },
+        }),
       ),
-      { layout: "long" },
     );
 
   test("is held until the earliest member's date, and pinned only when every member is", async () => {
@@ -701,22 +580,21 @@ describe("retention", () => {
   });
 });
 
-describe("String(dataset)", async () => {
-  const data = await scenarioBytes("fetch-ref.parquet");
+describe("String(dataset)", () => {
+  const data = FLOWS;
   const manifest = {
     retention: { pinned: false, held_until: "2026-11-11T09:00:00Z" },
     citation: { text: "WDI.", sources: [{ ref: "dc:WDI", label: "World Development Indicators" }] },
   };
 
   test("ends with the line that keeps the ref and fetches its newest version later", async () => {
-    const dataset = await Dataset.create([member(data, { manifest })], { layout: "long" });
+    const dataset = await Dataset.create([member(data, { manifest })]);
     const lines = String(dataset).split("\n");
     assert.deepEqual(lines, [
       "<Dataset A sentence.",
       "  Source: World Development Indicators",
       `  Version: cv_${"0".repeat(32)} (exact), held until 11 November 2026, not pinned`,
-      // The long layout holds time_period as integers, which the Rows line names.
-      `  Rows: ${dataset.rowCount.toLocaleString("en-GB")}, time_period as integer years`,
+      '  Rows: 3, time_period as text, such as "2022" or "2021/2022"',
       "  Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>",
     ]);
   });
@@ -725,7 +603,6 @@ describe("String(dataset)", async () => {
     const pinned = { ...manifest, retention: { pinned: true } };
     const gap = { partIndex: 1, part: "GDP", kind: "not_understood", message: "", options: [] };
     const dataset = await Dataset.create([member(data, { manifest: pinned })], {
-      layout: "long",
       missing: [gap as unknown as Gap],
     });
     assert.match(String(dataset), /\(exact\), pinned\n/);
@@ -734,17 +611,8 @@ describe("String(dataset)", async () => {
 });
 
 describe("one member", async () => {
-  const data = await scenarioBytes("fetch-ref.parquet");
-  const assumed = {
-    kind: "declared_default",
-    binding_ref: "how:dac2aAidType",
-    text: "official development assistance",
-    refs: ["DAC2aAidType206"],
-  };
-  const dataset = await Dataset.create(
-    [member(data, { answerFacts: [partFacts({ status: "definite", assumptions: [assumed] })] })],
-    { layout: "long" },
-  );
+  const data = FLOWS;
+  const dataset = await Dataset.create([member(data)]);
 
   test("memberBytes(0) returns a copy of the checked file, unchanged", () => {
     const copy = dataset.memberBytes(0);
@@ -755,7 +623,7 @@ describe("one member", async () => {
 
   test("copies input once at construction and keeps an exact input buffer while reading", async () => {
     const raw = data.slice();
-    const dataset = await Dataset.create([member(raw)], { layout: "long" });
+    const dataset = await Dataset.create([member(raw)]);
     raw[0] = 0;
     assert.deepEqual(dataset.memberBytes(0), data);
 
@@ -767,7 +635,7 @@ describe("one member", async () => {
     assert.notEqual(readParquet(view).buffer, backed.buffer);
 
     const nodeBuffer = Buffer.from(data);
-    const fromBuffer = await Dataset.create([member(nodeBuffer)], { layout: "long" });
+    const fromBuffer = await Dataset.create([member(nodeBuffer)]);
     nodeBuffer.fill(0);
     assert.deepEqual(fromBuffer.memberBytes(0), data);
     const slicedBuffer = Buffer.from(backed).subarray(1, data.length + 1);
@@ -784,112 +652,85 @@ describe("one member", async () => {
         value,
       ]),
     );
-    assert.equal(metadata["dfo.format_version"], "1");
+    assert.equal(metadata["dfo.format_version"], "4");
     assert.equal(metadata["dfo.left_out"], undefined);
-    const saved = JSON.parse(metadata["dfo.dataset"]!) as Record<string, unknown>;
-    assert.deepEqual(saved["assumptions"], [assumed]);
-    const reread = await Dataset.create([member(written)], { layout: "long" });
+    const reread = await Dataset.create([member(written)]);
     assert.deepEqual(reread.columns, dataset.columns);
     assert.ok(!reread.columns.includes("part"));
     assert.deepEqual(await reread.toRows(), await dataset.toRows());
   });
 });
 
-/** A recorded analysis's derived dataset, from its ready answer's ref member, its manifest
- *  with `change` applied, and its frame: `chain` divides aid by population and takes its growth,
- *  dropping three series over the two steps; `rank` ranks with a latest year settled on 2022. */
-async function derived(
-  name: "chain" | "rank" = "chain",
-  change: Record<string, unknown> = {},
-  memberChange: Partial<DerivedRefMember> = {},
-): Promise<Dataset> {
-  const member = { ...(await derivedMember(name)), ...memberChange };
-  const manifest = { ...(await recordedJson(`analysis-${name}-manifest.json`)), ...change };
-  const data = await recordedBytes(`analysis-${name}-frame.parquet`);
-  return (await derivedDataset(member, manifest, data)).dataset;
-}
+describe("a frame DFO computed, from an old file", () => {
+  const RANK = "saved-v1-rank.parquet";
+  const linesOf = (data: Dataset): string[] => String(data).split("\n");
 
-async function derivedMember(name: "chain" | "rank" = "chain"): Promise<DerivedRefMember> {
-  const { ref } = await recordedJson<{ ref: unknown }>(`analysis-${name}-ready.json`);
-  const [member] = DatasetRef.fromJSON(ref).members;
-  assert.ok(member && isDerived(member));
-  return member;
-}
+  test("prints its steps, left-out series and reading totals as Python's repr does", async () => {
+    const data = await oldDataset("chain");
+    assert.deepEqual(linesOf(data).slice(1), [
+      "  Derived: quotient_of by financingRecipient, then growth by financingRecipient, from 2 " +
+        "readings",
+      "  Missing data: 3 series left out · data.leftOut",
+      "  Party totals left out of the readings: 2 on financingProvider (origin), " +
+        "1 on financingRecipient (destination) · data.partyTotalsLeftOut",
+      "  Version: ocv_422e3d46d9e05f9ea8027c97c0c2f58b (exact), held until 27 November 2026, " +
+        "not pinned",
+      // A frame holds time_period as text, which a filter on 2022 would miss.
+      '  Rows: 1, time_period as text, such as "2022" or "2021/2022"',
+      "  Keep: await data.toBytes()>",
+    ]);
+    assert.deepEqual(linesOf(await oldDataset("rank")).slice(1, 3), [
+      "  Derived: rank by financingRecipient, limit 2, from 1 reading",
+      "  Period: 2022, the newest year at least half the series hold",
+    ]);
+  });
 
-const savedMetadata = async (dataset: Dataset): Promise<Record<string, string | undefined>> =>
-  Object.fromEntries(
-    (parquetMetadata((await dataset.toBytes()).slice().buffer).key_value_metadata ?? []).map(
-      ({ key, value }) => [key, value],
-    ),
-  );
-
-describe("a derived dataset", () => {
-  test("reads the series its manifest serves as left out", async () => {
-    const dataset = await derived();
-    const served = (await recordedJson("analysis-chain-manifest.json"))["left_out"];
+  test("gives each left-out series the file names, printed by its entity", async () => {
+    const file = await dataFile("saved-v1-chain.parquet");
+    const { series } = JSON.parse(metadataOf(file)["dfo.left_out"]!) as { series: unknown[] };
+    const data = await Dataset.fromBytes(file);
     assert.deepEqual(
-      dataset.leftOut.map(({ coordinates, step, side, reason, rows }) => ({
+      data.leftOut.map(({ coordinates, step, side, reason, rows }) => ({
         coordinates: { ...coordinates },
         step: { ...step },
         side,
         reason,
         rows,
       })),
-      served,
+      series,
     );
-    // A series prints a line that leads with its entity, the ops_ variable left out.
     assert.equal(
-      String(dataset.leftOut[0]),
+      String(data.leftOut[0]),
       "LeftOutSeries(financingRecipient=country/NGA: growth dropped 1 row from data, " +
         "endpoint_missing)",
     );
-    assert.ok(dataset.ref.equals(new DatasetRef([await derivedMember()])));
-    assert.deepEqual(
-      [dataset.heldUntil?.toISOString(), dataset.pinned, dataset.layoutVersion],
-      ["2026-11-27T00:00:00.000Z", false, "frame"],
+    const partial = await Dataset.fromBytes(
+      withKeys(file, { "dfo.left_out": { series, complete: false } }),
+    );
+    assert.ok(
+      linesOf(partial).includes("  Missing data: at least 3 series left out · data.leftOut"),
     );
   });
 
-  test("prints its steps, period and left-out series as Python's repr does", async () => {
-    const lines = String(await derived()).split("\n");
-    assert.deepEqual(lines.slice(1), [
-      "  Derived: quotient_of by financingRecipient, then growth by financingRecipient, from 2 " +
-        "readings",
-      "  Missing data: 3 series left out · data.leftOut",
-      "  Version: ocv_422e3d46d9e05f9ea8027c97c0c2f58b (exact), held until 27 November 2026, " +
-        "not pinned",
-      // A frame holds time_period as text, which a filter on 2022 would miss.
-      '  Rows: 1, time_period as text, such as "2022" or "2021/2022"',
-      "  Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>",
-    ]);
+  test("names the totals each reading left out, under the reading's spec id", async () => {
+    const data = await oldDataset("chain");
+    const [computed] = data.ref.members;
+    assert.ok(computed !== undefined && isDerived(computed));
+    const [first, second] = computed.roots.map(({ specId }) => specId);
     assert.deepEqual(
-      String(await derived("rank"))
-        .split("\n")
-        .slice(1, 3),
+      data.partyTotalsLeftOut.map(({ specId, role, roleKey, entities, keptIn }) => [
+        specId,
+        role,
+        roleKey,
+        entities,
+        keptIn.map(({ timePeriods }) => timePeriods),
+      ]),
       [
-        "  Derived: rank by financingRecipient, limit 2, from 1 reading",
-        "  Period: 2022, the newest year at least half the series hold",
+        [first, "financingProvider", "origin", ["DACCountriesTotal"], []],
+        [first, "financingProvider", "origin", ["DACOfficialDonors"], [["1968"]]],
+        [second, "financingRecipient", "destination", ["DACCountriesTotal"], []],
       ],
     );
-  });
-
-  test("prints the StatVars it summed between its steps and its period", async () => {
-    const { dataset } = await derivedDataset(
-      await derivedMember("rank"),
-      await recordedJson("analysis-rank-manifest.json"),
-      await recordedBytes("analysis-rank-frame.parquet"),
-      { statVarsSummed: [{ specId: "spec_a", contentVersion: "cv_a", count: 1598 }] },
-    );
-    const lines = String(dataset).split("\n");
-    const block = lines.slice(
-      1,
-      lines.findIndex((line) => line.startsWith("  Version:")),
-    );
-    assert.deepEqual(block, [
-      "  Derived: rank by financingRecipient, limit 2, from 1 reading",
-      "  Summed: 1,598 StatVars",
-      "  Period: 2022, the newest year at least half the series hold",
-    ]);
   });
 
   for (const [name, periods, line] of [
@@ -910,300 +751,39 @@ describe("a derived dataset", () => {
     ],
   ] as const) {
     test(`counts its period back from the newest year (${name})`, async () => {
-      const resolvedPeriods = periods.map(([offset, period]) => ({
-        anchor: "latest" as const,
+      const file = await dataFile(RANK);
+      const ref = JSON.parse(metadataOf(file)["dfo.ref"]!) as { members: [object] };
+      const resolved = periods.map(([offset, period]) => ({
+        anchor: "latest",
         offset,
-        rule: "half1" as const,
+        rule: "half1",
         period,
       }));
-      const lines = String(await derived("rank", {}, { resolvedPeriods })).split("\n");
-      assert.ok(lines.includes(`  ${line}`), lines.join("\n"));
-    });
-  }
-
-  test("names the columns a ranking is split per in its Derived line", async () => {
-    const manifest = await recordedJson<{ recipe: { tree: { op_spec: { parameters: object } } } }>(
-      "analysis-rank-manifest.json",
-    );
-    const { parameters } = manifest.recipe.tree.op_spec;
-    manifest.recipe.tree.op_spec.parameters = { ...parameters, partition_by: ["destination"] };
-    const lines = String(await derived("rank", manifest)).split("\n");
-    assert.ok(
-      lines.includes(
-        "  Derived: rank by financingRecipient per destination, limit 2, from 1 reading",
-      ),
-      lines.join("\n"),
-    );
-  });
-
-  for (const [name, partitionBy] of [
-    ["a string", "financingProvider"],
-    ["a mixed array", ["financingProvider", 7]],
-    ["an empty array", []],
-    ["a repeated column", ["financingProvider", "financingProvider"]],
-  ] as const) {
-    test(`raises ContractError for a rank's partition_by that is ${name}`, async () => {
-      const manifest = await recordedJson<{
-        recipe: { tree: { op_spec: { parameters: object } } };
-      }>("analysis-rank-manifest.json");
-      const { parameters } = manifest.recipe.tree.op_spec;
-      manifest.recipe.tree.op_spec.parameters = { ...parameters, partition_by: partitionBy };
-      await assert.rejects(derived("rank", manifest), {
-        name: "ContractError",
-        code: "contract_violation",
-      });
-    });
-  }
-
-  test("prints a global rank when its manifest has no partition_by", async () => {
-    const lines = String(await derived("rank")).split("\n");
-    assert.ok(
-      lines.includes("  Derived: rank by financingRecipient, limit 2, from 1 reading"),
-      lines.join("\n"),
-    );
-  });
-
-  test("prints at least when its manifest lists only some of what it left out", async () => {
-    const lines = String(await derived("chain", { left_out_complete: false })).split("\n");
-    assert.ok(lines.includes("  Missing data: at least 3 series left out · data.leftOut"));
-  });
-
-  for (const complete of [true, false]) {
-    test(`toBytes() writes its format 2 ref, left-out series and steps (complete ${complete})`, async () => {
-      const dataset = await derived("chain", { left_out_complete: complete });
-      const metadata = await savedMetadata(dataset);
-      // A client that reads format 1 alone refuses the file as a later format.
-      assert.equal(metadata["dfo.format_version"], "2");
-      const ref = JSON.parse(metadata["dfo.ref"]!) as { format_version: number };
-      assert.equal(ref.format_version, 2);
-      assert.ok(DatasetRef.fromJSON(ref).equals(dataset.ref));
-      assert.deepEqual(JSON.parse(metadata["dfo.left_out"]!), {
-        series: (await recordedJson("analysis-chain-manifest.json"))["left_out"],
-        complete,
-      });
-      assert.deepEqual(JSON.parse(metadata["dfo.steps"]!), [
-        { verb: "quotient_of", by: ["financingRecipient"], limit: null },
-        { verb: "growth", by: ["financingRecipient"], limit: null },
-      ]);
-    });
-  }
-
-  test("ignores keys a manifest's left-out series add", async () => {
-    const manifest = await recordedJson<{ left_out: Record<string, Record<string, unknown>>[] }>(
-      "analysis-chain-manifest.json",
-    );
-    const added = manifest.left_out.map((series) => ({
-      ...series,
-      unit: "USDollar",
-      step: { ...series["step"], op_id: "op_1" },
-    }));
-    const plain = await derived();
-    const extended = await derived("chain", { left_out: added });
-    assert.deepEqual(
-      extended.leftOut.map((series) => String(series)),
-      plain.leftOut.map((series) => String(series)),
-    );
-    assert.deepEqual(
-      extended.leftOut.map(({ step }) => ({ ...step })),
-      plain.leftOut.map(({ step }) => ({ ...step })),
-    );
-  });
-
-  test("lists a compare's primary input's steps first", async () => {
-    const step = (verb: string, parameters: Record<string, unknown>, inputs = {}) => ({
-      op_spec: { verb, parameters },
-      inputs,
-    });
-    // Compare reads `data`, its primary input, as the right frame.
-    const tree = step(
-      "compare",
-      {},
-      {
-        frame_ref: step("rank", { rank_by: ["financingSource"], limit: 5 }),
-        right_frame_ref: step("growth", { entity_by: ["financingSource"] }),
-      },
-    );
-    const metadata = await savedMetadata(await derived("chain", { recipe: { tree } }));
-    assert.deepEqual(
-      (JSON.parse(metadata["dfo.steps"]!) as { verb: string }[]).map(({ verb }) => verb),
-      ["growth", "rank", "compare"],
-    );
-  });
-
-  test("names the totals each reading left out, under the reading's spec id", async () => {
-    const manifest = await recordedJson<{ roots: Record<string, unknown>[] }>(
-      "analysis-chain-manifest.json",
-    );
-    const [first, second] = manifest.roots;
-    assert.ok(first && second);
-    const provenance = "provenance/OECDCRS";
-    const cut = { role: "financingProvider", entities: ["DACCountriesTotal"], provenance };
-    const keptIn = [{ series: { stat_var: "dfo/grossOda", unit: null }, time_periods: ["1968"] }];
-    const kept = { ...cut, entities: ["DACOfficialDonors"], kept_in: keptIn };
-    // Served out of the ref's root order, beside roots that pair with none of the ref's.
-    const roots = [
-      { ...second, party_totals_left_out: [{ ...cut, role: "financingRecipient" }] },
-      "no root",
-      { ...first, content_version: `cv_${"0".repeat(32)}`, party_totals_left_out: [cut] },
-      { party_totals_left_out: [cut] },
-      { ...first, party_totals_left_out: [cut, { role: 1 }, kept] },
-    ];
-    const dataset = await derived("chain", { roots });
-    assert.deepEqual(
-      (await derivedMember()).roots.map(({ specId }) => specId),
-      [first["spec_id"], second["spec_id"]],
-    );
-    assert.deepEqual(
-      dataset.partyTotalsLeftOut.map(({ specId, role, roleKey, entities, keptIn }) => [
-        specId,
-        role,
-        roleKey,
-        entities,
-        keptIn.map(({ series, timePeriods }) => ({ series, time_periods: timePeriods })),
-      ]),
-      [
-        [first["spec_id"], "financingProvider", "origin", ["DACCountriesTotal"], []],
-        [first["spec_id"], "financingProvider", "origin", ["DACOfficialDonors"], keptIn],
-        [second["spec_id"], "financingRecipient", "destination", ["DACCountriesTotal"], []],
-      ],
-    );
-    assert.ok(
-      String(dataset)
-        .split("\n")
-        .includes(
-          "  Party totals left out of the readings: 2 on financingProvider (origin), " +
-            "1 on financingRecipient (destination) · data.partyTotalsLeftOut",
-        ),
-    );
-    const metadata = await savedMetadata(dataset);
-    assert.deepEqual(JSON.parse(metadata["dfo.party_totals_left_out"]!), [
-      { spec_id: first["spec_id"], ...cut },
-      { spec_id: first["spec_id"], ...kept },
-      { spec_id: second["spec_id"], ...cut, role: "financingRecipient" },
-    ]);
-    // The ref's roots keep the shape 0.1.0 reads, with no report in them.
-    assert.ok(dataset.ref.equals(new DatasetRef([await derivedMember()])));
-    const ref = JSON.parse(metadata["dfo.ref"]!) as { members: { roots: object[] }[] };
-    for (const root of ref.members[0]!.roots) assert.ok(!("party_totals_left_out" in root));
-  });
-
-  test("names no totals when its roots report none", async () => {
-    const dataset = await derived();
-    assert.deepEqual(dataset.partyTotalsLeftOut, []);
-    assert.ok(!String(dataset).includes("Party totals"));
-    assert.equal((await savedMetadata(dataset))["dfo.party_totals_left_out"], undefined);
-  });
-
-  test("reads a manifest without left_out as none left out", async () => {
-    const dataset = await derived("chain", {
-      left_out: null,
-      left_out_complete: null,
-      recipe: null,
-    });
-    assert.deepEqual(dataset.leftOut, []);
-    assert.ok(String(dataset).split("\n").includes("  Derived: from 2 readings"));
-    const metadata = await savedMetadata(dataset);
-    assert.deepEqual(JSON.parse(metadata["dfo.left_out"]!), { series: [], complete: true });
-  });
-
-  for (const [name, change, pointer] of [
-    ["another frame", { content_version: `ocv_${"0".repeat(32)}` }, null],
-    ["left_out not a list", { left_out: {} }, "/left_out"],
-    ["a series damaged", { left_out: [{ step: {} }] }, "/left_out/0/coordinates"],
-    [
-      "a node as text",
-      {
-        left_out: [
-          { coordinates: {}, step: { verb: "s", node: "0" }, side: "data", reason: "r", rows: 1 },
-        ],
-      },
-      "/left_out/0/step/node",
-    ],
-    [
-      "a node below 0",
-      {
-        left_out: [
-          { coordinates: {}, step: { verb: "s", node: -1 }, side: "data", reason: "r", rows: 1 },
-        ],
-      },
-      "/left_out/0/step/node",
-    ],
-    ["left_out_complete null", { left_out_complete: null }, "/left_out_complete"],
-  ] as const) {
-    test(`refuses a manifest with ${name}`, async () => {
-      await assert.rejects(derived("chain", change), {
-        name: "ContractError",
-        code: "contract_violation",
-        pointer,
-      });
+      const members = [{ ...ref.members[0], resolved_periods: resolved }];
+      const data = await Dataset.fromBytes(withKeys(file, { "dfo.ref": { ...ref, members } }));
+      assert.ok(linesOf(data).includes(`  ${line}`), String(data));
     });
   }
 });
 
-describe("a dataset of dataset versions", () => {
-  test("leaves nothing out and writes no derived key", async () => {
-    const data = await scenarioBytes("fetch-ref.parquet");
-    const dataset = await Dataset.create([member(data)], { layout: "long" });
-    assert.deepEqual(dataset.leftOut, []);
-    const metadata = await savedMetadata(dataset);
-    assert.equal(metadata["dfo.format_version"], "1");
-    assert.equal(metadata["dfo.left_out"], undefined);
-    assert.equal(metadata["dfo.steps"], undefined);
-    assert.ok(!String(dataset).includes("Derived:"));
-  });
+test("a dataset of versions leaves nothing out and writes no key that says so", async () => {
+  const dataset = await Dataset.create([member(FLOWS)]);
+  assert.deepEqual([dataset.leftOut, dataset.partyTotalsLeftOut], [[], []]);
+  const metadata = await savedMetadata(dataset);
+  assert.equal(metadata["dfo.format_version"], "4");
+  for (const key of ["dfo.left_out", "dfo.steps", "dfo.party_totals_left_out"]) {
+    assert.equal(metadata[key], undefined, key);
+  }
+  assert.doesNotMatch(String(dataset), /Derived:|Party totals/);
 });
 
-describe("party totals left out", () => {
-  test("a fetch names the totals its cut left out and writes them under a key of their own", async () => {
-    const record = await scenario("fetch-spec-party-totals-left-out");
-    const { spec, window, entities } = stepOf(record, 0, "fetch");
-    assert.ok(spec);
-    const client = clientOver(replay(record).transport);
-    const dataset = await client.fetch(spec, { window, entities });
-    const trace = (record.exchanges[0]!.response.json as Record<string, unknown>)["trace"] as {
-      party_totals_left_out: { role: string; provenance: string; entities: string[] }[];
-    };
-    const [served] = trace.party_totals_left_out;
-    assert.ok(served !== undefined && typeof served.provenance === "string");
-    assert.deepEqual(dataset.partyTotalsLeftOut, [
-      {
-        specId: dataset.members[0]!.spec.spec_id,
-        role: "financingProvider",
-        roleKey: "origin",
-        entities: served.entities,
-        provenance: served.provenance,
-        everyProvenance: false,
-        keptIn: [],
-      },
-    ]);
-    assert.ok(
-      String(dataset)
-        .split("\n")
-        .includes(
-          `  Party totals left out: ${served.entities.length} on financingProvider (origin) · ` +
-            "data.partyTotalsLeftOut",
-        ),
-    );
-    const metadata = await savedMetadata(dataset);
-    assert.deepEqual(JSON.parse(metadata["dfo.party_totals_left_out"]!), [
-      { spec_id: dataset.members[0]!.spec.spec_id, ...served },
-    ]);
-    // Python 0.1.0 refuses a `dfo.dataset` key it does not know.
-    assert.deepEqual(Object.keys(JSON.parse(metadata["dfo.dataset"]!) as object).toSorted(), [
-      "assumptions",
-      "complete",
-      "departures",
-      "held_until",
-      "layout_version",
-      "member_citations",
-      "member_rows",
-      "missing",
-      "pinned",
-      "requested_operations",
-      "stale",
-      "warnings",
-    ]);
-  });
+describe("party totals a saved file names as left out", async () => {
+  const file = await dataFile("saved-v1-chain.parquet");
+  const [{ spec_id: specId }] = JSON.parse(metadataOf(file)["dfo.party_totals_left_out"]!) as [
+    { spec_id: string },
+  ];
+  const holding = (entries: unknown): Promise<Dataset> =>
+    Dataset.fromBytes(withKeys(file, { "dfo.party_totals_left_out": entries }));
 
   const keptIn = [
     { series: { stat_var: "dfo/oda", unit: null }, time_periods: ["1968"] },
@@ -1212,7 +792,7 @@ describe("party totals left out", () => {
     { series: { stat_var: "dfo/oda", unit: { a: 3 } }, time_periods: ["\uffff", "\u{10000}"] },
   ];
   const timePeriods = keptIn.map(({ time_periods: periods }) => periods);
-  for (const [name, served, provenance, everyProvenance, keptPeriods] of [
+  for (const [name, kept, provenance, everyProvenance, keptPeriods] of [
     [
       "a named provenance",
       { provenance: "provenance/OECD_DAC2a" },
@@ -1231,11 +811,14 @@ describe("party totals left out", () => {
       timePeriods,
     ],
   ] as const) {
-    test(`keeps ${name} through toBytes()`, async () => {
-      const entry = { role: "financingRecipient", entities: ["AfricaTotal"], ...served };
-      const data = await scenarioBytes("fetch-ref.parquet");
-      const manifest = { trace: { party_totals_left_out: [entry], other: 1 } };
-      const dataset = await Dataset.create([member(data, { manifest })], { layout: "long" });
+    test(`keep ${name} through toBytes()`, async () => {
+      const entry = {
+        spec_id: specId,
+        role: "financingRecipient",
+        entities: ["AfricaTotal"],
+        ...kept,
+      };
+      const dataset = await holding([entry]);
       const [read] = dataset.partyTotalsLeftOut;
       assert.deepEqual(
         [
@@ -1246,118 +829,47 @@ describe("party totals left out", () => {
         [provenance, everyProvenance, keptPeriods],
       );
       const metadata = await savedMetadata(dataset);
-      assert.deepEqual(JSON.parse(metadata["dfo.party_totals_left_out"]!), [
-        { spec_id: dataset.members[0]!.spec.spec_id, ...entry },
-      ]);
+      assert.deepEqual(JSON.parse(metadata["dfo.party_totals_left_out"]!), [entry]);
     });
   }
 
-  test("entries sharing a role and provenance stay apart, in the manifest's order", async () => {
-    const provenance = "provenance/OECDCRS";
-    const served = [
-      { role: "financingProvider", entities: ["DACCountriesTotal"], provenance },
-      {
-        role: "financingProvider",
-        entities: ["DACOfficialDonors"],
-        provenance,
-        kept_in: [{ series: { stat_var: "dfo/oda" }, time_periods: ["1968"] }],
-      },
-      { role: "channel", entities: ["AllChannels"], provenance },
-    ];
-    const data = await scenarioBytes("fetch-ref.parquet");
-    const manifest = { trace: { party_totals_left_out: served } };
-    const dataset = await Dataset.create([member(data, { manifest })], { layout: "long" });
-    assert.deepEqual(
-      dataset.partyTotalsLeftOut.map(({ role, roleKey, entities, keptIn }) => [
-        role,
-        roleKey,
-        entities,
-        keptIn.map(({ timePeriods }) => timePeriods),
-      ]),
-      [
-        ["financingProvider", "origin", ["DACCountriesTotal"], []],
-        ["financingProvider", "origin", ["DACOfficialDonors"], [["1968"]]],
-        ["channel", null, ["AllChannels"], []],
-      ],
-    );
-    assert.ok(
-      String(dataset)
-        .split("\n")
-        .includes(
-          "  Party totals left out: 2 on financingProvider (origin), 1 on channel · " +
-            "data.partyTotalsLeftOut",
-        ),
-    );
-  });
-
-  test("a dataset with none left out writes no key and no line", async () => {
-    const data = await scenarioBytes("fetch-ref.parquet");
-    const dataset = await Dataset.create([member(data)], { layout: "long" });
-    assert.deepEqual(dataset.partyTotalsLeftOut, []);
-    assert.ok(!String(dataset).includes("Party totals"));
-    assert.equal((await savedMetadata(dataset))["dfo.party_totals_left_out"], undefined);
-  });
-
-  const good = { role: "financingProvider", entities: ["DACWorldBank"] };
+  const good = { spec_id: specId, role: "financingProvider", entities: ["DACWorldBank"] };
   const kept = (unit: unknown, periods: readonly unknown[] = ["1968"]) => ({
     series: { stat_var: "dfo/oda", unit },
     time_periods: periods,
   });
-  for (const [name, trace, count] of [
-    ["a trace that is no object", [], 0],
-    ["a list that is no list", { party_totals_left_out: {} }, 0],
-    ["an entry that is no object", { party_totals_left_out: [[]] }, 0],
-    ["an entry without a role", { party_totals_left_out: [{ entities: [] }] }, 0],
-    ["an entry without entities", { party_totals_left_out: [{ role: "financingProvider" }] }, 0],
-    [
-      "an entity that is no text",
-      { party_totals_left_out: [{ role: "financingProvider", entities: [1] }] },
-      0,
-    ],
-    [
-      "a provenance that is no text",
-      { party_totals_left_out: [{ role: "financingProvider", entities: [], provenance: 2 }] },
-      0,
-    ],
-    ...(
-      [
-        ["an empty role", { role: "" }],
-        ["an empty entity", { entities: ["DACWorldBank", ""] }],
-        ["kept_in that is no list", { kept_in: {} }],
-        ["an empty kept_in", { kept_in: [] }],
-        ["a kept series that is no object", { kept_in: [[]] }],
-        ["a kept series with another key", { kept_in: [{ ...kept("USD"), rows: 1 }] }],
-        ["a kept series without periods", { kept_in: [{ series: {} }] }],
-        ["a series that is no object", { kept_in: [{ series: [], time_periods: ["1968"] }] }],
-        ["a cell that is a number", { kept_in: [kept(1)] }],
-        ["empty kept periods", { kept_in: [kept("USD", [])] }],
-        ["an empty kept period", { kept_in: [kept("USD", [""])] }],
-        ["a kept period that is no text", { kept_in: [kept("USD", [1968])] }],
-        ["kept periods out of order", { kept_in: [kept("USD", ["1969", "1968"])] }],
-        ["a kept period named twice", { kept_in: [kept("USD", ["1968", "1968"])] }],
-        // UTF-16 code units put U+10000 before U+FFFF, and code points put it after.
-        ["periods in UTF-16 order", { kept_in: [kept("USD", ["\u{10000}", "\uffff"])] }],
-        ["a string cell before a null", { kept_in: [kept("USD"), kept(null)] }],
-        ["an object cell before a string", { kept_in: [kept({ a: 1 }), kept("USD")] }],
-        ["units out of JCS order", { kept_in: [kept({ a: 3 }), kept({ b: 1, a: 2 })] }],
-        ["a series named twice", { kept_in: [kept("USD"), kept("USD", ["1969"])] }],
-      ] as const
-    ).map(
-      ([name, change]) =>
-        [name, { party_totals_left_out: [{ ...good, ...change }, good] }, 1] as const,
-    ),
-    [
-      "a good entry beside bad ones",
-      { party_totals_left_out: [[], good, { role: 1, entities: [] }] },
-      1,
-    ],
+  for (const [name, change] of [
+    ["no role", { role: undefined }],
+    ["no entities", { entities: undefined }],
+    ["an entity that is no text", { entities: [1] }],
+    ["a provenance that is no text", { provenance: 2 }],
+    ["an empty role", { role: "" }],
+    ["an empty entity", { entities: ["DACWorldBank", ""] }],
+    ["kept_in that is no list", { kept_in: {} }],
+    ["an empty kept_in", { kept_in: [] }],
+    ["a kept series that is no object", { kept_in: [[]] }],
+    ["a kept series with another key", { kept_in: [{ ...kept("USD"), rows: 1 }] }],
+    ["a kept series without periods", { kept_in: [{ series: {} }] }],
+    ["a series that is no object", { kept_in: [{ series: [], time_periods: ["1968"] }] }],
+    ["a cell that is a number", { kept_in: [kept(1)] }],
+    ["empty kept periods", { kept_in: [kept("USD", [])] }],
+    ["an empty kept period", { kept_in: [kept("USD", [""])] }],
+    ["a kept period that is no text", { kept_in: [kept("USD", [1968])] }],
+    ["kept periods out of order", { kept_in: [kept("USD", ["1969", "1968"])] }],
+    ["a kept period named twice", { kept_in: [kept("USD", ["1968", "1968"])] }],
+    // UTF-16 code units put U+10000 before U+FFFF, and code points put it after.
+    ["periods in UTF-16 order", { kept_in: [kept("USD", ["\u{10000}", "\uffff"])] }],
+    ["a string cell before a null", { kept_in: [kept("USD"), kept(null)] }],
+    ["an object cell before a string", { kept_in: [kept({ a: 1 }), kept("USD")] }],
+    ["units out of JCS order", { kept_in: [kept({ a: 3 }), kept({ b: 1, a: 2 })] }],
+    ["a series named twice", { kept_in: [kept("USD"), kept("USD", ["1969"])] }],
   ] as const) {
-    test(`${name} reads leniently`, async () => {
-      const data = await scenarioBytes("fetch-ref.parquet");
-      const dataset = await Dataset.create([member(data, { manifest: { trace } })], {
-        layout: "long",
+    test(`are refused with ${name}`, async () => {
+      assert.equal((await holding([good])).partyTotalsLeftOut.length, 1);
+      await assert.rejects(holding([{ ...good, ...change }]), {
+        name: "FormatError",
+        code: "format_invalid",
       });
-      assert.equal(dataset.partyTotalsLeftOut.length, count);
     });
   }
 });
@@ -1387,27 +899,24 @@ describe("members whose column types differ", () => {
     );
   const stamp = (unit: string) => ({ type: "TIMESTAMP", isAdjustedToUTC: true, unit });
   const stacked = () =>
-    Dataset.create(
-      [
-        member(
-          file({
-            year: { type: "INT32", data: [2020] },
-            value: { type: "INT64", data: [7n] },
-            at: { type: "INT64", logical: stamp("MILLIS"), data: [1_000n] },
-          }),
-          { parts: ["one"] },
-        ),
-        member(
-          file({
-            year: { type: "INT64", data: [2021n] },
-            value: { type: "DOUBLE", data: [0.5] },
-            at: { type: "INT64", logical: stamp("MICROS"), data: [2_000_000n] },
-          }),
-          { parts: ["two"], spec: { spec_id: "s2", definition: {} } },
-        ),
-      ],
-      { layout: "long" },
-    );
+    Dataset.create([
+      member(
+        file({
+          year: { type: "INT32", data: [2020] },
+          value: { type: "INT64", data: [7n] },
+          at: { type: "INT64", logical: stamp("MILLIS"), data: [1_000n] },
+        }),
+        { parts: ["one"] },
+      ),
+      member(
+        file({
+          year: { type: "INT64", data: [2021n] },
+          value: { type: "DOUBLE", data: [0.5] },
+          at: { type: "INT64", logical: stamp("MICROS"), data: [2_000_000n] },
+        }),
+        { parts: ["two"], spec: { spec_id: "s2", definition: {} } },
+      ),
+    ]);
 
   test("stack widened as pyarrow widens them", async () => {
     const dataset = await stacked();
@@ -1423,7 +932,7 @@ describe("members whose column types differ", () => {
         [2021, 0.5, new Date(2_000)],
       ],
     );
-    const reread = await Dataset.create([member(await dataset.toBytes())], { layout: "long" });
+    const reread = await Dataset.create([member(await dataset.toBytes())]);
     assert.deepEqual(await reread.toRows(), await dataset.toRows());
     const stored = await decodeStored(datasetTable(reread));
     const typed = (columns: readonly { name: string; type: unknown }[]) =>
@@ -1461,18 +970,15 @@ describe("members whose column types differ", () => {
           ],
         }),
       );
-    const dataset = await Dataset.create(
-      [
-        member(nested("INT32", [[1, null], null], [{ share: 0.5, label: "a" }, null]), {
-          parts: ["one"],
-        }),
-        member(nested("INT64", [[3n]], [{ share: null, label: "b" }]), {
-          parts: ["two"],
-          spec: { spec_id: "s2", definition: {} },
-        }),
-      ],
-      { layout: "long" },
-    );
+    const dataset = await Dataset.create([
+      member(nested("INT32", [[1, null], null], [{ share: 0.5, label: "a" }, null]), {
+        parts: ["one"],
+      }),
+      member(nested("INT64", [[3n]], [{ share: null, label: "b" }]), {
+        parts: ["two"],
+        spec: { spec_id: "s2", definition: {} },
+      }),
+    ]);
     const rows = [
       { part: "one", tags: [1, null], meta: { share: 0.5, label: "a" } },
       { part: "one", tags: null, meta: null },
@@ -1494,7 +1000,7 @@ describe("members whose column types differ", () => {
         ),
       rows,
     );
-    const reread = await Dataset.create([member(await dataset.toBytes())], { layout: "long" });
+    const reread = await Dataset.create([member(await dataset.toBytes())]);
     assert.deepEqual(await reread.toRows(), rows);
   });
 
@@ -1519,36 +1025,33 @@ describe("members whose column types differ", () => {
         }),
       );
     // As Python's test_struct_columns_stack_by_field_name, through pyarrow's promotion.
-    const dataset = await Dataset.create(
-      [
-        member(
-          struct(
-            [
-              ["b", "BYTE_ARRAY"],
-              ["a", "INT64"],
-            ],
-            { b: "x", a: 1n },
-          ),
-          {
-            parts: ["one"],
-          },
+    const dataset = await Dataset.create([
+      member(
+        struct(
+          [
+            ["b", "BYTE_ARRAY"],
+            ["a", "INT64"],
+          ],
+          { b: "x", a: 1n },
         ),
-        member(
-          struct(
-            [
-              ["a", "DOUBLE"],
-              ["c", "BOOLEAN"],
-            ],
-            { a: 2.5, c: true },
-          ),
-          {
-            parts: ["two"],
-            spec: { spec_id: "s2", definition: {} },
-          },
+        {
+          parts: ["one"],
+        },
+      ),
+      member(
+        struct(
+          [
+            ["a", "DOUBLE"],
+            ["c", "BOOLEAN"],
+          ],
+          { a: 2.5, c: true },
         ),
-      ],
-      { layout: "long" },
-    );
+        {
+          parts: ["two"],
+          spec: { spec_id: "s2", definition: {} },
+        },
+      ),
+    ]);
     const table = await toArrow(dataset);
     assert.equal(String(table.getChild("s")?.type), "Struct<{b:Utf8, a:Float64, c:Bool}>");
     assert.deepEqual(
@@ -1577,7 +1080,7 @@ describe("members whose column types differ", () => {
         ],
       }),
     );
-    const table = await toArrow(await Dataset.create([member(data)], { layout: "long" }));
+    const table = await toArrow(await Dataset.create([member(data)]));
     const at = table.getChild("at");
     assert.equal(String(at?.type), "List<Timestamp<MICROSECOND, UTC>>");
     assert.deepEqual(at?.data[0]?.children[0]?.values, BigInt64Array.from([1_000_001n]));
@@ -1588,9 +1091,7 @@ describe("members whose column types differ", () => {
     const year = file({ year: { type: "INT32", data: [2020] } });
     await assert.rejects(
       () =>
-        Dataset.create([member(flag), member(year, { spec: { spec_id: "s2", definition: {} } })], {
-          layout: "long",
-        }),
+        Dataset.create([member(flag), member(year, { spec: { spec_id: "s2", definition: {} } })]),
       { name: "ContractError", code: "contract_violation" },
     );
   });
@@ -1654,7 +1155,7 @@ describe("members whose column types differ", () => {
           schema: [{ name: "root", num_children: 1 }, ...schema],
         }),
       );
-      await assert.rejects(() => Dataset.create([member(unreadable)], { layout: "long" }), {
+      await assert.rejects(() => Dataset.create([member(unreadable)]), {
         name: "ContractError",
         code: "contract_violation",
       });
@@ -1666,18 +1167,16 @@ describe("members whose column types differ", () => {
     const year = file({ year: { type: "INT32", data: [2020] } });
     await assert.rejects(
       () =>
-        Dataset.create([member(year), member(own, { spec: { spec_id: "s2", definition: {} } })], {
-          layout: "long",
-        }),
+        Dataset.create([member(year), member(own, { spec: { spec_id: "s2", definition: {} } })]),
       { name: "ContractError", code: "contract_violation" },
     );
     // One member is not stacked, so its own part column is its data, ordered as any column.
-    assert.deepEqual((await Dataset.create([member(own)], { layout: "long" })).columns, ["part"]);
+    assert.deepEqual((await Dataset.create([member(own)])).columns, ["part"]);
     const labelled = file({
       year: { type: "INT32", data: [2022, 2020, 2021] },
       part: { type: "BYTE_ARRAY", logical: { type: "STRING" }, data: ["b", "a", "b"] },
     });
-    const alone = await Dataset.create([member(labelled)], { layout: "long" });
+    const alone = await Dataset.create([member(labelled)]);
     assert.deepEqual(alone.columns, ["year", "part"]);
     assert.deepEqual(await alone.toRows(), [
       { year: 2020, part: "a" },
@@ -1689,13 +1188,10 @@ describe("members whose column types differ", () => {
   test("stacks UINT32 with INT64, converts it to INT64, and saves the widened table", async () => {
     const unsigned = file({ count: { type: "INT32", converted: "UINT_32", data: [2 ** 32 - 1] } });
     const signed = file({ count: { type: "INT64", data: [-1n] } });
-    const dataset = await Dataset.create(
-      [
-        member(unsigned, { parts: ["unsigned"] }),
-        member(signed, { parts: ["signed"], spec: { spec_id: "s2", definition: {} } }),
-      ],
-      { layout: "long" },
-    );
+    const dataset = await Dataset.create([
+      member(unsigned, { parts: ["unsigned"] }),
+      member(signed, { parts: ["signed"], spec: { spec_id: "s2", definition: {} } }),
+    ]);
     assert.equal(String((await toArrow(dataset)).getChild("count")?.type), "Int64");
     assert.deepEqual(
       (await dataset.toRows()).map(({ count }) => count),
@@ -1709,13 +1205,10 @@ describe("members whose column types differ", () => {
     // Sorting across the two members, as reading them by label would, moves 2021 first.
     const first = file({ year: { type: "INT32", data: [2024, 2022] } });
     const second = file({ year: { type: "INT32", data: [2023, 2021] } });
-    const dataset = await Dataset.create(
-      [
-        member(first, { parts: ["aid"] }),
-        member(second, { parts: ["aid"], spec: { spec_id: "s2", definition: {} } }),
-      ],
-      { layout: "long" },
-    );
+    const dataset = await Dataset.create([
+      member(first, { parts: ["aid"] }),
+      member(second, { parts: ["aid"], spec: { spec_id: "s2", definition: {} } }),
+    ]);
     const rows = [2022, 2024, 2021, 2023].map((year) => ({ part: "aid", year }));
     assert.deepEqual(await dataset.toRows(), rows);
     const saved = readSaved(await dataset.toBytes());
@@ -1726,15 +1219,13 @@ describe("members whose column types differ", () => {
   test("refuses UINT64 with a signed member while accepting UINT64 alone", async () => {
     const unsigned = file({ count: { type: "INT64", converted: "UINT_64", data: [1n] } });
     const signed = file({ count: { type: "INT64", data: [-1n] } });
-    assert.deepEqual((await Dataset.create([member(unsigned)], { layout: "long" })).columns, [
-      "count",
-    ]);
+    assert.deepEqual((await Dataset.create([member(unsigned)])).columns, ["count"]);
     await assert.rejects(
       () =>
-        Dataset.create(
-          [member(unsigned), member(signed, { spec: { spec_id: "s2", definition: {} } })],
-          { layout: "long" },
-        ),
+        Dataset.create([
+          member(unsigned),
+          member(signed, { spec: { spec_id: "s2", definition: {} } }),
+        ]),
       { name: "ContractError", code: "contract_violation" },
     );
   });
@@ -1742,9 +1233,9 @@ describe("members whose column types differ", () => {
   test("preserves the UINT64 maximum through Arrow conversion and save", async () => {
     const maximum = (1n << 64n) - 1n;
     const unsigned = file({ count: { type: "INT64", converted: "UINT_64", data: [maximum] } });
-    const dataset = await Dataset.create([member(unsigned)], { layout: "long" });
+    const dataset = await Dataset.create([member(unsigned)]);
     assert.equal((await toArrow(dataset)).getChild("count")?.get(0), maximum);
-    const saved = await Dataset.create([member(await dataset.toBytes())], { layout: "long" });
+    const saved = await Dataset.create([member(await dataset.toBytes())]);
     assert.equal((await toArrow(saved)).getChild("count")?.get(0), maximum);
   });
 });

@@ -52,11 +52,6 @@ CANDIDATES = textwrap.dedent(
         exported: dfo.types.GapKind = kind
 
 
-    def remedies(error: dfo.errors.InvalidRequestError) -> None:
-        assert_type(error.issues, tuple[dfo.errors.ProblemIssue, ...])
-        assert_type(error.alternatives, tuple[dfo.errors.Alternative, ...])
-
-
     def names_the_part_by_keyword(answer: dfo.Answer) -> None:
         answer.choose(0, 0)  # error
 
@@ -88,7 +83,6 @@ CHOICES = textwrap.dedent(
         server: dfo.errors.ErrorCode = "brand_new_refusal"
         raised: dfo.errors.ClientErrorCode = "refusal_without_code"
         dfo.fetch(spec, entities={"recipient": ["country/NGA"], "donor": None})
-        dfo.lookup.resolve("Nigeria", kinds=["country", "code"])
         listed = dfo.lookup.stat_vars(origin="un", timeout=30)
         assert_type(listed, dfo.types.StatVars)
         assert_type(listed.total, int | None)
@@ -96,12 +90,10 @@ CHOICES = textwrap.dedent(
 
 
     def passes_only_listed_values(spec: dfo.Spec) -> None:
-        dfo.lookup.resolve("Nigeria", kinds=["countries"])  # error
         dfo.lookup.stat_vars(origin="dc")  # error
         dfo.lookup.stat_vars("dfo")  # error
         dfo.fetch(spec, entities={"recipient": "country/NGA"})  # error
         severity: dfo.types.Severity = "loud"  # error
-        reason: dfo.types.DeclinedReason = "rude"  # error
         code: dfo.errors.ClientErrorCode = "brand_new_refusal"  # error
 
 
@@ -111,8 +103,6 @@ CHOICES = textwrap.dedent(
         dfo.share(card, latest=True)
         dfo.share(card)  # error
         dfo.cards.stat(data, change="percent_change")  # error
-        dfo.analysis.growth(data, window=(2020, 2024), change="relative")
-        dfo.analysis.growth(data, window=(2020, 2024), change="percent")  # error
         dfo.cards.stat(data, change="relative")  # error
     """
 )
@@ -122,7 +112,7 @@ CHOICES = textwrap.dedent(
 FETCH_TARGETS = textwrap.dedent(
     """
     import dfo
-    from dfo.types import Recipe, Share
+    from dfo.types import Share
 
     SHARE_URL = "https://developmentfinance.org/s/k3Qx8vTa"
 
@@ -130,22 +120,16 @@ FETCH_TARGETS = textwrap.dedent(
     def takes_what_each_target_takes(
         spec: dfo.Spec,
         ref: dfo.DatasetRef,
-        recipe: Recipe,
         share: Share,
         either: dfo.Spec | dfo.DatasetRef,
         client: dfo.Client,
     ) -> None:
-        nigeria = dfo.lookup.resolve("Nigeria")
-        dfo.fetch(spec, window="latest", entities={"recipient": nigeria})
-        dfo.fetch(spec, entities={"recipient": ["country/KEN", nigeria[0]]})
+        dfo.fetch(spec, window="latest", entities={"recipient": ("country/NGA",)})
+        dfo.fetch(spec, entities={"recipient": ["country/KEN", "country/NGA"]})
         dfo.fetch(spec, layout="frame", party_totals=True, timeout=None)
         dfo.fetch("spec_1", window="latest", currency="EUR", party_totals=False)
-        client.fetch("spec_1", entities={"recipient": nigeria}, layout="frame")
-        dfo.fetch(ref, latest=True, progress=False, timeout=30)
-        dfo.fetch(ref, latest="stored", progress=False)
-        client.fetch(ref, latest="stored")
-        dfo.fetch(recipe, latest=True, strict=True)
-        dfo.fetch(recipe, latest="stored")
+        client.fetch("spec_1", entities={"place": None}, layout="frame")
+        dfo.fetch(ref, latest=True, timeout=30)
         dfo.fetch(share, slot=1, as_of="2026-10-28")
         dfo.fetch(SHARE_URL, slot=1)
         dfo.fetch(either, strict=True)
@@ -153,17 +137,15 @@ FETCH_TARGETS = textwrap.dedent(
 
 
     def refuses_what_a_target_ignores(
-        spec: dfo.Spec, ref: dfo.DatasetRef, recipe: Recipe, share: Share
+        spec: dfo.Spec, ref: dfo.DatasetRef, share: Share
     ) -> None:
         dfo.fetch(spec, latest=True)  # error
-        dfo.fetch("spec_1", window="latest", progress=True)  # error
+        dfo.fetch("spec_1", layout="long")  # error
         dfo.fetch(spec, slot=1)  # error
         dfo.fetch(ref, window="latest")  # error
         dfo.fetch(ref, entities={"recipient": ["country/NGA"]})  # error
         dfo.fetch(ref, layout="frame")  # error
-        dfo.fetch(recipe, progress=False)  # error
-        dfo.fetch(recipe, party_totals=True)  # error
-        dfo.fetch(ref, latest="newest")  # error
+        dfo.fetch(ref, latest="stored")  # error
         dfo.fetch(share, latest=True)  # error
 
 
@@ -187,10 +169,10 @@ FETCH_TARGETS = textwrap.dedent(
 FORWARDED_TARGETS = textwrap.dedent(
     """
     import dfo
-    from dfo.types import CLIENT_TIMEOUT, CallTimeout, Recipe, ShareTarget
+    from dfo.types import CLIENT_TIMEOUT, CallTimeout, ShareTarget
 
 
-    def forwards[T: dfo.Spec | dfo.DatasetRef | Recipe | ShareTarget](
+    def forwards[T: dfo.Spec | dfo.DatasetRef | ShareTarget](
         target: T, client: dfo.Client, timeout: CallTimeout = CLIENT_TIMEOUT
     ) -> dfo.Dataset:
         dfo.fetch(target, strict=True, timeout=timeout)
@@ -235,7 +217,7 @@ def pyright_errors(source: str, directory: Path) -> list[int]:
 
 @pytest.mark.parametrize(
     ("source", "count"),
-    [(CANDIDATES, 3), (CHOICES, 11), (FETCH_TARGETS, 13), (FORWARDED_TARGETS, 0)],
+    [(CANDIDATES, 3), (CHOICES, 8), (FETCH_TARGETS, 11), (FORWARDED_TARGETS, 0)],
     ids=[
         "answer-forms",
         "closed-inputs-open-outputs",

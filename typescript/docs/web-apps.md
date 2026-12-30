@@ -9,29 +9,17 @@ Every example on this page runs in Node as written, apart from the lines that ne
 Build the data once, in a data step you run by hand or on a schedule, and commit what the page reads. The choice follows what the page shows:
 
 - A page that opens on numbers frozen when the site was built commits an exact ref and reads it with `client.fetch(ref)`. Pin the version with an account key if it must remain available indefinitely.
-- A page that shows newer data can check the dataset's v2 metadata before reading a new version, or read a live share's data URL.
-- A page on `developmentfinance.org` that shows a figure computed on the newest data commits a recipe's readings and runs it with `client.fetch(recipe, { latest: "stored" })`.
+- A page that shows newer data can [check the dataset's latest version](#check-for-newer-data-than-the-build), or read a live share's data URL.
 - A page that must make no DFO request at all ships the saved file in its own assets.
 
 ### The routes a page may call
 
-The client defaults to `https://developmentfinance.org/v2`. The table below describes the legacy browser routes while they are mounted. Select them with `dataApi: "v1"`. Pages on `developmentfinance.org`, `www.developmentfinance.org`, and `preview.developmentfinance.org`, the prototype previews on `one-org.workers.dev`, and `http://localhost:3000` and `http://localhost:8787` may read the datasets routes below. The gateway answers their preflight and labels each answer with `Access-Control-Allow-Origin`. Share slot data answers any origin.
+Every call goes to a path under `https://developmentfinance.org/v2`, apart from a share's data, which sits beside the share's page. What a page may call depends on the method:
 
-For a file, the API answers with a redirect to a signed storage address. The gateway follows that redirect itself and answers 200 with the file's bytes, so a page makes one request for the file, to the gateway.
+- Reads are `GET` requests, and the API answers the browser's cross-origin check on each. They are `client.fetch(ref)`, `client.storedVersions`, `client.lookup.statVars`, `client.history`, `client.shownFrame`, and any `GET` you send with `client.request`, such as a name lookup.
+- Searches, builds and writes are `POST` requests, which the API takes from pages on DFO's own origins and refuses with 403 from any other. They are `client.search`, `answer.choose`, `answer.follow`, `client.edit`, a fetch that narrows, a fetch of a dataset id or with `latest: true`, and every call that makes or changes a card or a share.
 
-| Route                                                          | What reads it                                           | Pages that may call it                                     | `Cache-Control`                                                                             |
-| -------------------------------------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `GET /api/v1/datasets/{spec_id}/{content_version}`             | `client.fetch(ref)`, the manifest                       | DFO origins                                                | `public, max-age=60, s-maxage=300`                                                          |
-| `GET /api/datasets/{spec_id}/{content_version}/files/{digest}` | `client.fetch(ref)`, the file                           | DFO origins                                                | Pinned: `public, max-age=3600, s-maxage=31536000`. Held: `public, max-age=60, s-maxage=300` |
-| `GET /api/v1/datasets/{spec_id}`                               | `client.fetch(ref, { latest: "stored" })`, the manifest | DFO origins                                                | `public, max-age=60, s-maxage=60`                                                           |
-| `POST /api/v1/datasets/analysis`                               | `client.fetch(recipe)`, the computation                 | `developmentfinance.org`                                   | `no-store`                                                                                  |
-| `GET /api/v1/graph/variables/table` | `client.lookup.statVars()` | Any origin, with no API key | `public, max-age=60` |
-| `GET /api/v1/presentation/shares/{share_id}/slots/{slot}/data` | `share.dataUrls`, read with `fetch`                     | Any origin                                                 | Live: `no-cache`. Snapshot: `public, max-age=300`                                           |
-| Search, builds, pins, cards, and shares                        | `client.search`, `answer.fetch`                         | `developmentfinance.org`, and other pages through a server | Not cached                                                                                  |
-
-`client.lookup.statVars()` reads the StatVar table in one request. The answer's `ETag` names the table's sha256, and the client checks the bytes against it and skips decoding a table it already holds. The API lists `ETag` in `Access-Control-Expose-Headers`, so a page on another origin reads it. A response without it throws `ContractError` (`unexpected_response`). The route's preflight allows no `Authorization` or `X-API-Key`, so a page reads the table with a client made without an API key. In a page the client sends no `If-None-Match`, so the browser's HTTP cache keeps the table for 60 seconds and then revalidates it, and a 304 reaches the page as the cached 200.
-
-`max-age` is how long the browser keeps an answer, and `s-maxage` how long the headers let a shared cache, such as the CDN in front of the site, keep it. Every other answer on the datasets routes, a refusal, a redirect the gateway did not follow, or a 202 for a build, is `no-store`. For a route the table does not open to its origin, a page calls your own server route, as in [Answer a question from a page](#answer-a-question-from-a-page), or a proxy of the API on the page's own origin.
+For a file, the API answers with a redirect to a signed storage address, and the browser follows it. For a call its origin cannot make, a page calls your own server route, as in [Answer a question from a page](#answer-a-question-from-a-page), or a proxy of the API on the page's own origin.
 
 ### Open on a frozen snapshot
 
@@ -50,15 +38,15 @@ await mkdir("data", { recursive: true });
 await writeFile("data/kenya-oda.ref.json", JSON.stringify(data.ref));
 ```
 
-A v2 ref names the dataset and its exact version. DFO's retention policy applies to that version. To keep a v2 version available permanently, set `DFO_API_KEY` to a signed-in account key on the server and run this optional step with the ref from a v2 build. V2 pinning creates a citation, which requires an account.
+The ref names the dataset and its exact version, which DFO keeps for a limited time. To keep it available permanently, set `DFO_API_KEY` to an account key on the server and run this optional step. A pin creates a citation, which needs an account key.
 
-<!-- docs-check: skip: permanent v2 pinning creates a citation and requires an account key -->
+<!-- docs-check: skip: needs an account key -->
 
 ```ts
 import { Client, DatasetRef } from "@developmentfinance/client";
 import { readFile } from "node:fs/promises";
 
-const client = new Client({ dataApi: "v2", componentApi: "v2" });
+const client = new Client();
 const ref = DatasetRef.fromJSON(await readFile("data/kenya-oda.ref.json", "utf8"));
 await client.pin(await client.fetch(ref));
 ```
@@ -89,97 +77,11 @@ console.log(`${rows.length} rows, ${data.pinned ? "pinned" : "held"}`);
 
 `client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.text`.
 
-With a bundler that splits dynamic imports, a page that fetches a ref and calls `toRows` loads about 84 KB gzip of the client, and the Parquet writer's 16 KB gzip only when it calls `toBytes`. Those figures are for `esbuild --bundle --splitting --format=esm --minify --platform=browser`.
+With a bundler that splits dynamic imports, a page that fetches a ref and calls `toRows` loads about 87 KB gzip of the client, and the Parquet writer's 19 KB gzip only when it calls `toBytes`. Those figures are for `esbuild --bundle --splitting --format=esm --minify --platform=browser`.
 
 To move the page to newer data, run the data step again with `client.fetch(DatasetRef.fromJSON(committed), { latest: true })`, and commit the new ref when `sameData` says the numbers moved. Pin it with an account key if it needs permanent retention. [Refresh](pipelines.md#refresh) covers the loop.
 
 ### Show the latest data on view
-
-A page that commits a legacy ref can read the newest stored version through the legacy API with `latest: "stored"`. For a v2 ref, [check the dataset's latest version](#check-for-newer-data-than-the-build).
-
-Save the legacy ref once in your data step. This example requires the v1 API to be mounted.
-
-```ts
-import { Client } from "@developmentfinance/client";
-import { mkdir, writeFile } from "node:fs/promises";
-
-const legacy = new Client({ dataApi: "v1" });
-const built = await (await legacy.search("ODA from Germany to Kenya, 2015 to 2024")).fetch();
-await mkdir("data", { recursive: true });
-await writeFile("data/kenya-oda.legacy.ref.json", JSON.stringify(built.ref));
-```
-
-```ts
-// In the page
-import { Client, DatasetRef } from "@developmentfinance/client";
-import committed from "./data/kenya-oda.legacy.ref.json" with { type: "json" };
-
-const client = new Client({ apiKey: false, dataApi: "v1" });
-const data = await client.fetch(DatasetRef.fromJSON(committed), { latest: "stored" });
-const rows = await data.toRows();
-
-console.log(data.freshness, rows.length);
-console.log(data.citation.text);
-```
-
-The fetch sends two GETs per member: the spec's manifest at `GET /api/v1/datasets/{spec_id}`, with the member's rendering as its query, and the file. It makes no Search call, and `data.sentence` is the ref's. DFO answers from the newest version it stores. `data.freshness` says what the data is, the worst of its members:
-
-- `current`: DFO found this version the newest at a check in the last 15 minutes.
-- `pending`: DFO is checking for newer data, and the version is the one its last check found.
-- `stale`: DFO could not start a check, or the last one failed, so newer data may exist.
-
-`data.freshness` is null when the API states no value or one this client does not know. DFO serves a stored version younger than 7 days at once and checks for newer data in the background, so a reading nobody opened in that time can be up to 7 days behind for its first reader. A version older than 7 days is rebuilt on read. The call waits, polling the build at `/api/v1/datasets/operations/{operation_id}`, and a version it waited for is `current`. The gateway and the browser cache the manifest read for up to two minutes (60 seconds at the CDN plus 60 seconds in the browser), so a page can lag by that much more. `data.ref` names the versions read, and leaves the freshness out, as a saved file does.
-
-The gateway sends no CORS headers on the operation route, so on a page served from any origin but `https://developmentfinance.org` the poll fails. Read the committed ref then:
-
-```ts
-// In the page
-import { Client, DatasetRef } from "@developmentfinance/client";
-import type { Dataset } from "@developmentfinance/client";
-import { isDfoError } from "@developmentfinance/client/errors";
-import committed from "./data/kenya-oda.legacy.ref.json" with { type: "json" };
-
-const client = new Client({ apiKey: false, dataApi: "v1" });
-const ref = DatasetRef.fromJSON(committed);
-let data: Dataset;
-try {
-  data = await client.fetch(ref, { latest: "stored" });
-} catch (error) {
-  if (!isDfoError(error)) throw error;
-  data = await client.fetch(ref);
-}
-```
-
-### Compute on the latest data on view
-
-A page on `developmentfinance.org` runs a recipe on the newest version DFO stores of each reading it starts from:
-
-<!-- docs-check: skip: reads a committed ref file, and the analysis route answers pages on developmentfinance.org alone -->
-
-```ts
-// In the page
-import { Client, DatasetRef, recipe } from "@developmentfinance/client";
-import committed from "./data/donors.ref.json" with { type: "json" };
-
-const client = new Client({ apiKey: false, dataApi: "v1" });
-const largest = recipe(DatasetRef.fromJSON(committed)).rank({
-  by: "origin",
-  per: "destination",
-  window: [2023, 2023],
-  how: "sum",
-  limit: 1,
-});
-const data = await client.fetch(largest, {
-  latest: "stored",
-  signal: AbortSignal.timeout(10_000),
-});
-
-console.log(data.freshness, (await data.toRows()).length);
-```
-
-The fetch posts the recipe with `latest: "stored"` and `include: ["manifest"]`, each committed dataset version sent as its spec in the same rendering, so a ref minted on another deployment still reads. DFO reads each reading at the version it stores as the newest, with no build while it stores one, and answers with the computed frame's manifest. The fetch then downloads the frame from `GET /api/v1/datasets/derived/{spec_id}/{content_version}/files/{digest}` and checks it against the digest: two requests per recipe, whatever the number of readings. `data.freshness` is the worst freshness the answer's `resolved_roots` states for the datasets the recipe read. A reading DFO stores no version of answers 202, and the fetch posts again after the wait the answer asks for. A recipe that starts from a frame DFO computed runs on the stored versions of the readings that frame read.
-
-The gateway answers no preflight on the analysis route, so a page on another origin, a preview on `one-org.workers.dev` included, cannot run a recipe. Such a page shows the figures its data step committed, and calls the recipe from your own server route when it needs newer ones.
 
 A live share shows the newest data of a card. Create one on the server, then publish its CSV URL.
 
@@ -188,7 +90,7 @@ A live share shows the newest data of a card. Create one on the server, then pub
 ```ts
 import { Client } from "@developmentfinance/client";
 
-const client = new Client({ dataApi: "v2", searchApi: "v2", componentApi: "v2" });
+const client = new Client();
 const answer = await client.search("ODA from Germany to Kenya, 2015 to 2024");
 const card = await client.cards.table(await answer.fetch(), { title: "German aid to Kenya" });
 const share = await client.share(card, { latest: true });
@@ -227,7 +129,7 @@ await mkdir("public/data", { recursive: true });
 await data.save("public/data/kenya-oda.parquet");
 ```
 
-The page reads the file from its own origin with `Dataset.fromBytes`, which loads about 37 KB gzip of the client with `esbuild --bundle --splitting --format=esm --minify --platform=browser`:
+The page reads the file from its own origin with `Dataset.fromBytes`, which loads about 46 KB gzip of the client with `esbuild --bundle --splitting --format=esm --minify --platform=browser`:
 
 <!-- docs-check: skip: needs a page that serves the saved file -->
 
@@ -244,11 +146,11 @@ Each reading is one binary file in the repository, and new data reaches the page
 
 ### Check for newer data than the build
 
-Save the dataset's exact ref alongside the build. For a dataset fetched through v2, `GET /v2/datasets/{id}` reports the version DFO currently stores in `latest_version`. Read that metadata first, then fetch the exact reported version only if it differs from the built ref. A null `latest_version` means DFO has no stored version to switch to. The check itself starts no build.
+Save the dataset's exact ref alongside the build. `GET /v2/datasets/{id}` reports the version DFO stores as the newest in `latest_version`. Read that metadata first, then fetch the exact reported version only if it differs from the built ref. A null `latest_version` means DFO has no stored version to switch to. The check itself starts no build.
 
 This example reads the ref saved for one dataset. Run it on the server if the page's origin cannot call the API directly.
 
-<!-- docs-check: skip: reads the native ref shipped by the site's build -->
+<!-- docs-check: skip: reads the ref shipped by the site's build -->
 
 ```ts
 import { Client, DatasetRef } from "@developmentfinance/client";
@@ -259,7 +161,7 @@ const client = new Client({ apiKey: false });
 const ref = DatasetRef.fromJSON(committed);
 const [built] = ref.members;
 if (ref.members.length !== 1 || built === undefined || !isVersionMember(built)) {
-  throw new Error("This check requires a single dataset fetched through v2.");
+  throw new Error("This check reads a ref of one dataset version.");
 }
 const reply = await client.request("GET", `/datasets/${encodeURIComponent(built.dataset)}`, {
   signal: AbortSignal.timeout(5_000),
@@ -272,11 +174,11 @@ if (latest !== null && latest.id !== built.version) {
 }
 ```
 
-For several datasets, check each dataset's metadata. A published version can change after the check. Fetching the reported ID keeps the read tied to the version the check found.
+For several datasets, `client.storedVersions([ref])` reads the latest version of each, and `changedSince` compares two checks. A published version can change after the check. Fetching the reported ID keeps the read tied to the version the check found.
 
 ## Answer a question from a page
 
-A page asks a question, your server asks the API, and the page draws the table. The server route searches, lets the reader choose a reading, streams build progress as NDJSON, stops before the platform's time limit, and joins the same build when the page posts again. The key stays on the server.
+A page asks a question, your server asks the API, and the page draws the table. The server route searches, lets the reader choose a reading, answers as NDJSON, stops before the platform's time limit, and joins the same build when the page posts again. The key stays on the server.
 
 The route is one function from a web `Request` to a `Response`. Next.js App Router runs it as `app/api/data/route.ts`, and `Bun.serve` and `Deno.serve` take the same function.
 
@@ -287,7 +189,7 @@ The page posts `{ question }`, `{ answerId, option }` to settle a choice, or `{ 
 ```text
 {"type":"choose","answerId":"60b35cdc-5e2b-42f5-b34a-2e4fd8ec5fe1","options":["Kenya's percent of nominal GDP spent on education, 1971 to 2024.","Kenya's percent of total government expenditure on education, 1980 to 2025."]}
 data: 67 rows · Kenya's health expenditure per capita in international dollars, 2000 to 2023. World Development Indicators. Kenya's percent of nominal GDP spent on education, 1971 to 2024. World Development Indicators.
-{"type":"error","code":"answer_declined","message":"Search declined the question: it asks for an argument and names no data to show.\n  Next: ask for a figure DFO publishes; client.lookup.catalogue() lists example questions.\n[answer_declined trace=3261047291064622933591b87a7b39e2]"}
+{"type":"error","code":"answer_declined","message":"Search declined the question: it asks for an argument and names no data to show.\n  Next: ask for a figure DFO publishes; client.lookup.statVars() lists the indicators DFO holds.\n[answer_declined trace=3261047291064622933591b87a7b39e2]"}
 ```
 
 ```ts
@@ -311,10 +213,9 @@ type Ask = { question: string } | { answerId: string; option?: number };
 
 export type Line =
   | { type: "choose"; answerId: string; options: string[] }
-  | { type: "progress"; rowsWritten: number | null; estimateRows: number | null }
   | { type: "data"; sentence: string; rows: Record<string, unknown>[] }
   | { type: "retry"; answerId?: string }
-  | { type: "error"; code: string; message: string };
+  | { type: "error"; code: string | null; message: string };
 
 export async function POST(request: Request): Promise<Response> {
   const ask = readAsk(await request.json().catch(() => null));
@@ -358,12 +259,9 @@ async function respond(ask: Ask, signal: AbortSignal, send: (line: Line) => void
     send({ type: "choose", answerId: answerId(), options });
     return;
   }
-  // A declined or catalogue answer, or a part with nothing to pick, makes `fetch` raise.
+  // A declined answer, or a part with nothing to pick, makes `fetch` raise.
   try {
-    const data = await answer.fetch({
-      signal,
-      onProgress: ({ progress }) => send({ type: "progress", ...progress }),
-    });
+    const data = await answer.fetch({ signal });
     send({ type: "data", sentence: data.sentence, rows: await data.toRows() });
   } catch (error) {
     if (!signal.aborted) throw error;
@@ -405,7 +303,7 @@ function readAsk(body: unknown): Ask | null {
 In that route:
 
 - One `Client` serves every request. It holds no per-request state, and it resolves the key when it is built.
-- The work runs inside the stream, so the page gets the response headers at once and each progress line as the server reports it. A build the server has made before sends only `data`.
+- The work runs inside the stream, so the page gets the response headers at once and shows that the question is under way.
 - `AbortSignal.any` stops the search and the fetch when the request aborts or when `BUDGET_MS` passes. Keep the budget about ten seconds under the platform's limit, so the route still has time to send `retry` and close the stream. A budget that passes during the search sends `retry` with no answer id, and the page posts the question again.
 - An error the client raises goes to the page as its `code` and `message`. The message ends with the code, and with the trace id when there is one, `[code trace=id]`, which is what the reader quotes to you. The client replaces its own key in any server text with `[redacted]`.
 
@@ -485,67 +383,51 @@ if (first?.type === "choose") {
 await ask(callRoute, { question: "Is aid good for Africa? Argue both sides." }, show);
 ```
 
-The route sends `choose` for a part that awaits a pick among readings or places, and the page shows `options` as buttons. A question Search declines or answers with the catalogue, and a part with no reading to pick, make `fetch` raise, so the page gets an `error` line with the client's message.
+The route sends `choose` for a part that awaits a pick among readings or places, and the page shows `options` as buttons. A question Search declines, and a part with no reading to pick, make `fetch` raise, so the page gets an `error` line with the client's message.
 
 ### Join a build that outlived the request
 
 A large build can run longer than one request. When `BUDGET_MS` passes, the fetch stops waiting and the build keeps running on the server. The route sends `retry` with the id it stored the answer under, and the page posts `{ answerId }`. The route revives the answer with `Answer.fromJSON` and calls `fetch` on it, which joins the running build without a second Search call. `ask` handles the retry.
 
-With `BUDGET_MS` at 20 seconds, `ask(callRoute, { question: "CRS commitments from every donor to every recipient for agriculture, 2017 to 2024" }, show)` took two posts for a build of 57,287 rows:
-
-```text
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":0,"estimateRows":57287}
-{"type":"progress","rowsWritten":57287,"estimateRows":57287}
-data: 57287 rows · Commitments to 171 recipients from 126 providers for agriculture, 2017 to 2024. Current US dollars · OECD Creditor Reporting System (CRS).
-```
-
-The first post searched once and started the build, `op_ab6a4c80…`. The second posted the answer id and polled the same operation until it returned the table.
-
 ### Share an answer between requests
 
 The route keeps each answer as `JSON.stringify(answer)`, which writes `answer.toJSON()`, under a random id, and revives it with `Answer.fromJSON(saved, client)` when the page posts the id back, to settle a choice or to fetch again after `retry`. A `Map` holds them in one process and keeps every one, so give each entry a lifetime, such as 15 minutes, or use a store with a TTL. A deployment with several instances, which serverless platforms run, needs a store they share, such as Redis or Workers KV, since each instance has its own memory.
 
-You can send the answer's JSON to the page and take it back, which needs no store. `Answer.fromJSON` checks that the JSON is well formed, and cannot tell whether it came from Search. `choose` and `fetch` post what the answer holds, so a forged answer can send any spec or parsed question to the API under your key. With a public-tier key that costs quota, as the question route already does, so rate-limit the route per visitor. With a key scoped beyond the public tier, keep the answer on the server as this route does, or sign it before it leaves.
+You can send the answer's JSON to the page and take it back, which needs no store. `Answer.fromJSON` checks that the JSON is well formed, and cannot tell whether it came from Search. `choose` and `fetch` post what the answer holds, so a forged answer can send any dataset id or question to the API under your key. With a public-tier key that costs quota, as the question route already does, so rate-limit the route per visitor. With a key scoped beyond the public tier, keep the answer on the server as this route does, or sign it before it leaves.
 
 ## Show a reading in another currency
 
-A page on `developmentfinance.org` calls the API with no key, and can re-fetch a reading in the currency a reader picks. `unitConversion(spec)` lists what a reading converts to, and `answer.fetch` takes the unit as `currency`, `priceBasis` and `baseYear`, named after the row columns they set:
+A page can offer a reading in other units. An answer lists the units Search offers for a part among its alternatives, each with its `label`, `active` for the unit the part reads, and `available`, which is false for a unit DFO has no rates for. `answer.follow(alternative)` reads the part in that unit:
 
 ```ts
-import { Client, unitConversion } from "@developmentfinance/client";
+import { Client } from "@developmentfinance/client";
 
-const client = new Client({ apiKey: false, dataApi: "v1" });
+const client = new Client({ apiKey: false });
 const answer = await client.search("bilateral ODA from Germany to Kenya 2015 to 2022");
 
-const offer = unitConversion(answer.specs[0]!);
-const picker = (offer?.currencies ?? [])
-  .filter((currency) => currency.constantYears !== null)
-  .map((currency) => ({ value: currency.code, label: currency.noun }));
+const units = answer.facts[0]!.alternatives.filter(
+  (alternative) => alternative.axis === "unit" && alternative.available !== false,
+);
+console.log(units.map((unit) => `${unit.label}${unit.active ? " (shown)" : ""}`));
 
+const other = units.find((unit) => unit.active !== true);
+if (other !== undefined) console.log((await answer.follow(other)).sentence);
+```
+
+`answer.fetch` takes any currency DFO converts to, as `currency`, `priceBasis` and `baseYear`:
+
+```ts
 const data = await answer.fetch({ currency: "EUR", priceBasis: "constant", baseYear: 2022 });
-console.log(data.members[0]!.sentence);
+console.log(data.sentence);
 ```
 
 ```text
 Germany's net disbursements (bilateral flows) to Kenya for official development assistance, 2015 to 2022. Constant 2022 euros, donor prices · OECD DAC2a.
 ```
 
-On dev the offer listed 140 currencies. Euros convert at current prices for 2015 to 2022 and at constant prices for any base year from 1973 to 2025, and each row holds `currency: "EUR"`, `price_basis: "constant"` and `base_year: 2022`. `{ currency: "EUR" }` alone fetches current euros. A constant-price fetch names its `baseYear`. `offer.defaultBaseYear` is the year the conversion tables default to, for a page with no other choice.
+`{ currency: "EUR" }` alone fetches current euros. A constant-price fetch names its `baseYear`. The `unit_label` column states the unit of each row. The converted reading is a dataset of its own, with its own id and sentence, so `data.ref` and `data.provenance` name what the reader saw. The conversion applies to the reading as `window`, `entities` and `facets` narrow it.
 
-The converted reading is a new spec, with its own `spec_id` and sentence, so the dataset's `ref` and `provenance` name what the reader saw. The conversion runs on the reading as `window`, `entities` and `facets` narrow it, so Search checks the rates for the years and places the build reads. The offer's years are those of the reading Search resolved. `unitConversion` returns null for a spec Search did not resolve, such as a ref member's, and for a series that converts to no currency, such as a debt stock. `client.fetch(spec, { currency })` still asks the server on such a spec.
-
-A base year the tables do not cover throws `InvalidRequestError` with the code `rate_coverage_gap`, under `partial: true` as well, and `error.problem.cause.entities` names the missing rates:
-
-```text
-InvalidRequestError: Search cannot convert "bilateral ODA" to EUR at constant 1900 prices: No data is available for this query. Constant prices leave out Germany, which the price deflators do not cover. Missing: CurrencyEUR@1900. [rate_coverage_gap trace=4e4f6946f119422384e7f04aa7120ff3]
-```
-
-A series no recipe converts throws `InvalidRequestError` (`recipe_not_declared`). When constant prices leave some places' rows out, Search's `deflator_missing_omitted` warning reaches `onWarning` as a `SearchWarning`, and `strict: true` throws it.
+When DFO cannot convert, the fetch throws `InvalidRequestError`, under `partial: true` as well. The code `rate_coverage_gap` says the rate or price tables lack what the request needs, and `error.problem.cause` says which: `rate_missing`, `deflator_missing`, `base_year_projected` or `currency_unmapped`. The code `recipe_not_declared` names a series DFO does not convert, such as a debt stock. When constant prices leave some places' rows out, the warning `deflator_missing_omitted` reaches `onWarning`, and `strict: true` throws it.
 
 ## Keep the key on the server
 
@@ -558,5 +440,5 @@ The website issues secret `dfo_k_` keys only, so a page sends no key. Pages on `
 ## Next
 
 - [Use DFO in a data pipeline](pipelines.md) builds the data step: search by series code, pin, refresh, and record provenance.
-- [Cards and shares](shares.md) covers the live share a page reads, its write token, and replacing its cards.
+- [Cards and shares](shares.md) covers the live share a page reads, and replacing its cards.
 - [The README](../README.md) covers the calls the server route builds on: choosing readings, narrowing a fetch, refs, and errors.

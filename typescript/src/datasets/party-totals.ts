@@ -2,8 +2,7 @@
  * Group totals a fetch left out of a dataset's rows, as a manifest's trace and a derived
  * manifest's roots name them and a saved file keeps them, and the text form's line counting them.
  */
-import type { FetchedDerivedMember } from "./dataset.ts";
-import { canonicalJson, compareCodePoints, isRecord, objects } from "../core/json.ts";
+import { canonicalJson, compareCodePoints, isRecord } from "../core/json.ts";
 import { COLUMN_ROLE_KEYS } from "../generated/role-keys.ts";
 
 /** One series whose rows kept an entry's totals, and the periods in which they stayed. */
@@ -101,7 +100,7 @@ function keptSeries(item: unknown): { kept: KeptSeries; key: CellKey[] } | null 
   return { kept, key };
 }
 
-/** The series a trace entry's `kept_in` lists: empty when it is absent, and null when it is no
+/** The series an entry's `kept_in` lists: empty when it is absent, and null when it is no
  *  non-empty list of well-formed items in the contract's order, no two with the same series. */
 function keptInOf(value: unknown): KeptSeries[] | null {
   if (value === undefined) return [];
@@ -119,7 +118,7 @@ function keptInOf(value: unknown): KeptSeries[] | null {
 }
 
 /**
- * One entry of a manifest's `trace.party_totals_left_out` as `{role, entities, provenance,
+ * One entry of a saved file's `dfo.party_totals_left_out` as `{role, entities, provenance,
  * kept_in}`, where an absent `provenance` means every dataset's rows. It is null when the entry is
  * no object, its `role` is no non-empty string, its `entities` is no list of non-empty strings,
  * its `provenance` is neither absent, a string nor null, or its `kept_in` is neither absent nor a
@@ -143,50 +142,6 @@ export function partyTotalsEntry(entry: unknown, specId: string): PartyTotalsLef
     provenance: provenance ?? null,
     everyProvenance: !Object.hasOwn(entry, "provenance"),
     keptIn: Object.freeze(keptIn),
-  });
-}
-
-/** The entries a list of trace entries names for `specId`: none when `served` is no list, and a
- *  malformed entry is dropped while the entries beside it still read. */
-function partyTotalsFrom(served: unknown, specId: string): PartyTotalsLeftOut[] {
-  if (!Array.isArray(served)) return [];
-  return served.flatMap((entry: unknown) => partyTotalsEntry(entry, specId) ?? []);
-}
-
-/**
- * The totals a manifest's `trace.party_totals_left_out` names for the member of `specId`. The
- * list is empty when the trace names none, as a trace that is no object or a member that is no
- * list does. A malformed entry is dropped while the entries beside it still read.
- */
-export function partyTotalsOf(
-  manifest: Readonly<Record<string, unknown>>,
-  specId: string,
-): PartyTotalsLeftOut[] {
-  const trace = manifest["trace"];
-  return partyTotalsFrom(isRecord(trace) ? trace["party_totals_left_out"] : undefined, specId);
-}
-
-/**
- * The totals each root's read left out, as a derived manifest's `roots[].party_totals_left_out`
- * names them, each entry under its root's spec id, in the order of the ref member's roots. Each
- * ref root pairs with the first manifest root of the same `spec_id` and `content_version` that no
- * earlier ref root took, and a manifest root that pairs with none names none. Empty against a
- * server older than the per-root report, and when the server could not read a root, so an empty
- * list leaves open whether the reads kept every total.
- */
-export function rootPartyTotalsOf(
-  member: Omit<FetchedDerivedMember, "data">,
-): PartyTotalsLeftOut[] {
-  const served = objects(member.manifest["roots"]);
-  const taken = new Set<number>();
-  return member.roots.flatMap(({ specId, contentVersion }) => {
-    const index = served.findIndex(
-      (root, at) =>
-        !taken.has(at) && root["spec_id"] === specId && root["content_version"] === contentVersion,
-    );
-    if (index === -1) return [];
-    taken.add(index);
-    return partyTotalsFrom(served[index]!["party_totals_left_out"], specId);
   });
 }
 

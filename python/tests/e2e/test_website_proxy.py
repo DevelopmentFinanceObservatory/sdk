@@ -27,9 +27,9 @@ from collections.abc import Iterator
 
 import httpx2
 import pytest
+from dfo._sync._datasets.fetch import Session
 
 from dfo import Client, Dataset
-from dfo._sync._datasets.fetch import Session
 from dfo._sync._http.transport import Transport
 from dfo.errors import NotFoundError
 from dfo.types import Card, Share

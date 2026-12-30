@@ -1,23 +1,22 @@
-"""The opt-in SDK uses v2 graph and exact component routes through a gateway."""
+"""Cards, pages and citations over the `/v2` component routes."""
 
 import json
-import warnings
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
 
-from dfo._client.client import AsyncClient, Session
-from dfo._core.errors import ContractError, DfoDeprecationWarning, DfoError
+from dfo._client.client import AsyncClient
+from dfo._core.errors import ContractError, DfoError
 from dfo._core.periods import latest_year
-from dfo._http.transport import AsyncTransport
-from tests._async.datasets.test_publication import dataset
+from dfo._http.transport import AsyncTransport, Session
+from tests._datasets import dataset
 from tests._v2_bodies import component_reply, etag, problem, version_facts
 
 pytestmark = pytest.mark.anyio
 
-BASE = "https://developmentfinance.org/api/v1"
+BASE = "https://developmentfinance.org/v2"
 PAGE = "comp_" + "0" * 25 + "1"
 CARD = "comp_" + "0" * 25 + "2"
 OLD = "https://developmentfinance.org/s/lBm1RKBw"
@@ -41,7 +40,7 @@ def client(handler, **options) -> AsyncClient:
             **options,
         },
     )
-    return AsyncClient._over(Session(transport, None))
+    return AsyncClient._over(Session(transport))
 
 
 def page(revision: int = 1, items=(), live: bool = True) -> dict:
@@ -108,7 +107,7 @@ async def test_an_edit_reads_the_strong_validator_through_an_old_alias(tag):
             tag=tag,
         )
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         if tag == TAG:
             saved = await api.snapshot(OLD)
             assert saved.id == PAGE and saved.revision == 2 and not saved.latest
@@ -158,7 +157,7 @@ async def test_live_csv_url_stays_with_the_page_slot_after_a_card_replacement():
             }
         )
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         first = await api.cards.line(dataset())
         second = await api.cards.line(dataset())
         live = await api.share(first, latest=True)
@@ -255,7 +254,7 @@ async def test_atomic_snapshot_sends_ordered_drawings_and_checks_the_readback(ph
             )
         )
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         first = await api.cards.line(dataset())
         second = await api.cards.line(dataset())
         if phase == "unchanged":
@@ -329,7 +328,7 @@ async def test_explicit_snapshot_checks_and_preserves_saved_slots(projection):
             )
         return component_reply(page(1, slots), tag=TAG)
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         target = f"https://developmentfinance.org/s/{PAGE}"
         if projection == "placeholder":
             saved = await api.snapshot(target)
@@ -361,7 +360,7 @@ async def test_explicit_snapshot_surfaces_a_rejected_fix_without_readback():
         assert json.loads(request.read()) == {"require_snapshot": True}
         return problem("request_invalid")
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         with pytest.raises(DfoError) as exc:
             await api.snapshot(f"https://developmentfinance.org/s/{PAGE}")
         assert (exc.value.status, exc.value.code) == (400, "request_invalid")
@@ -378,58 +377,26 @@ async def test_a_stale_delete_surfaces_the_conflict_without_retrying():
         assert request.method == "DELETE" and request.headers["if-match"] == TAG
         return problem("edit_conflict", headers={"ETag": etag("moved on")})
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         with pytest.raises(DfoError) as exc:
             await api.unshare(f"https://developmentfinance.org/s/{PAGE}")
         assert exc.value.code == "edit_conflict"
     assert calls == ["GET", "DELETE"]
 
 
-@pytest.mark.parametrize("legacy_mode", [False, True])
-async def test_unmapped_old_share_uses_only_its_selected_api(legacy_mode):
+async def test_an_unmapped_old_share_is_not_found():
     paths = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
         paths.append(request.url.path)
-        if request.url.path.startswith("/v2/"):
-            return problem("not_found")
-        if request.url.path.endswith("/history"):
-            return httpx2.Response(200, json={"served": []})
-        if request.url.path.endswith("/slots/1"):
-            return httpx2.Response(
-                200,
-                json={
-                    "resolved_payload": {
-                        "provenance": {
-                            "inputs": [
-                                {"spec_id": DATASET, "content_version": EARLIER},
-                            ]
-                        }
-                    }
-                },
-            )
-        return httpx2.Response(200, json={"mode": "snapshot", "slots": [{}]})
+        return problem("not_found")
 
-    alias = "/v2/components/lBm1RKBw"
-    legacy = "/api/v1/presentation/shares/lBm1RKBw"
-    options = (
-        {"component_api": "v1"}
-        if legacy_mode
-        else {"base_url": "https://developmentfinance.org"}
-    )
-    async with client(reply, **options) as api:
-        if legacy_mode:
-            assert await api.history(OLD) == ()
-            assert (await api.shown_frame(OLD)).content_version == EARLIER
-            assert paths == [f"{legacy}/history", legacy, f"{legacy}/slots/1"]
-        else:
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", DfoDeprecationWarning)
-                for call in (api.history, api.shown_frame, api.unshare):
-                    with pytest.raises(DfoError) as error:
-                        await call(OLD)
-                    assert error.value.code == "not_found"
-            assert paths == [alias, alias, alias]
+    async with client(reply) as api:
+        for call in (api.history, api.shown_frame, api.unshare):
+            with pytest.raises(DfoError) as error:
+                await call(OLD)
+            assert error.value.code == "not_found"
+    assert paths == ["/v2/components/lBm1RKBw"] * 3
 
 
 @pytest.mark.parametrize("redirected", [False, True])
@@ -444,7 +411,7 @@ async def test_share_reads_preserve_withdrawal_and_missing_canonical_targets(
             return httpx2.Response(308, headers={"Location": f"/v2/components/{PAGE}"})
         return problem("not_found" if redirected else "component_withdrawn")
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         with pytest.raises(DfoError) as error:
             await api.history(OLD)
     assert error.value.code == ("not_found" if redirected else "component_withdrawn")
@@ -469,7 +436,7 @@ async def test_as_of_compares_microseconds(asked, version):
         revisions = [{"revision": 1, "created_at": "2026-01-01T00:00:00Z"}]
         return component_reply({**page(items=[item]), "revisions": revisions})
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         shown = await api.shown_frame(
             f"https://developmentfinance.org/s/{PAGE}", as_of=asked
         )
@@ -496,7 +463,7 @@ async def test_shown_frame_as_of_uses_the_draw_history():
             }
         )
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         drawing = await api.shown_frame(
             f"https://developmentfinance.org/s/{PAGE}", as_of=date(2026, 2, 1)
         )
@@ -528,7 +495,7 @@ async def test_history_resolves_the_source_of_an_edited_card_once_per_revision()
         )
         return component_reply(page(items=[item]))
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         history = await api.history(f"https://developmentfinance.org/s/{PAGE}")
     assert [(draw.spec_id, draw.content_version) for draw in history] == [
         (DATASET, LATEST),
@@ -561,7 +528,7 @@ async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
             }
         )
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         history = await api.history(f"https://developmentfinance.org/s/{PAGE}")
 
     assert [
@@ -597,7 +564,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         bodies.append(sent)
         return component_reply({**card(), **created(sent)}, 201)
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         private = await api.keep(data)
         citation = await api.cite(data)
     assert private.id == CARD
@@ -611,7 +578,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
     assert "cite" not in bodies[1]
 
 
-async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_unknown():
+async def test_chart_controls_use_the_baked_intent():
     seen = []
 
     def reply(request: httpx2.Request) -> httpx2.Response:
@@ -620,7 +587,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
         return component_reply({**card(), **created(sent)}, 201)
 
     data = dataset()
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         line = await api.cards.line(
             data,
             window=(latest_year(-9), latest_year()),
@@ -633,8 +600,7 @@ async def test_chart_controls_use_the_baked_intent_and_leave_the_series_count_un
             change="percent",
             select={"stat_var": "Count_Person"},
         )
-    assert (line.title, line.series, line.series_cut) == (None, None, None)
-    assert "series" not in repr(line)
+    assert line.title is None
     assert seen[0]["select"]["intent"] == {
         "window": {
             "start": {"anchor": "latest", "offset": -9},
@@ -654,7 +620,7 @@ async def test_a_card_create_refused_with_current_says_dfo_stored_it():
     def reply(request: httpx2.Request) -> httpx2.Response:
         return problem("version_withdrawn", current=etag("abc"))
 
-    async with client(reply, component_api="v2") as api:
+    async with client(reply) as api:
         with pytest.raises(DfoError) as caught:
             await api.cards.line(dataset())
     assert "DFO stored the card" in str(caught.value)

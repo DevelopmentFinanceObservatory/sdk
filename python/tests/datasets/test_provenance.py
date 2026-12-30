@@ -8,7 +8,6 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-import httpx2
 import jsonschema
 import pyarrow.parquet as pq
 import pytest
@@ -18,11 +17,8 @@ import dfo
 from dfo._core.types import FormatError, Option
 from dfo._datasets.bundle import load as load_saved
 from dfo._datasets.dataset import Dataset
-from dfo._sync._client.client import Client
-from dfo._sync._datasets.fetch import Session
-from dfo._sync._http.transport import Transport
 from tests._data import CONTRACT
-from tests._fetch_support import BASE, Replay
+from tests._datasets import saved_v1
 from tests.datasets.test_dataset import _derived, _saved, built
 
 _EXAMPLES = sorted((CONTRACT / "provenance").glob("*.json"))
@@ -37,10 +33,17 @@ def _validator() -> jsonschema.Draft202012Validator:
             "provenance.schema.json",
             "dataset-ref.schema.json",
             "saved-file.schema.json",
-            "scenario.schema.json",
-            "stored-versions.schema.json",
         )
     ]
+    # The gap kinds these datasets hold, which the schema refers to elsewhere.
+    gap_kinds = {"enum": ["choice", "no_data", "not_understood", "unsupported"]}
+    schemas.append(
+        {
+            "$id": schemas[0]["$id"].replace("provenance.", "scenario."),
+            "$schema": schemas[0]["$schema"],
+            "$defs": {"gap_kind": gap_kinds},
+        }
+    )
     registry = Registry().with_resources(
         (schema["$id"], Resource.from_contents(schema)) for schema in schemas
     )
@@ -109,20 +112,15 @@ def test_a_value_neither_json_text_nor_an_object_is_refused(value: object) -> No
 
 
 def _place_choice() -> Dataset:
-    """`_saved` with the gap of a part that awaits a choice of place, whose options
-    name the ambiguous wording they settle by `entity_choice`."""
-    replay = Replay("choose-place-one-part")
-    transport = Transport(
-        base_url=BASE, api_key=False, http_transport=httpx2.MockTransport(replay)
-    )
-    with Client._over(Session(transport, None)) as client:
-        answer = client.search(replay.record["call"][0]["question"])
-    (gap,) = answer.gaps
+    """A saved dataset with the gap of a part that awaits a choice of place, whose
+    options name the ambiguous wording they settle by `entity_choice`."""
+    data = saved_v1("place")
+    (gap,) = data.missing
     assert any(
         isinstance(option, Option) and option.entity_choice is not None
         for option in gap.options
     )
-    return replace(_saved(), complete=False, missing=(gap,))
+    return data
 
 
 @pytest.mark.parametrize(

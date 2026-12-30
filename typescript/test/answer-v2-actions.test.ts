@@ -5,10 +5,8 @@
  *
  * The answers are the generated `/v2` answers in `python/tests/data-v2/`, some with an
  * alternative added that the fixtures do not hold: a source row carrying an `edit`, and a
- * refusal alternative carrying an `ask`. `POST /v2/datasets` is answered by a mock built from the
- * `/v2` contract. When `DFO_V2_OPENAPI` names that contract, the packaged
- * `src/dfo_apis/v2/openapi.json` of dfo-apis, every body a test posts is checked against it, and
- * every answer and dataset a mock serves is checked as well.
+ * refusal alternative carrying an `ask`. Every body a test posts, and every answer and dataset a
+ * mock serves, is checked against the contract.
  */
 
 import assert from "node:assert/strict";
@@ -32,17 +30,17 @@ import {
 import { isRecord } from "../src/core/json.ts";
 import { isKnownPart } from "../src/core/parts.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
-import { Answer, answerFromBody } from "../src/search/answer.ts";
+import { Answer } from "../src/search/answer.ts";
+import type { AnswerFetchOptions } from "../src/search/answer.ts";
 import { answerFromV2Body, replacePart } from "../src/search/answer-v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { json, mockFetch } from "./support.ts";
+import { contractJson, json, mockFetch } from "./support.ts";
 import type { Seen } from "./support.ts";
 import { offContract } from "./served.ts";
 import { v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
-const BASE = `${ORIGIN}/api/v1`;
 const V2 = `${ORIGIN}/v2`;
 const RESOLVE_V2 = `${V2}/search/resolve`;
 const DATASETS_V2 = `${V2}/datasets`;
@@ -58,13 +56,10 @@ const v2Of = async (name: string): Promise<Body> =>
   JSON.parse(await readFile(new URL(name, V2_DATA), "utf8")) as Body;
 const partsOf = (body: Body): WirePart[] => body["parts"] as WirePart[];
 
-const OPENAPI = process.env["DFO_V2_OPENAPI"];
-const CONTRACT: Body =
-  OPENAPI === undefined ? {} : (JSON.parse(await readFile(OPENAPI, "utf8")) as Body);
+const CONTRACT = await contractJson<Body>("v2/openapi.strict.json");
 const ajv = new Ajv2020.default({ strict: false, validateFormats: false });
-/** Checks a value against a schema of the `/v2` contract, when `DFO_V2_OPENAPI` names one. */
+/** Checks a value against a schema of the `/v2` contract. */
 function conforms(schema: string, value: unknown): void {
-  if (OPENAPI === undefined) return;
   const validate = ajv.compile({
     $ref: `#/components/schemas/${schema}`,
     components: CONTRACT["components"],
@@ -90,12 +85,10 @@ function transportOf(
   options: Partial<TransportOptions> = {},
 ): Transport {
   return new Transport({
-    baseUrl: BASE,
+    baseUrl: V2,
     apiKey: KEY,
     env: envFrom({}),
     readCredentialsFile: () => null,
-    dataApi: "v2",
-    searchApi: "v2",
     maxRetries: 0,
     fetch,
     ...options,
@@ -362,18 +355,6 @@ describe("choose", () => {
       (error: unknown) => error instanceof ContractError && error.code === "contract_violation",
     );
   });
-
-  test("a client without dataApi v2 refuses before any request", async () => {
-    const body = await v2Of("search-2.json");
-    const { fetch, seen } = mockFetch();
-    const client = clientOver(transportOf(fetch, { dataApi: "v1", searchApi: "v1" }));
-    const answer = Answer.fromJSON({ format_version: 4, question: null, answer: body }, client);
-    await assert.rejects(
-      answer.choose(0),
-      (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
-    );
-    assert.equal(seen.length, 0);
-  });
 });
 
 /** search-oda-deu-ken.json with two source rows: the current one, and one carrying an edit. */
@@ -404,6 +385,7 @@ async function withSources(): Promise<Body> {
       axis: "source",
       label: "IATI",
       node: "provenance/IATI",
+      active: false,
       available: false,
       reason: "source_not_offered",
     },
@@ -627,24 +609,6 @@ describe("follow (mock route 5)", () => {
     assert.deepEqual(next.raw["parts"], [partsOf(fixture)[0], { ...partsOf(reply)[0], index: 1 }]);
   });
 
-  test("an answer from /api/v1 refuses an Alternative before any request", async () => {
-    const v1 = JSON.parse(
-      await readFile(new URL("../../python/tests/data/search-1.json", import.meta.url), "utf8"),
-    ) as Body;
-    const { fetch, seen } = mockFetch();
-    const answer = answerFromBody(v1, { transport: transportOf(fetch) }, "q");
-    const other = answerFromV2Body(
-      await v2Of("search-1.json"),
-      { transport: transportOf(fetch) },
-      "q",
-    );
-    await assert.rejects(
-      answer.follow(other.facts[0]!.alternatives[0]!),
-      (error: unknown) => error instanceof InvalidRequestError && error.code === "choice_invalid",
-    );
-    assert.equal(seen.length, 0);
-  });
-
   test("an Alternative this answer does not offer is refused", async () => {
     const other = answerFromV2Body(
       await v2Of("search-1.json"),
@@ -770,11 +734,11 @@ describe("fetch", () => {
     assert.deepEqual(readBack(provenance.missing), readBack(dataset.missing));
   });
 
-  for (const options of [{ layout: "long" as const }, { onProgress: () => undefined }]) {
+  for (const options of [{ layout: "long" }, { onProgress: () => undefined }]) {
     test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
       const { answer, seen } = await answerOver("search-oda-deu-ken.json");
       await assert.rejects(
-        answer.fetch(options),
+        answer.fetch(options as unknown as AnswerFetchOptions),
         (error: unknown) =>
           error instanceof InvalidRequestError && error.code === "invalid_argument",
       );

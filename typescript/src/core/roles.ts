@@ -3,9 +3,9 @@
  *
  * A spec's identity binds roles in `entities` and lists the flow roles it reads member by member
  * in `open_roles`, under the API's wire roles. A caller keys each role by its caller key from
- * `contract/rules/role-keys.json`: `place`, the place a measure is about, posted as the wire role
- * `observationAbout`, and the two flow directions `origin` and `destination`, posted as
- * themselves. A flow spec takes both directions whether it binds, opens or totals each, since a
+ * `contract/rules/role-keys.json`: `place`, the place a measure is about, whose wire role is
+ * `observationAbout`, and the two flow directions `origin` and `destination`, spelled alike in
+ * both. A flow spec takes both directions whether it binds, opens or totals each, since a
  * direction absent from both lists reads as the total over it and binding it narrows the total
  * to its members.
  */
@@ -18,12 +18,8 @@ const CALLER_KEYS: ReadonlyMap<string, string> = new Map(
   Object.entries(ROLE_KEYS).map(([key, wire]) => [wire, key]),
 );
 
-/** The wire role a caller key posts as; a key the rule does not list posts as typed. */
-export const wireRole = (key: string): string =>
-  Object.hasOwn(ROLE_KEYS, key) ? ROLE_KEYS[key as keyof typeof ROLE_KEYS] : key;
-
 /** The caller key of a wire role; a role the rule does not list keeps its name. */
-export const callerKey = (wire: string): string => CALLER_KEYS.get(wire) ?? wire;
+const callerKey = (wire: string): string => CALLER_KEYS.get(wire) ?? wire;
 
 /**
  * The roles a spec takes, each to the dcids it binds, or null when it binds none: a flow
@@ -32,7 +28,7 @@ export const callerKey = (wire: string): string => CALLER_KEYS.get(wire) ?? wire
  * no role gives `{}`.
  *
  * ```ts
- * specRoles(answer.specs[0]); // { destination: ["country/ETH"], origin: null }
+ * specRoles(data.members[0].spec); // { destination: ["country/ETH"], origin: null }
  * ```
  *
  * @throws {InvalidRequestError} `spec` is not an object with a `definition` object
@@ -42,7 +38,7 @@ export function specRoles(spec: Spec): Readonly<Record<string, readonly string[]
   const definition: unknown = isRecord(spec) ? spec.definition : undefined;
   if (!isRecord(definition)) {
     throw clientError("invalid_argument", {
-      detail: "specRoles takes a spec with its definition, such as answer.specs[0].",
+      detail: "specRoles takes a spec with its definition, such as one from a saved file.",
     });
   }
   const identity = isRecord(definition["identity"]) ? definition["identity"] : {};

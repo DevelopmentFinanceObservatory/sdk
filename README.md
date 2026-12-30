@@ -30,7 +30,7 @@ The Python package imports as `dfo`. Its [README](python/README.md) has a recipe
 - [Refresh later and tell if the data changed](python/README.md#refresh-later-and-tell-if-the-data-changed)
 - [Share an answer](python/README.md#share-an-answer)
 - [Look up a place code](python/README.md#look-up-a-place-code)
-- [Compute a figure on DFO](python/docs/compute.md), such as growth, a ranking, or aid per person
+- [Compute a figure](python/docs/compute.md), such as growth, a ranking, or aid per person
 - [Publish cards as a share](python/docs/shares.md) at a public link
 
 ## TypeScript
@@ -39,10 +39,10 @@ The Python package imports as `dfo`. Its [README](python/README.md) has a recipe
 npm install @developmentfinance/client
 ```
 
-The client has the search, choose, fetch, ref, lookup, analysis, card, and share calls under TypeScript names, and no CLI or disk cache. It runs in Node, Bun, Deno, Workers, and browsers. The API's CORS admits only the origins it lists, so a page on another origin calls your own server route, or a same-origin proxy of the API with `baseUrl: "/v2"`. Its [README](typescript/README.md) covers the quickstart and a web-app route.
+The client has the search, choose, fetch, ref, lookup, card, and share calls under TypeScript names, and no CLI. It runs in Node, Bun, Deno, Workers, and browsers. The API's CORS admits only the origins it lists, so a page on another origin calls your own server route, or a same-origin proxy of the API with `baseUrl: "/v2"`. Its [README](typescript/README.md) covers the quickstart and a web-app route.
 
 ## The contract
 
 Both clients follow the [client contract](https://github.com/DevelopmentFinanceObservatory/apis/blob/c3e4453a481223075599def3cb47b2b5e9269169/contract/client/README.md) kept in apis, which `contract/` copies at the commit `contract/SOURCE` names. A dataset ref and a saved answer written by one client work in the other. The TypeScript client reads the credentials file the Python CLI writes. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the contract is synced and how releases are cut.
 
-The full upstream schema includes the Skills routes. The generated types describe their payloads. The website proxy exposes a subset of the upstream API, and the clients provide no dedicated Skills methods.
+The upstream schema covers routes the clients have no method for, such as `GET /v2/graph/node`. `client.request` sends a request to any route under the base URL.

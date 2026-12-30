@@ -1,46 +1,30 @@
 /**
  * Cards: charts, tables, headline numbers and source notes DFO stores and draws.
  *
- * Each call posts one intent to `POST /presentation/components` and returns the `Card` DFO
- * stored. A card draws the frame of one exact version: the version a Dataset holds, a derived
- * frame included, or the one a `DatasetRef` names. It draws every series of that version, since
- * its `select` binds `stat_var` to the variables the version holds and leaves every other
- * dimension open; narrow the rows with `client.analysis.filter` first. A Dataset's variables are
- * read from its `stat_var` column. A ref's, and those of a Dataset without that column, are read
- * from `GET /presentation/frames/{spec_id}/{version}?dimension=stat_var`, one request more.
+ * Each call stores one component through `components.ts` and returns its `Card`. A card draws the
+ * dataset version a Dataset holds or a `DatasetRef` names, every series of it unless `select`
+ * binds columns to values. Data DFO computed for an analysis is refused before any request.
  *
  * A window is `{start, end}`, each side a year as text or a latest year as
  * `{anchor: "latest", offset}`, which DFO settles each time the card is drawn. A stat card shows
  * the value of one year, so it sends `year` as both ends of its window; with `compareTo` its
  * window runs from `compareTo` to `year`, and its `change` names those two years as its basis.
- *
- * The create carries a `cmw_` write token the client mints, which makes a retry of the same
- * create answer the first card instead of storing a second one.
- *
- * With `componentApi: "v2"`, `components.ts` stores the card, which draws a dataset version. A
- * computed frame is refused before any request.
  */
 
 import { citeVersion, createCardV2, storedVersion } from "./components.ts";
 import type { ComponentCitation } from "./components.ts";
-import { Dataset, datasetTable } from "./dataset.ts";
-import { columnValues } from "./parquet.ts";
-import { CARD_TYPES, mintToken, readCard } from "./publication.ts";
+import { Dataset } from "./dataset.ts";
 import type { Card, CardKind } from "./publication.ts";
-import { Recipe } from "./recipe.ts";
-import type { Year } from "./recipe.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { periodObject } from "../core/periods.ts";
+import type { Year } from "../core/periods.ts";
 import { quoted } from "../core/text.ts";
-import { DatasetRef, memberVersion } from "../core/ref.ts";
-import { describing } from "../core/trace.ts";
-import { warnV1 } from "../core/warnings.ts";
+import { DatasetRef } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 
-const CARDS_PATH = "/presentation/components";
 /** The column every frame names its variable in. */
 const STAT_VAR = "stat_var";
 
@@ -103,7 +87,6 @@ const STAT_DERIVATIONS: Readonly<Record<StatChange, string | null>> = {
  *
  * @throws {InvalidRequestError} `data` is not a Dataset or ref of one version with rows
  *   (`invalid_argument`), and no request is sent; or DFO refused the intent.
- * @throws {NotFoundError} The version's frame has aged out (`frame_unavailable`).
  * @throws {QuotaExceededError} The daily card allowance is spent (`allowance_exhausted`);
  *   `retryAfterMs` says when it resets.
  */
@@ -113,30 +96,7 @@ async function createCard(
   data: unknown,
   intent: Readonly<Record<string, unknown>>,
 ): Promise<Card> {
-  const ref = oneVersion(data);
-  if (transport.componentBaseUrl !== null) {
-    return createCardV2(transport, kind, ref, intent, transport.callDeadline());
-  }
-  warnV1(`cards.${kind}`, "component", (warning) => {
-    transport.warn(warning);
-  });
-  const deadline = transport.callDeadline();
-  const [specId, contentVersion] = memberVersion(ref.members[0]!);
-  const frame = { spec_id: specId, content_version: contentVersion };
-  const body: Record<string, unknown> = { type: CARD_TYPES[kind], frame_ref: frame, ...intent };
-  if (kind !== "source") {
-    const select = isRecord(intent.select) ? { ...intent.select } : {};
-    if (!(STAT_VAR in select)) select[STAT_VAR] = await variables(transport, data, frame, deadline);
-    body["select"] = select;
-  }
-  const response = await transport.request({
-    path: CARDS_PATH,
-    json: { intent: body, write_token: mintToken("cmw_") },
-    deadline,
-  });
-  return describing(response.traceId, () =>
-    readCard(response.body, `POST ${CARDS_PATH}`, kind, ref),
-  );
+  return createCardV2(transport, kind, oneVersion(data), intent, transport.callDeadline());
 }
 
 function selected(select: CardSelection | undefined): Record<string, unknown> {
@@ -162,8 +122,8 @@ function selected(select: CardSelection | undefined): Record<string, unknown> {
   return { select: { ...select, [STAT_VAR]: refs } };
 }
 
-/** `variable` as a card's `select` names it, `dcid:` first. The rows of a `/v2` fetch name it
- *  without the prefix. */
+/** `variable` as a card's `select` names it, `dcid:` first. The rows of a fetch name it without
+ *  the prefix. */
 const variableRef = (variable: string): string => `dcid:${variable.replace(/^dcid:/, "")}`;
 
 /** The ref of the one version `data` holds. */
@@ -189,42 +149,10 @@ function oneVersion(data: unknown): DatasetRef {
 
 /** What a value that is neither a Dataset nor a ref is, for a refusal. */
 function described(value: unknown): string {
-  if (value instanceof Recipe) return "a Recipe";
   if (isRecord(value) && typeof value["spec_id"] === "string") return "a spec";
   if (value === null) return "null";
   if (Array.isArray(value)) return "an array";
   return `a ${typeof value}`;
-}
-
-/** The variables the version holds, from a Dataset's rows when they name them, else from DFO:
- *  one as text, several as a sorted list, so one set of variables always sends one select. */
-async function variables(
-  transport: Transport,
-  data: unknown,
-  frame: { spec_id: string; content_version: string },
-  deadline: number,
-): Promise<string | string[]> {
-  let found: string[];
-  if (data instanceof Dataset && data.columns.includes(STAT_VAR)) {
-    const values = await columnValues(datasetTable(data), STAT_VAR);
-    found = values.filter((value): value is string => typeof value === "string").map(variableRef);
-  } else {
-    const path = `/presentation/frames/${frame.spec_id}/${frame.content_version}`;
-    const response = await transport.request({ path, query: { dimension: STAT_VAR }, deadline });
-    const values = isRecord(response.body) ? response.body["values"] : undefined;
-    if (!Array.isArray(values)) {
-      throw clientError("contract_violation", {
-        detail: `GET ${path} answered no list of the frame's variables.`,
-        pointer: "/values",
-        traceId: response.traceId,
-      });
-    }
-    found = values.filter((value): value is string => typeof value === "string");
-  }
-  const sorted = [...new Set(found)].sort();
-  const [first, ...others] = sorted;
-  if (first === undefined) throw invalid("The version names no variable, so a card draws nothing.");
-  return others.length === 0 ? first : sorted;
 }
 
 /**
@@ -293,8 +221,8 @@ const invalid = (detail: string): InvalidRequestError =>
 
 /**
  * Cards DFO stores and draws, each from one Dataset or ref. A card draws every series of the
- * version it is given, so narrow it with `client.analysis.filter` first. A card on its own stays
- * in DFO's 30-day tier; the first share that includes it pins its version.
+ * version it is given unless `select` names some. A card on its own stays in DFO's 30-day tier;
+ * the first share that includes it pins its version.
  */
 export class Cards {
   readonly #transport: Transport;
@@ -329,7 +257,6 @@ export class Cards {
    * @throws {InvalidRequestError} `data` holds several versions or no rows, is not a Dataset or
    *   a ref, or an option is malformed (`invalid_argument`), and no request is sent; or DFO
    *   refused the card, such as one whose series vary along two roles.
-   * @throws {NotFoundError} The version's frame has aged out (`frame_unavailable`).
    * @throws {QuotaExceededError} The daily card allowance is spent (`allowance_exhausted`);
    *   `retryAfterMs` says when it resets.
    */

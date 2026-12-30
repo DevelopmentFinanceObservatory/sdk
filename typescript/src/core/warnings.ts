@@ -36,9 +36,8 @@ export class DataWarning extends DfoWarning {
   }
 }
 
-/** An operation behind a dataset dropped series for missing data. Each fetch of a derived
- *  dataset that left series out issues one, and the dataset's `leftOut` lists them. A fetch with
- *  `strict: true` raises it. Its code is `series_left_out`. */
+/** An operation behind a dataset dropped series for missing data. Its code is
+ *  `series_left_out`. */
 export class SeriesLeftOutWarning extends DfoWarning {}
 
 /** How the readings an answer builds differ from the question: departures, computations Search
@@ -93,28 +92,4 @@ export function warnOnce(key: string, warning: DfoWarning, handler: WarningHandl
   if (shown.size >= WARNED_MAX) shown.clear();
   shown.add(key);
   handler(warning);
-}
-
-/** The methods whose v1 route has no v2 form: a client built with the v2 option refuses them,
- *  and their notice says so. `lookup.resolve` and `lookup.node` need typed results the v2 graph
- *  routes do not serve. */
-export const NO_V2_FORM: ReadonlySet<string> = new Set(["lookup.resolve", "lookup.node"]);
-
-/** Names the replacement option for a deprecated v1 method without assuming a date, or says that
- *  the method has no v2 form. */
-export function warnV1(method: string, api: "component" | "graph", handler: WarningHandler): void {
-  const advice = NO_V2_FORM.has(method)
-    ? "The SDK has no v2 form of this method yet."
-    : `Use ${api}Api: "v2" when available.`;
-  warnOnce(
-    `name_deprecated:v1:${method}`,
-    clientWarning("name_deprecated", `${method} uses a deprecated v1 route. ${advice}`),
-    handler,
-  );
-}
-
-/** @internal Forgets every warning `warnOnce` has emitted, as a fresh process starts. The
- *  contract replay calls it before each scenario. */
-export function forgetEmittedWarnings(): void {
-  shown.clear();
 }

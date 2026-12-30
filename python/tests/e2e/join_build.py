@@ -19,10 +19,10 @@ import httpx2
 
 # This file runs as a script, so its own directory is on `sys.path`.
 from cloud_run import id_token_headers
+from dfo._sync._datasets.fetch import Session
 
 from dfo._core.types import Spec
 from dfo._sync._client.client import Client
-from dfo._sync._datasets.fetch import Session
 from dfo._sync._http.transport import Transport
 
 

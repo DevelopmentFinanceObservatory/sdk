@@ -238,7 +238,7 @@ def test_the_report_counts_blocks_and_lists_each_warning_and_failure() -> None:
         Result(warned, "pass", "warning: doc.md:10: SearchWarning: x"),
     ]
 
-    text = check.report(results, "https://dev.example/api")
+    text = check.report(results, "https://dev.example/v2")
 
     assert "Ran 3 blocks: 2 passed, 1 failed, 0 skipped." in text
     assert "## Warnings\n\n### doc.md:9\n\n```text\nwarning: doc.md:10:" in text
@@ -265,7 +265,7 @@ def test_listing_needs_no_base_url_and_counts_the_blocks(
     "base_url",
     [
         pytest.param(None, id="unset"),
-        pytest.param("https://developmentfinance.org/api/v1", id="production"),
+        pytest.param("https://developmentfinance.org/v2", id="production"),
         pytest.param("https://api.developmentfinance.org/v1", id="subdomain"),
     ],
 )
@@ -299,7 +299,7 @@ def test_the_python_worker_points_clients_at_the_base_url_and_refuses_production
 ) -> None:
     # A proxy that resolves no production name, so only the send guard can refuse.
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
-    production = "https://developmentfinance.org/api/v1"
+    production = "https://developmentfinance.org/v2"
     blocks = [
         Block(
             "doc.md",
@@ -311,17 +311,17 @@ def test_the_python_worker_points_clients_at_the_base_url_and_refuses_production
             "doc.md",
             5,
             "python",
-            f"dfo.Client(base_url={production!r}).lookup.catalogue()",
+            f"dfo.Client(base_url={production!r}).lookup.stat_vars()",
         ),
         Block(
             "doc.md",
             9,
             "python",
             "import asyncio\n"
-            f"asyncio.run(dfo.AsyncClient(base_url={production!r}).lookup.catalogue())",
+            f"asyncio.run(dfo.AsyncClient(base_url={production!r}).lookup.stat_vars())",
         ),
     ]
-    run = check.Run(base_url="http://127.0.0.1:9/api", workdir=tmp_path, timeout=60)
+    run = check.Run(base_url="http://127.0.0.1:9/v2", workdir=tmp_path, timeout=60)
 
     results = check.run_python(run, blocks)
 

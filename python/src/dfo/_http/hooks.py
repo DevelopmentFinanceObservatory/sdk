@@ -9,9 +9,9 @@ through `async_offload`, which runs them on a worker thread; their sync twins
 call `sync_offload`, which runs them in place. `async_within` bounds an
 awaited call by a number of seconds; its twin `sync_within` makes the call on
 the caller's thread without a bound. `async_each` awaits one call per item, a
-few at once; its twin `sync_each` makes them one after another. `KeyedLock` serves `async with`
-in an async source and `with` in its sync twin, and `event_loop` names the loop
-an async httpx2 client sends on.
+few at once; its twin `sync_each` makes them one after another. `KeyedLock` serves
+`async with` in an async source and `with` in its sync twin, and `event_loop` names the
+loop an async httpx2 client sends on.
 """
 
 import asyncio

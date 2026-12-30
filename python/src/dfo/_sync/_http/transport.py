@@ -12,10 +12,11 @@ sent.
 The base URL is an absolute http or https URL with no userinfo, query, fragment,
 dot segment or backslash, whose port, when it names one, is 1 to 65535, and
 whose host, when it reads as an IPv4 address, is four decimal numbers such as
-127.0.0.1, not `127.1` or `2130706433` (`base_url_invalid`). A
-client built with no base URL reads `DFO_BASE_URL`, and with that unset or empty
-uses the public API. Two
-URLs share an origin when their scheme, host and port match after lower-casing,
+127.0.0.1, not `127.1` or `2130706433` (`base_url_invalid`). It is the URL `/v2`
+paths resolve under, so one with no path gets `/v2`, and one whose path ends in
+`/api` or `/api/v1` is refused, since DFO does not serve them. A client built with
+no base URL reads `DFO_BASE_URL`, and with that unset or empty uses the public API.
+Two URLs share an origin when their scheme, host and port match after lower-casing,
 dropping the scheme's default port and a host's trailing dot. A key never
 travels over plain http to a host that is not loopback (`insecure_transport`).
 Loopback is `localhost`, a name under `.localhost`, an address in 127.0.0.0/8 or
@@ -36,10 +37,9 @@ The client's `attempt_timeout` bounds one whole attempt, body included, and a
 call's deadline bounds the whole call. The client's `timeout` sets that deadline
 for a call that names none, such as a lookup. A signed download's attempt runs to
 the call's deadline, and fails retryably (`network_error`) once no byte arrives for
-`DOWNLOAD_STALL_S`. A files route that answers the file with a 200 has its body
-read the same way, the attempt's timeout bounding only the wait for its headers.
-The asynchronous transport can cancel platform name resolution at those limits. Its generated synchronous form cannot: blocking
-platform name resolution may run past a timeout or deadline. After name
+`DOWNLOAD_STALL_S`. The asynchronous transport can cancel platform name resolution
+at those limits. Its generated synchronous form cannot: blocking platform name
+resolution may run past a timeout or deadline. After name
 resolution, both forms clamp the connect, TLS handshake, and each read and write
 to the time left on the attempt. A header provider gets the time left on the
 attempt too, except in the generated synchronous form, which calls it on the
@@ -55,14 +55,20 @@ import os
 import platform
 import re
 import ssl
-from collections.abc import Generator, Iterable, Iterator, Mapping
+from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, NoReturn, Self
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import httpcore2
 import httpx2
@@ -116,7 +122,6 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
     passed,
 )
-from dfo._core.types import ComponentApi, DataApi, GraphApi, SearchApi
 from dfo._http.hooks import (
     Clock,
     HeaderProvider,
@@ -137,7 +142,11 @@ from dfo._http.proxies import (
 )
 from dfo._version import __version__
 
-DEFAULT_BASE_URL = "https://developmentfinance.org/api/v1"
+DEFAULT_BASE_URL = "https://developmentfinance.org/v2"
+
+# The ends of a base URL's path that named the API DFO no longer serves.
+_RETIRED_PATHS = ("/api", "/api/v1")
+
 USER_AGENT = f"dfo-python/{__version__}"
 
 # The header naming the client, its version and the runtime on every API request.
@@ -173,11 +182,8 @@ DOWNLOAD_MAX_BYTES = 2 * 2**30
 # fails retryably (`network_error`).
 DOWNLOAD_STALL_S = 30.0
 
-# The decoded bytes an API response's body may hold, the larger of 16 MiB and ten
-# times the largest JSON body recorded, rounded. That body is `/search/schema` in
-# tests/data/search-schema.json, 345,617 bytes, above every response body in
-# contract/scenarios (184,201 bytes at most, serialized without spaces), so the
-# 16 MiB floor applies.
+# The decoded bytes an API response's body may hold, far above any JSON body DFO
+# serves.
 JSON_BODY_MAX_BYTES = 16 * 2**20
 
 # The most retries a client takes, and the count it takes by default.
@@ -228,7 +234,7 @@ _inherited: list[object] = []
 
 
 def offline() -> bool:
-    """Whether `DFO_OFFLINE=1` limits the client to its local cache."""
+    """Whether `DFO_OFFLINE=1` refuses every request."""
     return os.environ.get("DFO_OFFLINE") == "1"
 
 
@@ -261,19 +267,12 @@ class BaseUrl:
     source: BaseUrlSource
     in_clear: bool
 
-    @property
-    def legacy(self) -> bool:
-        """Whether the caller configured a legacy base path."""
-        return self.source != "default" and urlsplit(self.url).path.endswith(
-            ("/api", "/api/v1")
-        )
-
 
 def resolve_base_url(
     base_url: str | None, *, env: Mapping[str, str] | None = None
 ) -> BaseUrl:
-    """The base URL a client uses: `base_url`, else a non-empty `DFO_BASE_URL`,
-    else the public API.
+    """The URL `/v2` paths resolve under: `base_url`, else a non-empty
+    `DFO_BASE_URL`, else the public API. A URL with no path gets `/v2`.
 
     Args:
         base_url: The client's argument; None looks the URL up.
@@ -283,7 +282,8 @@ def resolve_base_url(
         InvalidRequestError: The URL is not a string, is empty, holds a
             character outside visible ASCII, is not an absolute http or https
             URL, carries userinfo, a query, a fragment, a dot segment or a
-            backslash, or names a port that is not 1 to 65535
+            backslash, names a port that is not 1 to 65535, or has a path that
+            ends in `/api` or `/api/v1`, which DFO does not serve
             (`base_url_invalid`). The message names `DFO_BASE_URL` when the
             URL came from it.
     """
@@ -297,120 +297,21 @@ def resolve_base_url(
     return BaseUrl(url, origin, source, _sends_in_clear(base_url))
 
 
-# The variables a client's `data_api`, `v2_base_url` and `search_api` left out read.
-DATA_API_VARIABLE = "DFO_DATA_API"
-V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL"
-SEARCH_API_VARIABLE = "DFO_SEARCH_API"
-
-
-def resolve_v2_base_url(
-    data_api: DataApi | None,
-    v2_base_url: str | None,
-    *,
-    base: BaseUrl,
-    env: Mapping[str, str] | None = None,
-) -> str | None:
-    """The URL `/v2` paths resolve under, or None for the `/api/v1` data path.
-
-    `data_api` left out reads a non-empty `DFO_DATA_API`, else uses v2 unless
-    the configured base ends in `/api` or `/api/v1`. Under
-    `v2` the URL is `v2_base_url`, else a non-empty `DFO_V2_BASE_URL`, else the
-    origin of `base` followed by `/v2`. The URL must be on the origin of `base`,
-    so the key goes only where `base_url` sends it.
-
-    Raises:
-        InvalidRequestError: `data_api` or `DFO_DATA_API` is neither `v1` nor
-            `v2` (`invalid_argument`), or the v2 base URL is invalid as a
-            `base_url` is, or is on another origin (`base_url_invalid`).
-    """
-    variables = os.environ if env is None else env
-    chosen = data_api if data_api is not None else variables.get(DATA_API_VARIABLE)
-    if not chosen:
-        chosen = "v1" if base.legacy else "v2"
-    if chosen == "v1":
-        return None
-    if chosen != "v2":
-        name = "data_api" if data_api is not None else DATA_API_VARIABLE
-        raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
-    default_v2 = (
-        base.url if urlsplit(base.url).path.endswith("/v2") else f"{base.origin}/v2"
-    )
-    url = v2_base_url or variables.get(V2_BASE_URL_VARIABLE) or default_v2
-    checked, origin = _split_base_url(url, "argument")
-    if origin != base.origin:
-        raise client_error(
-            BASE_URL_INVALID,
-            f"The v2 base URL is on {origin}, not on the API at {base.origin}; "
-            "pass a v2_base_url on the base URL's origin",
-        )
-    return checked
-
-
-def resolve_search_api(
-    search_api: SearchApi | None,
-    *,
-    v2_base_url: str | None,
-    native_default: bool,
-    env: Mapping[str, str] | None = None,
-) -> bool:
-    """Whether `search` posts to `/v2/search/resolve`.
-
-    `search_api` left out reads a non-empty `DFO_SEARCH_API`, else uses the data API version.
-    `v2` needs the `/v2` data path, so `v2_base_url` is the one
-    `resolve_v2_base_url` gave, None when the client's data path is `/api/v1`.
-
-    Raises:
-        InvalidRequestError: `search_api` or `DFO_SEARCH_API` is neither `v1`
-            nor `v2`, or is `v2` on a client whose `data_api` is not `v2`
-            (`invalid_argument`).
-    """
-    variables = os.environ if env is None else env
-    chosen = (
-        search_api if search_api is not None else variables.get(SEARCH_API_VARIABLE)
-    )
-    name = "search_api" if search_api is not None else SEARCH_API_VARIABLE
-    if chosen in (None, ""):
-        return native_default
-    if chosen == "v1":
-        return False
-    if chosen != "v2":
-        raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
-    if v2_base_url is None:
-        raise client_error(
-            INVALID_ARGUMENT,
-            f'{name}="v2" reads answers whose datasets fetch through /v2, so it '
-            'needs data_api="v2" as well: build the client with data_api="v2"',
-        )
-    return True
-
-
-def _surface_v2(option: str | None, surface: str, native_data: bool) -> bool:
-    variable = f"DFO_{surface.upper()}_API"
-    chosen = option if option is not None else os.environ.get(variable)
-    if chosen in (None, ""):
-        return native_data
-    if chosen == "v1":
-        return False
-    if chosen == "v2":
-        return True
-    name = f"{surface}_api" if option is not None else variable
-    raise client_error(INVALID_ARGUMENT, f'{name} is "v1" or "v2", not {chosen!r}')
-
-
 def _setting(source: BaseUrlSource) -> str:
     """What a message calls the setting a base URL from `source` came from."""
     return "DFO_BASE_URL" if source == "environment" else "base_url"
 
 
 def _split_base_url(base_url: str, source: BaseUrlSource) -> tuple[str, str]:
-    """The base URL as its origin and path with no trailing slash, and the origin.
+    """The base URL as its origin and path with no trailing slash, `/v2` for a URL
+    with no path, and the origin.
 
     Raises:
         InvalidRequestError: `base_url` is not a string, is empty, holds a
             character outside visible ASCII, is not an absolute http or https
             URL, carries userinfo, a query, a fragment, a dot segment or a
-            backslash, or names a port that is not 1 to 65535
-            (`base_url_invalid`).
+            backslash, names a port that is not 1 to 65535, or has a path that
+            ends in `/api` or `/api/v1` (`base_url_invalid`).
     """
 
     def refuse(problem: str) -> NoReturn:
@@ -460,7 +361,14 @@ def _split_base_url(base_url: str, source: BaseUrlSource) -> tuple[str, str]:
             "names an IPv4 address in a form other than four decimal numbers, "
             "such as 127.0.0.1"
         )
-    return origin + parts.path.rstrip("/"), origin
+    path = parts.path.rstrip("/")
+    if path.endswith(_RETIRED_PATHS):
+        raise client_error(
+            BASE_URL_INVALID,
+            f"{_setting(source)} ends in {path[path.rindex('/api') :]}, and DFO no "
+            f"longer serves that API. Use {origin}/v2.",
+        )
+    return origin + (path or "/v2"), origin
 
 
 def _host(url: str) -> str:
@@ -504,8 +412,8 @@ def _checked_headers(headers: Mapping[str, str], source: str) -> Mapping[str, st
             non-ASCII character, or a name is not a token, or is one of
             `Content-Length`, `Transfer-Encoding`, `Host`, `Connection`,
             `Keep-Alive`, `TE`, `Trailer`, `Upgrade` and `X-DFO-Client`
-            (`header_invalid`). The message names the header and the value's faulty character's
-            position, and omits the value.
+            (`header_invalid`). The message names the header and the value's faulty
+            character's position, and omits the value.
     """
     for name, value in headers.items():
         if not isinstance(value, str):
@@ -724,24 +632,6 @@ def attempt_deadline(clock: Clock, deadline: float | None) -> Generator[None]:
         _ATTEMPT.reset(token)
 
 
-# The wait for each byte that a body read inside `stalling_reads` takes, in place of
-# the request's own read timeout, or None outside one.
-_READ_STALL: ContextVar[float | None] = ContextVar("dfo_read_stall", default=None)
-
-
-@contextmanager
-def stalling_reads(
-    clock: Clock, deadline: float | None, stall: float
-) -> Generator[None]:
-    """Bound reads inside the block to `deadline`, each waiting at most `stall`."""
-    token = _READ_STALL.set(stall)
-    try:
-        with attempt_deadline(clock, deadline):
-            yield
-    finally:
-        _READ_STALL.reset(token)
-
-
 def _time_left(timeout: float | None, expired: type[Exception]) -> float | None:
     """Return `timeout` clamped to the time left on the attempt in flight.
 
@@ -786,11 +676,7 @@ class _DeadlineStream(httpcore2.NetworkStream):
         self._stream = stream
 
     def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
-        stall = _READ_STALL.get()
-        return self._stream.read(
-            max_bytes,
-            _time_left(timeout if stall is None else stall, httpcore2.ReadTimeout),
-        )
+        return self._stream.read(max_bytes, _time_left(timeout, httpcore2.ReadTimeout))
 
     def write(self, buffer: bytes, timeout: float | None = None) -> None:
         self._stream.write(buffer, _time_left(timeout, httpcore2.WriteTimeout))
@@ -1099,17 +985,12 @@ class Transport:
         sleep: Sleep = sync_sleep,
         clock: Clock = monotonic,
         caller: str = "client",
-        data_api: DataApi | None = None,
-        v2_base_url: str | None = None,
-        search_api: SearchApi | None = None,
-        component_api: ComponentApi | None = None,
-        graph_api: GraphApi | None = None,
     ) -> None:
         """Build the transport and resolve its key.
 
         Args:
-            base_url: The API's base URL, under which paths resolve; None
-                reads `DFO_BASE_URL`, then takes the public API.
+            base_url: The URL `/v2` paths resolve under; None reads
+                `DFO_BASE_URL`, then takes the public API.
             api_key: The key, an `ApiKey`, a callable returning one, False for
                 anonymous use, or None to look one up.
             timeout: The longest a call takes, in seconds, when it names no
@@ -1129,26 +1010,16 @@ class Transport:
             caller: What a hint names the owner of a call it suggests: `client`
                 for a client the user builds, as in `client.fetch(spec)`, and
                 `dfo` for the default client behind `dfo.fetch`.
-            data_api: `v2` sends a dataset fetch by id through the `/v2` data
-                path, and `v1` keeps it on `/api/v1`. Left out reads
-                `DFO_DATA_API`, then uses v2 unless a legacy base path is configured.
-            v2_base_url: The URL `/v2` paths resolve under when `data_api` is
-                `v2`, on the base URL's origin. Left out reads
-                `DFO_V2_BASE_URL`, then takes the base URL's origin followed
-                by `/v2`.
-            search_api: `v2` sends `search` to `/v2/search/resolve`, and needs
-                `data_api` `v2`; `v1` keeps it on `/api/v1`. Left out reads
-                `DFO_SEARCH_API`, then follows the client's API version.
 
         Raises:
             InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
                 header's name is not an HTTP token or names `X-DFO-Client`, or its
-                value not visible ASCII, spaces and tabs (`header_invalid`), the key would
-                travel over plain http to a host that is not loopback
-                (`insecure_transport`), `timeout` or `DFO_TIMEOUT` is not None
-                or a finite number above 0, `attempt_timeout` not a finite
-                number above 0, or the retry count or `DFO_MAX_RETRIES` not an
-                integer from 0 to 10 (`invalid_argument`).
+                value not visible ASCII, spaces and tabs (`header_invalid`), the key
+                would travel over plain http to a host that is not loopback
+                (`insecure_transport`), `timeout` or `DFO_TIMEOUT` is not None or a
+                finite number above 0, `attempt_timeout` not a finite number above 0, or
+                the retry count or `DFO_MAX_RETRIES` not an integer from 0 to 10
+                (`invalid_argument`).
             AuthenticationError: The key lookup failed.
         """
         call_timeout, _ = resolve_timeout(timeout)
@@ -1158,47 +1029,11 @@ class Transport:
         self._base_url, self._origin = resolved.url, resolved.origin
         self._base_url_source = resolved.source
         self._in_clear = resolved.in_clear
-        self._v2_base_url = resolve_v2_base_url(data_api, v2_base_url, base=resolved)
-        native_default = self._v2_base_url is not None and not resolved.legacy
-        self._search_v2 = resolve_search_api(
-            search_api, v2_base_url=self._v2_base_url, native_default=native_default
-        )
-        use_components = _surface_v2(component_api, "component", native_default)
-        use_graph = _surface_v2(graph_api, "graph", native_default)
-        surface_url = (
-            self._v2_base_url or resolve_v2_base_url("v2", v2_base_url, base=resolved)
-            if use_components or use_graph
-            else None
-        )
-        self.component_base_url: str | None = surface_url if use_components else None
-        self.graph_base_url: str | None = surface_url if use_graph else None
-        base_path = urlsplit(resolved.url).path
-        if base_path == "/v2" or (not base_path and self._v2_base_url is not None):
-            self._base_url = f"{resolved.origin}/api/v1"
-        elif base_path and (
-            self._v2_base_url is None
-            or not all((self._search_v2, use_components, use_graph))
-        ):
-            v2_setting = v2_base_url or os.environ.get(V2_BASE_URL_VARIABLE)
-            configured_v2 = (
-                same_origin_url(v2_setting, resolved.origin) if v2_setting else None
-            )
-            if base_path.endswith("/v2") or (
-                configured_v2 and urlsplit(configured_v2).path.rstrip("/") == base_path
-            ):
-                raise client_error(
-                    BASE_URL_INVALID,
-                    "Legacy operations need a legacy base_url when the v2 API has a custom mount",
-                )
         self._keys = KeyState(api_key)
         self._authorization()
         self._call_timeout = call_timeout
         self._attempt_timeout = attempt_timeout
         self._max_retries = retries
-        # A signed download's attempt runs until the deadline unless a
-        # `single_attempt` copy bounds it by the attempt timeout. Either way each read
-        # waits at most `DOWNLOAD_STALL_S`.
-        self._download_timeout = math.inf
         self._fixed_headers = dict(_checked_headers(headers or {}, "headers"))
         self._header_provider = header_provider
         self._sleep = sleep
@@ -1211,17 +1046,6 @@ class Transport:
     def base_url(self) -> str:
         """The base URL, without a trailing slash."""
         return self._base_url
-
-    @property
-    def v2_base_url(self) -> str | None:
-        """The URL `/v2` paths resolve under, without a trailing slash, or None
-        when dataset fetches take the `/api/v1` path."""
-        return self._v2_base_url
-
-    @property
-    def search_v2(self) -> bool:
-        """Whether `search` posts to `/v2/search/resolve` under `v2_base_url`."""
-        return self._search_v2
 
     @property
     def base_url_source(self) -> BaseUrlSource:
@@ -1285,13 +1109,6 @@ class Transport:
             )
         if max_retries is not None:
             clone._max_retries = _checked_retries(max_retries)
-        return clone
-
-    def single_attempt(self) -> Self:
-        """Return a copy that sends each request once, for one attempt of the
-        attempt timeout, the signed download included."""
-        clone = self.with_options(max_retries=0)
-        clone._download_timeout = clone._attempt_timeout
         return clone
 
     def now(self) -> float:
@@ -1400,21 +1217,7 @@ class Transport:
                     "fetch a signed URL with download()",
                     builtin=ValueError,
                 )
-            self._check_legacy_url(parts.path)
             return target
-        url = self._path_url(target, self._base_url)
-        self._check_legacy(parts.path)
-        return url
-
-    def raw_url(self, target: str) -> str:
-        """Resolve a caller's raw request under the selected data API."""
-        return self._path_url(target, self._v2_base_url or self._base_url)
-
-    @staticmethod
-    def _path_url(target: str, base: str) -> str:
-        if fault := control_fault(target):
-            raise client_error(INVALID_ARGUMENT, f"The request path holds {fault}")
-        parts = urlsplit(target)
         if (
             not target.startswith("/")
             or target.startswith(("//", "/\\"))
@@ -1433,41 +1236,7 @@ class Transport:
                 "would leave the API's base path",
                 builtin=ValueError,
             )
-        return base + target
-
-    def _check_legacy(self, path: str, *, from_server: bool = False) -> None:
-        surface = path.lstrip("/").split("/", 1)[0]
-        if surface == "presentation":
-            option, native = "component", self.component_base_url is not None
-        elif surface == "search":
-            option, native = "search", self._search_v2
-        elif surface == "graph":
-            option, native = "graph", self.graph_base_url is not None
-        else:
-            option, native = "data", self._v2_base_url is not None
-        if native:
-            if from_server:
-                raise client_error(
-                    CONTRACT_VIOLATION, "The v2 response names a legacy API route"
-                )
-            raise client_error(
-                INVALID_ARGUMENT,
-                f'This operation needs the legacy API. Set {option}_api="v1" to use it',
-            )
-
-    def _serves_v2(self, path: str) -> bool:
-        """Whether `path` is under the base path of the `/v2` routes, which can
-        itself be under `/api`."""
-        bases = (self._v2_base_url, self.component_base_url, self.graph_base_url)
-        mounts = [urlsplit(base).path.rstrip("/") for base in bases if base is not None]
-        return any(mount and path.startswith(f"{mount}/") for mount in mounts)
-
-    def _check_legacy_url(self, path: str) -> None:
-        path = unquote(path)
-        if self._serves_v2(path):
-            return
-        if match := re.match(r"/api(?:/v1)?(?=/|$)", path):
-            self._check_legacy(path[match.end() :], from_server=True)
+        return self._base_url + target
 
     def _attempt_bounds(
         self, timeout: float | None, deadline: float | None
@@ -1510,9 +1279,6 @@ class Transport:
         *,
         bound: str = "",
         stall: float | None = None,
-        body_stall: float | None = None,
-        body_deadline: float | None = None,
-        body_bound: str = "",
     ) -> httpx2.Response:
         """Send `request` and read its body by `deadline`, after name resolution.
 
@@ -1521,12 +1287,6 @@ class Transport:
         and the wait for each byte read. It is None when the request carries
         the attempt's own timeout. A phase that waits that long before
         `deadline` is a stall, which fails retryably as a network fault.
-
-        With `body_stall`, `deadline` bounds the wait for a 200's headers, and its
-        body then reads by `body_deadline`, or without limit when that is None,
-        waiting at most `body_stall` for each byte, so a files route that serves
-        the file reads as a signed download does. `body_bound` names the limit
-        `body_deadline` stands for, for the message.
 
         The body is read as it decodes, and reading stops at the first piece
         that takes a 2xx body past `limit` bytes, or any other body past
@@ -1547,24 +1307,16 @@ class Transport:
                 says, or a redirect's `Location` is not a URL
                 (`unexpected_response`).
         """
-        streaming = False
         try:
             with attempt_deadline(self._clock, deadline):
                 response = self._pool.client.send(request, stream=True)
                 try:
                     if not response.is_success:
                         limit = JSON_BODY_MAX_BYTES
-                    if body_stall is not None and response.status_code == 200:
-                        streaming = True
-                        with stalling_reads(self._clock, body_deadline, body_stall):
-                            fits = _read_within(response, limit)
-                    else:
-                        fits = _read_within(response, limit)
+                    fits = _read_within(response, limit)
                 finally:
                     response.close()
         except httpx2.TimeoutException as exc:
-            if streaming:
-                stall, deadline, bound = body_stall, body_deadline, body_bound
             if stall is not None and (deadline is None or self._clock() < deadline):
                 waited = (
                     "sent no byte"
@@ -1756,8 +1508,6 @@ class Transport:
         timeout: float | None = None,
         deadline: float | ClientTimeout | None = CLIENT_TIMEOUT,
         max_retries: int | None = None,
-        max_bytes: int = JSON_BODY_MAX_BYTES,
-        file: bool = False,
     ) -> httpx2.Response:
         """Send one API request, retrying what can succeed later.
 
@@ -1770,9 +1520,8 @@ class Transport:
         again and, when the key changed, sends once more. When that lookup fails, the
         401 raises with the failure as its cause. A 404 with no refusal code names the
         request, since the base URL is the likely fault, and so does a 404 from a
-        server with no `/v2` routes, with `data_api="v1"` as the setting that
-        reads it. A refusal's body is read as a
-        problem document when it parses as a JSON object, whatever its media type, and
+        server with no `/v2` routes. A refusal's body is read as a problem document
+        when it parses as a JSON object, whatever its media type, and
         its trace id falls back to the `x-dfo-trace-id` header. A refusal whose body
         passes `JSON_BODY_MAX_BYTES` raises the class of its status, retryable by its
         status, with no code of its own (`refusal_without_code`).
@@ -1800,15 +1549,6 @@ class Transport:
                 is clamped to it. None sets no bound. `CLIENT_TIMEOUT`, the
                 default, bounds the call by the transport's `timeout` from now.
             max_retries: Further attempts; defaults to the transport's.
-            max_bytes: The most decoded bytes a 2xx response's body may hold.
-                A redirect's or a refusal's is read under `JSON_BODY_MAX_BYTES`
-                whatever this says.
-            file: Whether the target is a files route, whose 200 body is the
-                file. The attempt's timeout then bounds the wait for a 200's
-                headers, and the body reads until the deadline, waiting at most
-                `DOWNLOAD_STALL_S` for each byte, as a signed download reads. A
-                `single_attempt` copy reads it until the attempt timeout. A
-                stall fails retryably (`network_error`).
 
         Raises:
             DfoError: The class the refusal maps to, once retries are spent.
@@ -1818,14 +1558,14 @@ class Transport:
                 deadline passed, while waiting or while a body was read, or the
                 header provider gave nothing in the time left on the attempt.
             InvalidRequestError: A header's name is not an HTTP token or names
-                a framing or hop-by-hop header or `X-DFO-Client`, or its value is not visible
-                ASCII, spaces and tabs (`header_invalid`), the
-                key would travel over plain http (`insecure_transport`), or
-                `target` holds a dot segment or a control character, `method` is
-                not one the API serves, `json` is not JSON or goes with a GET or
-                HEAD, `target` is neither a path nor a URL on the API's origin,
-                or the transport is closed (`invalid_argument`).
-            ServerError: A 2xx response's decoded body passed `max_bytes`
+                a framing or hop-by-hop header or `X-DFO-Client`, or its value is not
+                visible ASCII, spaces and tabs (`header_invalid`), the key would travel
+                over plain http (`insecure_transport`), or `target` holds a dot segment
+                or a control character, `method` is not one the API serves, `json` is
+                not JSON or goes with a GET or HEAD, `target` is neither a path nor a
+                URL on the API's origin, or the transport is closed
+                (`invalid_argument`).
+            ServerError: A 2xx response's decoded body passed `JSON_BODY_MAX_BYTES`
                 (`response_too_large`).
             ContractError: A body does not decode as its `Content-Encoding`
                 says, or a redirect's `Location` is not a URL
@@ -1851,13 +1591,6 @@ class Transport:
         try:
             while True:
                 limit, attempt_end, bound = self._attempt_bounds(timeout, deadline)
-                # A files route's 200 body reads by the download's bound, as the
-                # signed download does.
-                _, body_end, body_bound = (
-                    self._attempt_bounds(self._download_timeout, deadline)
-                    if file
-                    else (None, None, "")
-                )
                 request_headers = self._headers(headers, limit)
                 if content is not None:
                     request_headers["Content-Type"] = next(
@@ -1882,11 +1615,8 @@ class Transport:
                         request,
                         attempt_end,
                         f"{method} {url}",
-                        max_bytes,
+                        JSON_BODY_MAX_BYTES,
                         bound=bound,
-                        body_stall=DOWNLOAD_STALL_S if file else None,
-                        body_deadline=body_end,
-                        body_bound=body_bound,
                     )
                 except DfoError as failure:
                     error = failure
@@ -1903,8 +1633,9 @@ class Transport:
                         retry_after=retry_after(response),
                         trace_id=trace_header(response),
                         route=f"{method} {url}",
-                        v2=self._v2_base_url is not None
-                        and self._serves_v2(urlsplit(url).path),
+                        v2=urlsplit(url).path.startswith(
+                            f"{urlsplit(self._base_url).path}/"
+                        ),
                         key=self._secret(),
                     )
                     landed = earlier or response.status_code >= 500
@@ -1940,9 +1671,9 @@ class Transport:
         reads until the deadline after platform name resolution, or without limit
         when there is none, but waits at most `DOWNLOAD_STALL_S` for the
         connection, its TLS handshake, the request's write and each byte.
-        A `single_attempt` copy reads until the attempt timeout. The generated
-        synchronous transport cannot interrupt blocking platform name resolution. A failed fetch is not retried. A
-        signed URL can expire, so the caller asks the files route for a fresh one.
+        The generated synchronous transport cannot interrupt blocking platform name
+        resolution. A failed fetch is not retried. A signed URL can expire, so the
+        caller asks the files route for a fresh one.
         Reading stops once the decoded file passes `max_bytes`, or once any
         other response's body passes `JSON_BODY_MAX_BYTES`.
 
@@ -1968,11 +1699,7 @@ class Transport:
             )
         _refuse_offline("the signed download")
         on_api = origin == self._origin
-        if on_api:
-            self._check_legacy_url(urlsplit(url).path)
-        limit, attempt_end, bound = self._attempt_bounds(
-            self._download_timeout, deadline
-        )
+        limit, attempt_end, bound = self._attempt_bounds(math.inf, deadline)
         stall = DOWNLOAD_STALL_S if limit is None else min(limit, DOWNLOAD_STALL_S)
         request = self._pool.client.build_request(
             "GET",
@@ -2011,3 +1738,21 @@ class Transport:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """What a client's calls go through.
+
+    Attributes:
+        transport: The transport requests go through.
+    """
+
+    transport: Transport
+    # A default-client session holds its client only while an operation uses it.
+    # That keeps a replaced default client's transport open through its request.
+    owner: object | None = field(default=None, compare=False, repr=False)
+
+
+type SessionSource = Callable[[], Session]
+"""Returns the session a call goes through, read when the call runs."""

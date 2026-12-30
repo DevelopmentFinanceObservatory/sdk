@@ -8,7 +8,7 @@ import pytest
 from dfo._core.errors import InvalidRequestError
 from dfo._core.periods import latest_year
 from dfo._datasets.cards import stat_intent
-from dfo._datasets.publication import as_of_moment, share_id_of
+from dfo._datasets.publication import as_of_instant, share_id_of
 from tests._data import load
 
 LATEST = {"anchor": "latest", "offset": 0}
@@ -118,10 +118,10 @@ def test_as_of_text_reads_by_the_grammar_both_clients_share(
 ) -> None:
     if case["moment"] is None:
         with pytest.raises(InvalidRequestError) as caught:
-            as_of_moment(case["text"])
+            as_of_instant(case["text"])
         assert caught.value.code == "invalid_argument"
         return
-    moment, day = as_of_moment(case["text"])
+    moment, day = as_of_instant(case["text"])
     assert (_utc_text(moment), day.isoformat()) == (case["moment"], case["day"])
 
 
@@ -145,7 +145,7 @@ def test_as_of_text_reads_by_the_grammar_both_clients_share(
 def test_as_of_reads_a_date_as_its_day_and_a_datetime_as_its_moment(
     as_of: object, moment: str, day: str
 ) -> None:
-    read, on = as_of_moment(as_of)
+    read, on = as_of_instant(as_of)
     assert (_utc_text(read), on.isoformat()) == (moment, day)
 
 
@@ -154,5 +154,5 @@ def test_as_of_reads_a_date_as_its_day_and_a_datetime_as_its_moment(
 )
 def test_as_of_refuses_a_naive_datetime_and_other_objects(as_of: object) -> None:
     with pytest.raises(InvalidRequestError) as caught:
-        as_of_moment(as_of)
+        as_of_instant(as_of)
     assert caught.value.code == "invalid_argument"

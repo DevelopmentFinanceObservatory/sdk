@@ -35,13 +35,13 @@ import {
   loadRef,
   memberVersion,
   objectAt,
-  renderingFor,
+  FRAME_RENDERING,
 } from "../core/ref.ts";
 import type { AnyRefMember, VersionRefMember } from "../core/ref.ts";
 import { CLIENT_CODE_CLASSES } from "../generated/client-codes.ts";
 import { GAP_KINDS } from "../generated/actions.ts";
 import type { Gap, GapKind, Option } from "../search/answer.ts";
-import type { Assumption, Departure, Notice, RequestedOperation } from "../wire.ts";
+import type { Assumption, Departure, Notice, RequestedOperation } from "../core/facts.ts";
 
 /** A member's retention: whether its version is pinned and when it stops being guaranteed. */
 type Retention = Pick<Member, "pinned" | "heldUntil">;
@@ -58,9 +58,6 @@ export const SAVED_FORMAT_VERSION = 1;
 export const SAVED_DERIVED_FORMAT_VERSION = 2;
 export const SAVED_PER_FORMAT_VERSION = 3;
 export const SAVED_VERSION_FORMAT_VERSION = 4;
-/** The rendering of a version fetched through `/v2`: the rows of the Parquet frame, every party
- *  total kept. */
-const V2_RENDERING = renderingFor("frame");
 
 /** The keys a saved file's `dfo.dataset` object holds, each required and no other allowed. */
 const SAVED_DATASET_KEYS = [
@@ -326,7 +323,6 @@ function savedState(file: ParquetFile): Omit<SavedDataset, "table"> {
         ? null
         : loadTime(decodeValue(fetchedAt, "/dfo.fetched_at"), "/dfo.fetched_at"),
     partyTotalsLeftOut: partyTotals === undefined ? [] : loadPartyTotals(partyTotals, stored),
-    roles: {},
     ...(derived
       ? loadDerived(values, version === String(SAVED_PER_FORMAT_VERSION))
       : { leftOut: [], leftOutComplete: true, steps: [] }),
@@ -669,12 +665,11 @@ function loadStep(value: unknown, pointer: string, allowPer: boolean): DerivedSt
 
 /**
  * Check a step's `per` and return it. It must be a non-empty array of distinct, non-empty
- * strings that names no column `by` names, on a rank step. The loader and the steps built from a
- * recipe's tree share this check, so a file this client writes loads.
+ * strings that names no column `by` names, on a rank step.
  *
  * @throws {FormatError} `per` breaks one of those rules, at `pointer`.
  */
-export function checkPer(
+function checkPer(
   items: readonly unknown[],
   verb: string,
   by: readonly string[],
@@ -854,7 +849,7 @@ export function versionMember(
     sentence: file.sentence,
     citation,
     digest: file.digest,
-    rendering: V2_RENDERING,
+    rendering: FRAME_RENDERING,
     ...retention,
     v2: true,
   };

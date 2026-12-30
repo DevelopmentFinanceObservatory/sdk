@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Sync client data and the served schema from the apis commit in contract/SOURCE.
+"""Sync client data and the `/v2` contract from the apis commit in contract/SOURCE.
 
-Use --from PATH_TO_APIS to record a clean local revision. The scenario source
-identifies the recording, which can predate the served schema. The copy also holds
-the strict `/v2` contract document, which the test suites validate served replies
-against.
+Use --from PATH_TO_APIS to record a clean local revision. The copy holds the strict
+`/v2` contract document, which the generators read and the test suites validate served
+replies against.
 """
 
 import argparse
@@ -23,7 +22,7 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contract"
 MARKER = ".synced"
-# Both clients use these named inputs, including individual replay fixtures.
+# Both clients use these named inputs.
 REQUIRED = (
     "README.md",
     "actions.json",
@@ -39,66 +38,18 @@ REQUIRED = (
     "refs/ref-party-totals-both.json",
     "refs/ref-party-totals.json",
     "refs/ref-without-party-totals.json",
-    "rules/base-url.json",
-    "rules/cache-dir.json",
-    "rules/cache-layout.json",
     "rules/client-identity.json",
     "rules/credentials-file.json",
     "rules/credentials-path.json",
-    "rules/file-selector.json",
     "rules/key-format.json",
     "rules/key-lookup.json",
     "rules/output-comparison.json",
     "rules/reading-order.json",
     "rules/role-keys.json",
-    "rules/series-left-out.json",
     "rules/timeout-and-retries.json",
     "saved-file.schema.json",
     "saved-files/saved-minimal.json",
-    "scenario-source.json",
-    "scenario.schema.json",
-    "scenarios/analysis-rank-partitioned.json",
-    "scenarios/answer-candidates-choose-fetch.json",
-    "scenarios/answer-catalogue.json",
-    "scenarios/answer-declined.json",
-    "scenarios/answer-definite-fetch.json",
-    "scenarios/answer-definite-fetch.parquet",
-    "scenarios/answer-mixed-fetch-partial.json",
-    "scenarios/answer-mixed-fetch-raises.json",
-    "scenarios/answer-several-readings-folded-2.parquet",
-    "scenarios/answer-several-readings-folded.json",
-    "scenarios/answer-several-readings-folded.parquet",
-    "scenarios/choose-beside-followed-source.json",
-    "scenarios/choose-candidate-echoes-assumptions.json",
-    "scenarios/choose-candidate-two-parts.json",
-    "scenarios/choose-option-beside-definite.json",
-    "scenarios/choose-place-one-part.json",
-    "scenarios/choose-place-two-parts.json",
-    "scenarios/choose-refused-shared-label.json",
-    "scenarios/fetch-ref-signed-url-refused.json",
-    "scenarios/fetch-ref.json",
-    "scenarios/fetch-ref.parquet",
-    "scenarios/fetch-spec-async-build.json",
-    "scenarios/fetch-spec-frame-layout.json",
-    "scenarios/fetch-spec-frame-layout.parquet",
-    "scenarios/fetch-spec-group-origin-rebound.json",
-    "scenarios/fetch-spec-known-sentence.json",
-    "scenarios/fetch-spec-known-sentence.parquet",
-    "scenarios/fetch-spec-narrowed.json",
-    "scenarios/fetch-spec-narrowed.parquet",
-    "scenarios/fetch-spec-party-totals-kept.json",
-    "scenarios/fetch-spec-party-totals-left-out.json",
-    "scenarios/operation-resume.json",
-    "scenarios/resubmit-candidates-sibling.json",
-    "scenarios/resubmit-placeholder-without-restatement.json",
-    "scenarios/search-place-ambiguous.json",
-    "scenarios/search-sources-offered.json",
-    "scenarios/search-warning-top5.json",
-    "scenarios/stored-versions.json",
-    "served/SOURCE.json",
-    "served/openapi.json",
     "stored-versions.schema.json",
-    "strict-fields.json",
     "v2/openapi.strict.json",
     "warning-codes.json",
 )
@@ -107,7 +58,6 @@ PACKAGE_DATA = PurePosixPath("contract/client")
 PACKAGE_README = PurePosixPath("contract/client/README.md")
 # The apis files outside the package directory, by their name in the copy.
 DOCUMENTS = {
-    "served/openapi.json": PurePosixPath("contract/openapi.json"),
     "v2/openapi.strict.json": PurePosixPath("contract/v2/openapi.strict.json"),
 }
 OWN_FILES = frozenset({"README.md", "SOURCE", MARKER})

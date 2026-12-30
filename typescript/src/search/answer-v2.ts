@@ -1,18 +1,16 @@
 /**
- * Answers from `POST /v2/search/resolve`, read into the same `Answer` a `/api/v1` search
- * returns, as the Python client's `dfo._search.answer_v2` reads them.
+ * Search at `POST /v2/search/resolve`, as the Python client's `dfo._search.answer_v2` reads it.
  *
- * A client built with `searchApi: "v2"` posts a question as `{"question": ...}` and a search by
- * series codes as a `parts` body, one part per code (`partsBody`), buffered, under the client's
- * `v2BaseUrl`. A problem maps as every `/v2` problem does (`v2Error`).
+ * A question posts `{"question": ...}` and a search by series codes a `parts` body, one part per
+ * code (`partsBody`), buffered. A problem maps as every `/v2` problem does (`v2Error`).
  *
- * `answerFromV2Body` reads the answer. Each part becomes the part a `/api/v1` answer gives for
- * the same fact, so `answer.parts`, `answer.facts`, the gaps and `String(answer)` read it as
- * they read a `/api/v1` part:
+ * `answerFromV2Body` reads the answer. `answer.parts`, `answer.facts`, the gaps and
+ * `String(answer)` read each part in the form `core/parts.ts` types, which a saved file's gaps
+ * hold too:
  *
  * - a definite part's `dataset` is its `spec`, which holds the dataset id as `spec_id`, an
  *   empty `identity`, and the part's sentence as `resolved.rendered_sentence`; `answer.datasets`
- *   lists the ids, and `answer.specs` is empty, since no spec holds a definition to build from;
+ *   lists the ids;
  * - a part's `tokens` are its sentence and are not read for references; its `names` of kind
  *   `code` are its spec's `resolved.stat_vars.source_codes`, each with its `exact` flag, so a part
  *   asked by a series code is a gap of kind `no_data` unless its code names name that code alone,
@@ -36,7 +34,7 @@
  * - a declined answer's refusal code is its `reason`, and its refusal, with the `next`
  *   requests, is `answer.refusal`.
  *
- * The actions on a `/v2` answer post to `/v2` alone, under the client's `v2BaseUrl`:
+ * The answer's actions:
  *
  * - a chosen candidate, or a followed alternative that names a dataset and carries no edit,
  *   posts `{"base": <dataset id>}` to `/v2/search/resolve`, which describes that dataset as a
@@ -58,14 +56,14 @@
  *   the answer holds;
  * - `fetch` fetches the latest version of each of the answer's datasets, and first edits each
  *   when it narrows or converts;
- * - `toJSON` writes format 4, the answer whole.
+ * - `toJSON` writes the answer whole.
  */
 import { Answer } from "./answer.ts";
 import type { AnswerContext, Candidate, Gap, Option, SearchOptions } from "./answer.ts";
 import { partIndex } from "./choices.ts";
-import type { ChoiceKey } from "./choices.ts";
-import type { SourceKey } from "./sources.ts";
+import type { ChoiceKey, SourceKey } from "./choices.ts";
 import { checkReply } from "./structured.ts";
+import type { CodePart } from "./structured.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
 import { canonicalJson, frozenJson, isRecord, list, objects, text } from "../core/json.ts";
@@ -77,10 +75,9 @@ import { storedEdit, v2Role } from "../datasets/edits.ts";
 import { objectOf, send, unexpected } from "../datasets/v2.ts";
 import { SEARCH_TIMEOUT_MS } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
-import type { ParsedInput, ParsedPart } from "../wire.ts";
 
-/** The path under the client's `v2BaseUrl` a search posts to. */
-export const RESOLVE_V2_PATH = "/search/resolve";
+/** The path under the client's base URL a search posts to. */
+const RESOLVE_PATH = "/search/resolve";
 /** The statuses `Answer.status` takes in the `/v2` contract. Another string reads as `mixed`. */
 const STATUSES: ReadonlySet<string> = new Set([
   "definite",
@@ -90,49 +87,34 @@ const STATUSES: ReadonlySet<string> = new Set([
   "mixed",
   "declined",
 ]);
-/** The v2 role each `role_text` a parsed entity posts reads as. */
-const ROLES: Readonly<Record<string, string>> = { from: "provider", to: "recipient" };
-
 /** The body `/v2/search/resolve` takes. */
 export type V2SearchBody = { readonly question: string } | { readonly parts: readonly object[] };
 
-/**
- * The `/v2` parts body that asks what a parsed input from `parsedInput` asks, member for
- * member: `variable_text` is `text`, `source_code` `code`, `time_text` `time`, each entity a row
- * naming its `node` and its role (`from` as `provider`, `to` as `recipient`, none as `place`),
- * each source mention a `sources` row, `open_roles` map `origin` to `provider` and
- * `destination` to `recipient`, and `separate` is carried word for word.
- */
-export function partsBody(parsed: ParsedInput & { parts: readonly ParsedPart[] }): {
-  parts: Record<string, unknown>[];
-} {
-  return { parts: parsed.parts.map(partRequest) };
-}
-
-function partRequest(part: ParsedPart): Record<string, unknown> {
-  const body: Record<string, unknown> = { text: part.variable_text };
-  if (part.separate === true) body["separate"] = true;
-  if (part.open_roles && part.open_roles.length > 0)
-    body["open_roles"] = part.open_roles.map((role) => v2Role(role));
-  if (part.entities && part.entities.length > 0) {
-    body["entities"] = part.entities.map((entity) => ({
-      text: entity.text,
-      ...(entity.dcid ? { node: entity.dcid } : {}),
-      role: ROLES[entity.role_text ?? ""] ?? "place",
-    }));
-  }
-  if (typeof part.time_text === "string") body["time"] = part.time_text;
-  if (part.sources && part.sources.length > 0) {
-    body["sources"] = part.sources.map((source) => ({ text: source.text }));
-  }
-  if (typeof part.source_code === "string") body["code"] = part.source_code;
-  return body;
-}
+/** The `/v2` parts body that asks a search by codes, each part `separate` and each role by its
+ *  `/v2` name, a place under `place`. */
+export const partsBody = (parts: readonly CodePart[]): { parts: Record<string, unknown>[] } => ({
+  parts: parts.map(({ text, code, entities = [], time, openRoles = [], source }) => ({
+    text,
+    separate: true,
+    ...(openRoles.length > 0 ? { open_roles: openRoles.map(v2Role) } : {}),
+    ...(entities.length > 0
+      ? {
+          entities: entities.map(({ role, dcid }) => ({
+            text: dcid,
+            node: dcid,
+            role: v2Role(role),
+          })),
+        }
+      : {}),
+    ...(time === undefined ? {} : { time }),
+    ...(source === undefined ? {} : { sources: [{ text: source }] }),
+    code,
+  })),
+});
 
 /**
  * Posts one body to `/v2/search/resolve` and reads the answer.
  *
- * @throws {InvalidRequestError} The client has no `/v2` base URL (`invalid_argument`).
  * @throws {DfoError} The server answered a problem, mapped by its `action`.
  * @throws {ContractError} The body is not a JSON object, the server answered a status the
  *   contract does not give (`unexpected_response`), or the answer is not one the client can
@@ -152,17 +134,6 @@ export async function resolveV2Answer(
   );
 }
 
-/** The client's `/v2` base URL, refused when it has none. */
-function v2Base(transport: Transport): URL {
-  const base = transport.v2BaseUrl;
-  if (base === null) {
-    throw clientError("invalid_argument", {
-      detail: 'A /v2 answer\'s requests need a client built with dataApi: "v2".',
-    });
-  }
-  return base;
-}
-
 /** Posts one body to `/v2/search/resolve`: the decoded answer and its trace id. */
 async function postAnswer(
   transport: Transport,
@@ -172,7 +143,7 @@ async function postAnswer(
   const sent = await send(
     transport,
     "POST",
-    new URL(`${v2Base(transport).href}${RESOLVE_V2_PATH}`),
+    new URL(`${transport.baseUrl.href}${RESOLVE_PATH}`),
     {
       deadline: transport.callDeadline(options.timeout, SEARCH_TIMEOUT_MS),
       signal: options.signal,
@@ -211,7 +182,7 @@ async function described(
   return { answer, part: parts[0], traceId };
 }
 
-/** What a `/v2` answer's actions read beside the answer: the context its requests go through,
+/** What an answer's actions read beside the answer: the context its requests go through,
  *  and the codes it carries. */
 export type V2Carried = {
   readonly context: AnswerContext;
@@ -259,7 +230,7 @@ export async function followV2(
   let dataset: string;
   if (isRecord(edit)) {
     const { transport } = carried.context;
-    dataset = await storedEdit(transport, v2Base(transport), edit, {
+    dataset = await storedEdit(transport, edit, {
       deadline: transport.callDeadline(options.timeout),
       signal: options.signal,
     });
@@ -303,8 +274,7 @@ function joined(first: unknown, second: unknown): Record<string, unknown>[] {
 }
 
 /** Search's answer to an alternative's or option's ask, in place of part `index` when it answers
- *  with one part to an ask of at most one coded part, else whole, as a new question. Either way
- *  the answer holds no `/api/v1` search. */
+ *  with one part to an ask of at most one coded part, else whole, as a new question. */
 async function asked(
   answer: Answer,
   carried: V2Carried,
@@ -597,7 +567,9 @@ function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alter
 
 /**
  * Reads a decoded `/v2` answer into an `Answer` that holds a frozen copy of it as `raw`.
- * `codes` are as `answerFromBody` takes them; a question in words is checked against none.
+ * `codes` are the series codes each part is checked against, one per part in order and null for a
+ * part checked against none; a question in words has none. A definite part asked by a code whose
+ * reading is not that code's series alone is a gap of kind `no_data`.
  *
  * @throws {ContractError} The body is not an object, names no status or one the contract does not
  *   give, a declined answer names no refusal, any other answer has no parts, a part is not an object or names no status, a definite part or a candidate names
@@ -637,7 +609,6 @@ export function answerFromV2Body(
       traceId,
       raw: body,
       context,
-      v2: true,
     });
   }
   const parts = list(body["parts"]).map((part, index) => partOf(part, `/parts/${index}`));
@@ -669,19 +640,18 @@ export function answerFromV2Body(
     raw: body,
     context,
     codes,
-    v2: true,
   });
 }
 
-/** A part built in the `/api/v1` form, frozen. The strict check `isKnownPart` makes still
- *  decides whether it narrows on `status`. */
+/** A part built in the form `core/parts.ts` types, frozen. `isKnownPart` decides whether it narrows
+ *  on `status`. */
 const asPart = (fields: Record<string, unknown>): Part => frozenJson(fields) as unknown as Part;
 
 function violation(detail: string, pointer: string): Error {
   return clientError("contract_violation", { detail: `${detail}.`, pointer });
 }
 
-/** A `/v2` part in the form a `/api/v1` part gives the same facts. */
+/** A `/v2` part in the form `core/parts.ts` types. */
 function partOf(value: unknown, pointer: string): Part {
   if (!isRecord(value)) {
     throw violation(`The Search answer's part at ${pointer} is not an object`, pointer);

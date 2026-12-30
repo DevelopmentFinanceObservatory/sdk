@@ -81,7 +81,7 @@ def test_async_source_may_not_import_an_event_loop_library(line: str) -> None:
 @pytest.mark.parametrize(
     ("line", "module"),
     [
-        ("from dfo._datasets import fetch", "dfo._datasets.fetch"),
+        ("from dfo._datasets import cards", "dfo._datasets.cards"),
         ("from dfo._http import hooks, transport", "dfo._http.transport"),
     ],
 )
@@ -311,10 +311,8 @@ def _apis_archive(
     (package / "rules").mkdir(parents=True)
     (package / "rules" / "paths.json").write_text("{}")
     (package / "actions.json").write_text("[]")
-    (package / "served").mkdir()
-    (package / "served/SOURCE.json").write_text('{"commit":"schema"}')
-    (package / "scenario-source.json").write_text('{"commit":"recording"}')
-    (top / "contract" / "openapi.json").write_text("{}")
+    (top / "contract/v2").mkdir()
+    (top / "contract/v2/openapi.strict.json").write_text('{"openapi":"3.1.0"}')
     (package / "__init__.py").write_text("")
     (package / "py.typed").write_text("")
     (top / sync_contract.PACKAGE_README).write_text("# Rules\n")
@@ -353,8 +351,8 @@ def test_the_fetch_copies_the_contract_files_once(
     assert files == sorted(
         [".synced", "SOURCE", "rules/paths.json", *sync_contract.REQUIRED]
     )
-    assert (contract / "served/SOURCE.json").read_text() == '{"commit":"schema"}'
-    assert (contract / "scenario-source.json").read_text() == '{"commit":"recording"}'
+    document = (contract / "v2/openapi.strict.json").read_text()
+    assert document == '{"openapi":"3.1.0"}'
     assert (contract / "README.md").read_text() == "# Rules\n"
     (tmp_path / f"{_REV}.tar.gz").unlink()
     assert sync_contract.ensure_current() is None
@@ -444,11 +442,11 @@ def test_checkout_uses_the_same_tracked_files_as_an_archive(tmp_path, monkeypatc
     sync_contract.git(checkout, "init")
     (checkout / ".gitignore").write_text("junk.json\n")
     rev = _commit(checkout)
-    (checkout / sync_contract.PACKAGE_DATA / "scenarios/junk.json").write_text("{}")
+    (checkout / sync_contract.PACKAGE_DATA / "rules/junk.json").write_text("{}")
     monkeypatch.setattr(sync_contract, "CONTRACT", tmp_path / "contract")
     assert sync_contract.main(["--from", str(checkout)]) == 0
     assert sync_contract.is_current(rev)
-    assert not (sync_contract.CONTRACT / "scenarios/junk.json").exists()
+    assert not (sync_contract.CONTRACT / "rules/junk.json").exists()
 
 
 def test_interrupted_swap_preserves_contract(tmp_path, monkeypatch):
@@ -471,9 +469,9 @@ def test_interrupted_swap_preserves_contract(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "fixture", ["scenarios/fetch-ref.json", "scenarios/fetch-ref.parquet"]
+    "fixture", ["refs/ref-one-member.json", "rules/reading-order.json"]
 )
-def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
+def test_pin_requires_examples_only_at_source(tmp_path, monkeypatch, fixture):
     _apis_archive(tmp_path, _REV)
     checkout = tmp_path / f"apis-{_REV}"
     sync_contract.git(checkout, "init")
@@ -496,7 +494,7 @@ def test_pin_requires_recordings_only_at_source(tmp_path, monkeypatch, fixture):
 
 @pytest.mark.parametrize(
     "name",
-    ["served/openapi.json", "v2/openapi.strict.json", "dataset-ref.schema.json"],
+    ["v2/openapi.strict.json", "dataset-ref.schema.json"],
 )
 def test_pin_rejects_a_reverted_core_contract(tmp_path, monkeypatch, name):
     _apis_archive(tmp_path, _REV)

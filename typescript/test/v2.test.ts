@@ -27,7 +27,6 @@ import { DatasetRef, FormatError, isVersionMember } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
-import { Cards } from "../src/datasets/cards.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import type { EditOptions } from "../src/datasets/edits.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
@@ -35,13 +34,12 @@ import { StoredVersions } from "../src/datasets/stored-versions.ts";
 import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
-import { contractJson, json, mockFetch, recordedJson, recordingSleep } from "./support.ts";
+import { contractJson, json, mockFetch, recordingSleep } from "./support.ts";
 import type { Seen } from "./support.ts";
 import { offContract } from "./served.ts";
 import { NEVER_RETRIED, problemBody, v2Problem } from "./v2-bodies.ts";
 
 const ORIGIN = "https://api.example.org";
-const BASE = `${ORIGIN}/api/v1`;
 const V2 = `${ORIGIN}/v2`;
 const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
 const DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa";
@@ -52,9 +50,8 @@ const VERSIONS = `${V2}/datasets/${DATASET}/versions`;
 const VERSION_URL = `${VERSIONS}/${VERSION}`;
 const ROWS = `${VERSION_URL}/data?format=parquet`;
 
-/** The posted spec of search-1.json, whose sentence both paths give the member. */
-const POSTED = (await recordedJson<{ parts: { spec: Spec }[] }>("search-1.json")).parts[0]!.spec;
-const SENTENCE = String(POSTED.resolved?.["rendered_sentence"]);
+const SENTENCE =
+  "Gross ODA disbursements from Germany to Nigeria, in US dollars (OECD Creditor Reporting System)";
 
 /** A canonical frame of four rows: one column per axis, node ids, no label. */
 const FILE = new Uint8Array(
@@ -188,11 +185,10 @@ function transportOf(
   warnings: DfoWarning[] = [],
 ): Transport {
   return new Transport({
-    baseUrl: BASE,
+    baseUrl: ORIGIN,
     apiKey: "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe",
     env: envFrom({}),
     readCredentialsFile: () => null,
-    dataApi: "v2",
     sleep: () => Promise.resolve(),
     onWarning: (warning) => warnings.push(warning),
     fetch,
@@ -232,6 +228,19 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
     [["coverage_below_scope", "info", DATASET]],
   );
   assert.equal(data.complete, true);
+  // The facts carry no citation text, no node or licence page for a source, and no definition.
+  assert.deepEqual(
+    [
+      data.citation.text,
+      data.citation.sources[0]?.ref,
+      data.citation.sources[0]?.licenceUrl,
+      "definition" in member.spec ? member.spec.definition : undefined,
+    ],
+    ["", "", null, {}],
+  );
+  for (const name of ["departures", "requestedOperations", "assumptions", "missing"] as const) {
+    assert.deepEqual(data[name], [], name);
+  }
   assert.equal((await data.toRows()).length, 4);
 }
 
@@ -257,9 +266,9 @@ describe("a /v2 fetch", () => {
   for (const asSpec of [false, true]) {
     test(`a default client fetches a dataset through /v2 (Spec: ${asSpec})`, async () => {
       const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file(), json(facts()));
-      const client = clientOver(transportOf(fetch, { baseUrl: ORIGIN, dataApi: undefined }));
+      const client = clientOver(transportOf(fetch));
       const data = await (asSpec
-        ? client.fetch({ ...POSTED, spec_id: DATASET })
+        ? client.fetch({ spec_id: DATASET, definition: {} })
         : client.fetch(DATASET));
       assert.equal(await client.fileUrl(data.members[0]!), ROWS);
       assert.deepEqual(calls(seen), [
@@ -312,6 +321,24 @@ describe("a /v2 fetch", () => {
       ["wait=60", "wait=60"],
     );
     await assertVersion(data);
+  });
+
+  test("rejects with the signal's reason when aborted while it waits on a job", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const { fetch, seen } = mockFetch(
+      json(job("queued"), 202, { location: `/v2/jobs/${JOB}` }),
+      (_request, init) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
+          controller.abort(reason);
+        }),
+    );
+    const call = fetchVersion(transportOf(fetch), DATASET, { signal: controller.signal });
+    await assert.rejects(call, (error: unknown) => error === reason);
+    assert.equal(seen.length, 2);
   });
 
   for (const [name, retention, expiresAt, pinned, heldUntil] of [
@@ -544,18 +571,13 @@ describe("a /v2 fetch", () => {
     assert.equal(data.members[0]!.spec.spec_id, DATASET);
   });
 
-  for (const location of [
-    "https://elsewhere.example/object",
-    "/api/v1/files/legacy",
-    "/%61pi/v1/files/legacy",
-  ]) {
-    test(`a rows 302 to ${location} is refused before downloading`, async () => {
-      const { fetch, seen } = mockFetch(json(facts()), moved(location, 302), file());
-      const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
-      assert.equal(error.code, "contract_violation");
-      assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
-    });
-  }
+  test("a rows 302 to another host is refused before downloading", async () => {
+    const elsewhere = moved("https://elsewhere.example/object", 302);
+    const { fetch, seen } = mockFetch(json(facts()), elsewhere, file());
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET));
+    assert.equal(error.code, "contract_violation");
+    assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
+  });
 
   /** `body` listing a stored `frame` file beside its `parquet` file. */
   const withFrame = (body: Record<string, unknown>, parquet = {}) => {
@@ -596,28 +618,11 @@ describe("a /v2 fetch", () => {
     await assertVersion(data);
   });
 
-  test("a v1 card of a v2 dataset names variables as its frame does", async () => {
-    const { fetch, seen } = mockFetch(
-      json(facts({ data: NAMED })),
-      signedRedirect,
-      file(NAMED),
-      json({ code: "intent_invalid", detail: "No." }, 400),
-    );
-    const transport = transportOf(fetch, { componentApi: "v1" });
-    const data = await fetchVersion(transport, DATASET);
-    await rejection(new Cards(transport).line(data));
-    const { intent } = JSON.parse(String(seen.at(-1)!.body)) as { intent: { select: unknown } };
-    assert.deepEqual(intent.select, { stat_var: "dcid:Amount_FinancialFlow_Gross_Disbursement" });
-  });
-
   test("a v2 mount under /api serves v2 calls", async () => {
     const mounted = (text: string) => text.replaceAll("/v2/", "/api/v2/");
     const body = JSON.parse(mounted(JSON.stringify(facts()))) as Record<string, unknown>;
     const { fetch, seen } = mockFetch(json(body), signedRedirect, file());
-    const transport = transportOf(fetch, {
-      baseUrl: new URL("/api/v2", BASE).href,
-      dataApi: undefined,
-    });
+    const transport = transportOf(fetch, { baseUrl: `${ORIGIN}/api/v2` });
     const data = await fetchVersion(transport, DATASET);
     assert.deepEqual(calls(seen).slice(0, 2), [
       mounted(`POST ${VERSIONS}`),
@@ -656,52 +661,18 @@ describe("a /v2 fetch", () => {
     assert.equal(seen.length, 1);
   });
 
-  test("puts every v2 path under a v2 base URL", async () => {
+  test("puts every path under the base URL", async () => {
     const base = `${ORIGIN}/w/T01-run/v2`;
     const body = facts();
     (body["files"] as { parquet: { href: string } }).parquet.href =
       `/w/T01-run/v2/datasets/${DATASET}/versions/${VERSION}/data?format=parquet`;
     const { fetch, seen } = mockFetch(json(body), signedRedirect, file());
-    await fetchVersion(transportOf(fetch, { v2BaseUrl: `${base}/` }), DATASET);
+    await fetchVersion(transportOf(fetch, { baseUrl: `${base}/` }), DATASET);
     assert.deepEqual(calls(seen).slice(0, 2), [
       `POST ${base}/datasets/${DATASET}/versions`,
       `GET ${base}/datasets/${DATASET}/versions/${VERSION}/data?format=parquet`,
     ]);
   });
-});
-
-describe("the data path option", () => {
-  const rows: [Partial<TransportOptions>, Record<string, string>, string | null][] = [
-    [{}, {}, null],
-    [{ dataApi: "v1" }, { DFO_DATA_API: "v2" }, null],
-    [{}, { DFO_DATA_API: "v2" }, V2],
-    [{ dataApi: "v2" }, { DFO_V2_BASE_URL: `${ORIGIN}/w/x/v2/` }, `${ORIGIN}/w/x/v2`],
-  ];
-  for (const [options, env, expected] of rows) {
-    test(`resolves ${JSON.stringify(options)} with ${JSON.stringify(env)}`, () => {
-      const transport = new Transport({
-        baseUrl: BASE,
-        apiKey: false,
-        env: envFrom(env),
-        ...options,
-      });
-      assert.equal(transport.v2BaseUrl?.href ?? null, expected);
-      assert.equal(transport.withOptions({ maxRetries: 0 }).v2BaseUrl?.href ?? null, expected);
-    });
-  }
-
-  const refused: [Partial<TransportOptions>, string][] = [
-    [{ dataApi: "v3" as "v2" }, "invalid_argument"],
-    [{ dataApi: "v2", v2BaseUrl: "https://elsewhere.example/v2" }, "base_url_invalid"],
-  ];
-  for (const [options, code] of refused) {
-    test(`refuses ${JSON.stringify(options)}`, () => {
-      assert.throws(
-        () => new Transport({ baseUrl: BASE, apiKey: false, env: envFrom({}), ...options }),
-        (error: unknown) => error instanceof InvalidRequestError && error.code === code,
-      );
-    });
-  }
 });
 
 test("a Zstandard page expands no further than the length it declares", () => {
@@ -742,22 +713,15 @@ describe("client.fetch of a dataset id", () => {
     );
   });
 
-  test("goes through /v2 on a v2 client", async () => {
+  test("goes through the version request", async () => {
     const { fetch, seen } = mockFetch(json(facts()), signedRedirect, file());
     const data = await clientOver(transportOf(fetch)).fetch(DATASET);
     assert.equal(calls(seen)[0], `POST ${VERSIONS}`);
     await assertVersion(data);
   });
 
-  test("is refused without a request on a v1 client", async () => {
-    const { fetch, seen } = mockFetch();
-    const error = await rejection(clientOver(transportOf(fetch, { dataApi: "v1" })).fetch(DATASET));
-    assert.equal(error.code, "invalid_argument");
-    assert.equal(seen.length, 0);
-  });
-
   for (const options of [{ layout: "long" }, { latest: true }, { onProgress: () => undefined }]) {
-    test(`refuses ${Object.keys(options)[0]} on a v2 client`, async () => {
+    test(`refuses ${Object.keys(options)[0]} without a request`, async () => {
       const { fetch, seen } = mockFetch();
       const error = await rejection(fetchDataset(transportOf(fetch), DATASET, options as never));
       assert.equal(error.code, "invalid_argument");
@@ -964,14 +928,11 @@ describe("an edit of a dataset", () => {
     });
   }
 
-  test("needs a dataset id and the /v2 data path", async () => {
+  test("needs a dataset id", async () => {
     const { fetch, seen } = mockFetch();
     const change: EditOptions = { window: "latest" };
     const unread = clientOver(transportOf(fetch)).edit("Aid to Kenya" as "spec_", change);
-    const legacy = clientOver(transportOf(fetch, { dataApi: "v1" })).edit(DATASET, change);
-    for (const call of [unread, legacy]) {
-      assert.equal((await rejection(call)).code, "invalid_argument");
-    }
+    assert.equal((await rejection(unread)).code, "invalid_argument");
     assert.equal(seen.length, 0);
   });
 
@@ -1008,102 +969,6 @@ describe("an edit of a dataset", () => {
     assert.ok(error instanceof InvalidRequestError);
     assert.ok(error.message.includes(DATASET));
     assert.equal(seen.length, 1);
-  });
-});
-
-describe("one version through /api/v1 and /v2", () => {
-  // The members differ where the facts carry less than a v1 manifest: the citation has no text,
-  // and its sources no node ref and no licence page. A v2 member's spec has no definition.
-  // `fetchedAt` is each download's own time.
-  test("gives the same frame and public members", async () => {
-    const manifest = await recordedJson("probe-mint-narrowed.json");
-    (manifest["definition"] as Record<string, unknown>)["spec_id"] = POSTED.spec_id;
-    manifest["content_version"] = VERSION;
-    manifest["retention"] = { pinned: false, held_until: "2027-01-11" };
-    manifest["warnings"] = [
-      {
-        code: "coverage_below_scope",
-        severity: "warn",
-        message: "The served coverage falls short of the requested scope.",
-        spec_id: DATASET,
-      },
-    ];
-    const citation = manifest["citation"] as { sources: Record<string, unknown>[] };
-    citation.sources[0]!["url"] = "https://data-explorer.oecd.org/";
-    const digest = `sha256:${sha256(FILE)}`;
-    manifest["artifacts"] = [
-      {
-        artifact_digest: digest,
-        rendering: { format: "parquet", bundle: false, layout: "frame" },
-        url: `/api/datasets/${POSTED.spec_id}/${VERSION}/files/${digest}`,
-      },
-    ];
-    const v1Warnings: DfoWarning[] = [];
-    const v1 = mockFetch(json(manifest), signedRedirect, file());
-    const one = await fetchDataset(transportOf(v1.fetch, { dataApi: "v1" }, v1Warnings), POSTED, {
-      layout: "frame",
-      partyTotals: true,
-    });
-    const v2Warnings: DfoWarning[] = [];
-    const v2 = mockFetch(
-      json(facts({ dataset: POSTED.spec_id, severity: "warn" })),
-      signedRedirect,
-      file(),
-    );
-    const two = await fetchVersion(transportOf(v2.fetch, {}, v2Warnings), POSTED.spec_id);
-
-    assert.deepEqual(await two.toRows(), await one.toRows());
-    assert.deepEqual(
-      v2Warnings.map((warning) => warning.code),
-      v1Warnings.map((warning) => warning.code),
-    );
-    const [v1Member] = one.members;
-    const [v2Member] = two.members;
-    assert.ok(v1Member !== undefined && "definition" in v1Member.spec);
-    assert.ok(v2Member !== undefined && "definition" in v2Member.spec);
-    for (const name of [
-      "parts",
-      "contentVersion",
-      "sentence",
-      "digest",
-      "rendering",
-      "pinned",
-      "heldUntil",
-    ] as const) {
-      assert.deepEqual(v2Member[name], v1Member[name], name);
-    }
-    assert.equal(v2Member.spec.spec_id, v1Member.spec.spec_id);
-    for (const name of [
-      "sentence",
-      "warnings",
-      "departures",
-      "requestedOperations",
-      "assumptions",
-      "complete",
-      "missing",
-      "heldUntil",
-      "pinned",
-      "question",
-      "freshness",
-      "layout",
-      "layoutVersion",
-      "leftOut",
-      "statVarsSummed",
-      "partyTotalsLeftOut",
-    ] as const) {
-      assert.deepEqual(two[name], one[name], name);
-    }
-    const [v1Source] = one.citation.sources;
-    const [v2Source] = two.citation.sources;
-    assert.deepEqual(
-      [v2Source?.label, v2Source?.licence, v2Source?.url],
-      [v1Source?.label, v1Source?.licence, v1Source?.url],
-    );
-    assert.notEqual(one.citation.text, "");
-    assert.deepEqual(
-      [two.citation.text, v2Source?.ref, v2Source?.licenceUrl, v2Member.spec.definition],
-      ["", "", null, {}],
-    );
   });
 });
 
@@ -1337,18 +1202,6 @@ describe("a ref of a /v2 version", () => {
     assert.equal(seen.length, 6);
   });
 
-  test("is refused on a v1 client, which names dataApi, without a request", async () => {
-    const data = await v2Dataset();
-    const { fetch, seen } = mockFetch();
-    const error = await rejection(
-      clientOver(transportOf(fetch, { dataApi: "v1" })).fetch(data.ref),
-    );
-    assert.ok(error instanceof InvalidRequestError);
-    assert.equal(error.code, "invalid_argument");
-    assert.match(error.message, /dataApi: "v2"/);
-    assert.equal(seen.length, 0);
-  });
-
   for (const options of [
     { layout: "long" },
     { latest: "stored" },
@@ -1357,7 +1210,7 @@ describe("a ref of a /v2 version", () => {
     test(`refuses ${JSON.stringify(Object.keys(options)[0])} without a request`, async () => {
       const data = await v2Dataset();
       const { fetch, seen } = mockFetch();
-      const error = await rejection(fetchDataset(transportOf(fetch), data.ref, options));
+      const error = await rejection(fetchDataset(transportOf(fetch), data.ref, options as never));
       assert.ok(error instanceof InvalidRequestError);
       assert.equal(error.code, "invalid_argument");
       assert.equal(seen.length, 0);
@@ -1583,9 +1436,9 @@ describe("every DatasetRef the contract accepts", async () => {
   const accepted = records.filter((record) => record.expect === "accept");
   assert.ok(accepted.length > 0, "the contract accepts no ref");
   for (const record of accepted) {
-    // A ref of versions fetches to a Dataset of each version in the ref's order, and any other
-    // ref as far as the server's refusal of the versions it names, never refused before a request.
-    test(`is fetched: ${record.name}`, async () => {
+    // A ref of versions fetches to a Dataset of each version in the ref's order. The rest name
+    // versions of an API DFO does not serve, so they are refused before a request.
+    test(`is fetched or refused: ${record.name}`, async () => {
       const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
       const { fetch, seen } = versionServer();
       const client = clientOver(transportOf(fetch));
@@ -1593,10 +1446,6 @@ describe("every DatasetRef the contract accepts", async () => {
         const error = await rejection(client.fetch(ref));
         assert.equal(error.code, "invalid_argument");
         assert.equal(seen.length, 0);
-        const legacyServer = versionServer();
-        const legacy = clientOver(transportOf(legacyServer.fetch, { dataApi: "v1" }));
-        const refusal = await rejection(legacy.fetch(ref));
-        assert.ok(legacyServer.seen.length > 0, String(refusal));
         return;
       }
       const data = await client.fetch(ref);
@@ -1648,9 +1497,8 @@ describe("a stored-versions check on /v2", () => {
     };
     const { fetch, asked } = byId((id) => replies[id]!());
     const ids = [DATASET, SAME, EMPTY, OLD_ID];
-    const client = clientOver(transportOf(fetch, { baseUrl: ORIGIN, dataApi: undefined }));
+    const client = clientOver(transportOf(fetch));
     const found = await client.storedVersions(ids.map(spec));
-    assert.equal(found.dataApi, "v2");
     const heads = { [DATASET]: NEWER, [SAME]: VERSION, [EMPTY]: null, [OLD_ID]: NEWER };
     assert.deepEqual({ ...found.heads }, heads);
     const built = StoredVersions.fromJSON({
@@ -1725,17 +1573,5 @@ describe("a stored-versions check on /v2", () => {
     const client = clientOver(transportOf(fetch, { now: () => now }));
     const error = await rejection(client.storedVersions(ids.map(spec), { timeout: 5_000 }));
     assert.ok(error instanceof DfoTimeoutError);
-  });
-
-  test("a v1 client sends one heads request", async () => {
-    const { fetch, seen } = mockFetch(
-      json({ heads: [{ spec_id: OLD_ID, content_version: VERSION }] }),
-    );
-    const found = await clientOver(transportOf(fetch, { dataApi: "v1" })).storedVersions([
-      spec(OLD_ID),
-    ]);
-    assert.deepEqual(calls(seen), [`GET ${BASE}/datasets/heads?spec_id=${OLD_ID}`]);
-    assert.equal(found.dataApi, "v1");
-    assert.deepEqual({ ...found.heads }, { [OLD_ID]: VERSION });
   });
 });

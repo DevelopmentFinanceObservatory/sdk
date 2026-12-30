@@ -26,9 +26,8 @@ from math import isfinite
 from types import MappingProxyType
 from typing import Any, Never
 
-# The deepest response body recorded under contract/scenarios nests 14 levels, so
-# 256 leaves over 18 times that as headroom, and stays far inside the C stack and
-# the interpreter's default recursion limit of 1000.
+# DFO's response bodies nest fewer than 20 levels, so 256 leaves ample headroom, and
+# stays far inside the C stack and the interpreter's default recursion limit of 1000.
 JSON_MAX_DEPTH = 256
 
 # The scan drops every escape, then every byte but quotes and brackets, which
@@ -87,16 +86,6 @@ def frozen_json(value: object, /) -> object:
 def frozen_object(value: Mapping[str, Any], /) -> Mapping[str, Any]:
     """`frozen_json` of a decoded JSON object."""
     return MappingProxyType({key: frozen_json(item) for key, item in value.items()})
-
-
-def thawed_json(value: object, /) -> object:
-    """A plain deep copy of decoded JSON that `frozen_json` may have frozen: each
-    object a new dict and each array a new list, ready to post."""
-    if isinstance(value, Mapping):
-        return {key: thawed_json(item) for key, item in value.items()}
-    if isinstance(value, list | tuple):
-        return [thawed_json(item) for item in value]
-    return value
 
 
 def jcs_text(value: object, /) -> str:

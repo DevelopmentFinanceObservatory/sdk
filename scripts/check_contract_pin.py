@@ -7,10 +7,9 @@ from pathlib import Path
 
 from sync_contract import REQUIRED, FetchError, apis_path, git, source_rev
 
-# Recordings and examples belong to the pinned revision. The integration
+# Rules and examples belong to the pinned revision. The integration
 # branch must still carry the contract even if it has replaced those fixtures.
 CORE_FILES = (
-    "served/openapi.json",
     "v2/openapi.strict.json",
     "actions.json",
     "client-codes.json",

@@ -1,194 +1,126 @@
-"""The answer format: `answer.to_json()` and `Answer.from_json`, on both clients.
-
-The fixture is the TypeScript client's, read from its path, so both clients write
-and read the same JSON. It is the first Search response of the
-`choose-candidate-two-parts` scenario in the answer format, and the replays here
-serve that scenario's exchanges.
-"""
+"""The answer format: `answer.to_json()` and `Answer.from_json`, on both clients."""
 
 import asyncio
+import inspect
 import json
-import warnings
 from collections.abc import Callable
 from typing import Any
 
+import httpx2
 import pytest
 
 from dfo._client import default as _default
 from dfo._client.client import AsyncClient
-from dfo._core.errors import (
-    ContractError,
-    DfoError,
-    DfoWarning,
-    IncompleteAnswerError,
-)
+from dfo._core.errors import ContractError, IncompleteAnswerError
 from dfo._core.types import FormatError
+from dfo._http.transport import AsyncTransport
+from dfo._http.transport import Session as AsyncSession
 from dfo._search.answer import AsyncAnswer
 from dfo._sync._client.client import Client
+from dfo._sync._http.transport import Session, Transport
 from dfo._sync._search.answer import Answer
-from tests._data import CONTRACT
-from tests.contract.test_replay import (
-    BASE_URLS,
-    SCENARIOS,
-    Clock,
-    Exchanges,
-    Pollers,
-    _client,
-    _settle,
+from tests._data import DATA
+from tests._fetch_support import BASE
+from tests._versions import VersionServer
+
+FLAVOURS = ["async", "sync"]
+TRACE = "7f3c0a5be2d94e1c8a6f0b2d4e6a8c10"
+BODY = json.loads(
+    (DATA.parent / "data-v2/search-two-parts-candidates.json").read_text()
+)
+SAVED = json.dumps(
+    {
+        "format_version": 4,
+        "question": "Germany's ODA and GNI from 2015 to 2022",
+        "answer": {**BODY, "trace_id": TRACE},
+    }
 )
 
-FIXTURE = (
-    CONTRACT.parent / "typescript/test/data/answer-choose-candidate-two-parts.json"
-).read_text()
-RECORD = SCENARIOS["choose-candidate-two-parts"]
-FLAVOURS = ["async", "sync"]
+
+def client_over(
+    flavour: str, handler: Callable[[httpx2.Request], httpx2.Response]
+) -> AsyncClient | Client:
+    options: dict[str, Any] = {
+        "base_url": BASE,
+        "api_key": False,
+        "http_transport": httpx2.MockTransport(handler),
+    }
+    if flavour == "async":
+        return AsyncClient._over(AsyncSession(AsyncTransport(**options)))
+    return Client._over(Session(Transport(**options)))
 
 
-def answer_class(flavour: str) -> type[AsyncAnswer] | type[Answer]:
-    return AsyncAnswer if flavour == "async" else Answer
+def unexpected(request: httpx2.Request) -> httpx2.Response:
+    raise AssertionError(f"unexpected {request.method} {request.url}")
 
 
-def serving(
-    flavour: str, monkeypatch: pytest.MonkeyPatch, start: int, stop: int | None = None
-) -> tuple[AsyncClient | Client, Exchanges]:
-    """A client that the scenario's exchanges from `start` to `stop` answer."""
-    record = {**RECORD, "exchanges": RECORD["exchanges"][start:stop]}
-    exchanges = Exchanges(record, BASE_URLS["api-path"])
-    clock = Clock(Pollers(monkeypatch).poll_waits)
-    return _client(flavour, BASE_URLS["api-path"], exchanges, clock), exchanges
+def revive(flavour: str, text: str, client: AsyncClient | Client | None = None) -> Any:
+    answer = AsyncAnswer if flavour == "async" else Answer
+    client = client or client_over(flavour, unexpected)
+    return answer.from_json(text, client=client)  # ty: ignore[invalid-argument-type]
 
 
-def searched(flavour: str, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """The scenario's answer, read from its recorded Search response."""
-    client, _ = serving(flavour, monkeypatch, 0, 1)
-    question = RECORD["call"][0]["question"]
-    return asyncio.run(_settle(client.search(question)))
+def settle(value: Any) -> Any:
+    """What a call returned, run to its end on the async client."""
+    if not inspect.isawaitable(value):
+        return value
 
+    async def main() -> Any:
+        return await value
 
-def revive(flavour: str, text: str, client: AsyncClient | Client) -> Any:
-    return answer_class(flavour).from_json(text, client=client)  # ty: ignore[invalid-argument-type]
-
-
-async def choose_and_fetch(answer: Any) -> Any:
-    step = RECORD["call"][1]
-    chosen = await _settle(answer.choose(step["option"], part=step["part"]))
-    # The recorded reading differs from the question and its coverage falls short.
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", DfoWarning)
-        return await _settle(chosen.fetch())
-
-
-def content_versions(data: Any) -> list[str]:
-    return [member.content_version for member in data.members]
-
-
-EXPECTED_VERSIONS = [
-    member["content_version"] for member in RECORD["expect"][2]["dataset"]["members"]
-]
+    return asyncio.run(main())
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_the_recorded_answer_writes_the_fixture_and_the_fixture_reads_back(
-    flavour: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    answer = searched(flavour, monkeypatch)
-    assert json.loads(answer.to_json()) == json.loads(FIXTURE)
-    client, _ = serving(flavour, monkeypatch, 1)
-    assert json.loads(revive(flavour, FIXTURE, client).to_json()) == json.loads(FIXTURE)
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_a_revived_fixture_chooses_and_fetches_as_the_recorded_answer(
-    flavour: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    client, exchanges = serving(flavour, monkeypatch, 1)
-    data = asyncio.run(choose_and_fetch(revive(flavour, FIXTURE, client)))
-    assert exchanges.pending == []
-    assert content_versions(data) == EXPECTED_VERSIONS
+def test_a_saved_answer_writes_back_and_keeps_its_trace_id(flavour: str) -> None:
+    answer = revive(flavour, SAVED)
+    assert json.loads(answer.to_json()) == json.loads(SAVED)
+    assert answer.question == json.loads(SAVED)["question"]
+    assert answer.raw == BODY
+    with pytest.raises(IncompleteAnswerError) as caught:
+        settle(answer.fetch())
+    assert caught.value.trace_id == TRACE
 
 
 def test_a_sync_answer_revived_without_a_client_goes_through_the_default(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, exchanges = serving("sync", monkeypatch, 1)
-    monkeypatch.setattr(_default, "_client", client)
-    data = asyncio.run(choose_and_fetch(Answer.from_json(FIXTURE)))
-    assert exchanges.pending == []
-    assert content_versions(data) == EXPECTED_VERSIONS
-
-
-@pytest.mark.parametrize("flavour", FLAVOURS)
-def test_a_revived_answer_keeps_its_question_text_gaps_and_trace_id(
-    flavour: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    answer = searched(flavour, monkeypatch)
-    client, exchanges = serving(flavour, monkeypatch, 1)
-    revived = revive(flavour, answer.to_json(), client)
-    assert revived.question == answer.question
-    assert revived.sentence == answer.sentence
-    assert repr(revived) == repr(answer)
-    assert revived.gaps == answer.gaps
-    # This response carries its trace id in a header, which the JSON keeps.
-    assert answer.trace_id is not None
-    assert revived.trace_id == answer.trace_id
-    with pytest.raises(IncompleteAnswerError) as caught:
-        asyncio.run(_settle(revived.fetch()))
-    assert caught.value.trace_id == answer.trace_id
-    assert len(exchanges.pending) == len(RECORD["exchanges"]) - 1
+    server = VersionServer()
+    monkeypatch.setattr(_default, "_client", client_over("sync", server))
+    data = Answer.from_json(SAVED).fetch(partial=True)
+    assert [member.spec.spec_id for member in data.members] == [
+        BODY["parts"][0]["dataset"]["id"]
+    ]
 
 
 def edited(change: Callable[[dict[str, Any]], object]) -> str:
-    value = json.loads(FIXTURE)
+    value = json.loads(SAVED)
     replaced = change(value)
     return json.dumps(value if replaced is None else replaced)
 
 
-def with_codes(codes: object, *, version: int = 2) -> str:
-    """The fixture as an answer to a search by codes, at `version`."""
-    return edited(lambda value: value.update(format_version=version, codes=codes))
+def with_codes(codes: object) -> str:
+    """The saved answer as an answer to a search by codes."""
+    return edited(lambda value: value.update(codes=codes))
 
 
 @pytest.mark.parametrize(
-    ("codes", "read", "formats"),
+    ("codes", "read"),
     [
         (
             [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"],
             ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-            (2, 2),
         ),
-        ([None, "DT.TDS.BLAT.CD"], [None, "DT.TDS.BLAT.CD"], (3, 3)),
-        (
-            ["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"],
-            ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"],
-            (3, 3),
-        ),
-        (
-            ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-            ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-            (3, 2),
-        ),
+        ([None, "DT.TDS.BLAT.CD"], [None, "DT.TDS.BLAT.CD"]),
+        (["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"]),
     ],
-    ids=[
-        "trimmed",
-        "a-part-checked-against-none",
-        "two-parts-checked-against-one",
-        "format-3-codes-search-takes",
-    ],
+    ids=["trimmed", "a-part-checked-against-none", "two-parts-checked-against-one"],
 )
 @pytest.mark.parametrize("flavour", FLAVOURS)
-def test_codes_read_back_trimmed_one_per_part_in_the_lowest_format(
-    flavour: str,
-    codes: list[str | None],
-    read: list[str | None],
-    formats: tuple[int, int],
-    monkeypatch: pytest.MonkeyPatch,
+def test_codes_read_back_trimmed_one_per_part(
+    flavour: str, codes: list[str | None], read: list[str | None]
 ) -> None:
-    """`formats` is the format the codes are read at, then the one they write."""
-    version, written = formats
-    client, _ = serving(flavour, monkeypatch, 1)
-    revived = revive(flavour, with_codes(codes, version=version), client)
-    saved = json.loads(revived.to_json())
-    assert (saved["format_version"], saved["codes"]) == (written, read)
+    assert json.loads(revive(flavour, with_codes(codes)).to_json())["codes"] == read
 
 
 @pytest.mark.parametrize(
@@ -207,13 +139,7 @@ def test_codes_read_back_trimmed_one_per_part_in_the_lowest_format(
         (with_codes(["DT.TDS.MLAT.CD", " "]), "/codes"),
         (with_codes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"),
         (with_codes([1, "DT.TDS.MLAT.CD"]), "/codes"),
-        (with_codes([None, "DT.TDS.BLAT.CD"]), "/codes"),
-        (with_codes(["DT.TDS.MLAT.CD", "dt.tds.mlat.cd"]), "/codes"),
-        (with_codes(["DT.TDS.MLAT.CD", " "], version=3), "/codes"),
-        (with_codes([None], version=3), "/codes"),
-        (with_codes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], version=1), "/codes"),
-        (edited(lambda value: value.update(format_version=2)), "/codes"),
-        (edited(lambda value: value.update(format_version=3)), "/codes"),
+        (with_codes(None), "/codes"),
     ],
     ids=[
         "not-json",
@@ -229,37 +155,47 @@ def test_codes_read_back_trimmed_one_per_part_in_the_lowest_format(
         "a-blank-code",
         "a-code-only-a-byte-order-mark",
         "a-code-that-is-not-a-string",
-        "a-null-code-in-format-2",
-        "one-code-twice-in-format-2",
-        "a-blank-code-in-format-3",
-        "format-3-codes-short-of-the-parts",
-        "codes-in-format-1",
-        "format-2-without-codes",
-        "format-3-without-codes",
+        "null-codes",
     ],
 )
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_text_outside_the_format_raises_format_invalid(
-    flavour: str, text: str, pointer: str, monkeypatch: pytest.MonkeyPatch
+    flavour: str, text: str, pointer: str
 ) -> None:
-    client, _ = serving(flavour, monkeypatch, 1)
     with pytest.raises(FormatError) as caught:
-        revive(flavour, text, client)
+        revive(flavour, text)
     assert (caught.value.reason, caught.value.pointer) == ("format_invalid", pointer)
+
+
+@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("flavour", FLAVOURS)
+def test_an_answer_from_api_v1_is_refused_and_says_to_ask_again(
+    flavour: str, version: int
+) -> None:
+    text = json.dumps(
+        {
+            "format_version": version,
+            "question": "aid to Kenya",
+            "answer": {"kind": "resolution", "parts": []},
+        }
+    )
+    with pytest.raises(FormatError) as caught:
+        revive(flavour, text)
+    assert (caught.value.reason, caught.value.pointer) == (
+        "format_invalid",
+        "/format_version",
+    )
+    assert "/api/v1" in str(caught.value)
+    assert "ask the question again" in str(caught.value)
 
 
 @pytest.mark.parametrize("flavour", FLAVOURS)
 def test_the_body_is_checked_as_a_fresh_search_response_with_its_trace_id(
-    flavour: str, monkeypatch: pytest.MonkeyPatch
+    flavour: str,
 ) -> None:
-    value = json.loads(FIXTURE)
-    del value["answer"]["parts"][1]["status"]
-    client, _ = serving(flavour, monkeypatch, 1)
+    text = edited(lambda value: value["answer"]["parts"][1].__delitem__("status"))
     with pytest.raises(ContractError) as caught:
-        revive(flavour, json.dumps(value), client)
-    error: DfoError = caught.value
-    assert (error.code, caught.value.pointer) == (
-        "contract_violation",
-        "/parts/1/status",
-    )
-    assert error.trace_id == value["answer"]["trace_id"]
+        revive(flavour, text)
+    assert caught.value.code == "contract_violation"
+    assert "/parts/1" in str(caught.value)
+    assert caught.value.trace_id == TRACE

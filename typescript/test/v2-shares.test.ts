@@ -11,9 +11,7 @@ import { Client, clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
 import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
 import { Card as StoredCard } from "../src/datasets/publication.ts";
-import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import {
-  DfoDeprecationWarning,
   DfoError,
   DfoTimeoutError,
   InvalidRequestError,
@@ -21,7 +19,6 @@ import {
   PermissionDeniedError,
   VersionUnavailableError,
 } from "../src/errors.ts";
-import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
@@ -34,7 +31,7 @@ import {
   v2Problem,
   versionFacts,
 } from "./v2-bodies.ts";
-import { contractJson, recordedJson } from "./support.ts";
+import { contractJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
 const latest = `cv_${"3".repeat(32)}`;
@@ -45,7 +42,7 @@ const stored = DatasetRef.fromJSON(
   (await contractJson<{ ref: unknown }>("refs/ref-one-member.json")).ref,
 );
 const computed = DatasetRef.fromJSON(
-  (await recordedJson<{ ref: unknown }>("analysis-rank-ready.json")).ref,
+  (await contractJson<{ ref: unknown }>("refs/ref-derived-member.json")).ref,
 );
 
 type Body = {
@@ -119,10 +116,9 @@ class PageServer {
   client(options: Partial<TransportOptions> = {}): Client {
     return clientOver(
       new Transport({
-        baseUrl: `${site}/api/v1`,
+        baseUrl: site,
         apiKey: "fixture-key",
         env: envFrom({}),
-        componentApi: "v2",
         maxRetries: 2,
         now: () => this.now,
         sleep: (ms) => {
@@ -315,9 +311,8 @@ async function theirCard(server: PageServer, client: Client): Promise<Card> {
   const card = await client.cards.line(stored);
   server.foreign.add(card.id);
   server.bodies.get(card.id)!.revision = 2;
-  const { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken } = card;
-  const fields = { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken };
-  return new StoredCard({ ...fields, revision: 2 });
+  const { id, kind, ref, title } = card;
+  return new StoredCard({ id, kind, ref, title, revision: 2 });
 }
 
 test("a snapshot of another's card saves a copy that unshare withdraws", async () => {
@@ -917,9 +912,9 @@ const files = {
   csv: { href: "c", state: "pending" },
   parquet: { href: "p", state: "pending" },
 };
-test("a default share fetch reads the exact drawn v2 version", async () => {
+test("a share fetch reads the exact drawn v2 version", async () => {
   const server = new PageServer();
-  const client = server.client({ baseUrl: site, componentApi: undefined });
+  const client = server.client();
   const page = await client.share(await client.cards.line(stored), { latest: false });
   const drawn = await client.shownFrame(page);
   const path = `/v2/datasets/${drawn.specId}/versions/${drawn.contentVersion}`;
@@ -1046,42 +1041,6 @@ test("computed data is refused before any request", async () => {
   ])
     await assert.rejects(call, refused("invalid_argument"));
   assert.deepEqual(server.calls, []);
-});
-
-test("a write token is refused before any request", async () => {
-  const server = new PageServer();
-  const client = server.client();
-  const card = await client.cards.line(stored);
-  server.calls = [];
-  const writeToken = "shw_iGYq8-qYahz4BaNQ1NC1Dg";
-  for (const call of [
-    () => client.share(card, { latest: true, writeToken }),
-    () => client.snapshot(old, { writeToken }),
-    () => client.unshare(old, { writeToken }),
-  ])
-    await assert.rejects(call, refused("invalid_argument"));
-  assert.deepEqual(server.calls, []);
-});
-
-test("a default client refuses a v2 page before any request", async () => {
-  forgetEmittedWarnings();
-  const server = new PageServer();
-  const warned: DfoWarning[] = [];
-  const client = server.client({
-    componentApi: "v1",
-    onWarning: (warning) => {
-      if (warning instanceof DfoDeprecationWarning) warned.push(warning);
-    },
-  });
-  const url = `${site}/s/comp_${"1".padStart(26, "0")}` as const;
-  for (const call of [
-    () => client.history(url),
-    () => client.shownFrame(url),
-    () => client.fetch(url),
-    () => client.unshare(url),
-  ])
-    await assert.rejects(call, refused("invalid_argument", "componentApi"));
-  assert.deepEqual([server.calls, warned], [[], []]);
 });
 
 for (const fixed of [false, true]) {

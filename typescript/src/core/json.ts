@@ -73,11 +73,10 @@ export function compareCodePoints(a: string, b: string): number {
   return Math.sign(a.length - b.length);
 }
 
-/** The deepest nesting `parseJson` reads. The deepest response body recorded under
- *  contract/scenarios nests 14 levels, so 256 leaves over 18 times that as headroom. `JSON.parse`
- *  itself reads any depth, but the client walks a parsed body recursively, as when it redacts
- *  the key from a refusal, and that recursion overflows the call stack at a depth that depends
- *  on the platform. */
+/** The deepest nesting `parseJson` reads, far more than a response body holds. `JSON.parse` itself
+ *  reads any depth, but the client walks a parsed body recursively, as when it redacts the key
+ *  from a refusal, and that recursion overflows the call stack at a depth that depends on the
+ *  platform. */
 export const JSON_MAX_DEPTH = 256;
 
 const QUOTE = 0x22;

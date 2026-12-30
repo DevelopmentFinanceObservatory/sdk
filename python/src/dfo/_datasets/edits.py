@@ -12,8 +12,8 @@ role or leaves it open. `party_totals` speaks of the open roles alone: a
 definition of aid to Kenya that says nothing of the provider holds the group
 totals, such as DAC countries, beside their members whatever it states. So a
 dropped `provider` or `recipient` is opened, and `party_totals=False` opens each
-party the dataset takes and says nothing of, which gives it a row for each one. `open_roles` is replaced whole, so
-both first read the dataset's definition.
+party the dataset takes and says nothing of, which gives it a row for each one.
+`open_roles` is replaced whole, so both first read the dataset's definition.
 """
 
 from collections.abc import Mapping, Sequence
@@ -31,7 +31,6 @@ from dfo._core.refusals import trace_id_of
 from dfo._core.types import SPEC_ID, PriceBasis, Window
 from dfo._datasets.build import (
     Entities,
-    dcid_entities,
     listed_entities,
     scope,
     unit_request,
@@ -48,11 +47,12 @@ from dfo._http.transport import AsyncTransport
 
 # Route 5, which stores a definition or applies an edit.
 DATASETS_PATH = "/datasets"
-# The `/v2` role each `/api/v1` role key names. Any other key is sent as given.
+# The `/v2` role each role key of a search or an edit names. Any other key is sent as
+# given.
 V2_ROLES = {"origin": "provider", "destination": "recipient"}
 # The roles a definition can leave open.
 _PARTIES = frozenset(V2_ROLES.values())
-# The `/v2` facet axis each `/api/v1` axis names.
+# The `/v2` facet axis each axis key names.
 _V2_FACETS = {"measurementMethod": "measurement_method"}
 
 
@@ -84,14 +84,14 @@ def change_of(
 
     Raises:
         InvalidRequestError: An argument is malformed, as `scope`,
-            `dcid_entities` and `unit_request` refuse it; `entities` names one
+            `listed_entities` and `unit_request` refuse it; `entities` names one
             role by two keys; or `party_totals` is not a bool
             (`invalid_argument`).
     """
     unit = unit_request(
         currency=currency, price_basis=price_basis, base_year=base_year, facets=facets
     )
-    given = dcid_entities(listed_entities(entities))
+    given = listed_entities(entities)
     bound: Any = given
     dropped: list[str] = []
     if isinstance(given, Mapping):
@@ -144,8 +144,8 @@ async def edited_datasets(
     """The id of each dataset with `change` applied, each id once, in order.
 
     Raises:
-        InvalidRequestError: A malformed id, or no v2 base URL
-            (`invalid_argument`); no request is sent.
+        InvalidRequestError: A malformed id (`invalid_argument`); no request is
+            sent.
         DfoError: The server refused an edit, or `party_totals=False` asks for
             what a dataset of one variable cannot leave out. The message names
             the dataset.
@@ -153,11 +153,6 @@ async def edited_datasets(
     """
     for dataset in datasets:
         _check_ids(dataset, None)
-    if transport.v2_base_url is None:
-        raise client_error(
-            INVALID_ARGUMENT,
-            'An edit of a dataset needs a client built with data_api="v2"',
-        )
     edited: list[str] = []
     for dataset in datasets:
         try:
@@ -242,7 +237,7 @@ async def _takes(
         await _send(
             transport,
             "GET",
-            f"{transport.v2_base_url}{DATASETS_PATH}/{dataset}/options",
+            f"{DATASETS_PATH}/{dataset}/options",
             params={"axis": role, "page_size": "1"},
             deadline=deadline,
         )
@@ -267,7 +262,7 @@ async def stored_edit(
     response = await _send(
         transport,
         "POST",
-        f"{transport.v2_base_url}{DATASETS_PATH}",
+        DATASETS_PATH,
         json=dict(edit),
         deadline=deadline,
     )

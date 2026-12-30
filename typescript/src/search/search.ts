@@ -1,8 +1,8 @@
 /** Search: a question, or publisher series codes, in; an answer of what DFO understood out. */
-import { resolveAnswer, SEARCH_OPTIONS } from "./answer.ts";
+import { SEARCH_OPTIONS } from "./answer.ts";
 import { partsBody, resolveV2Answer } from "./answer-v2.ts";
 import type { Answer, AnswerContext, SearchOptions } from "./answer.ts";
-import { CODE_SEARCH_KEYS, parsedInput } from "./structured.ts";
+import { CODE_SEARCH_KEYS, codeParts } from "./structured.ts";
 import type { CodeSearchOptions } from "./structured.ts";
 import { clientError } from "../core/errors.ts";
 import { isRecord, present } from "../core/json.ts";
@@ -24,10 +24,8 @@ const CODE_SEARCH_OPTIONS = declareOptions<CodeSearchOptions>("client.search", {
  * Asks Search a question, or for publisher series codes, and returns what it understood, part
  * by part.
  *
- * On a client built with `searchApi: "v2"`, a question posts `{"question": ...}` to
- * `/v2/search/resolve`, and a search by codes posts a `parts` body stating the same parts
- * (`partsBody`). The answer keeps the `/api/v1` input of the same search, which its `fetch` posts
- * to narrow, convert or stack its datasets.
+ * A question posts `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
+ * `parts` body, one part per code (`partsBody`).
  *
  * @throws {InvalidRequestError} The question is not a string, is empty or only whitespace, or
  *   holds a lone surrogate, which UTF-8 cannot encode; a question comes with a key of a search
@@ -85,10 +83,7 @@ export async function search(
       ? Object.fromEntries(Object.entries(options).filter(([key]) => !unset.has(key)))
       : options,
   );
-  if (context.transport.searchV2) {
-    return resolveV2Answer(context, { question }, { ...call, question });
-  }
-  return resolveAnswer(context, { kind: "raw_text", query: question }, { ...call, question });
+  return resolveV2Answer(context, { question }, { ...call, question });
 }
 
 /**
@@ -113,13 +108,12 @@ async function searchCodes(context: AnswerContext, search: CodeSearchOptions): P
             "codes a search asks for; pass codes: [...], or ask a question in words.",
     });
   }
-  const input = parsedInput(checked);
-  const codes = input.parts.map((part) => part.source_code ?? "");
-  const call = { ...present({ signal, timeout }), question: null, codes };
-  if (context.transport.searchV2) {
-    return resolveV2Answer(context, partsBody(input), call);
-  }
-  return resolveAnswer(context, input, call);
+  const parts = codeParts(checked);
+  return resolveV2Answer(context, partsBody(parts), {
+    ...present({ signal, timeout }),
+    question: null,
+    codes: parts.map((part) => part.code),
+  });
 }
 
 /** Names as a sentence lists them: `a`, `a and b`, `a, b and c`. */

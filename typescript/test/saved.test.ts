@@ -1,30 +1,32 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, mock, test } from "node:test";
 
-import { parquetMetadata } from "hyparquet";
-import type { FileMetaData } from "hyparquet";
-import { ByteWriter, parquetWriteBuffer } from "hyparquet-writer";
-import { writeMetadata } from "hyparquet-writer/src/metadata.js";
+import { parquetWriteBuffer } from "hyparquet-writer";
 
-import { clientOver } from "../src/client.ts";
-import { ContractError, InvalidRequestError } from "../src/core/errors.ts";
-import { FormatError, isDerived } from "../src/core/ref.ts";
+import { InvalidRequestError } from "../src/core/errors.ts";
+import { FormatError } from "../src/core/ref.ts";
 import { toArrow } from "../src/datasets/arrow.ts";
 import { Dataset, datasetTable } from "../src/datasets/dataset.ts";
-import type { FetchedMember } from "../src/datasets/dataset.ts";
-import { derivedDataset } from "../src/datasets/derived.ts";
 import { installFileReader, load } from "../src/datasets/load.ts";
 import { decodeStored } from "../src/datasets/parquet.ts";
 import { BundleError } from "../src/datasets/saved.ts";
 import { readDatasetFile, writeDatasetFile } from "../src/datasets/save-node.ts";
 import { installFileWriter } from "../src/datasets/save.ts";
-import { DatasetRef } from "../src/core/ref.ts";
-import { replay, scenario, scenarioBytes, stepOf } from "./replay.ts";
-import { contractJson, recordedBytes, recordedJson } from "./support.ts";
+import {
+  dataFile,
+  FLOWS,
+  footerOnly,
+  INDICATOR,
+  member,
+  metadataOf,
+  oldDataset,
+  withFooter,
+  withKeys,
+} from "./datasets.ts";
+import { contractJson } from "./support.ts";
 
 type SavedExample = {
   name: string;
@@ -69,38 +71,6 @@ const examples = async (): Promise<SavedExample[]> => {
   return Promise.all(names.map((name) => contractJson<SavedExample>(`saved-files/${name}`)));
 };
 
-/** A Parquet file of `metadata` alone, its footer and no pages. */
-function footerOnly(metadata: FileMetaData): Uint8Array {
-  const writer = new ByteWriter();
-  writer.appendUint32(0x31524150);
-  writeMetadata(writer, metadata);
-  writer.appendUint32(0x31524150);
-  return new Uint8Array(writer.getBuffer());
-}
-
-/** `bytes` with its footer rewritten by `change`, its pages as they stand. */
-function withFooter(
-  bytes: Uint8Array,
-  change: (metadata: FileMetaData) => FileMetaData,
-): Uint8Array {
-  const metadata = parquetMetadata(bytes.slice().buffer);
-  const pages = bytes.subarray(0, bytes.length - 8 - metadata.metadata_length);
-  const footer = footerOnly(change(metadata)).subarray(4);
-  const rewritten = new Uint8Array(pages.length + footer.length);
-  rewritten.set(pages);
-  rewritten.set(footer, pages.length);
-  return rewritten;
-}
-
-/** A saved file's `dfo.*` metadata. */
-const metadataOf = (bytes: Uint8Array): Record<string, string | undefined> =>
-  Object.fromEntries(
-    (parquetMetadata(bytes.slice().buffer).key_value_metadata ?? []).map(({ key, value }) => [
-      key,
-      value,
-    ]),
-  );
-
 describe("the contract's saved-file examples", async () => {
   for (const example of await examples()) {
     test(example.name, async () => {
@@ -135,75 +105,29 @@ describe("the contract's saved-file examples", async () => {
   }
 });
 
-const digestOf = (data: Uint8Array): string =>
-  `sha256:${createHash("sha256").update(data).digest("hex")}`;
-
-/** The recorded rank, its tree's step split per `partitionBy`, its columns named by `roles`. */
-async function rankSplit(
-  partitionBy: string[],
-  roles: Record<string, string> = {},
-): Promise<Dataset> {
-  const { ref } = await recordedJson<{ ref: unknown }>("analysis-rank-ready.json");
-  const [member] = DatasetRef.fromJSON(ref).members;
-  assert.ok(member && isDerived(member));
-  const manifest = await recordedJson<{ recipe: { tree: { op_spec: { parameters: object } } } }>(
-    "analysis-rank-manifest.json",
-  );
-  manifest.recipe.tree.op_spec.parameters = {
-    ...manifest.recipe.tree.op_spec.parameters,
-    // An empty split is a global rank, whose manifest has no partition_by.
-    ...(partitionBy.length > 0 && { partition_by: partitionBy }),
-  };
-  const data = await recordedBytes("analysis-rank-frame.parquet");
-  return (await derivedDataset(member, manifest, data, { roles })).dataset;
-}
-
-/** The recorded rank, its tree's step split per destination. */
-const partitionedRank = (): Promise<Dataset> => rankSplit(["destination"]);
-
-/** The datasets a round trip starts from: two members stacked from an answer, a partial answer
- *  with a part left out, a derived frame, and pyarrow's types in one member. */
+/** The datasets a round trip starts from: two versions stacked, pyarrow's types in one version,
+ *  and one of each kind an earlier client saved. */
 const sources: Record<string, () => Promise<Dataset>> = {
-  "two members of an answer": async () => {
-    const record = await scenario("answer-several-readings-folded");
-    const answer = await clientOver(replay(record).transport).search(
-      stepOf(record, 0, "search").question,
-    );
-    return answer.fetch();
-  },
-  "a partial answer": async () => {
-    const record = await scenario("answer-mixed-fetch-partial");
-    const answer = await clientOver(replay(record).transport).search(
-      stepOf(record, 0, "search").question,
-    );
-    return answer.fetch({ partial: true });
-  },
-  "a derived frame": async () => {
-    const { ref } = await recordedJson<{ ref: unknown }>("analysis-chain-ready.json");
-    const [member] = DatasetRef.fromJSON(ref).members;
-    assert.ok(member && isDerived(member));
-    const manifest = await recordedJson("analysis-chain-manifest.json");
-    const data = await recordedBytes("analysis-chain-frame.parquet");
-    return (await derivedDataset(member, manifest, data)).dataset;
-  },
-  "a rank split per destination": partitionedRank,
-  "every Parquet type": async () => {
-    // Written by pyarrow: int64, uint8, float64, bool, string, timestamp, date32, decimal,
-    // binary and null columns, each with a null.
-    const data = new Uint8Array(await readFile(new URL("data/types.parquet", import.meta.url)));
-    const specId = `spec_${"0".repeat(32)}`;
-    const member: FetchedMember = {
-      parts: [],
-      spec: { spec_id: specId, definition: { schema_version: 1, spec_id: specId, identity: {} } },
-      sentence: "A sentence.",
-      contentVersion: `cv_${"0".repeat(32)}`,
-      manifest: {},
-      digest: digestOf(data),
-      rendering: { format: "parquet", bundle: false },
-      data,
-    };
-    return Dataset.create([member], { layout: "long" });
-  },
+  "two versions": () =>
+    Dataset.create(
+      [
+        member(FLOWS, { sentence: "Aid." }),
+        member(INDICATOR, {
+          sentence: "GDP.",
+          spec: { spec_id: `spec_${"2".repeat(32)}`, definition: {} },
+        }),
+      ],
+      { question: "Aid and GDP" },
+    ),
+  // Written by pyarrow: int64, uint8, float64, bool, string, timestamp, date32, decimal, binary
+  // and null columns, each with a null.
+  "every Parquet type": async () => Dataset.create([member(await dataFile("types.parquet"))]),
+  "an old answer of two members": async () =>
+    Dataset.fromBytes(await dataFile("saved-typescript.parquet")),
+  "an old answer with a part left out": () => oldDataset("partial-answer"),
+  "an old dataset whose gap offers places": () => oldDataset("place-choice"),
+  "an old derived frame": () => oldDataset("chain"),
+  "an old rank split per origin": () => oldDataset("rank-per"),
 };
 
 describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
@@ -234,7 +158,7 @@ describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
   }
 
   test("the rows and the Arrow table of a loaded dataset match the fetched one's", async () => {
-    const data = await sources["two members of an answer"]!();
+    const data = await sources["two versions"]!();
     const loaded = await Dataset.fromBytes((await data.toBytes()).buffer as ArrayBuffer);
     assert.deepEqual(await loaded.toRows(), await data.toRows());
     const [table, fetched] = [await toArrow(loaded), await toArrow(data)];
@@ -247,7 +171,9 @@ describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
   });
 
   test("a loaded dataset has no member's own file", async () => {
-    const loaded = await Dataset.fromBytes(await (await sources["a derived frame"]!()).toBytes());
+    const loaded = await Dataset.fromBytes(
+      await (await sources["an old derived frame"]!()).toBytes(),
+    );
     assert.throws(
       () => loaded.memberBytes(0),
       (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
@@ -267,76 +193,55 @@ describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
   });
 });
 
-const PLAIN_STEPS = [
-  { verb: "quotient_of", by: ["financingRecipient"], limit: null },
-  { verb: "growth", by: ["financingRecipient"], limit: null },
-];
+describe("a file an earlier client wrote", () => {
+  for (const name of ["chain", "rank", "rank-per", "partial-answer", "place-choice"]) {
+    test(`is written again as it was (${name})`, async () => {
+      const bytes = await dataFile(`saved-v1-${name}.parquet`);
+      assert.deepEqual(await (await Dataset.fromBytes(bytes)).toBytes(), bytes);
+    });
+  }
 
-describe("the format a step's per needs", () => {
+  test("prints its integer years, what it left out, and no call that fetches it again", async () => {
+    assert.deepEqual(String(await oldDataset("place-choice")).split("\n"), [
+      "<Dataset Sentence 1.",
+      `  Version: cv_${"1".repeat(32)} (exact)`,
+      "  Rows: 30, time_period as integer years",
+      "  Incomplete: 1 part(s) left out",
+      "  Keep: await data.toBytes()>",
+    ]);
+    const cut = (await examples()).find(
+      ({ name }) => name === "saved-answer-party-totals-left-out",
+    );
+    assert.ok(cut);
+    assert.match(
+      String(await Dataset.fromBytes(exampleFile(cut))),
+      /\n {2}Party totals left out: \d+ on \w+ \(\w+\).* · data\.partyTotalsLeftOut\n/,
+    );
+  });
+});
+
+describe("the format a step's per needs", async () => {
   /** `bytes` with its `dfo.steps` and format version set. */
-  const rewritten = (bytes: Uint8Array, version: string, steps: unknown): Uint8Array =>
-    withFooter(bytes, (metadata) => ({
-      ...metadata,
-      key_value_metadata: (metadata.key_value_metadata ?? []).map((entry) =>
-        entry.key === "dfo.steps"
-          ? { key: entry.key, value: JSON.stringify(steps) }
-          : entry.key === "dfo.format_version"
-            ? { key: entry.key, value: version }
-            : entry,
-      ),
-    }));
+  const rewritten = (bytes: Uint8Array, version: number, steps: unknown): Uint8Array =>
+    withKeys(bytes, { "dfo.steps": steps, "dfo.format_version": version });
+  const partitioned = await dataFile("saved-v1-rank-per.parquet");
   const step = { verb: "rank", by: ["financingRecipient"], limit: 2 };
 
-  test("a partitioned rank writes format 3 and a rank without per writes format 2", async () => {
-    const written = metadataOf(await (await partitionedRank()).toBytes());
+  test("a partitioned rank keeps format 3 and a rank without per format 2", async () => {
+    const written = metadataOf(await (await oldDataset("rank-per")).toBytes());
     assert.equal(written["dfo.format_version"], "3");
-    assert.deepEqual(JSON.parse(written["dfo.steps"]!), [{ ...step, per: ["destination"] }]);
-    const plain = metadataOf(await (await sources["a derived frame"]!()).toBytes());
-    assert.equal(plain["dfo.format_version"], "2");
-    assert.deepEqual(JSON.parse(plain["dfo.steps"]!), PLAIN_STEPS);
-    const ranked = metadataOf(await (await rankSplit([])).toBytes());
+    assert.deepEqual(JSON.parse(written["dfo.steps"]!), [
+      { verb: "rank", by: ["destination"], limit: 2, per: ["origin"] },
+    ]);
+    const ranked = metadataOf(await (await oldDataset("rank")).toBytes());
     assert.equal(ranked["dfo.format_version"], "2");
     assert.deepEqual(JSON.parse(ranked["dfo.steps"]!), [step]);
   });
 
-  test("a per named by the roles the call used is saved and printed under them", async () => {
-    const data = await rankSplit(["financingProvider"], {
-      financingProvider: "origin",
-      financingRecipient: "destination",
-    });
-    assert.match(String(data), /Derived: rank by destination per origin, limit 2, from 1 reading/);
-    const written = metadataOf(await data.toBytes());
-    assert.deepEqual(JSON.parse(written["dfo.steps"]!), [
-      { verb: "rank", by: ["destination"], limit: 2, per: ["origin"] },
-    ]);
-    assert.equal(String(await Dataset.fromBytes(await data.toBytes())), String(data));
-  });
-
-  const unwritable: [string, string[], Record<string, string>][] = [
-    ["names by", ["financingRecipient"], {}],
-    ["repeats a column", ["financingProvider", "financingProvider"], {}],
-    ["holds an empty column", [""], {}],
-    [
-      "names by once two columns share a role",
-      ["financingProvider"],
-      { financingProvider: "destination", financingRecipient: "destination" },
-    ],
-  ];
-  for (const [name, partitionBy, roles] of unwritable) {
-    test(`refuses at build a recipe whose per ${name}`, async () => {
-      await assert.rejects(rankSplit(partitionBy, roles), (error: unknown) => {
-        assert.ok(error instanceof ContractError, String(error));
-        assert.equal(error.code, "contract_violation");
-        return true;
-      });
-    });
-  }
-
   test("checks a step's limit, verb and by before its per", async () => {
-    const bytes = await (await partitionedRank()).toBytes();
     const pointerOf = async (steps: unknown): Promise<string> => {
       try {
-        await Dataset.fromBytes(rewritten(bytes, "3", steps));
+        await Dataset.fromBytes(rewritten(partitioned, 3, steps));
       } catch (error) {
         assert.ok(error instanceof FormatError, String(error));
         return error.pointer;
@@ -351,32 +256,30 @@ describe("the format a step's per needs", () => {
   });
 
   test("a loaded partitioned rank prints its per", async () => {
-    const loaded = await Dataset.fromBytes(await (await partitionedRank()).toBytes());
     assert.match(
-      String(loaded),
-      /Derived: rank by financingRecipient per destination, limit 2, from 1 reading/,
+      String(await oldDataset("rank-per")),
+      /Derived: rank by destination per origin, limit 2, from 1 reading/,
     );
   });
 
-  const cases: [string, string, unknown, RegExp][] = [
-    ["a format 2 file with per", "2", [{ ...step, per: ["destination"] }], /dfo\.steps\/0\/per/],
-    ["an empty per", "3", [{ ...step, per: [] }], /dfo\.steps\/0\/per/],
-    ["an empty column", "3", [{ ...step, per: [""] }], /dfo\.steps\/0\/per\/0/],
-    ["a per that is no array", "3", [{ ...step, per: "destination" }], /dfo\.steps\/0\/per/],
-    ["a repeated column", "3", [{ ...step, per: ["a", "a"] }], /dfo\.steps\/0\/per/],
-    ["a column by names", "3", [{ ...step, per: ["financingRecipient"] }], /dfo\.steps\/0\/per/],
+  const cases: [string, number, unknown, RegExp][] = [
+    ["a format 2 file with per", 2, [{ ...step, per: ["destination"] }], /dfo\.steps\/0\/per/],
+    ["an empty per", 3, [{ ...step, per: [] }], /dfo\.steps\/0\/per/],
+    ["an empty column", 3, [{ ...step, per: [""] }], /dfo\.steps\/0\/per\/0/],
+    ["a per that is no array", 3, [{ ...step, per: "destination" }], /dfo\.steps\/0\/per/],
+    ["a repeated column", 3, [{ ...step, per: ["a", "a"] }], /dfo\.steps\/0\/per/],
+    ["a column by names", 3, [{ ...step, per: ["financingRecipient"] }], /dfo\.steps\/0\/per/],
     [
       "per on another verb",
-      "3",
+      3,
       [{ ...step, verb: "growth", per: ["destination"] }],
       /dfo\.steps\/0\/per/,
     ],
   ];
   for (const [name, version, steps, pointer] of cases) {
     test(`refuses ${name}`, async () => {
-      const bytes = await (await partitionedRank()).toBytes();
       await assert.rejects(
-        Dataset.fromBytes(rewritten(bytes, version, steps)),
+        Dataset.fromBytes(rewritten(partitioned, version, steps)),
         (error: unknown) => {
           assert.ok(error instanceof FormatError, String(error));
           assert.match(error.message, pointer);
@@ -406,11 +309,11 @@ describe("Dataset.fromBytes refuses what holds no saved dataset", () => {
   });
 
   test("a Parquet file without a saved dataset's keys, as a member's file from the server", async () => {
-    await refused(await scenarioBytes("fetch-ref.parquet"), "not_a_bundle");
+    await refused(FLOWS, "not_a_bundle");
   });
 
   test("a damaged Parquet file", async () => {
-    const bytes = await (await sources["two members of an answer"]!()).toBytes();
+    const bytes = await (await sources["two versions"]!()).toBytes();
     await refused(bytes.slice(0, bytes.length / 2), "not_a_bundle");
     // The footer reads, and the pages it points at do not.
     const pages = bytes.slice();
@@ -490,7 +393,7 @@ describe("load(path)", () => {
     installFileReader(readDatasetFile);
     const folder = await mkdtemp(join(tmpdir(), "dfo-load-"));
     try {
-      const data = await sources["two members of an answer"]!();
+      const data = await sources["two versions"]!();
       const path = join(folder, "data.parquet");
       await data.save(path);
       const loaded = await load(path);

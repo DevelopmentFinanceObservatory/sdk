@@ -1,5 +1,4 @@
-"""`StoredVersions`, its saved form, and the spec ids and answers of a check,
-beyond what the contract's `stored-versions-*` scenarios replay."""
+"""`StoredVersions`, its saved form, and the spec ids of a check."""
 
 import asyncio
 import json
@@ -10,12 +9,11 @@ from typing import Any
 import jsonschema
 import pytest
 
-from dfo._core.errors import ContractError, InvalidRequestError
+from dfo._core.errors import InvalidRequestError
 from dfo._core.refs import DatasetRef, member_version
 from dfo._core.types import FormatError, Spec
 from dfo._datasets.bundle import load as load_saved
-from dfo._datasets.recipe import Recipe, _Root, recipe
-from dfo._datasets.stored_versions import StoredVersions, read_heads, spec_ids
+from dfo._datasets.stored_versions import StoredVersions, spec_ids
 from dfo._http.hooks import async_each
 from tests._data import CONTRACT, DATA
 from tests.datasets.test_bundle import CSV_BUNDLE, extracted
@@ -30,7 +28,7 @@ OPS = "ops_" + "a" * 32
 # The text both clients write for `{A: V1, B: None}`, byte for byte; the
 # TypeScript test pins the same string.
 SAVED_TEXT = (
-    '{"format_version":1,"heads":['
+    '{"format_version":2,"heads":['
     '{"spec_id":"spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",'
     '"content_version":"cv_11111111111111111111111111111111"},'
     '{"spec_id":"spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_version":null}]}'
@@ -68,12 +66,11 @@ def test_to_json_writes_the_text_both_clients_write() -> None:
         {},
         {f"spec_{index:032x}": None for index in range(65)},
         {"spec_A": V1},
-        {OPS: None},
         {A: "ocv_" + "1" * 32},
         {A: 1},
         [(A, V1)],
     ],
-    ids=["empty", "65", "bad-id", "ops-id", "bad-version", "number", "not-mapping"],
+    ids=["empty", "65", "bad-id", "bad-version", "number", "not-mapping"],
 )
 def test_the_constructor_refuses_heads_from_json_would_refuse(heads: Any) -> None:
     with pytest.raises(InvalidRequestError) as caught:
@@ -111,19 +108,11 @@ def test_changed_since_names_each_spec_whose_head_differs(
     assert now.changed_since(StoredVersions(built)) == changed
 
 
-def test_a_v2_check_saves_its_api_and_compares_with_no_v1_check() -> None:
-    found = StoredVersions({A: V1, OPS: None}, "v2")
-    text = found.to_json()
-    assert json.loads(text)["format_version"] == 2
-    assert StoredVersions.from_json(text) == found
-    assert found.changed_since(StoredVersions.from_json(text)) == []
-
-    v1, v2 = StoredVersions({A: V1}), StoredVersions({A: V1}, "v2")
-    assert v1 != v2
-    for now, built in ((v1, v2), (v2, v1)):
-        with pytest.raises(InvalidRequestError) as caught:
-            now.changed_since(StoredVersions.from_json(built.to_json()))
-        assert caught.value.code == "invalid_argument"
+def test_a_check_of_the_v1_api_is_refused_naming_it() -> None:
+    record = {"format_version": 1, "heads": [{"spec_id": A, "content_version": V1}]}
+    with pytest.raises(FormatError, match=r"/api/v1.*save a new check") as caught:
+        StoredVersions.from_json(json.dumps(record))
+    assert caught.value.pointer == "/format_version"
 
 
 def test_async_each_bounds_its_calls_and_raises_the_first_failure_alone() -> None:
@@ -159,7 +148,7 @@ def test_changed_since_refuses_saved_text() -> None:
 
 def _saved(**changes: Any) -> dict[str, Any]:
     record: dict[str, Any] = {
-        "format_version": 1,
+        "format_version": 2,
         "heads": [
             {"spec_id": A, "content_version": V1},
             {"spec_id": B, "content_version": None},
@@ -181,7 +170,7 @@ def _saved(**changes: Any) -> dict[str, Any]:
             "/heads/0/x",
         ),
         (
-            _saved(heads=[{"spec_id": "ops_" + "a" * 32, "content_version": None}]),
+            _saved(heads=[{"spec_id": "ops_a", "content_version": None}]),
             "/heads/0/spec_id",
         ),
         (
@@ -208,19 +197,7 @@ def test_from_json_refuses_a_record_that_breaks_the_format(
 
 
 def test_spec_ids_reads_each_spec_once_sorted() -> None:
-    chain = recipe(_spec(C)).share_of(_spec(A), by="origin")
-    assert spec_ids([_spec(B), chain, _spec(A)]) == [A, B, C]
-
-
-def test_a_recipe_of_several_readings_reads_each_member() -> None:
-    members = [
-        _example_ref(name).members[0]
-        for name in ("ref-one-member", "ref-answer-member")
-    ]
-    ref = DatasetRef(tuple(members))
-    assert len({member.spec.spec_id for member in members}) == 2
-    asked = spec_ids([recipe(ref).rank(by="origin", limit=5)])
-    assert asked == sorted(member.spec.spec_id for member in ref.members)
+    assert spec_ids([_spec(B), _spec(OPS), _spec(A), _spec(B)]) == [OPS, A, B]
 
 
 def test_a_dataset_names_the_specs_its_ref_names() -> None:
@@ -240,17 +217,10 @@ def test_a_dataset_that_names_no_version_is_refused(tmp_path: Path) -> None:
     assert caught.value.code == "ref_unavailable"
 
 
-def test_a_derived_member_names_its_roots() -> None:
-    ref = _example_ref("ref-derived-member")
-    assert spec_ids([ref]) == ["spec_cb5baa4161de718f18583060674dbca6"]
-
-
-def test_a_v2_check_names_a_computed_frame_itself() -> None:
+def test_a_check_names_a_computed_frame_itself() -> None:
     ref = _example_ref("ref-derived-member")
     (member,) = ref.members
-    assert spec_ids([ref, _spec(OPS)], data_api="v2") == sorted(
-        [member_version(member)[0], OPS]
-    )
+    assert spec_ids([ref, _spec(OPS)]) == sorted([member_version(member)[0], OPS])
 
 
 def test_a_check_names_64_specs_and_refuses_65() -> None:
@@ -265,12 +235,9 @@ def test_a_check_names_64_specs_and_refuses_65() -> None:
     "target",
     [
         _spec("spec_A"),
-        _spec(OPS),
-        recipe(_spec("spec_A")).aggregate(),
-        Recipe(_Root({"spec_id": None}, "none")),
-        Recipe(_Root({"rendering": {}}, "nothing")),
+        _spec("ops_A"),
     ],
-    ids=["spec-bad-id", "spec-ops-id", "recipe-bad-id", "root-null-id", "root-no-id"],
+    ids=["spec-bad-id", "ops-bad-id"],
 )
 def test_a_target_that_names_no_spec_id_is_refused(target: Any) -> None:
     with pytest.raises(InvalidRequestError) as caught:
@@ -287,60 +254,3 @@ def test_spec_ids_refuses_what_is_not_a_list_of_targets(targets: object) -> None
     with pytest.raises(InvalidRequestError) as caught:
         spec_ids(targets)
     assert caught.value.code == "invalid_argument"
-
-
-@pytest.mark.parametrize(
-    ("body", "pointer"),
-    [
-        ([], ""),
-        ({"heads": {}}, "/heads"),
-        ({"heads": ["x"]}, "/heads/0"),
-        ({"heads": [{"spec_id": 1, "content_version": None}]}, "/heads/0/spec_id"),
-        ({"heads": [{"spec_id": C, "content_version": None}]}, "/heads/0/spec_id"),
-        (
-            {
-                "heads": [
-                    {"spec_id": A, "content_version": None},
-                    {"spec_id": A, "content_version": None},
-                ]
-            },
-            "/heads/1/spec_id",
-        ),
-        ({"heads": [{"spec_id": A}]}, "/heads/0/content_version"),
-        ({"heads": [{"spec_id": A, "content_version": 1}]}, "/heads/0/content_version"),
-        ({"heads": [{"spec_id": A, "content_version": V1}]}, "/heads"),
-    ],
-    ids=[
-        "not-object",
-        "not-list",
-        "not-entry",
-        "spec-id-not-string",
-        "not-asked",
-        "repeated",
-        "no-version",
-        "bad-version",
-        "missing-spec",
-    ],
-)
-def test_read_heads_refuses_an_answer_it_cannot_read(
-    body: object, pointer: str
-) -> None:
-    with pytest.raises(ContractError) as caught:
-        read_heads(body, [A, B], "trace")
-    error = caught.value
-    assert (error.code, error.pointer, error.trace_id) == (
-        "contract_violation",
-        pointer,
-        "trace",
-    )
-
-
-def test_read_heads_reads_entries_in_any_order_and_ignores_added_members() -> None:
-    body = {
-        "heads": [
-            {"spec_id": B, "content_version": None, "added": 1},
-            {"spec_id": A, "content_version": V1},
-        ],
-        "added": True,
-    }
-    assert read_heads(body, [A, B], None) == StoredVersions({A: V1, B: None})

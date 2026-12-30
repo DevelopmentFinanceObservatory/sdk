@@ -11,7 +11,7 @@ then sorting imports and formatting with ruff. The generator refuses, naming the
 file and line:
 
 - an async source that imports asyncio, anyio or trio, since concurrency and
-  timeouts have no sync form (members build one after another, and deadlines
+  timeouts have no sync form (members download one after another, and deadlines
   come from the transport's clock);
 - an import of an async module from its package, such as
   `from dfo._datasets import fetch`, since no module name in that line points
@@ -48,13 +48,9 @@ ASYNC_MODULES = (
     "_search.answer",
     "_search.answer_v2",
     "_search.search",
-    "_datasets.operation",
-    "_datasets.fetch",
-    "_datasets.analysis",
     "_datasets.pin",
     "_datasets.cards",
     "_datasets.components",
-    "_datasets.shares",
     "_datasets.resolve",
     "_datasets.v2",
     "_datasets.edits",
@@ -79,7 +75,6 @@ SUBS: tuple[tuple[str, str], ...] = (
     ("*, client: AsyncClient)", "*, client: Client | None = None)"),
     ("AsyncClient", "Client"),
     ("AsyncLookup", "Lookup"),
-    ("AsyncAnalysis", "Analysis"),
     ("AsyncCards", "Cards"),
     ("AsyncIterator", "Iterator"),
     ("AsyncIterable", "Iterable"),
@@ -99,7 +94,6 @@ SUBS: tuple[tuple[str, str], ...] = (
     ("async_offload", "sync_offload"),
     ("async_within", "sync_within"),
     ("async_each", "sync_each"),
-    ("async_interrupt_note", "sync_interrupt_note"),
     ("aclose", "close"),
     ("aread", "read"),
     ("aiter_bytes", "iter_bytes"),

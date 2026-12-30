@@ -1,4 +1,4 @@
-"""The v2 component and page operations over the existing publication values.
+"""The component routes that store cards, pages and citations.
 
 Each operation takes one `deadline`, the clock reading the client's `timeout` sets
 for the whole call, and passes it to every request, whose retry waits it bounds.
@@ -55,18 +55,10 @@ _PRECISE = {"Accept-Encoding": "identity"}
 _TITLE_LIMIT = 120  # the most characters a create takes in a title
 
 
-def _base(transport: AsyncTransport) -> str:
-    if transport.component_base_url is None:
-        raise client_error(
-            INVALID_ARGUMENT, 'Use component_api="v2" for this operation'
-        )
-    return transport.component_base_url
-
-
 def _target_id(transport: AsyncTransport, target: object) -> str:
     if isinstance(target, str) and _ID.fullmatch(target):
         return target
-    return share_id_of(target, transport.caller, components=True)
+    return share_id_of(target, transport.caller)
 
 
 def _body(response: httpx2.Response) -> Mapping[str, Any]:
@@ -99,7 +91,7 @@ async def _get(
     expand: bool = False,
     revision: int | None = None,
 ) -> tuple[Mapping[str, Any], httpx2.Response]:
-    prefix = f"{_base(transport)}/components/"
+    prefix = f"{transport.base_url}/components/"
     params = ({"expand": "items"} if expand else {}) | (
         {"revision": revision} if revision else {}
     )
@@ -133,7 +125,7 @@ async def create_component(
     transport: AsyncTransport, state: Mapping[str, Any], *, deadline: float | None
 ) -> Mapping[str, Any]:
     """Create one component. The transport's retries all repeat the one key made here."""
-    route = f"{_base(transport)}/components"
+    route = f"{transport.base_url}/components"
     try:
         response = await transport.request(
             "POST",
@@ -169,10 +161,9 @@ def stored_version(ref: DatasetRef) -> tuple[str, str]:
     if version.startswith("ocv_"):
         raise client_error(
             INVALID_ARGUMENT,
-            f"A v2 card or citation names a dataset version, and {dataset} at "
-            f"{version} is data DFO computed. A client with "
-            'component_api="v1" makes cards of computed data, and '
-            "data.save(path) keeps its rows",
+            f"A card or citation names a dataset version, and {dataset} at "
+            f"{version} is data DFO computed for an analysis. data.save(path) "
+            "keeps its rows",
         )
     return dataset, version
 
@@ -217,7 +208,7 @@ async def create_card_v2(
             raise with_hint(
                 error,
                 "DFO stored the card but could not draw it, under an id this client "
-                f"does not know. Read {_base(transport)}/components?owner=me before "
+                f"does not know. Read {transport.base_url}/components?owner=me before "
                 "you create it again, since another call makes a second card.",
             ) from error
         raise
@@ -228,9 +219,6 @@ async def create_card_v2(
         kind,
         ref,
         title if isinstance(title, str) else None,
-        "",
-        series=None,
-        series_cut=None,
     )
 
 
@@ -400,7 +388,7 @@ async def _change(
         f"DFO may have changed the page {component_id} at {url}. Read it before you "
         "withdraw a copy or try again."
     )
-    route = f"{_base(transport)}/components/{component_id}"
+    route = f"{transport.base_url}/components/{component_id}"
     method, path, media = (
         ("POST", f"{route}/fix", "application/json")
         if fix
@@ -859,7 +847,7 @@ def _left_behind(
         told.append(f"Copies of the page's cards may still be published: {ids}.")
     if not told:
         return ""
-    route = f"{_base(transport)}/components"
+    route = f"{transport.base_url}/components"
     return " ".join(
         [
             *told,
@@ -900,7 +888,7 @@ async def _delete(
 ) -> None:
     await transport.request(
         "DELETE",
-        f"{_base(transport)}/components/{component_id}",
+        f"{transport.base_url}/components/{component_id}",
         headers={"If-Match": tag},
         deadline=deadline,
     )
@@ -971,8 +959,6 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
                 _dataset_id(source),
                 entry["version"],
                 _stamp(entry["since"]),
-                False,
-                None,
                 True,
             )
             for entry in history
@@ -1067,9 +1053,7 @@ async def history_v2(
         items = _page(saved)
         for slot, previous in list(active.items()):
             if slot > len(items):
-                draws.append(
-                    Served(slot, None, None, None, None, start, False, None, False)
-                )
+                draws.append(Served(slot, None, None, None, None, start, False))
                 del active[slot]
             else:
                 item = items[slot - 1]
@@ -1180,7 +1164,7 @@ async def cite_version(
         "/source",
     )
     url = transport.origin_url(
-        f"{_base(transport)}/datasets/{quote(_dataset_id(source), safe='')}"
+        f"{transport.base_url}/datasets/{quote(_dataset_id(source), safe='')}"
         f"/versions/{quote(source['version'], safe='')}"
     )
     facts = require_members(

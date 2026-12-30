@@ -24,29 +24,32 @@ import pytest
 
 import dfo
 from dfo._client import default as _default
-from dfo._core.errors import DfoDeprecationWarning, InvalidRequestError
-from dfo._datasets.cache import Cache
+from dfo._core.errors import (
+    AuthenticationError,
+    DfoDeprecationWarning,
+    InvalidRequestError,
+)
 from dfo._sync._client.client import Client
-from dfo._sync._datasets.analysis import Analysis
 from dfo._sync._datasets.cards import Cards
-from dfo._sync._datasets.fetch import Session
-from dfo._sync._http.transport import Transport
+from dfo._sync._http.transport import Session, Transport
 from dfo._sync._search.lookups import Lookup
-from tests._data import DATA, load
-from tests._fetch_support import Replay
+from tests._data import DATA
+from tests._fetch_support import BASE
 from tests._stat_vars import served, table_bytes
+from tests._v2_bodies import problem
+from tests._versions import VersionServer
 
-DEFAULT_URL = "https://default.example.org/api"
+DEFAULT_URL = BASE
+FIRST, SECOND = "https://first.example.org/v2", "https://second.example.org/v2"
 QUESTION = "ODA disbursements from Germany to Nigeria for basic health care"
+ANSWER = json.loads((DATA.parent / "data-v2/search-1.json").read_text())
 
 
 @pytest.fixture(autouse=True)
 def fresh_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """Each test starts with no default client and no key, cache or progress."""
+    """Each test starts with no default client and no key."""
     monkeypatch.setattr(_default, "_client", None)
     monkeypatch.setenv("DFO_CREDENTIALS_FILE", str(tmp_path / "none.toml"))
-    monkeypatch.setenv("DFO_CACHE_DIR", str(tmp_path / "cache"))
-    monkeypatch.setenv("DFO_PROGRESS", "0")
     for name in ("DFO_API_KEY", "DFO_PROFILE", "DFO_OFFLINE"):
         monkeypatch.delenv(name, raising=False)
 
@@ -61,12 +64,10 @@ def parameters(function: Callable[..., Any]) -> list[inspect.Parameter]:
     ("module_function", "method"),
     [
         (dfo.fetch, Client.fetch),
+        (dfo.edit, Client.edit),
         (dfo.search, Client.search),
         (dfo.configure, Client.__init__),
-        (dfo.lookup.resolve, Lookup.resolve),
-        (dfo.lookup.node, Lookup.node),
         (dfo.lookup.error_code, Lookup.error_code),
-        (dfo.lookup.catalogue, Lookup.catalogue),
         (dfo.lookup.stat_vars, Lookup.stat_vars),
         (dfo.keep, Client.keep),
         (dfo.cite, Client.cite),
@@ -81,20 +82,6 @@ def parameters(function: Callable[..., Any]) -> list[inspect.Parameter]:
         *(
             (getattr(dfo.cards, kind), getattr(Cards, kind))
             for kind in ("line", "bar", "table", "stat", "source")
-        ),
-        *(
-            (getattr(dfo.analysis, verb), getattr(Analysis, verb))
-            for verb in (
-                "filter",
-                "aggregate",
-                "growth",
-                "rank",
-                "quotient_of",
-                "share_of",
-                "join",
-                "sum_of",
-                "compare",
-            )
         ),
     ],
 )
@@ -112,11 +99,9 @@ def unexpected(request: httpx2.Request) -> httpx2.Response:
 
 
 def mock_clients(
-    monkeypatch: pytest.MonkeyPatch,
-    servers: dict[str, Callable[..., Any]],
-    cache: Cache | None = None,
+    monkeypatch: pytest.MonkeyPatch, servers: dict[str, Callable[..., Any]]
 ) -> list[Client]:
-    """Make the default client serve each base URL from its handler, over `cache`."""
+    """Make the default client serve each base URL from its handler."""
     built: list[Client] = []
     default = _default._DefaultClient
 
@@ -128,7 +113,7 @@ def mock_clients(
             http_transport=httpx2.MockTransport(servers.get(base_url, unexpected)),
             caller=default._caller,
         )
-        built.append(default._over(Session(transport, cache)))
+        built.append(default._over(Session(transport)))
         return built[-1]
 
     monkeypatch.setattr(_default, "_DefaultClient", client)
@@ -138,23 +123,24 @@ def mock_clients(
 def test_an_answer_stays_usable_after_configure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first, second = "https://first.example.org/api", "https://second.example.org/api"
-    asked = Replay("answer-definite-fetch", first)
-    asked.exchanges = asked.exchanges[:1]
-    built = Replay("answer-definite-fetch", second)
-    built.exchanges = built.exchanges[1:]
-    clients = mock_clients(monkeypatch, {first: asked, second: built})
+    built = VersionServer()
+    asked: list[str] = []
 
-    dfo.configure(base_url=first)
+    def search(request: httpx2.Request) -> httpx2.Response:
+        asked.append(request.url.path)
+        return httpx2.Response(200, json=ANSWER)
+
+    clients = mock_clients(monkeypatch, {FIRST: search, SECOND: built})
+    dfo.configure(base_url=FIRST)
     answer = dfo.search(QUESTION)
-    dfo.configure(base_url=second)
+    dfo.configure(base_url=SECOND)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         data = answer.fetch()
 
-    assert len(data) == built.record["expect"][1]["dataset"]["rows"]
-    assert (asked.exchanges, built.exchanges) == ([], [])
-    assert [len(asked.requests), len(built.requests)] == [1, 3]
+    assert [member.spec.spec_id for member in data.members] == list(answer.datasets)
+    assert asked == ["/v2/search/resolve"]
+    assert len(built.requests) == 3
     # The replaced client stays open while referenced, and closes once collected.
     replaced = clients[0]._current().transport
     assert not replaced._pool._client.is_closed
@@ -166,19 +152,16 @@ def test_an_answer_stays_usable_after_configure(
 def test_an_in_flight_search_keeps_the_replaced_default_client_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first, second = "https://first.example.org/api", "https://second.example.org/api"
-    replay = Replay("answer-definite-fetch", first)
-    replay.exchanges = replay.exchanges[:1]
     started = threading.Event()
     resume = threading.Event()
 
     def paused(request: httpx2.Request) -> httpx2.Response:
         started.set()
         assert resume.wait(timeout=5)
-        return replay(request)
+        return httpx2.Response(200, json=ANSWER)
 
-    clients = mock_clients(monkeypatch, {first: paused})
-    dfo.configure(base_url=first)
+    clients = mock_clients(monkeypatch, {FIRST: paused})
+    dfo.configure(base_url=FIRST)
     result: list[object] = []
     failures: list[BaseException] = []
 
@@ -194,7 +177,7 @@ def test_an_in_flight_search_keeps_the_replaced_default_client_open(
         assert started.wait(timeout=5)
         transport = clients[0]._current().transport
         replaced = weakref.ref(clients[0])
-        dfo.configure(base_url=second)
+        dfo.configure(base_url=SECOND)
         clients.clear()
         gc.collect()
         assert replaced() is not None
@@ -213,36 +196,19 @@ def test_an_in_flight_search_keeps_the_replaced_default_client_open(
 def test_the_lookup_functions_ask_the_default_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    bodies = {
-        "/api/graph/resolve": {"results": []},
-        "/api/graph/node/country/NGA": {
-            "kind": "country",
-            "ref": "country/NGA",
-            "types": [],
-        },
-        "/codes/spec_not_found": {"code": "spec_not_found", "mappings": []},
-        "/api/search/catalogue": {
-            "catalogue_version": "v1",
-            "counts": {},
-            "examples": [],
-        },
-    }
-    table = table_bytes()
+    table = iter(served(table_bytes()))
     seen: list[str] = []
 
     def serve(request: httpx2.Request) -> httpx2.Response:
         seen.append(request.url.path)
-        if request.url.path == "/api/graph/variables/table":
-            return served(table)
-        return httpx2.Response(200, json=bodies[request.url.path])
+        if request.url.path == "/codes/spec_not_found":
+            return httpx2.Response(200, json={"code": "spec_not_found", "mappings": []})
+        return next(table)
 
     mock_clients(monkeypatch, {DEFAULT_URL: serve})
-    dfo.lookup.resolve("Nigeria")
-    dfo.lookup.node("country/NGA")
     dfo.lookup.error_code("spec_not_found")
-    dfo.lookup.catalogue()
     assert len(dfo.lookup.stat_vars(origin="dfo")) == 3
-    assert seen == [*bodies, "/api/graph/variables/table"]
+    assert seen[:2] == ["/codes/spec_not_found", "/v2/graph/node"]
 
 
 def test_the_deprecated_code_function_warns_and_reads_as_error_code(
@@ -265,81 +231,35 @@ def test_the_deprecated_code_function_warns_and_reads_as_error_code(
     )
 
 
-def test_the_analysis_functions_run_on_the_default_client(
+def test_a_fetch_and_a_card_go_through_the_default_client(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    ready = load("analysis-rank-ready.json")
-    ready["manifest"] = load("analysis-rank-manifest.json")
-    (member,) = ready["ref"]["members"]
-    frame = (
-        f"/api/datasets/derived/{member['spec']['spec_id']}/{member['content_version']}"
-    )
-    seen: list[str] = []
-    posted: list[dict[str, Any]] = []
+    versions = VersionServer()
+    posted: list[str] = []
 
     def serve(request: httpx2.Request) -> httpx2.Response:
-        seen.append(f"{request.method} {request.url.path}")
-        if request.method == "POST":
-            posted.append(json.loads(request.content)["tree"]["arguments"])
-            return httpx2.Response(200, json=ready)
-        return httpx2.Response(
-            200, content=(DATA / "analysis-rank-frame.parquet").read_bytes()
-        )
+        if request.url.path != "/v2/components":
+            return versions(request)
+        posted.append(request.method)
+        return problem("unauthenticated")
 
     mock_clients(monkeypatch, {DEFAULT_URL: serve})
-    aid = dfo.Spec("spec_" + "a" * 32, {})
-    data = dfo.analysis.rank(
-        aid, by="origin", per="destination", allow_sparse_breakdowns=True
-    )
-    assert seen == [
-        "POST /api/datasets/analysis",
-        f"GET {frame}/files/{member['artifact']['digest']}",
-    ]
-    dfo.analysis.aggregate(aid, by="crsPurpose", allow_sparse_breakdowns=True)
-    assert [arguments.get("allow_sparse_breakdowns") for arguments in posted] == [
-        True,
-        True,
-    ]
-    assert posted[0]["partition_by"] == ["destination"]
-    assert "newest later: dfo.fetch(data.ref, latest=True)" in repr(data)
-    with pytest.raises(InvalidRequestError, match=r"dfo\.fetch\(data\.ref"):
-        dfo.pin(data)
-
-
-def test_a_card_and_its_share_go_through_the_default_client(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    replies = {
-        "/api/presentation/components": load("card-line-created.json")["body"],
-        "/api/presentation/shares": load("share-created.json")["body"],
-    }
-    seen: list[str] = []
-
-    def serve(request: httpx2.Request) -> httpx2.Response:
-        seen.append(f"{request.method} {request.url.path}")
-        return httpx2.Response(201, json=replies[request.url.path])
-
-    mock_clients(monkeypatch, {DEFAULT_URL: serve})
-    ref = dfo.DatasetRef.from_json(json.dumps(load("analysis-rank-ready.json")["ref"]))
-    card = dfo.cards.source(ref)
-    tile = dfo.share(card, latest=True)
-    assert seen == [
-        "POST /api/presentation/components",
-        "POST /api/presentation/shares",
-    ]
-    assert tile.write_token is not None
-    with pytest.raises(InvalidRequestError, match=r"dfo\.cards\.line\(data\)"):
-        dfo.share([], latest=True)
+    data = dfo.fetch("spec_" + "0" * 32)
+    with pytest.raises(AuthenticationError):
+        dfo.cards.source(data)
+    assert posted == ["POST"]
+    with pytest.raises(InvalidRequestError, match=r"dfo\.fetch\(spec\)"):
+        dfo.pin("a string")  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize("configured", [False, True], ids=["built", "configured"])
 def test_the_module_functions_hints_name_dfo(*, configured: bool) -> None:
     if configured:
-        dfo.configure(base_url=DEFAULT_URL, api_key=False, cache=False)
+        dfo.configure(base_url=DEFAULT_URL, api_key=False)
     spec = dfo.Spec("spec_x", {})
     with pytest.raises(InvalidRequestError) as caught:
-        dfo.fetch(spec, latest=True)
-    assert "drop it: dfo.fetch(spec)." in str(caught.value)
+        dfo.fetch(spec, slot=1)
+    assert "dfo.fetch(share, slot=1)" in str(caught.value)
 
 
 def test_the_default_client_is_built_once_on_first_use(
@@ -370,7 +290,7 @@ FORK = textwrap.dedent(
     import dfo
     from dfo._client import default as _default
 
-    dfo.configure(base_url="https://configured.example.org/api", api_key=False)
+    dfo.configure(base_url="https://configured.example.org/v2", api_key=False)
     parent = _default.default_client()
     transport = parent._current().transport
     inherited = transport._pool.client
@@ -382,7 +302,7 @@ FORK = textwrap.dedent(
         looked_up = []
         httpx2._utils.getproxies = lambda: looked_up.append(True) or {}
         kept = _default.default_client() is parent and not _default._lock.locked()
-        configured = parent.base_url == "https://configured.example.org/api"
+        configured = parent.base_url == "https://configured.example.org/v2"
         fresh = transport._pool.client
         proxied = fresh._mounts.keys() == inherited._mounts.keys() != set()
         transport.close()

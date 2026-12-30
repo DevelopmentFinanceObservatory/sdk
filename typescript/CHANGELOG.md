@@ -8,25 +8,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- `client.edit(dataset, options)` stores a changed copy of a `/v2` dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`.
-- `answer.fetch` of a `/v2` answer that names several datasets returns them stacked in one table, one member per dataset, as a `/api/v1` answer does.
-- `answer.fetch` and `client.fetch` on `/v2` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
-- `/v2` serves no form of two fetch options, so a `/v2` fetch refuses them with `InvalidRequestError` (`invalid_argument`) before any request: `layout: "long"`, because a `/v2` table has one layout with names in `_label` columns, and `onProgress`, because the client reports no progress for a `/v2` build.
+- `client.edit(dataset, options)` stores a changed copy of a dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`.
+- `answer.fetch` of an answer that names several datasets returns them stacked in one table, one member per dataset.
+- `answer.fetch` and `client.fetch` take `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`. Each dataset is edited through `POST /v2/datasets` and the edited one is built. `entities` names roles `provider`, `recipient` and `place`, or `origin` and `destination`.
 - `@developmentfinance/client/types` exports `EditOptions` and `DatasetIdFetchOptions`.
-- On `/v2`, `partyTotals: false` leaves group totals out of a `/v2` dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
+- `partyTotals: false` leaves group totals out of a dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
 
 ### Fixed
 
-- `share` with `latest: false` on a `/v2` client states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
-- `snapshot` on a `/v2` client sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every `/v2` snapshot of a page failed with `request_invalid`.
+- `share` with `latest: false` states each card as a saved page item. The API refused the request it sent before with `request_invalid`. A card another owner holds is saved as a copy that you own, which `unshare` of the `Share` withdraws.
+- `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
 - A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
-- `cite` and `pin` on a `/v2` client read the stored version from the reply to the citation.
-- `storedVersions` on a `/v2` client, the default, reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes calculations by their own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id. With `dataApi: "v1"` it sends the same single request as before.
+- `cite` and `pin` read the stored version from the reply to the citation.
+- `storedVersions` reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes a stored calculation by its own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id.
 
 ### Changed
 
-- `Share.url`, `embedUrl` and `dataUrls` of a `/v2` page name it by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and a `/v2` client takes either form of URL. A client with `componentApi: "v1"` cannot tell a code from a v1 share id, so it answers not found for a page's code.
-- `StoredVersions.dataApi` says which API a check read. `toJSON()` writes a `/v2` check as format 2, which clients before this release refuse, and a `/api/v1` check as format 1, as before. `changedSince` raises `InvalidRequestError` (`invalid_argument`) when one check read `/api/v1` and the other `/v2`, since their versions do not compare.
+- `Share.url`, `embedUrl` and `dataUrls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
+- `StoredVersions.toJSON()` writes format 2, which clients before this release refuse. `fromJSON` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
+- Breaking: the client calls `/v2` alone, because DFO does not serve `/api/v1`. `baseUrl` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `baseUrl` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` throws `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `baseUrl`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
+- Breaking: `answer.toJSON()` writes format 4 alone, and `Answer.fromJSON` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `client.fetch` of a ref made through `/api/v1` throws `InvalidRequestError` before any request. `load`, `Dataset.fromBytes`, `DatasetRef.fromJSON` and `Provenance.fromJSON` read every earlier format.
+- Breaking: `@developmentfinance/client/wire` holds the schemas of the `/v2` document alone, such as `Problem`, `Alternative` and `DatasetCreateRequest`. The schemas of `/api/v1`, such as `ProblemDetails`, `OperationResource` and `SlotOption`, are gone.
+- The declined-answer text names `client.lookup.statVars()` as the next step.
+- `String(answer)` leaves out the line that listed a part's other sources. `answer.facts[i].sources` holds them.
+
+### Removed
+
+- Breaking: `client.analysis`, `recipe` and the recipe types, `data.statVarsSummed`, and fetching a recipe. [Compute a figure](docs/compute.md) shows the same figures computed on the rows, and as a dataset DFO stores. A derived dataset saved by an earlier release loads.
+- Breaking: `lookup.resolve`, `lookup.node` and `lookup.catalogue`, with the types `Match`, `Node`, `Catalogue`, `Entity` and `ResolveKind`. `client.request("GET", "/graph/node?name=Kenya")` finds the code of a place, and `lookup.statVars` lists every indicator. `entities` takes place codes alone.
+- Breaking: the fetch options `layout: "long"`, `latest: "stored"` and `onProgress`, with `data.freshness` and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`. `client.storedVersions` says whether DFO holds newer data.
+- Breaking: write tokens: the `writeToken` option of `share`, `snapshot` and `unshare`, and `Share.writeToken`. The key that made a card or share changes it. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
+- Breaking: `answer.specs`, for which `answer.datasets` gives the ids, `answer.diagnostics`, and `unitConversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the units Search offers.
+- Breaking: `InvalidRequestError.issues` and `alternatives`, and the types `Alternative` and `ProblemIssue` of `@developmentfinance/client/errors`. `error.problem` holds the problem document.
 
 ## [0.12.0]
 
@@ -34,10 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - `Candidate.warnings` holds the warnings a `/v2` answer states on one reading alone, such as `observations_withdrawn`. `String(answer)` and the `IncompleteAnswerError` message show each one above `info` under its reading, and a saved Dataset keeps them in `missing`.
 - `Alternative.settledBy` says who fixed the value a `scope` alternative of the unit axis offers: `asked` (the question), `assumed` (dfo-apis) or `held` (a described dataset); Null where the server leaves it out. `@developmentfinance/client/types` exports `SettledBy`.
-- `@developmentfinance/client/wire` adds `FrontMatterValue`, `SkillBody`, `SkillFileListing`, `SkillListResponse`, `SkillResourceContent`, `SkillSummary` and `SkillWarning` from the four upstream Skills routes. Client methods are unchanged.
-- The wire exports add `AskedReading`, `AskedReadingKind`, `AskedReadingRef`, `StatedEntry` and `YearsWithData`. The departure code list adds `official_donors_read`.
-- The optional wire fields include `AskedQuestion.entity_readings`, `AskedQuestion.stated_scope`, `ResolvedSpec.years_with_data`, `LeftOut.undeclared_totals`, `LeftOut.unranked_members` and `ResolveOptions.skip_cache`.
-- `dataApi: "v2"`, or `DFO_DATA_API=v2`, fetches a Dataset through `/v2`. This is the default.
+- `client.fetch` reads a Dataset through `/v2`.
 - `DatasetRef` writes format 3, and the saved file writes format 4. The contract follows apis `e85654c18`.
 - `client.fetch(ref)` of a format 3 ref that names several dataset versions fetches each version through `/v2`, one after another under one timeout, and returns one Dataset with a member per version in the ref's order. The rows stack under a first `part` column that holds each version's sentence, and `toBytes()` and `Dataset.fromBytes` keep every member. A ref of one version returns the same Dataset as before.
 - In a browser, a `/v2` fetch reads the file the rows URL redirects to: the browser hides the 302's `Location`, so the client asks the rows URL again and lets the browser follow the redirect to the storage host. A 308 on a facts route that the browser hides is followed by the browser too. `RawResponse.opaqueRedirect` says whether a response is such a hidden redirect.
@@ -45,10 +55,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Transport.fetchSigned` refuses a URL on neither the API's origin nor the storage host with `contract_violation` before any request, through `Transport.fileTarget`, which `locate` uses for a 302's `Location` too. A request whose redirect the browser follows carries the key, `accept`, `content-type` and `prefer` alone: the `headers` option, the `headerProvider` and `X-DFO-Client` are left out.
 - A `/v2` fetch of an exact version that answers `410 version_expired` sends the rebuild its problem's `next` names, a `POST` to the dataset's `/versions` with exactly one `rebuild=` value, the expired version, once. A rebuild of the same version returns it; a refusal raises, and a rebuild that returns another version raises `VersionUnavailableError` naming it as the newest, downloading nothing.
 - `DatasetRef.members` now includes `VersionRefMember`, a member that names a dataset and a content version without a `spec`. Code that reads `.spec` from a member narrows with `isDatasetMember` first.
-- `componentApi: "v2"`, or `DFO_COMPONENT_API=v2`, sends cards and shares to the `/v2` component routes, and `pin` cites the version there. `fileUrl` links to the version's file under `/v2` and keeps nothing, so the link works for as long as DFO holds the version. `graphApi: "v2"`, or `DFO_GRAPH_API=v2`, reads `lookup.statVars` from the `/v2` node routes. Both follow the API version of the data.
-- In v2 mode one `timeout` covers every request and retry wait of a card, share, citation or `fileUrl` call. `share` with `replace` of a page whose `live` is false rejects with `share_not_replaceable` before any write, an unpublished card in a snapshot rejects with `invalid_argument` before the page is made, and an error after the page is made names its id and URL. Each component create sends its own random `Idempotency-Key`, which its retries repeat, so a lost reply leaves one page and a second `share` of the same cards makes a second page. A create refused with `subject_inactive` (410, `PermissionDeniedError`), because a guest's components are moving to an account or the account was deleted, says where to look for the component before creating it again. A repeated `unshare` succeeds, and `unshare` of a `Share` also withdraws the live copies of cards made for its page, on whichever page they stand, and names every copy it could not withdraw. A `share` or `snapshot` that fails while such copies stand names the ids the client knows, and says when DFO may hold a copy or page whose id the client never saw, because an attempt to create it may have succeeded unseen, or may have changed the page. `fileUrl` rejects with `NotFoundError` (`not_found`) for a version with no file in the member's format. A `writeToken` argument, and a card or citation of data DFO computed, reject with `invalid_argument` before any request. A client without `componentApi: "v2"` refuses a `comp_` page before any request.
-- With `graphApi: "v2"`, `lookup.statVars` asks once for a fresh signed URL when a download drops, and keeps the decoded table while the file is unchanged.
-- `client.keep(data)` stores an exact version in an unpublished source card, and `client.cite(data)` returns a `ComponentCitation` with the citation text, which opens with the dataset's sentence, and the version's permanent URL. Both need `componentApi: "v2"`, and `client.cards` has them too.
+- Cards and shares go to the `/v2` component routes, and `pin` cites the version there. `fileUrl` links to the version's file under `/v2` and keeps nothing, so the link works for as long as DFO holds the version. `lookup.statVars` reads the `/v2` node routes.
+- One `timeout` covers every request and retry wait of a card, share, citation or `fileUrl` call. `share` with `replace` of a page whose `live` is false rejects with `share_not_replaceable` before any write, an unpublished card in a snapshot rejects with `invalid_argument` before the page is made, and an error after the page is made names its id and URL. Each component create sends its own random `Idempotency-Key`, which its retries repeat, so a lost reply leaves one page and a second `share` of the same cards makes a second page. A create refused with `subject_inactive` (410, `PermissionDeniedError`), because a guest's components are moving to an account or the account was deleted, says where to look for the component before creating it again. A repeated `unshare` succeeds, and `unshare` of a `Share` also withdraws the live copies of cards made for its page, on whichever page they stand, and names every copy it could not withdraw. A `share` or `snapshot` that fails while such copies stand names the ids the client knows, and says when DFO may hold a copy or page whose id the client never saw, because an attempt to create it may have succeeded unseen, or may have changed the page. `fileUrl` rejects with `NotFoundError` (`not_found`) for a version with no file in the member's format. A card or citation of a frame DFO computed for an analysis rejects with `invalid_argument` before any request.
+- `lookup.statVars` asks once for a fresh signed URL when a download drops, and keeps the decoded table while the file is unchanged.
+- `client.keep(data)` stores an exact version in an unpublished source card, and `client.cite(data)` returns a `ComponentCitation` with the citation text, which opens with the dataset's sentence, and the version's permanent URL. `client.cards` has them too.
 - `client.shownFrame(share, { slot, asOf })` gives the exact version a page slot draws now or drew at a date.
 - `cards.line`, `cards.bar`, `cards.table` and `cards.stat` take `select`, a record of frame columns and the values the card draws. `@developmentfinance/client/types` exports `CardSelection`, `ComponentCitation`, `ShownFrame` and `ShownFrameOptions`.
 - The client reads Parquet files with Zstandard pages, which `/v2` serves. It depends on `fzstd` 0.1.1, and decodes a page no further than the length the page declares, at most 256 MiB.
@@ -57,59 +67,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- Breaking: `new Client()` uses `/v2` by default, for datasets, Search, cards, shares and the StatVar table. To keep `/api/v1` while it is served, pass `dataApi: "v1"` or set `DFO_DATA_API=v1`. A base URL that ends in `/api` or `/api/v1` keeps `/api/v1` too. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
+- Breaking: `new Client()` uses `/v2`, for datasets, Search, cards, shares and the StatVar table. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
 - Breaking: a table fetched through `/v2` keeps the `_label` columns of the parties, the unit, the measurement method and the source, and differs from the v1 table in its other columns. `time_period` is text, `"2022"` where v1 held the integer `2022`. `financingProvider_kind` and `financingRecipient_kind` are `financingProvider_party_kind` and `financingRecipient_party_kind`, with the values `party`, `total` and `residual`. `stat_var` has no `dcid:` prefix and has its name in `stat_var_label`. `currency`, `price_basis`, `base_year` and the columns split out of the variable, such as `dac2aAidType_label`, are left out.
-- Breaking: the fetch options `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear`, `layout: "long"`, `partyTotals` and `onProgress` need `dataApi: "v1"`, since `/v2` reads a dataset whole. So do `client.analysis`, recipes, and fetching a ref made through `/api/v1`. A file saved from such a fetch still loads.
-- Breaking: `lookup.resolve` and `lookup.node` need `graphApi: "v1"`, and `lookup.catalogue` needs `searchApi: "v1"`. Without it they reject with `InvalidRequestError` (`invalid_argument`) before any request, and the message names the setting.
-- Breaking: cards and shares are `/v2` components with `comp_` ids. They belong to the key or guest that made them and take no write token. `client.pin` needs an account key. A `cmp_` card or a share made through `/api/v1` needs `componentApi: "v1"`.
+- Breaking: cards and shares are `/v2` components with `comp_` ids. They belong to the key or guest that made them and take no write token. `client.pin` needs an account key. Make a `cmp_` card made through `/api/v1` again.
 - A `/v2` fetch reads a version's `parquet` file, whose columns name the codes. For a version whose `parquet` file is not written yet, it reads the `frame` file, which has the codes alone. `fileUrl` links the same file for a Parquet member in the frame layout.
-- A 404 from a server that does not serve `/v2` names the setting that selects `/api/v1`, `dataApi: "v1"`.
 - A card's `select` takes a `stat_var` with or without its `dcid:` prefix.
-- In v2 mode a `share(..., { replace })` or `snapshot` whose `PATCH` answers 204, the change stored with no component in the reply, reads the page and returns it. An error from that read says DFO stored the change. `Transport.request` takes `noContent`, which returns a 204 with a null body.
-- In v2 mode a card title longer than 120 characters throws `InvalidRequestError` (`invalid_argument`) before any request. `share` with `latest: true` of a card whose title is longer, as a card moved from v1 can have, throws the same before any write, because the live copy it would make cannot take the title. `share` with `latest: false` shows such a card.
-- In v2 mode `share` with `latest: false` and one card over 2 MiB, which the page's read leaves as its id, links that slot to the drawing the create named. A second such card, or cards that together pass 2 MiB, makes the read answer 422 `select_limit_exceeded`, and the error names the page. `snapshot(page)` of an existing live page leaves such a slot out of `dataUrls`.
+- A `share(..., { replace })` or `snapshot` whose `PATCH` answers 204, the change stored with no component in the reply, reads the page and returns it. An error from that read says DFO stored the change. `Transport.request` takes `noContent`, which returns a 204 with a null body.
+- A card title longer than 120 characters throws `InvalidRequestError` (`invalid_argument`) before any request. `share` with `latest: true` of a card whose title is longer, as a card moved from v1 can have, throws the same before any write, because the live copy it would make cannot take the title. `share` with `latest: false` shows such a card.
+- `share` with `latest: false` and one card over 2 MiB, which the page's read leaves as its id, links that slot to the drawing the create named. A second such card, or cards that together pass 2 MiB, makes the read answer 422 `select_limit_exceeded`, and the error names the page. `snapshot(page)` of an existing live page leaves such a slot out of `dataUrls`.
 - The contract follows apis `c3e4453a4`. A `/v2` CSV built under it, and the CSV a `dataUrls` link gives, name the variable in `stat_var_label`. A part's `coverage.series` can be absent, and `preview` is there only for a part that serves one series.
-- `lookup.resolve` and `lookup.node` reject with `InvalidRequestError` (`invalid_argument`) before any request on a client that uses the v2 graph routes, because those routes serve thin nodes and not their typed results. Build the client with `graphApi: "v1"` to call them. Their v1 notice reads `The SDK has no v2 form of this method yet.`
 - `retention` on a dataset member holds the server's retention value for a `/v2` version: `temporary`, `kept` or `permanent`. `pinned` is true for `permanent` only, and `heldUntil` is the version's expiry while it is `temporary`. A value the client does not list reads as `temporary` with no expiry. A saved file does not keep `retention`.
 - `NextRequest.bodySchema` names the request schema of a template the caller completes, and `body` is a request ready to send. A derive is a POST to `/v2/datasets` whose `bodySchema` is `DatasetCreateRequest`. `ParsedInput.parts` can be absent from a query.
 - `client.cite(data)` and a citation made by `pin` send `{kind: "citation", source: {dataset, version}}`. A guest's call rejects with `AuthenticationError`; sign in with an account key.
-- `Card.series` and `Card.seriesCut` are undefined on a v2 card, because the create reply does not say how many series the card draws, and the text form leaves the count out. `Card.title` is null unless the reply names one.
+- `Card.title` is null unless the reply names one.
 - A `/v2` answer status the client does not list reads as `mixed`, and a final job in an unlisted status with a `result` returns its version. A `/v2` problem raises the class its code's row in the contract names, such as `DfoTimeoutError` for `deadline_exceeded`, whatever the status, and a spent daily allowance (`allowance_exhausted`) is never sent again.
 - A card create refused with a problem that carries `current` says that DFO stored the card, and tells you to read your components before you create it again.
 - A `snapshot` whose page is fixed and whose read after it fails names the page: `DFO fixed the page <id> at <url> as a snapshot before this error.`
 - A refusal's `deadline_exceeded` throws `DfoTimeoutError`. A problem's `parameter` appears in the message as `?name`, when the problem has no `pointer`.
 - `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_share_spent` or `spend_in_flight`) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
 
-#### Breaking wire changes
-
-The update removes 19 exports from `@developmentfinance/client/wire` compared with 0.11.0. Update the 18 renamed imports below. Code constructing `FrameDimensionValuesResponse`, `FrameFilteredViewResponse`, `FrameStructuralViewResponse` or their `Newest` counterparts must supply `labels`.
-
-| Previous name | New name |
-| --- | --- |
-| `DatasetsApiCapabilitiesCapabilities` | `DatasetsCapabilities` |
-| `DatasetsApiCapabilitiesCapabilityCaps` | `DatasetsCapabilityCaps` |
-| `DatasetsApiCapabilitiesCodeIndexStamp` | `DatasetsCodeIndexStamp` |
-| `GraphApiCapabilitiesCapabilities` | `GraphCapabilities` |
-| `GraphApiCapabilitiesCapabilityCaps` | `GraphCapabilityCaps` |
-| `GraphApiCapabilitiesCapabilityDoor` | `GraphCapabilityDoor` |
-| `GraphApiOriginModelsDataCommonsRef` | `GraphDataCommonsRef` |
-| `GraphApiResolveModelsResolveRequest` | `GraphResolveRequest` |
-| `SearchEngineCapabilitiesCapabilities` | `SearchCapabilities` |
-| `SearchEngineCapabilitiesCapabilityCaps` | `SearchCapabilityCaps` |
-| `SearchEngineCapabilitiesCapabilityDoor` | `SearchCapabilityDoor` |
-| `SearchEngineCapabilitiesCodeIndexStamp` | `SearchCodeIndexStamp` |
-| `SearchModelsGrammarDataCommonsRef` | `DataCommonsRef` |
-| `SearchModelsRequestResolveRequest` | `ResolveRequest` |
-| `DatasetsApiManifestModelsHeldBack` | `DatasetsHeldBack` |
-| `DatasetsApiManifestModelsReportedShare` | `DatasetsReportedShare` |
-| `SearchModelsCoverageHeldBack` | `HeldBack` |
-| `SearchModelsCoverageReportedShare` | `ReportedShare` |
-
-The `DatasetOption` type and the `dataset_options` field on `DefinitePart` and `NoDataPart` were removed. Read `sources` instead. To find the previous options, select offered, equivalent sources that carry a request.
-
 #### Changes for users of the unreleased `v2` branch
 
-A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series, as a `/api/v1` answer does for an inexact series.
+A `/v2` answer checks a part asked by a series code against the part's `names` of kind `code`, and reads no reference from `tokens`. A code name whose `exact` is false or missing leaves a gap of kind `no_data`, so `fetch` asks the reader to confirm the series.
 
 In a `/v2` answer, `answer.choose` of an option, and `answer.follow` of an alternative that carries an `ask`, replace the chosen part with Search's answer when that answer has one part, and keep every other part. An answer of several parts, a declined answer, and an alternative of a declined answer's refusal still give Search's answer whole.
 

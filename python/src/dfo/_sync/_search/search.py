@@ -10,10 +10,10 @@ from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import Window
 from dfo._datasets.build import Entities
 from dfo._search.display import search_status
-from dfo._search.structured import parsed_input
-from dfo._sync._datasets.fetch import SessionSource
-from dfo._sync._search.answer import Answer, resolve
-from dfo._sync._search.answer_v2 import parts_body, resolve_v2
+from dfo._search.structured import parts_body
+from dfo._sync._http.transport import SessionSource
+from dfo._sync._search.answer import Answer
+from dfo._sync._search.answer_v2 import resolve_v2
 
 
 def search(
@@ -37,12 +37,6 @@ def search(
     `source` apply to every code. A definite part whose reading is not its
     code's series alone is a gap.
 
-    On a client built with `search_api="v2"`, a question posts
-    `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
-    `parts` body stating the same parts (`dfo._sync._search.answer_v2.parts_body`).
-    The answer keeps the `/api/v1` input of the same search, which its `fetch`
-    posts to narrow, convert or stack its datasets.
-
     Args:
         session_source: Returns the session to post through, read when each
             request runs.
@@ -50,8 +44,7 @@ def search(
         codes: Publisher series codes, such as `["DT.TDS.DEGG.CD"]`.
         variable: Words that choose among a code's variables. Left out, each
             code's part reads the code.
-        entities: Role keys bound to dcids or to what `lookup.resolve` returns,
-            as `fetch` takes them.
+        entities: Role keys bound to dcids, as `fetch` takes them.
         window: `"all"`, `"latest"` or `(start_year, end_year)`, as `fetch`
             takes it.
         open_roles: Flow role keys, `origin` or `destination`, to answer member
@@ -103,7 +96,7 @@ def search(
                 f"{_listed(given)} {verb} the series codes a search asks for; "
                 "pass codes=[...], or ask a question in words",
             )
-        request = parsed_input(
+        request = parts_body(
             codes,
             variable=variable,
             entities=entities,
@@ -111,17 +104,9 @@ def search(
             open_roles=open_roles,
             source=source,
         )
-        asked = [part["source_code"] for part in request["parts"]]
+        asked = [part["code"] for part in request["parts"]]
         with search_status(", ".join(asked)):
-            if _searches_v2(session_source):
-                return resolve_v2(
-                    session_source,
-                    parts_body(request),
-                    question=None,
-                    timeout=timeout,
-                    codes=asked,
-                )
-            return resolve(
+            return resolve_v2(
                 session_source, request, question=None, timeout=timeout, codes=asked
             )
     if question is None:
@@ -142,24 +127,12 @@ def search(
             f"position {error.start}, which UTF-8 cannot encode",
         ) from error
     with search_status(question):
-        if _searches_v2(session_source):
-            return resolve_v2(
-                session_source,
-                {"question": question},
-                question=question,
-                timeout=timeout,
-            )
-        return resolve(
+        return resolve_v2(
             session_source,
-            {"kind": "raw_text", "query": question},
+            {"question": question},
             question=question,
             timeout=timeout,
         )
-
-
-def _searches_v2(session_source: SessionSource) -> bool:
-    """Whether the session's client posts searches to `/v2/search/resolve`."""
-    return session_source().transport.search_v2
 
 
 def _listed(names: Sequence[str]) -> str:

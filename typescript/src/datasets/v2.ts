@@ -2,12 +2,12 @@
  * Fetching a dataset version through the `/v2` data path, as the Python client's
  * `dfo._datasets.v2` does.
  *
- * A client built with `dataApi: "v2"` fetches a dataset id this way, and a ref of version
- * members. An exact version's facts come from `GET /v2/datasets/{id}/versions/{cv}`, which
- * answers 200. The latest version's come from the version request
- * (`POST /v2/datasets/{id}/versions`), which sends the body `{}` and `Prefer: wait=N`, waiting at most
- * 60 seconds, or less when the call's deadline is nearer. It names no `format`, so a stored or
- * just-built version answers with its facts. It answers in one of three ways:
+ * A dataset id and a ref of version members are fetched this way. An exact version's facts come
+ * from `GET /v2/datasets/{id}/versions/{cv}`, which answers 200. The latest version's come from the
+ * version request (`POST /v2/datasets/{id}/versions`), which sends the body `{}` and `Prefer:
+ * wait=N`, waiting at most 60 seconds, or less when the call's deadline is nearer. It names no
+ * `format`, so a stored or just-built version answers with its facts. It answers in one of three
+ * ways:
  *
  * - 200 or 201 carries the version's facts, whose `files.parquet` has the rows with the names of
  *   their codes, and an `href` that names the rows URL;
@@ -66,7 +66,7 @@ import {
   withHint,
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
-import { CONTENT_VERSION, FormatError, OPS_ID, renderingFor, SPEC_ID } from "../core/ref.ts";
+import { CONTENT_VERSION, FormatError, OPS_ID, FRAME_RENDERING, SPEC_ID } from "../core/ref.ts";
 import type { Rendering, VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
@@ -80,9 +80,6 @@ export const WAIT_MAX_S = 60;
 const CHECKS_AT_ONCE = 8;
 /** The most 308 moves one request follows. */
 const MOVES_MAX = 5;
-/** The Dataset's layout: the Parquet file has the rows of the pipeline frame. */
-const LAYOUT = "frame";
-
 type ErrorClass = new (options: ConstructorParameters<typeof DfoError>[0]) => DfoError;
 
 /** The classes a `fix` or `stop` problem takes on these statuses. */
@@ -311,8 +308,8 @@ export function servedIdentity(
 
 /**
  * The format of the Parquet file in a version's `files` to read: `parquet`, whose columns name the
- * codes, or `frame`, the same rows without names, for a version kept from `/api/v1` whose
- * `parquet` is not written yet.
+ * codes, or `frame`, the same rows without names, for a version whose `parquet` is not written
+ * yet.
  */
 function parquetFormat(files: Record<string, unknown>): "frame" | "parquet" {
   return "frame" in files && !("sha256" in objectAt(files["parquet"])) ? "frame" : "parquet";
@@ -360,7 +357,6 @@ async function finishedJob(
   sent: Sent,
   call: V2Call,
 ): Promise<string> {
-  const base = transport.v2BaseUrl!;
   for (let reads = 0; ; reads += 1) {
     const status = job["status"];
     if (status === "succeeded") {
@@ -407,7 +403,7 @@ async function finishedJob(
         call.signal,
       );
     }
-    sent = await send(transport, "GET", new URL(`${base.href}/jobs/${jobId}`), call, {
+    sent = await send(transport, "GET", new URL(`${transport.baseUrl.href}/jobs/${jobId}`), call, {
       wait: true,
     });
     if (sent.response.status !== 200) throw unexpected(sent, "GET");
@@ -436,7 +432,7 @@ async function rows(
   return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
-/** The members of a v1 manifest that `Dataset.create` reads, from a version's facts:
+/** The manifest `Dataset.create` reads, from a version's facts:
  *  `citation`, `warnings`, `retention` and `coverage.rows`. */
 export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const sources = list(facts["citation"]).map((entry) => {
@@ -481,10 +477,10 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
 
 /**
  * The member `Dataset.create` reads for one `/v2` version: its facts and its Parquet file. That
- * file holds the rows a `/api/v1` fetch with `layout: "frame"` holds, one column per axis, with the
- * names of their codes beside them, such as `financingProvider_label` and `unit_label`. The
- * Dataset is the frame layout, so `time_period` is text. Every column but `value`, and the two
- * amounts of a share, is text, and `stat_var` has no `dcid:` prefix.
+ * file holds one column per axis, with the names of their codes beside them, such as
+ * `financingProvider_label` and `unit_label`. The Dataset is the frame layout, so `time_period` is
+ * text. Every column but `value`, and the two amounts of a share, is text, and `stat_var` has no
+ * `dcid:` prefix.
  *
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
  * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
@@ -521,30 +517,10 @@ export function memberFromFacts(
     contentVersion: version,
     manifest: factsManifest(facts),
     digest,
-    rendering: renderingFor(LAYOUT),
+    rendering: FRAME_RENDERING,
     data,
     v2: true,
   };
-}
-
-/**
- * The Dataset of one `/v2` version: its facts and its Parquet file, read by
- * `memberFromFacts`.
- *
- * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
- *   (`contract_violation`); the Parquet breaks a rule `Dataset.create` checks.
- */
-export async function datasetFromFacts(
-  facts: Readonly<Record<string, unknown>>,
-  data: Uint8Array,
-  { digest, fetchedAt, missing, question }: { digest: string; fetchedAt: Date } & Answered,
-): Promise<Dataset> {
-  return Dataset.create([memberFromFacts(facts, data, digest)], {
-    layout: LAYOUT,
-    fetchedAt,
-    missing: missing ?? [],
-    question: question ?? null,
-  });
 }
 
 /** What a dataset fetched for an answer holds of it: the parts it left out and the question. */
@@ -556,8 +532,7 @@ type Answered = { missing?: readonly Gap[] | undefined; question?: string | null
  * of the answer it is fetched for, which the dataset holds.
  *
  * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, `version` is not a
- *   `cv_` id, or the transport has no v2 base URL (`invalid_argument`); no request is sent. A
- *   problem whose action is `fix`.
+ *   `cv_` id (`invalid_argument`); no request is sent. A problem whose action is `fix`.
  * @throws {DataWarning} Under `strict`, the facts' first warning above `info`.
  * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
  * @throws {ContractError} A response the contract does not give, or facts of another version
@@ -599,8 +574,8 @@ export type FetchVersionsOptions = {
  * the dataset's latest. Several versions stack under a first column `part`, each member's rows
  * holding its sentence.
  *
- * @throws {InvalidRequestError} No versions, a malformed id, or no v2 base URL
- *   (`invalid_argument`); no request is sent.
+ * @throws {InvalidRequestError} No versions, or a malformed id (`invalid_argument`); no request
+ *   is sent.
  * @throws {DfoError} As for `fetchVersion`, from the first version that fails.
  * @throws {ContractError} As for `fetchVersion`, or two versions hold a column whose types
  *   cannot widen to one (`contract_violation`).
@@ -621,19 +596,13 @@ export async function fetchVersions(
     throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
   }
   for (const { dataset, version } of versions) checkIds(dataset, version);
-  const base = transport.v2BaseUrl;
-  if (base === null) {
-    throw clientError("invalid_argument", {
-      detail: 'A /v2 fetch needs a client built with dataApi: "v2".',
-    });
-  }
   const call: V2Call = { deadline: deadline ?? transport.callDeadline(timeout), signal };
   // Members keyed by the version the server served, so requests it moved to one version make one
   // member, which answers each and downloads its file once.
   const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
   let fetchedAt: Date | undefined;
   for (const [index, requested] of versions.entries()) {
-    const read = await versionFacts(transport, base, requested, call);
+    const read = await versionFacts(transport, requested, call);
     const { dataset, version } = read.served;
     const moves = movesOf(requested, read.served);
     const held = members.get(`${dataset} ${version}`);
@@ -661,7 +630,6 @@ export async function fetchVersions(
   return Dataset.create(
     [...members.values()].map(({ member }) => member),
     {
-      layout: LAYOUT,
       ...(fetchedAt ? { fetchedAt } : {}),
       missing: missing ?? [],
       question: question ?? null,
@@ -722,7 +690,6 @@ type ServedFacts = { facts: Record<string, unknown>; sent: Sent; served: Version
  *  request its problem's `next` names, as `expiredRebuild` reads it. */
 async function versionFacts(
   transport: Transport,
-  base: URL,
   { dataset, version }: RequestedVersion,
   call: V2Call,
 ): Promise<ServedFacts> {
@@ -730,16 +697,16 @@ async function versionFacts(
     return servedFacts(
       await versionRequest(
         transport,
-        new URL(`${base.href}/datasets/${dataset}/versions`),
+        new URL(`${transport.baseUrl.href}/datasets/${dataset}/versions`),
         {},
         call,
       ),
     );
   }
   try {
-    return await storedFacts(transport, base, { dataset, version }, call);
+    return await storedFacts(transport, { dataset, version }, call);
   } catch (failure) {
-    const rebuild = expiredRebuild(transport, base, failure, version);
+    const rebuild = expiredRebuild(transport, failure, version);
     if (rebuild === null) throw failure;
     const rebuilt = servedFacts(await versionRequest(transport, rebuild.url, rebuild.body, call));
     if (rebuilt.served.version !== version) {
@@ -757,11 +724,10 @@ function servedFacts(sent: Sent): ServedFacts {
 /** The facts of a stored version. It builds nothing. */
 async function storedFacts(
   transport: Transport,
-  base: URL,
   { dataset, version }: VersionRefMember,
   call: V2Call,
 ): Promise<ServedFacts> {
-  const url = new URL(`${base.href}/datasets/${dataset}/versions/${version}`);
+  const url = new URL(`${transport.baseUrl.href}/datasets/${dataset}/versions/${version}`);
   const sent = await send(transport, "GET", url, call);
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
   return servedFacts(sent);
@@ -783,7 +749,6 @@ const DATASET_PATH = /\/datasets\/([^/]+)$/;
  */
 export async function latestVersions(
   transport: Transport,
-  base: URL,
   datasetIds: readonly string[],
   { deadline, signal }: V2Call,
 ): Promise<Record<string, string | null>> {
@@ -797,7 +762,7 @@ export async function latestVersions(
   const work = async (): Promise<void> => {
     for (const datasetId of pending) {
       try {
-        versions[datasetId] = await latestVersion(transport, base, datasetId, call);
+        versions[datasetId] = await latestVersion(transport, datasetId, call);
       } catch (error) {
         throw error instanceof DfoError
           ? withHint(error, `The check was reading the latest version of ${datasetId}.`, {
@@ -824,11 +789,15 @@ export async function latestVersions(
  */
 export async function datasetObject(
   transport: Transport,
-  base: URL,
   datasetId: string,
   call: V2Call,
 ): Promise<Sent> {
-  const sent = await send(transport, "GET", new URL(`${base.href}/datasets/${datasetId}`), call);
+  const sent = await send(
+    transport,
+    "GET",
+    new URL(`${transport.baseUrl.href}/datasets/${datasetId}`),
+    call,
+  );
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
   const id = objectOf(sent)["id"];
   const named = DATASET_PATH.exec(sent.url.pathname);
@@ -846,11 +815,10 @@ const datasetViolation = (sent: Sent, fault: string): DfoError =>
 
 async function latestVersion(
   transport: Transport,
-  base: URL,
   datasetId: string,
   call: V2Call,
 ): Promise<string | null> {
-  const sent = await datasetObject(transport, base, datasetId, call);
+  const sent = await datasetObject(transport, datasetId, call);
   const latest = objectOf(sent)["latest_version"];
   if (latest === null) return null;
   const version = objectAt(latest)["id"];
@@ -864,7 +832,7 @@ async function latestVersion(
 }
 
 /**
- * The URL of a stored version's file in `rendering`, under the v2 URL `base`: the bundle, or the
+ * The URL of a stored version's file in `rendering`: the bundle, or the
  * file in its format. A Parquet rendering in the frame layout links the file a fetch
  * reads (`parquetFormat`). One read of the version's facts finds the ids the server holds it under, and
  * nothing is built or kept.
@@ -875,12 +843,11 @@ async function latestVersion(
  */
 export async function versionFileUrl(
   transport: Transport,
-  base: URL,
   requested: VersionRefMember,
   { bundle, format: rendered, layout }: Rendering,
   call: V2Call,
 ): Promise<string> {
-  const { facts, sent, served } = await storedFacts(transport, base, requested, call);
+  const { facts, sent, served } = await storedFacts(transport, requested, call);
   const listed = objectAt(facts["files"]);
   const files = Object.keys(listed);
   let format: string = bundle ? "bundle" : rendered;
@@ -894,7 +861,7 @@ export async function versionFileUrl(
       traceId: traceIdOf(sent.response.headers),
     });
   }
-  return `${base.href}/datasets/${served.dataset}/versions/${served.version}/data?format=${format}`;
+  return `${transport.baseUrl.href}/datasets/${served.dataset}/versions/${served.version}/data?format=${format}`;
 }
 
 /** Sends the version request at `url` with `body` and returns the response that holds the
@@ -917,16 +884,16 @@ async function versionRequest(
 }
 
 /** The version request a `410 version_expired` for `version` names in its problem's `next`:
- *  a POST on the API's origin to a dataset's `/versions` under the v2 base URL, whose body's
+ *  a POST on the API's origin to a dataset's `/versions` under the base URL, whose body's
  *  `rebuild` is `version`, which the fetch sends as given. Null for any other failure, or when `next` names no such request. */
 function expiredRebuild(
   transport: Transport,
-  base: URL,
   failure: unknown,
   version: string,
 ): { url: URL; body: Record<string, unknown>; expired: DfoError } | null {
   if (!(failure instanceof DfoError) || failure.status !== 410) return null;
   if (failure.code !== "version_expired") return null;
+  const { pathname } = transport.baseUrl;
   for (const entry of list(failure.problem?.["next"])) {
     const next = objectAt(entry);
     const href = next["href"];
@@ -946,8 +913,8 @@ function expiredRebuild(
       continue;
     }
     if (
-      url.pathname.startsWith(`${base.pathname}/datasets/`) &&
-      /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(base.pathname.length)) &&
+      url.pathname.startsWith(`${pathname}/datasets/`) &&
+      /^\/datasets\/[^/]+\/versions$/.test(url.pathname.slice(pathname.length)) &&
       url.search === ""
     ) {
       return { url, body, expired: failure };
@@ -1001,7 +968,7 @@ async function memberOf(
     data = await rows(transport, transport.originUrl(href), call);
   } catch (failure) {
     const served = servedIdentity(sent, facts);
-    const rebuild = expiredRebuild(transport, transport.v2BaseUrl!, failure, served.version);
+    const rebuild = expiredRebuild(transport, failure, served.version);
     if (rebuild === null) throw failure;
     const rebuiltSent = await versionRequest(transport, rebuild.url, rebuild.body, call);
     facts = objectOf(rebuiltSent);

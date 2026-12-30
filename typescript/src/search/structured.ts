@@ -1,19 +1,18 @@
 /**
- * A search by publisher series codes: the parsed input it posts and the checks on Search's
- * answer. `parsedInput` builds one part per code, so each code answers on its own, and `codeGap`
+ * A search by publisher series codes: the parts it asks for and the checks on Search's answer.
+ * `codeParts` builds one part per code, so each code answers on its own, and `codeGap`
  * tells whether a definite part read from a code is that code's series alone.
  */
 import type { Gap, SearchOptions } from "./answer.ts";
-import { Entity, Match, entityDcid } from "./lookup-results.ts";
 import { clientError } from "../core/errors.ts";
-import { isRecord, list, text } from "../core/json.ts";
+import { isRecord, objects, present, text } from "../core/json.ts";
+import type { Notice } from "../core/facts.ts";
 import { partFacts } from "../core/parse.ts";
 import { isKnownPart } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
 import { dcidsOf, invalid, windowScope } from "../datasets/fetch.ts";
-import type { EntityChoice, Window } from "../datasets/fetch.ts";
+import type { Window } from "../datasets/fetch.ts";
 import { FLOW_KEYS, ROLE_KEYS } from "../generated/role-keys.ts";
-import type { Notice, ParsedInput } from "../wire.ts";
 
 /** A search by publisher series codes, and the Search request's signal and timeout. Each code
  *  answers as its own part, and every other key applies to each code. */
@@ -23,10 +22,10 @@ export type CodeSearchOptions = SearchOptions & {
   /** Words that choose among a code's variables, such as "debt service". Left out, each code's
    *  part reads the code. */
   readonly variable?: string | undefined;
-  /** Role keys bound to dcids, such as `{ destination: ["country/KEN"] }`, or to what
-   *  `client.lookup.resolve` returns, as `client.fetch` takes them. `origin` reads as the giving
+  /** Role keys bound to dcids, such as `{ destination: ["country/KEN"] }`, as `client.fetch`
+   *  takes them. `origin` reads as the giving
    *  side and `destination` as the receiving side; `place` names no side. */
-  readonly entities?: Readonly<Record<string, readonly EntityChoice[]>> | undefined;
+  readonly entities?: Readonly<Record<string, readonly string[]>> | undefined;
   /** `"all"`, `"latest"` or `[startYear, endYear]`, as `client.fetch` takes it. */
   readonly window?: Window | undefined;
   /** Flow role keys, `origin` or `destination`, to answer member by member, such as
@@ -46,45 +45,40 @@ export const CODE_SEARCH_KEYS = [
   "source",
 ] as const satisfies readonly (keyof CodeSearchOptions)[];
 
-/** The `role_text` word each caller key posts; `place` posts none and is undirected. */
-const ROLE_TEXT: Readonly<Record<string, string>> = { origin: "from", destination: "to" };
-
 /** The warning Search gives a `time_text` it cannot read, which then reads every year. */
 const TIME_TEXT_NOT_PARSED = "time_text_not_parsed";
 
-// The wire leaves `parts` optional; the input this module builds always holds them.
-type ParsedPart = NonNullable<ParsedInput["parts"]>[number];
+/** One part of a search by codes, in the caller's words and role keys. */
+export type CodePart = {
+  readonly text: string;
+  readonly code: string;
+  /** Each place the part binds, by its caller role key and dcid. */
+  readonly entities?: readonly { readonly role: string; readonly dcid: string }[];
+  readonly time?: string;
+  readonly openRoles?: readonly string[];
+  readonly source?: string;
+};
 
 /**
- * The parsed Search input for a search by codes: one separate part per code, each with the same
- * variable words, entities, years and source.
+ * The parts of a search by codes: one per code, each with the same variable words, entities, years
+ * and source.
  *
- * @throws {InvalidRequestError} A key breaks its rule (`invalid_argument`), or `entities` holds
- *   a `Match` that did not resolve (`match_unresolved`).
+ * @throws {InvalidRequestError} A key breaks its rule (`invalid_argument`).
  */
-export function parsedInput(search: CodeSearchOptions): ParsedInput & { parts: ParsedPart[] } {
+export function codeParts(search: CodeSearchOptions): CodePart[] {
   // Read as unknown: a JavaScript caller's arguments need not hold the declared types.
   const given: { readonly [K in keyof CodeSearchOptions]?: unknown } = search;
   const codes = checkedCodes(given.codes);
   const words = textOf("variable", given.variable);
-  const shared: Partial<ParsedPart> = {};
-  if (given.entities !== undefined) shared.entities = parsedEntities(given.entities);
-  if (given.window !== undefined) {
-    const timeText = timeTextOf(given.window);
-    if (timeText !== null) shared.time_text = timeText;
-  }
-  if (given.openRoles !== undefined) shared.open_roles = openRolesOf(given.openRoles);
+  const entities = given.entities === undefined ? undefined : entitiesOf(given.entities);
+  const time = given.window === undefined ? null : timeTextOf(given.window);
+  const openRoles = given.openRoles === undefined ? undefined : openRolesOf(given.openRoles);
   const source = textOf("source", given.source);
-  if (source !== undefined) shared.sources = [{ text: source }];
-  return {
-    kind: "parsed",
-    parts: codes.map((code) => ({
-      variable_text: words ?? code,
-      source_code: code,
-      separate: true,
-      ...shared,
-    })),
-  };
+  return codes.map((code) => ({
+    text: words ?? code,
+    code,
+    ...present({ entities, time: time ?? undefined, openRoles, source }),
+  }));
 }
 
 /**
@@ -154,30 +148,20 @@ export function checkReply(
   }
 }
 
-/** The series code a part was asked by, as Search restates the part; null when it names none. */
-export function askedCode(part: Part): string | null {
-  const { restatement } = part;
-  const code = isRecord(restatement) ? text(restatement["source_code"]) : null;
-  return code === "" ? null : code;
-}
-
 /**
  * The gap a definite part asked by `code` leaves when its reading is not that code's series
  * alone; null when it is, or when no code was asked. Every entry of the spec's
- * `resolved.stat_vars.source_codes` must be an object naming `code`, compared upper-cased as
- * Search compares codes, with `exact` true. A spec that lists no code, or has no
- * `resolved.stat_vars`, is not known to be the code's series, so it leaves a gap, in a live
- * reply and in an answer read back from JSON alike.
+ * `resolved.stat_vars.source_codes` must name `code`, compared upper-cased as Search compares
+ * codes, with `exact` true. A spec that lists no code is not known to be the code's series, so it
+ * leaves a gap, in a live reply and in an answer read back from JSON alike.
  */
 export function codeGap(partIndex: number, part: Part, code: string | null): Gap | null {
   if (code === null || !isKnownPart(part) || part.status !== "definite") return null;
-  const resolved: unknown = part.spec.resolved;
-  const statVars = isRecord(resolved) ? resolved["stat_vars"] : undefined;
-  const held = isRecord(statVars) ? list(statVars["source_codes"]) : [];
+  const statVars = part.spec.resolved["stat_vars"];
+  const held = isRecord(statVars) ? objects(statVars["source_codes"]) : [];
   const asked = code.toUpperCase();
   const exact = held.every(
-    (entry) =>
-      isRecord(entry) && text(entry["code"])?.toUpperCase() === asked && entry["exact"] === true,
+    (entry) => text(entry["code"])?.toUpperCase() === asked && entry["exact"] === true,
   );
   if (held.length > 0 && exact) return null;
   const quoted = JSON.stringify(code);
@@ -194,10 +178,8 @@ export function codeGap(partIndex: number, part: Part, code: string | null): Gap
   return { partIndex, part, kind: "no_data", message: `${fact}. ${exits}`, options: [] };
 }
 
-/** One held entry as a gap names it: its code, marked when it is not exact, or the entry itself
- *  when it is not an object. */
-function heldLine(entry: unknown): string {
-  if (!isRecord(entry)) return `${JSON.stringify(entry ?? null)} (not a code)`;
+/** One held entry as a gap names it: its code, marked when it is not exact. */
+function heldLine(entry: Readonly<Record<string, unknown>>): string {
   const shown = JSON.stringify(entry["code"] ?? null);
   return entry["exact"] === true ? shown : `${shown} (not exact)`;
 }
@@ -214,14 +196,12 @@ function roleKey(argument: string, key: unknown, keys: readonly string[]): strin
 }
 
 /**
- * The parsed entities `entities` names, each pinned by its dcid, named by the entity's name where
- * it has one, and directed by its role.
+ * The places `entities` names, each by its role and dcid.
  *
  * @throws {InvalidRequestError} `entities` is not an object of role keys to non-empty arrays of
- *   dcids or what `client.lookup.resolve` returns, as `client.fetch` reads it
- *   (`invalid_argument`); or it holds a `Match` that did not resolve (`match_unresolved`).
+ *   dcids, as `client.fetch` reads it (`invalid_argument`).
  */
-function parsedEntities(entities: unknown): NonNullable<ParsedPart["entities"]> {
+function entitiesOf(entities: unknown): { role: string; dcid: string }[] {
   if (!isRecord(entities)) {
     throw invalid(
       `entities is an object of role keys, such as { destination: ["country/KEN"] }, not ` +
@@ -236,34 +216,19 @@ function parsedEntities(entities: unknown): NonNullable<ParsedPart["entities"]> 
           "to leave it open.",
       );
     }
-    const items: unknown[] = Array.isArray(given) ? given : [];
     // The same rule `client.fetch` reads a role by, so one form of `entities` serves both.
-    const dcids = dcidsOf(items.map((item) => entityDcid(role, item)));
+    const dcids = dcidsOf(given);
     if (dcids === undefined) {
       throw invalid(
         `entities.${role} is not a list of dcids; bind the role to a list such as ` +
-          '["country/KEN"], or what client.lookup.resolve returns.',
+          '["country/KEN"].',
       );
     }
-    return dcids.map((dcid, at) => {
-      const name = nameOf(items[at]);
-      const roleText = ROLE_TEXT[role];
-      return {
-        text: name ?? dcid,
-        dcid,
-        ...(roleText === undefined ? {} : { role_text: roleText }),
-      };
-    });
+    return dcids.map((dcid) => ({ role, dcid }));
   });
 }
 
-/** The name of an entity or a resolved match; null for a dcid. */
-function nameOf(item: unknown): string | null {
-  const entity = item instanceof Match ? item.entity : item;
-  return entity instanceof Entity && entity.name ? entity.name : null;
-}
-
-/** The `time_text` a window posts, read by `client.fetch`'s window rule; null for `"all"`,
+/** The `time` a window posts, read by `client.fetch`'s window rule; null for `"all"`,
  *  which posts none. */
 function timeTextOf(window: unknown): string | null {
   const scope = windowScope(window);

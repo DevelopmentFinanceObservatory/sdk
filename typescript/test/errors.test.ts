@@ -33,8 +33,7 @@ import { envFrom } from "../src/config/env.ts";
 import { v2Error } from "../src/datasets/v2.ts";
 import { RawResponse, Transport } from "../src/http/transport.ts";
 import { Answer } from "../src/search/answer.ts";
-import { NO_EXCHANGES, replay } from "./replay.ts";
-import { contractJson } from "./support.ts";
+import { contractJson, mockFetch } from "./support.ts";
 import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 test("every code in contract/actions.json maps to a class below DfoError", async () => {
@@ -50,15 +49,19 @@ test("every code in contract/actions.json maps to a class below DfoError", async
   }
 });
 
+const transport = (): Transport =>
+  new Transport({
+    baseUrl: "https://api.example/v2",
+    apiKey: false,
+    env: envFrom({}),
+    fetch: mockFetch().fetch,
+  });
+
 // Every way the client builds an error from a code a server can send, with a retry stated each
 // time.
 const stated = { action: "retry", retryable: true };
 const refusedWith = (code: string): DfoError =>
-  new Transport({
-    baseUrl: "https://api.example/api",
-    apiKey: false,
-    env: envFrom({}),
-  }).problemError({ code, ...stated }, { status: 503, traceId: null, untold: "Refused." });
+  transport().problemError({ code, ...stated }, { status: 503, traceId: null, untold: "Refused." });
 const builders: Record<string, (code: string) => DfoError | undefined> = {
   DfoError: (code) => new DfoError({ code: serverCode(code), retryable: true }),
   problemError: refusedWith,
@@ -206,7 +209,7 @@ test("warnOnce forgets what it has seen once it holds 1,024 keys", () => {
 });
 
 test("the public entry points that take caller input throw only DfoError", async () => {
-  const client = clientOver(replay(NO_EXCHANGES).transport);
+  const client = clientOver(transport());
   const notJson = new RawResponse(200, new Headers(), new TextEncoder().encode("<html>"));
   // Each row calls one entry point with input it refuses, and the code the refusal carries.
   const rows: [string, () => unknown, string][] = [
@@ -214,11 +217,7 @@ test("the public entry points that take caller input throw only DfoError", async
     ["Answer.fromJSON", () => Answer.fromJSON("{", client), "format_invalid"],
     ["RawResponse.json", () => notJson.json(), "unexpected_response"],
     ["new Client", () => new Client({ timeout: -1 }), "invalid_argument"],
-    [
-      "client.fetch",
-      () => client.fetch({ spec_id: "spec_1" } as never, 5 as never),
-      "invalid_argument",
-    ],
+    ["client.fetch", () => client.fetch({ spec_id: "spec_1" } as never), "invalid_argument"],
   ];
   for (const [name, call, code] of rows) {
     await assert.rejects(

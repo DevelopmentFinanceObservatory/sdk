@@ -42,15 +42,13 @@ from dfo._core.refusals import trace_id_of
 from dfo._core.timeouts import CLIENT_TIMEOUT, ClientSeconds
 from dfo._http.transport import (
     CLIENT_IDENTITY,
-    DEFAULT_BASE_URL,
     JSON_BODY_MAX_BYTES,
     USER_AGENT,
     AsyncTransport,
-    BaseUrl,
     _DeadlineBackend,
     attempt_deadline,
-    resolve_base_url,
 )
+from tests._data import REPOSITORY
 from tests._fetch_support import (
     Body,
     silent_server,
@@ -58,16 +56,20 @@ from tests._fetch_support import (
     trickling_server,
 )
 from tests._v2_bodies import NEVER_RETRIED
-from tests.rule_vectors import ids, vectors
 
 pytestmark = pytest.mark.anyio
 
-BASE = "https://api.example.org/api/v1"
+# A base URL off `/v2`, whose replies the contract check leaves alone.
+BASE = "https://api.example.org/dfo"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 OTHER_KEY = "dfo_k_Zz9Yy8Xx7Ww6Vv5Uu4Tt3Ss2Rr1Qq0Pp448bfc"
 SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted"
 AUTH = "X-Serverless-Authorization"
 FRAMES = "frames the message or the connection"
+
+BASE_URLS = json.loads((REPOSITORY / "tests/rules/base-url.json").read_text())[
+    "vectors"
+]
 
 type Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -140,11 +142,11 @@ async def test_paths_resolve_under_the_base_url_and_server_urls_under_its_origin
     recorder = Recorder(httpx2.Response(200), httpx2.Response(200))
     async with make(recorder) as transport:
         await transport.request("POST", "/search/resolve", json={"q": 1})
-        poll = transport.origin_url("/api/datasets/operations/op_1")
-        await transport.request("GET", poll)
+        stored = transport.origin_url("/blob/op_1")
+        await transport.request("GET", stored)
     assert [str(request.url) for request in recorder.requests] == [
-        "https://api.example.org/api/v1/search/resolve",
-        "https://api.example.org/api/datasets/operations/op_1",
+        "https://api.example.org/dfo/search/resolve",
+        "https://api.example.org/blob/op_1",
     ]
     assert json.loads(recorder.requests[0].content) == {"q": 1}
 
@@ -193,7 +195,7 @@ async def test_a_url_off_the_api_origin_is_refused_before_sending() -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["/datasets/operations/../search/resolve", "/a/%2e%2E/b", "/./x", "/x/.."],
+    ["/datasets/../search/resolve", "/a/%2e%2E/b", "/./x", "/x/.."],
 )
 async def test_a_path_with_a_dot_segment_is_refused_before_sending(path: str) -> None:
     recorder = Recorder()
@@ -280,14 +282,14 @@ async def test_a_download_off_the_api_and_the_storage_host_is_refused(
 
 @pytest.mark.parametrize(
     "url",
-    ["//api.example.org/api/x", "/api/x\r\nHost: evil"],
+    ["//api.example.org/dfo/x", "/dfo/x\r\nHost: evil"],
     ids=["scheme-relative", "control"],
 )
 async def test_a_server_url_the_shared_rule_refuses_is_a_contract_violation(
     url: str,
 ) -> None:
     async with make(Recorder()) as transport:
-        assert transport.origin_url("/api/x") == "https://api.example.org/api/x"
+        assert transport.origin_url("/dfo/x") == "https://api.example.org/dfo/x"
         with pytest.raises(ContractError) as caught:
             transport.origin_url(url)
     assert caught.value.code == "contract_violation"
@@ -295,7 +297,7 @@ async def test_a_server_url_the_shared_rule_refuses_is_a_contract_violation(
 
 @pytest.mark.parametrize(
     "url",
-    [f"https://elsewhere.example/{KEY}/" + "x" * 2000, f"/api/../{KEY}/" + "x" * 2000],
+    [f"https://elsewhere.example/{KEY}/" + "x" * 2000, f"/dfo/../{KEY}/" + "x" * 2000],
     ids=["off-origin", "dot-segment"],
 )
 async def test_a_refused_server_url_is_quoted_capped_and_redacted(url: str) -> None:
@@ -311,17 +313,17 @@ async def test_a_refused_server_url_is_quoted_capped_and_redacted(url: str) -> N
     ("base_url", "url", "resolved"),
     [
         (
-            "https://api.example.org:443/api",
-            "https://api.example.org/api/x",
-            "https://api.example.org/api/x",
+            "https://api.example.org:443/dfo",
+            "https://api.example.org/dfo/x",
+            "https://api.example.org/dfo/x",
         ),
         (
-            "https://API.Example.org./api",
-            "https://api.example.org/api/x",
-            "https://api.example.org/api/x",
+            "https://API.Example.org./dfo",
+            "https://api.example.org/dfo/x",
+            "https://api.example.org/dfo/x",
         ),
-        ("http://localhost:80/api", "http://LOCALHOST/api/x", "http://localhost/api/x"),
-        ("http://localhost:8080/api", "/api/x", "http://localhost:8080/api/x"),
+        ("http://localhost:80/dfo", "http://LOCALHOST/dfo/x", "http://localhost/dfo/x"),
+        ("http://localhost:8080/dfo", "/dfo/x", "http://localhost:8080/dfo/x"),
     ],
     ids=["base-default-port", "base-dot", "http-80", "base-port"],
 )
@@ -384,7 +386,7 @@ async def test_a_download_whose_tls_handshake_never_answers_fails_at_the_stall_b
     assert 0.35 < elapsed < 1.0
 
 
-async def test_a_files_route_body_reads_past_the_attempt_timeout_while_bytes_arrive(
+async def test_a_download_reads_past_the_attempt_timeout_while_bytes_arrive(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Real sockets: six chunks 0.1 s apart, 0.6 s in all, past the 0.3 s attempt
@@ -393,60 +395,26 @@ async def test_a_files_route_body_reads_past_the_attempt_timeout_while_bytes_arr
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.3)
     with trickling_server(chunks=6, every=0.1) as origin:
         async with AsyncTransport(
-            api_key=False,
-            base_url=origin,
-            data_api="v1",
-            attempt_timeout=0.3,
-            max_retries=0,
+            api_key=False, base_url=origin, attempt_timeout=0.3, max_retries=0
         ) as transport:
-            response = await transport.request("GET", "/files/a", file=True)
-    assert response.content == bytes(range(6))
+            assert await transport.download(f"{origin}/files/a") == bytes(range(6))
 
 
-async def test_a_files_route_body_that_stalls_fails_retryably_at_the_stall_bound(
+async def test_a_download_that_keeps_trickling_ends_at_its_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Real sockets; the attempt timeout of 5 s would end the read far later.
-    monkeypatch.setenv("NO_PROXY", "*")
-    monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 0.4)
-    with stalling_server(first_chunk_after=0.1) as origin:
-        async with AsyncTransport(
-            api_key=False,
-            base_url=origin,
-            data_api="v1",
-            attempt_timeout=5.0,
-            max_retries=0,
-        ) as transport:
-            start = time.monotonic()
-            with pytest.raises(NetworkError) as caught:
-                await transport.request("GET", "/files/a", file=True)
-            elapsed = time.monotonic() - start
-    assert (caught.value.code, caught.value.retryable) == ("network_error", True)
-    assert 0.45 < elapsed < 1.0
-
-
-@pytest.mark.parametrize("single_attempt", [False, True], ids=["deadline", "single"])
-async def test_a_files_route_body_that_keeps_trickling_ends_at_its_bound(
-    monkeypatch: pytest.MonkeyPatch, *, single_attempt: bool
-) -> None:
     # Real sockets: a byte every 0.05 s for 2 s, never a stall of the 1 s bound.
-    # The call's 0.3 s deadline ends it, or, for a `single_attempt` copy with no
-    # deadline, as a build read done at its deadline downloads, the attempt timeout.
     monkeypatch.setenv("NO_PROXY", "*")
     monkeypatch.setattr(transport_module, "DOWNLOAD_STALL_S", 1.0)
     with trickling_server(chunks=40, every=0.05) as origin:
         async with AsyncTransport(
-            api_key=False,
-            base_url=origin,
-            data_api="v1",
-            attempt_timeout=0.3 if single_attempt else 5.0,
-            max_retries=0,
+            api_key=False, base_url=origin, max_retries=0
         ) as transport:
-            client = transport.single_attempt() if single_attempt else transport
-            deadline = None if single_attempt else transport.now() + 0.3
             start = time.monotonic()
             with pytest.raises(DfoTimeoutError) as caught:
-                await client.request("GET", "/files/a", deadline=deadline, file=True)
+                await transport.download(
+                    f"{origin}/files/a", deadline=transport.now() + 0.3
+                )
             elapsed = time.monotonic() - start
     assert caught.value.code == "deadline_exceeded"
     assert 0.25 < elapsed < 1.0
@@ -461,7 +429,6 @@ async def test_a_body_that_stalls_after_its_first_chunk_raises_at_the_attempt_en
         async with AsyncTransport(
             api_key=False,
             base_url=origin,
-            data_api="v1",
             attempt_timeout=0.6,
             max_retries=0,
         ) as transport:
@@ -485,7 +452,7 @@ async def test_a_body_that_stalls_through_an_environment_proxy_raises_at_the_att
         monkeypatch.setenv("http_proxy", proxy)
         async with AsyncTransport(
             api_key=False,
-            base_url="http://api.example.org/api/v1",
+            base_url="http://api.example.org/dfo",
             attempt_timeout=0.6,
             max_retries=0,
         ) as transport:
@@ -533,9 +500,7 @@ async def test_a_read_response_returns_its_connection_to_the_pool(
 ) -> None:
     monkeypatch.setenv("NO_PROXY", "*")
     with keep_alive_server() as (origin, accepted):
-        async with AsyncTransport(
-            api_key=False, base_url=origin, data_api="v1"
-        ) as transport:
+        async with AsyncTransport(api_key=False, base_url=f"{origin}/dfo") as transport:
             for _ in range(3):
                 await transport.request("GET", "/datasets/schema")
     assert len(accepted) == 1
@@ -738,26 +703,6 @@ async def test_a_refusal_body_is_a_problem_document_whatever_its_media_type(
         with pytest.raises(NotFoundError) as caught:
             await transport.request("GET", "/datasets/spec_1")
     assert caught.value.code == "spec_not_found"
-
-
-async def test_a_refusal_carries_its_issues_and_alternatives() -> None:
-    issue = {"pointer": "/input/parts/0", "code": "role_incompatible", "detail": "No."}
-    nigeria = {"ref": "country/NGA", "label": "Nigeria"}
-    refusal = problem(
-        422,
-        code="role_incompatible",
-        issues=[issue, "not an object"],
-        alternatives=[nigeria, {"ref": "country/GHA"}, 7],
-    )
-    async with make(
-        Recorder(refusal, problem(422, code="request_invalid"))
-    ) as transport:
-        with pytest.raises(InvalidRequestError) as caught:
-            await transport.request("POST", "/datasets", json={})
-        with pytest.raises(InvalidRequestError) as bare:
-            await transport.request("POST", "/datasets", json={})
-    assert (caught.value.issues, caught.value.alternatives) == ((issue,), (nigeria,))
-    assert (bare.value.issues, bare.value.alternatives) == ((), ())
 
 
 async def test_an_unknown_code_maps_on_its_status() -> None:
@@ -1055,7 +1000,7 @@ async def test_server_text_loses_terminal_and_bidi_controls() -> None:
         (BASE, "http://api.example.org/codes/x", None),
         (BASE, "http://[::1", None),
         (BASE, "https://api.example.org/\x1b[2J", None),
-        ("http://localhost:8080/api", "/codes/x", "http://localhost:8080/codes/x"),
+        ("http://localhost:8080/dfo", "/codes/x", "http://localhost:8080/codes/x"),
     ],
     ids=[
         "relative",
@@ -1142,20 +1087,21 @@ async def test_retry_after_as_seconds_a_date_or_unreadable(
     ],
     ids=["not-json", "route-answered-not-found", "unknown-id"],
 )
-async def test_only_a_404_without_a_code_names_the_request_as_unmatched(
+async def test_off_the_base_url_only_a_404_without_a_code_names_the_request_as_unmatched(
     response: httpx2.Response, code: str
 ) -> None:
+    url = "https://api.example.org/outside/spec_1"
     async with make(Recorder(response)) as transport:
         with pytest.raises(NotFoundError) as caught:
-            await transport.request("GET", "/datasets/spec_1")
-    named = f"GET {BASE}/datasets/spec_1 matched no route; check base_url"
+            await transport.request("GET", url)
+    named = f"GET {url} matched no route; check base_url"
     assert caught.value.code == code
     assert (named in str(caught.value)) == (code == "refusal_without_code")
     assert named not in (caught.value.detail or "")
 
 
 @pytest.mark.parametrize(
-    ("response", "names_v1"),
+    ("response", "unserved"),
     [
         (httpx2.Response(404, text="<html>gone</html>"), True),
         (httpx2.Response(404, json={"detail": "Not Found"}), True),
@@ -1165,18 +1111,18 @@ async def test_only_a_404_without_a_code_names_the_request_as_unmatched(
             False,
         ),
     ],
-    ids=["not-json", "no-code", "v1-problem", "v2-problem"],
+    ids=["not-json", "no-code", "no-action", "v2-problem"],
 )
 @pytest.mark.off_contract(
     "a server that does not serve /v2", paths=("GET /v2/datasets/*",)
 )
-async def test_a_404_from_a_server_without_v2_names_the_v1_setting(
-    response: httpx2.Response, names_v1: bool
+async def test_a_404_from_a_server_without_v2_names_base_url(
+    response: httpx2.Response, unserved: bool
 ) -> None:
     async with make(Recorder(response), base_url="https://api.example.org/v2") as sent:
         with pytest.raises(NotFoundError) as caught:
-            await sent.request("GET", f"{sent.v2_base_url}/datasets/spec_1")
-    assert ('data_api="v1"' in str(caught.value)) == names_v1
+            await sent.request("GET", "/datasets/spec_1")
+    assert ("may not serve /v2; check base_url" in str(caught.value)) == unserved
 
 
 @pytest.mark.parametrize(
@@ -1245,30 +1191,30 @@ async def test_a_call_bound_says_whether_it_is_the_clients() -> None:
     "base_url",
     [
         "",
-        "ftp://api.example.org/api",
-        "api.example.org/api",
-        "https://alice:pw@api.example.org/api",
-        "http://alice@127.0.0.1/api",
-        "https:// spaces/api",
-        "https://api.example.org/api\n",
-        "https://api.example.org:99999/api",
-        "https://:443/api",
-        "https://[::1/api",
-        "https://api.example.org/api?x=1",
-        "https://api.example.org/api#top",
-        "https://api.example.org/api/../other",
-        "https://api.example.org/api/%2e%2e/other",
-        "http://127.1/api",
-        "http://0x7f.1/api",
-        "http://2130706433/api",
-        "https://127.1/api",
-        "https://0x7f.1/api",
-        "https://2130706433/api",
-        "http://0177.0.0.1/api",
-        "http://127.0.0.01/api",
-        "https://api.example.0x10/api",
+        "ftp://api.example.org/dfo",
+        "api.example.org/dfo",
+        "https://alice:pw@api.example.org/dfo",
+        "http://alice@127.0.0.1/dfo",
+        "https:// spaces/dfo",
+        "https://api.example.org/dfo\n",
+        "https://api.example.org:99999/dfo",
+        "https://:443/dfo",
+        "https://[::1/dfo",
+        "https://api.example.org/dfo?x=1",
+        "https://api.example.org/dfo#top",
+        "https://api.example.org/dfo/../other",
+        "https://api.example.org/dfo/%2e%2e/other",
+        "http://127.1/dfo",
+        "http://0x7f.1/dfo",
+        "http://2130706433/dfo",
+        "https://127.1/dfo",
+        "https://0x7f.1/dfo",
+        "https://2130706433/dfo",
+        "http://0177.0.0.1/dfo",
+        "http://127.0.0.01/dfo",
+        "https://api.example.0x10/dfo",
         5,
-        b"https://api.example.org/api",
+        b"https://api.example.org/dfo",
     ],
 )
 async def test_an_invalid_base_url_is_refused(base_url: object) -> None:
@@ -1278,55 +1224,45 @@ async def test_an_invalid_base_url_is_refused(base_url: object) -> None:
     assert "pw" not in str(caught.value)
 
 
-@pytest.mark.parametrize(
-    ("argument", "env", "url", "source"),
-    [
-        (BASE, "https://env.example.org/api", BASE, "argument"),
-        (
-            None,
-            "https://env.example.org/api/",
-            "https://env.example.org/api",
-            "environment",
-        ),
-        (None, "", DEFAULT_BASE_URL, "default"),
-        (None, None, DEFAULT_BASE_URL, "default"),
-    ],
-    ids=["argument-wins", "environment", "empty-is-unset", "unset"],
-)
-async def test_the_base_url_is_the_argument_then_dfo_base_url_then_the_public_api(
-    monkeypatch: pytest.MonkeyPatch,
-    argument: str | None,
-    env: str | None,
-    url: str,
-    source: str,
+@pytest.mark.parametrize("vector", BASE_URLS, ids=[each["name"] for each in BASE_URLS])
+async def test_the_base_url_vectors(
+    monkeypatch: pytest.MonkeyPatch, vector: dict[str, Any]
 ) -> None:
-    if env is None:
-        monkeypatch.delenv("DFO_BASE_URL", raising=False)
-    else:
-        monkeypatch.setenv("DFO_BASE_URL", env)
-    async with make(Recorder(), base_url=argument) as transport:
-        assert (transport.base_url, transport.base_url_source) == (url, source)
-
-
-@pytest.mark.parametrize("vector", vectors("base-url"), ids=ids("base-url"))
-def test_the_base_url_vectors(vector: dict[str, Any]) -> None:
-    def resolve() -> BaseUrl:
-        return resolve_base_url(vector.get("base_url"), env=vector["env"])
-
+    for name, value in vector["env"].items():
+        monkeypatch.setenv(name, value)
+    base_url = vector.get("base_url")
     if "error" in vector:
         with pytest.raises(InvalidRequestError) as caught:
-            resolve()
+            make(Recorder(), base_url=base_url)
         assert caught.value.code == vector["error"]["reason"]
         return
-    resolved = resolve()
-    assert (resolved.source, resolved.url) == (vector["source"], vector["url"])
+    async with make(Recorder(), base_url=base_url) as transport:
+        found = (transport.base_url_source, transport.base_url)
+    assert found == (vector["source"], vector["url"])
+
+
+@pytest.mark.parametrize("path", ["/api", "/api/", "/api/v1", "/proxy/api/v1"])
+@pytest.mark.parametrize("source", ["base_url", "DFO_BASE_URL"])
+async def test_a_retired_base_url_is_refused_naming_v2(
+    monkeypatch: pytest.MonkeyPatch, source: str, path: str
+) -> None:
+    url = f"https://dfo.example.org{path}"
+    monkeypatch.setenv("DFO_BASE_URL", url if source == "DFO_BASE_URL" else "")
+    recorder = Recorder()
+    with pytest.raises(InvalidRequestError) as caught:
+        make(recorder, base_url=url if source == "base_url" else None)
+    message = str(caught.value)
+    assert caught.value.code == "base_url_invalid"
+    assert message.startswith(source)
+    assert "https://dfo.example.org/v2" in message
+    assert recorder.requests == []
 
 
 @pytest.mark.parametrize(
     ("env", "api_key", "code"),
     [
-        ("api.example.org/api", False, "base_url_invalid"),
-        ("http://dfo.example.invalid/api", KEY, "insecure_transport"),
+        ("api.example.org/dfo", False, "base_url_invalid"),
+        ("http://dfo.example.invalid/dfo", KEY, "insecure_transport"),
     ],
 )
 async def test_a_refused_dfo_base_url_is_named_in_the_error(
@@ -1342,20 +1278,20 @@ async def test_a_refused_dfo_base_url_is_named_in_the_error(
 @pytest.mark.parametrize(
     ("base_url", "api_key", "refused"),
     [
-        ("http://dfo.example.invalid/api", KEY, True),
-        ("http://10.0.0.5/api", KEY, True),
-        ("http://dfo.example.invalid/api", False, False),
-        ("http://127.0.0.1:8080/api", KEY, False),
-        ("http://127.9.8.7/api", KEY, False),
-        ("http://[::1]:8080/api", KEY, False),
-        ("http://localhost/api", KEY, False),
-        ("http://LocalHost./api", KEY, False),
-        ("http://dfo.localhost/api", KEY, False),
-        ("http://localhost../api", KEY, True),
-        ("http://localhost.example.invalid/api", KEY, True),
-        ("http://[0:0:0:0:0:0:0:1]/api", KEY, True),
-        ("http://[::ffff:127.0.0.1]/api", KEY, True),
-        ("https://dfo.example.invalid/api", KEY, False),
+        ("http://dfo.example.invalid/dfo", KEY, True),
+        ("http://10.0.0.5/dfo", KEY, True),
+        ("http://dfo.example.invalid/dfo", False, False),
+        ("http://127.0.0.1:8080/dfo", KEY, False),
+        ("http://127.9.8.7/dfo", KEY, False),
+        ("http://[::1]:8080/dfo", KEY, False),
+        ("http://localhost/dfo", KEY, False),
+        ("http://LocalHost./dfo", KEY, False),
+        ("http://dfo.localhost/dfo", KEY, False),
+        ("http://localhost../dfo", KEY, True),
+        ("http://localhost.example.invalid/dfo", KEY, True),
+        ("http://[0:0:0:0:0:0:0:1]/dfo", KEY, True),
+        ("http://[::ffff:127.0.0.1]/dfo", KEY, True),
+        ("https://dfo.example.invalid/dfo", KEY, False),
     ],
 )
 async def test_a_key_over_plain_http_off_loopback_is_refused(
@@ -1372,7 +1308,7 @@ async def test_a_key_over_plain_http_off_loopback_is_refused(
 
 async def test_a_key_resolved_later_is_not_sent_over_plain_http() -> None:
     recorder = Recorder()
-    transport = make(recorder, base_url="http://dfo.example.invalid/api")
+    transport = make(recorder, base_url="http://dfo.example.invalid/dfo")
     # As after a 401, when the lookup finds a key the build did not.
     transport._keys._argument = KEY
     transport._keys.refresh()
@@ -1569,10 +1505,13 @@ async def test_a_compressed_body_counts_its_decoded_bytes() -> None:
     assert caught.value.code == "response_too_large"
 
 
-async def test_a_body_at_its_limit_is_read_whole() -> None:
+async def test_a_body_at_its_limit_is_read_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(transport_module, "JSON_BODY_MAX_BYTES", 5)
     recorder = Recorder(httpx2.Response(200, stream=Body([b"abc", b"de"])))
     async with make(recorder) as transport:
-        response = await transport.request("GET", "/datasets/schema", max_bytes=5)
+        response = await transport.request("GET", "/datasets/schema")
     assert response.content == b"abcde"
 
 
@@ -1721,7 +1660,7 @@ async def test_a_refusal_names_the_field_its_pointer_names(
         ({"detail": [{"msg": "x"}], "error": "bad gateway"}, "bad gateway"),
         ({"detail": [{"msg": "x"}]}, None),
     ],
-    ids=["detail", "title", "legacy-error", "detail-not-text", "no-text"],
+    ids=["detail", "title", "error", "detail-not-text", "no-text"],
 )
 async def test_a_codeless_refusal_reads_its_detail_title_or_error(
     body: dict[str, object], text: str | None

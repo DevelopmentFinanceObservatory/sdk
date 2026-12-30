@@ -1,4 +1,8 @@
-"""The parser over recorded dev bodies, the contract's scenarios and edited copies."""
+"""The parser over the parts, citations and warnings a saved dataset holds.
+
+The parts come from `tests/data/search-*.json`, recorded answers whose parts have
+the form a saved gap keeps, and edited copies.
+"""
 
 import json
 from collections.abc import Callable
@@ -8,32 +12,32 @@ import pytest
 
 from dfo._core.errors import ContractError
 from dfo._core.parse import (
-    check_manifest,
-    check_operation,
-    parse_citation,
-    parse_notices,
+    _REQUIRED,
     parse_operations,
-    parse_parts,
-    parse_unit_conversion,
+    parse_part,
     read_assumption,
     read_requested_operation,
 )
 from dfo._core.types import (
     Assumption,
     CandidatesPart,
-    ConversionCurrency,
     DefinitePart,
     NoDataPart,
     Part,
     UnknownPart,
     UnsupportedPart,
 )
-from dfo._datasets import analysis as _analysis
-from dfo._datasets import stored_versions as _stored_versions
-from dfo._generated import strict as _strict
-from tests._data import CONTRACT, load
+from tests._data import load
 
 NARROWED_SPEC_ID = "spec_cb5baa4161de718f18583060674dbca6"
+
+
+def parse_parts(answer: dict[str, Any]) -> tuple[Part, ...]:
+    """Every part of a recorded answer, each read at its place in it."""
+    return tuple(
+        parse_part(part, f"/parts/{index}")
+        for index, part in enumerate(answer["parts"])
+    )
 
 
 def unsupported_answer() -> dict[str, Any]:
@@ -49,33 +53,6 @@ def unsupported_answer() -> dict[str, Any]:
         "definition": {},
     }
     return answer
-
-
-def operation_resource() -> dict[str, Any]:
-    """A pending operation resource as the build route answers a long build."""
-    return {
-        "operation": {
-            "operation_id": "op_0123456789abcdef",
-            "status": "pending",
-            "poll": "/api/datasets/operations/op_0123456789abcdef",
-            "retry_after_ms": 1000,
-        }
-    }
-
-
-def stored_heads() -> dict[str, Any]:
-    """The answer the recorded `stored-versions` check received."""
-    record = json.loads((CONTRACT / "scenarios" / "stored-versions.json").read_text())
-    return record["exchanges"][0]["response"]["json"]
-
-
-def read_stored_heads(body: object) -> object:
-    """`read_heads` of the recorded check, asked for the two specs it named."""
-    asked = [
-        "spec_4ee93359df630c2c67388714e7630aae",
-        "spec_c9f9d816838bf8da08a3de2849783273",
-    ]
-    return _stored_versions.read_heads(body, asked, None)
 
 
 def test_definite_answer_reads_its_spec_and_sentence() -> None:
@@ -278,90 +255,28 @@ def test_parts_match_by_their_match_args() -> None:
     ]
 
 
-def test_manifest_reads_its_citation_and_warnings() -> None:
-    manifest = load("probe-mint-narrowed.json")
-    check_manifest(manifest)
-    citation = parse_citation(manifest["citation"])
-    assert citation.text == manifest["citation"]["text"]
-    assert [(s.ref, s.licence) for s in citation.sources] == [
-        ("provenance/OECDCreditorReportingSystem", "OECD Terms and Conditions")
-    ]
-    assert [n.code for n in parse_notices(manifest["warnings"])] == [
-        "coverage_below_scope"
-    ]
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        ({"license": "old", "license_url": "old-url"}, ("old", "old-url")),
-        ({"licence": "new", "licence_url": "new-url"}, ("new", "new-url")),
-        (
-            {
-                "licence": "new",
-                "license": "old",
-                "licence_url": "n",
-                "license_url": "o",
-            },
-            ("new", "n"),
-        ),
-        ({}, (None, None)),
-    ],
-    ids=["license-only", "licence-only", "both", "neither"],
-)
-def test_citation_source_prefers_licence_and_falls_back_to_license(
-    source: dict[str, str], expected: tuple[str | None, str | None]
-) -> None:
-    citation = parse_citation({"sources": [{"ref": "r", "label": "l", **source}]})
-    (read,) = citation.sources
-    assert (read.licence, read.licence_url) == expected
-
-
-def test_operation_resource_passes_its_checks() -> None:
-    check_operation(operation_resource())
-
-
-# Where each strict schema sits in a recorded body, and the call that reads it.
-type Reader = Callable[[Any], object]
-STRICT_SITES: dict[str, tuple[Callable[[], Any], tuple[str | int, ...], Reader]] = {
-    "Resolution": (lambda: load("search-1.json"), (), parse_parts),
-    "DefinitePart": (lambda: load("search-1.json"), ("parts", 0), parse_parts),
-    "Spec": (lambda: load("search-1.json"), ("parts", 0, "spec"), parse_parts),
+# Where each object with required members sits in a recorded body.
+STRICT_SITES: dict[str, tuple[Callable[[], Any], tuple[str | int, ...]]] = {
+    "DefinitePart": (lambda: load("search-1.json"), ("parts", 0)),
+    "Spec": (lambda: load("search-1.json"), ("parts", 0, "spec")),
     "SpecDefinition": (
         lambda: load("search-1.json"),
         ("parts", 0, "spec", "definition"),
-        parse_parts,
     ),
-    "CandidatesPart": (lambda: load("search-2.json"), ("parts", 0), parse_parts),
+    "CandidatesPart": (lambda: load("search-2.json"), ("parts", 0)),
     "CandidateSet": (
         lambda: load("search-2.json"),
         ("parts", 0, "candidates"),
-        parse_parts,
     ),
-    "NoDataPart": (lambda: load("search-3.json"), ("parts", 0), parse_parts),
-    "NoData": (lambda: load("search-3.json"), ("parts", 0, "no_data"), parse_parts),
-    "UnsupportedPart": (unsupported_answer, ("parts", 1), parse_parts),
-    "Unsupported": (unsupported_answer, ("parts", 1, "unsupported"), parse_parts),
-    "Manifest": (lambda: load("probe-mint-narrowed.json"), (), check_manifest),
-    "DefinitionModel": (
-        lambda: load("probe-mint-narrowed.json"),
-        ("definition",),
-        check_manifest,
-    ),
-    "ArtifactEntryModel": (
-        lambda: load("probe-mint-narrowed.json"),
-        ("artifacts", 0),
-        check_manifest,
-    ),
-    "OperationResource": (operation_resource, (), check_operation),
-    "OperationEnvelope": (operation_resource, ("operation",), check_operation),
-    "DatasetHeads": (stored_heads, (), read_stored_heads),
-    "DatasetHead": (stored_heads, ("heads", 0), read_stored_heads),
+    "NoDataPart": (lambda: load("search-3.json"), ("parts", 0)),
+    "NoData": (lambda: load("search-3.json"), ("parts", 0, "no_data")),
+    "UnsupportedPart": (unsupported_answer, ("parts", 1)),
+    "Unsupported": (unsupported_answer, ("parts", 1, "unsupported")),
 }
 
 
-def test_every_strict_schema_has_a_site() -> None:
-    assert set(STRICT_SITES) == set(_strict.REQUIRED)
+def test_every_object_with_required_members_has_a_site() -> None:
+    assert set(STRICT_SITES) == set(_REQUIRED)
 
 
 # A value of another JSON type than each strict member's.
@@ -373,16 +288,16 @@ WRONG_TYPE = {"string": [], "integer": True, "array": {}, "object": "x"}
     ("schema", "member", "json_type"),
     [
         (schema, member, json_type)
-        for schema, members in _strict.REQUIRED.items()
+        for schema, members in _REQUIRED.items()
         for member, json_type in members
     ],
 )
 def test_a_missing_null_or_mistyped_strict_member_raises(
     schema: str, member: str, json_type: str, edit: str
 ) -> None:
-    make, path, reader = STRICT_SITES[schema]
+    make, path = STRICT_SITES[schema]
     body = make()
-    reader(body)  # the unedited body is the control
+    parse_parts(body)  # the unedited body is the control
     target = body
     for step in path:
         target = target[step]
@@ -392,25 +307,11 @@ def test_a_missing_null_or_mistyped_strict_member_raises(
     else:
         target[member] = None if edit == "null" else WRONG_TYPE[json_type]
     with pytest.raises(ContractError) as caught:
-        reader(body)
+        parse_parts(body)
     assert (caught.value.code, caught.value.pointer) == (
         "contract_violation",
         "".join(f"/{step}" for step in (*path, member)),
     )
-
-
-@pytest.mark.parametrize(("value", "reads"), [(1.0, True), (1.5, False), (True, False)])
-def test_a_strict_integer_is_a_whole_number_other_than_a_boolean(
-    value: object, reads: bool
-) -> None:
-    manifest = load("probe-mint-narrowed.json")
-    manifest["definition"]["schema_version"] = value
-    if reads:
-        check_manifest(manifest)
-        return
-    with pytest.raises(ContractError) as caught:
-        check_manifest(manifest)
-    assert caught.value.pointer == "/definition/schema_version"
 
 
 def edited(name: str, edit: Callable[[dict[str, Any]], object]) -> dict[str, Any]:
@@ -425,7 +326,6 @@ def edited(name: str, edit: Callable[[dict[str, Any]], object]) -> dict[str, Any
 @pytest.mark.parametrize(
     ("body", "pointer"),
     [
-        (lambda: {**load("search-1.json"), "parts": {}}, "/parts"),
         (lambda: {**load("search-1.json"), "parts": ["x"]}, "/parts/0"),
         (
             lambda: edited(
@@ -434,7 +334,7 @@ def edited(name: str, edit: Callable[[dict[str, Any]], object]) -> dict[str, Any
             "/parts/0/candidates/specs",
         ),
     ],
-    ids=["parts-object", "part-string", "specs-object"],
+    ids=["part-string", "specs-object"],
 )
 def test_a_malformed_strict_member_raises_at_its_pointer(
     body: Callable[[], dict[str, Any]], pointer: str
@@ -651,120 +551,6 @@ def test_a_part_without_status_raises() -> None:
         parse_parts(answer)
 
 
-def test_a_spec_keeps_the_entity_groups_search_resolved() -> None:
-    answer = load("search-1.json")
-    groups = {"destination": {"text": "Sahel", "ref": "SahelRegion"}}
-    answer["parts"][0]["spec"]["resolved"]["entity_groups"] = groups
-    (part,) = parse_parts(answer)
-    assert isinstance(part, DefinitePart)
-    assert part.spec.entity_groups == groups
-    assert parse_parts(load("search-1.json"))[0].spec.entity_groups is None
-
-
-def test_a_spec_reads_the_currencies_and_price_bases_it_converts_to() -> None:
-    (part,) = parse_parts(load("search-oda-deu-ken.json"))
-    assert isinstance(part, DefinitePart)
-    offer = part.spec.unit_conversion
-    assert offer is not None
-    # The offer is parsed once, on the first access.
-    assert part.spec.unit_conversion is offer
-    by_code = {currency.code: currency for currency in offer.currencies}
-    assert by_code["EUR"] == ConversionCurrency(
-        "EUR", "euros", (2015, 2022), (2015, 2022), (1973, 2025)
-    )
-    assert by_code["AED"].current_years == (2015, 2021)
-    assert [currency.code for currency in offer.currencies] == sorted(by_code)
-    served = load("search-oda-deu-ken.json")["parts"][0]["spec"]["resolved"]
-    assert offer.default_base_year == served["unit_conversion"]["default_base_year"]
-    assert len(offer.currencies) == len(served["unit_conversion"]["currencies"])
-
-
-def test_a_spec_that_converts_to_no_currency_has_no_offer() -> None:
-    (part,) = parse_parts(load("search-debt-stock-ken.json"))
-    assert isinstance(part, DefinitePart)
-    assert part.spec.unit_conversion is None
-    assert parse_unit_conversion(None) is None
-
-
-def _offer(**currency: Any) -> dict[str, Any]:
-    eur = {
-        "code": "EUR",
-        "noun": "euros",
-        "current_years": {"start_year": 2015, "end_year": 2022},
-        "constant_years": None,
-        "base_year_min": None,
-        "base_year_max": None,
-    }
-    return {"currencies": [eur | currency], "default_base_year": 2024}
-
-
-@pytest.mark.parametrize(
-    ("offer", "pointer"),
-    [
-        ([], ""),
-        ({"currencies": {}, "default_base_year": 2024}, "/currencies"),
-        ({"currencies": [], "default_base_year": "2024"}, "/default_base_year"),
-        (_offer(code=None), "/currencies/0/code"),
-        (_offer(noun=7), "/currencies/0/noun"),
-        (
-            _offer(current_years={"start_year": 2015}),
-            "/currencies/0/current_years/end_year",
-        ),
-        (_offer(constant_years=[2015, 2022]), "/currencies/0/constant_years"),
-        (_offer(base_year_min=1960), "/currencies/0"),
-        (
-            _offer(base_year_min=1960, base_year_max="2025"),
-            "/currencies/0/base_year_max",
-        ),
-        (_offer(code=""), "/currencies/0/code"),
-        (
-            _offer(current_years={"start_year": 2022, "end_year": 2015}),
-            "/currencies/0/current_years/end_year",
-        ),
-        (
-            _offer(base_year_min=2025, base_year_max=1960),
-            "/currencies/0/base_year_max",
-        ),
-    ],
-    ids=[
-        "not-an-object",
-        "currencies",
-        "default-base-year",
-        "code",
-        "noun",
-        "year-span",
-        "span-not-an-object",
-        "one-base-bound",
-        "base-bound-type",
-        "empty-code",
-        "span-reversed",
-        "base-bounds-reversed",
-    ],
-)
-def test_a_malformed_conversion_offer_raises_at_its_pointer(
-    offer: object, pointer: str
-) -> None:
-    with pytest.raises(ContractError) as caught:
-        parse_unit_conversion(offer, "/offer")
-    assert (caught.value.code, caught.value.pointer) == (
-        "contract_violation",
-        f"/offer{pointer}",
-    )
-
-
-def test_a_malformed_offer_raises_only_when_it_is_read() -> None:
-    answer = load("search-oda-deu-ken.json")
-    offer = answer["parts"][0]["spec"]["resolved"]["unit_conversion"]
-    offer["currencies"][0]["code"] = 7
-    (part,) = parse_parts(answer)
-    assert isinstance(part, DefinitePart)
-    # Each read of a malformed offer raises, the second as the first.
-    for _ in range(2):
-        with pytest.raises(ContractError) as caught:
-            _ = part.spec.unit_conversion
-        assert caught.value.pointer == "/resolved/unit_conversion/currencies/0/code"
-
-
 def test_a_spec_whose_definition_names_another_spec_raises() -> None:
     answer = load("search-1.json")
     answer["parts"][0]["spec"]["definition"]["spec_id"] = NARROWED_SPEC_ID
@@ -774,77 +560,3 @@ def test_a_spec_whose_definition_names_another_spec_raises() -> None:
         "contract_violation",
         "/parts/0/spec/definition/spec_id",
     )
-
-
-def test_a_resolution_without_parts_raises() -> None:
-    answer = load("search-1.json")
-    answer["parts"] = []
-    with pytest.raises(ContractError) as caught:
-        parse_parts(answer)
-    assert (caught.value.code, caught.value.pointer) == ("contract_violation", "/parts")
-
-
-def scenario_bodies() -> list[tuple[str, str, int, Any]]:
-    """Every successful JSON response body in the contract's scenarios.
-
-    A scenario whose last call raises ends on the body the client refuses, so its
-    last exchange is left out.
-    """
-    bodies = []
-    for path in sorted((CONTRACT / "scenarios").glob("*.json")):
-        record = json.loads(path.read_text())
-        exchanges = record["exchanges"]
-        if "error" in record["expect"][-1]:
-            exchanges = exchanges[:-1]
-        for exchange in exchanges:
-            request, response = exchange["request"], exchange["response"]
-            if "json" in response and "path" in request and response["status"] < 300:
-                bodies.append(
-                    (path.stem, request["path"], response["status"], response["json"])
-                )
-    return bodies
-
-
-def test_scenarios_hold_json_bodies() -> None:
-    routes = {(path, status) for _, path, status, _ in scenario_bodies()}
-    assert ("/search/resolve", 200) in routes
-    assert ("/datasets", 200) in routes
-
-
-@pytest.mark.parametrize(
-    ("name", "path", "status", "json_body"),
-    scenario_bodies(),
-    ids=lambda value: value if isinstance(value, str) else None,
-)
-def test_scenario_bodies_parse(
-    name: str, path: str, status: int, json_body: Any
-) -> None:
-    del name
-    if path == "/search/resolve":
-        if json_body.get("kind", _strict.RESOLUTION_KIND) == _strict.RESOLUTION_KIND:
-            assert parse_parts(json_body)
-    elif path.startswith("/datasets/operations/") or (
-        path == "/datasets" and status == 202
-    ):
-        check_operation(json_body)
-    elif path == _analysis.ANALYSIS_PATH and status == 202:
-        # A pending analysis, which the client posts again after its wait.
-        assert json_body["status"] == "pending"
-    elif path == _analysis.ANALYSIS_PATH:
-        # A ready analysis, read as the client reads it.
-        member = _analysis._ready_member(json_body)
-        assert member.spec.spec_id.startswith("ops_")
-        _analysis._summed(json_body)
-        if "manifest" in json_body:
-            _analysis._embedded_manifest(json_body, member)
-    elif path.startswith(f"{_stored_versions.HEADS_PATH}?"):
-        # A stored-versions check, read for the specs its query names.
-        asked = [pair.split("=")[1] for pair in path.split("?")[1].split("&")]
-        assert _stored_versions.read_heads(json_body, asked, None).heads
-    elif path.split("?", maxsplit=1)[0].endswith("/versions"):
-        # The versions page the newest-version lookup reads.
-        assert all(isinstance(v["content_version"], str) for v in json_body["versions"])
-    elif path.startswith("/datasets"):
-        check_manifest(json_body)
-    else:
-        pytest.fail(f"no reader for {status} from {path}")

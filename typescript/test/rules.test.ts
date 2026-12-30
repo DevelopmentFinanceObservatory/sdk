@@ -1,8 +1,9 @@
 // Replays the contract's rule vectors for keys, credentials, the reading order, role keys, the
-// file selector's query, the client's identity, the comparison of refs, the series a derived
-// fetch leaves out, and the client's timeout and retry count. The cache rules have no TypeScript
-// counterpart: this client keeps no cache on disk.
+// client's identity, the comparison of refs, and the client's timeout and retry count, and this
+// repository's own vectors for the base URL. The cache rules have no TypeScript counterpart: this
+// client keeps no cache on disk.
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import type { SchemaElement } from "hyparquet";
@@ -25,24 +26,22 @@ import {
 import type { Runtime } from "../src/http/client-identity.ts";
 import { VERSION } from "../src/version.ts";
 import { DatasetRef } from "../src/core/ref.ts";
-import { Dataset } from "../src/datasets/dataset.ts";
-import type { FetchedMember } from "../src/datasets/dataset.ts";
 import { readingOrder } from "../src/datasets/reading-order.ts";
-import { fetchDataset } from "../src/datasets/resolve.ts";
-import { selectorQuery } from "../src/core/ref.ts";
-import type { Rendering } from "../src/core/ref.ts";
 import { specRoles } from "../src/core/roles.ts";
 import { FLOW_KEYS, ROLE_KEYS } from "../src/generated/role-keys.ts";
-import { SeriesLeftOutWarning } from "../src/core/warnings.ts";
-import type { DfoWarning } from "../src/core/warnings.ts";
-import { contractJson, json, mockFetch, problem, recordedBytes, recordedJson } from "./support.ts";
+import { Dataset } from "../src/datasets/dataset.ts";
+import { dataFile, member, withKeys } from "./datasets.ts";
+import { contractJson, json, mockFetch } from "./support.ts";
 
 type Suite<T> = { rule: string; vectors: (T & { name: string })[] };
 
 async function vectors<T>(rule: string): Promise<(T & { name: string })[]> {
-  const suite = await contractJson<Suite<T>>(`rules/${rule}.json`);
+  return vectorsOf(await contractJson<Suite<T>>(`rules/${rule}.json`), rule);
+}
+
+function vectorsOf<T>(suite: Suite<T>, rule: string): (T & { name: string })[] {
   assert.equal(suite.rule, rule);
-  assert.ok(suite.vectors.length > 0, `contract/rules/${rule}.json holds no vectors`);
+  assert.ok(suite.vectors.length > 0, `rules/${rule}.json holds no vectors`);
   return suite.vectors;
 }
 
@@ -55,12 +54,13 @@ describe("base-url", async () => {
     error?: { reason: string };
   };
   const sources = { argument: "argument", environment: "DFO_BASE_URL", default: "default" };
-  for (const vector of await vectors<Vector>("base-url")) {
+  // Both clients' tests read these vectors.
+  const text = await readFile(new URL("../../tests/rules/base-url.json", import.meta.url), "utf8");
+  for (const vector of vectorsOf(JSON.parse(text) as Suite<Vector>, "base-url")) {
     test(vector.name, () => {
       const build = () =>
         new Transport({
           apiKey: false,
-          dataApi: "v1",
           env: envFrom(vector.env),
           ...(vector.base_url === undefined ? {} : { baseUrl: vector.base_url }),
         });
@@ -103,8 +103,9 @@ describe("timeout-and-retries", async () => {
       const build = () =>
         new Transport({
           apiKey: false,
-          baseUrl: "https://api.example.org/api/v1",
+          baseUrl: "https://api.example.org/v2",
           env,
+          now: () => 0,
           // A vector passes values the option types refuse, such as `true`.
           ...(("argument" in vector
             ? { [isTimeout ? "timeout" : "maxRetries"]: argument }
@@ -123,7 +124,7 @@ describe("timeout-and-retries", async () => {
       // A null at a call is `Infinity` here, as is a resolved bound of none.
       const callArgument = vector.call_argument === null ? Infinity : ms(vector.call_argument);
       const resolve = () =>
-        transport.callTimeout(callArgument as number | undefined, callDefaults[vector.call!]);
+        transport.callDeadline(callArgument as number | undefined, callDefaults[vector.call!]);
       if (vector.error !== undefined) {
         assert.throws(resolve, refused("call"));
         return;
@@ -315,20 +316,10 @@ describe("reading-order", async () => {
   };
   for (const vector of await vectors<Vector>("reading-order")) {
     test(vector.name, async () => {
-      const members = vector.members.map((member) => {
-        const data = file(member);
-        return {
-          parts: member.part === undefined ? [] : [member.part],
-          spec: { spec_id: "spec", definition: {} },
-          sentence: "A sentence.",
-          contentVersion: "cv",
-          manifest: {},
-          digest: "sha256:unchecked",
-          rendering: { format: "parquet", bundle: false },
-          data,
-        } satisfies FetchedMember;
-      });
-      const dataset = await Dataset.create(members, { layout: "long" });
+      const members = vector.members.map(({ part, ...table }) =>
+        member(file(table), { parts: part === undefined ? [] : [part] }),
+      );
+      const dataset = await Dataset.create(members);
       assert.deepEqual(dataset.columns, vector.columns);
       const rows = await dataset.toRows();
       assert.deepEqual(
@@ -361,9 +352,6 @@ describe("role-keys", async () => {
   type Vector = {
     identity: Record<string, unknown>;
     roles: Roles;
-    entities?: Roles;
-    posted?: Record<string, string[]>;
-    error?: { reason: string; names: string[] };
   };
   type ColumnVector = { column: string; role_key: string | null };
   const rule = await contractJson<{ keys: unknown; flow_keys: unknown }>("rules/role-keys.json");
@@ -378,18 +366,17 @@ describe("role-keys", async () => {
     if (isColumnVector(vector)) {
       // A party totals entry on the column names the role by the key a caller uses.
       test(vector.name, async () => {
-        const entry = { role: vector.column, entities: ["DACCountriesTotal"] };
-        const member = {
-          parts: [],
-          spec: { spec_id: "spec_1", definition: {} },
-          sentence: "A sentence.",
-          contentVersion: "cv",
-          manifest: { trace: { party_totals_left_out: [entry] } },
-          digest: "sha256:unchecked",
-          rendering: { format: "parquet", bundle: false },
-          data: await recordedBytes("analysis-chain-frame.parquet"),
-        } satisfies FetchedMember;
-        const dataset = await Dataset.create([member], { layout: "long" });
+        const dataset = await Dataset.fromBytes(
+          withKeys(await dataFile("saved-v1-chain.parquet"), {
+            "dfo.party_totals_left_out": [
+              {
+                spec_id: `spec_${"a".repeat(32)}`,
+                role: vector.column,
+                entities: ["DACCountriesTotal"],
+              },
+            ],
+          }),
+        );
         assert.deepEqual(
           dataset.partyTotalsLeftOut.map(({ roleKey }) => roleKey),
           [vector.role_key],
@@ -397,56 +384,12 @@ describe("role-keys", async () => {
       });
       continue;
     }
-    test(vector.name, async () => {
+    test(vector.name, () => {
       const spec = {
         spec_id: "spec_1",
         definition: { spec_id: "spec_1", identity: vector.identity },
       };
       assert.deepEqual(specRoles(spec), vector.roles);
-      if (vector.entities === undefined) return;
-      // The build is refused, so the request the client posted is the one to read.
-      const { fetch, seen } = mockFetch(problem({ code: "request_invalid", status: 400 }));
-      const transport = new Transport({
-        baseUrl: "https://api.example/api",
-        apiKey: false,
-        env: envFrom({}),
-        readCredentialsFile: () => null,
-        fetch,
-        onWarning: () => undefined,
-      });
-      const fetching = fetchDataset(transport, spec, { entities: vector.entities });
-      if (vector.error !== undefined) {
-        const { reason, names } = vector.error;
-        let detail = "";
-        await assert.rejects(fetching, (error) => {
-          assert.ok(isDfoError(error) && error.code === reason);
-          detail = error.detail;
-          return true;
-        });
-        assert.equal(seen.length, 0);
-        const at = names.map((name) => detail.indexOf(name));
-        assert.ok(
-          at.every((index) => index >= 0),
-          `${detail} names each of ${names.join(", ")}`,
-        );
-        assert.ok(
-          at.slice(1).every((index) => index > at[0]!),
-          `${detail} names ${names[0]} first`,
-        );
-        return;
-      }
-      await assert.rejects(fetching, { code: "request_invalid" });
-      const body = JSON.parse(seen[0]!.body!) as { input: { scope: { entities: unknown } } };
-      assert.deepEqual(body.input.scope.entities, vector.posted);
-    });
-  }
-});
-
-describe("file-selector", async () => {
-  type Vector = { rendering: Rendering; query: string };
-  for (const vector of await vectors<Vector>("file-selector")) {
-    test(vector.name, () => {
-      assert.equal(selectorQuery(vector.rendering).toString(), vector.query);
     });
   }
 });
@@ -508,14 +451,13 @@ describe("client-identity", async () => {
       const send = async () =>
         new Transport({
           apiKey: false,
-          dataApi: "v1",
           env: envFrom({}),
           readCredentialsFile: () => null,
           fetch,
           ...(vector.via === "argument"
             ? { defaultHeaders: headers }
             : { headerProvider: () => headers }),
-        }).request({ path: "/x" });
+        }).request({ url: "https://developmentfinance.org/x" });
       if (vector.verdict === "refuse") {
         await assert.rejects(send, { name: "InvalidRequestError", code: vector.reason });
         assert.equal(seen.length, 0);
@@ -540,62 +482,6 @@ describe("output-comparison", async () => {
         assert.equal(mine.equals(theirs), vector.equal);
         assert.equal(mine.sameData(theirs), vector.same_data);
       }
-    });
-  }
-});
-
-describe("series-left-out", async () => {
-  type Vector = {
-    members: { left_out: unknown; left_out_complete: boolean | null }[];
-    strict: boolean;
-    warnings?: string[];
-    raises?: string;
-  };
-  const { ref } = await recordedJson<{ ref: unknown }>("analysis-chain-ready.json");
-  const chain = await recordedJson("analysis-chain-manifest.json");
-  const file = await recordedBytes("analysis-chain-frame.parquet");
-  // A fetch reads one derived member, so the vectors that fetch several are not replayable
-  // through this client.
-  const replayable = (await vectors<Vector>("series-left-out")).filter(
-    (vector) => vector.members.length === 1,
-  );
-  assert.ok(replayable.length > 0);
-  for (const vector of replayable) {
-    test(vector.name, async () => {
-      const [served] = vector.members;
-      const issued: DfoWarning[] = [];
-      const { fetch } = mockFetch(
-        json({ ...chain, ...served }),
-        () =>
-          new Response(file, {
-            status: 200,
-            headers: { "content-type": "application/vnd.apache.parquet" },
-          }),
-      );
-      const transport = new Transport({
-        baseUrl: "https://api.example/api",
-        apiKey: false,
-        env: envFrom({}),
-        readCredentialsFile: () => null,
-        fetch,
-        onWarning: (warning) => issued.push(warning),
-      });
-      const fetching = fetchDataset(transport, DatasetRef.fromJSON(ref), {
-        strict: vector.strict,
-      });
-      if (vector.raises !== undefined) {
-        await assert.rejects(fetching, (error) => {
-          assert.ok(error instanceof SeriesLeftOutWarning);
-          assert.equal(error.code, vector.raises);
-          return true;
-        });
-      } else {
-        await fetching;
-      }
-      assert.deepEqual(
-        issued.map((warning) => warning.code),
-        vector.warnings ?? [],
-      );
     });
   }
 });

@@ -9,114 +9,50 @@ import { DataWarning, DfoWarning, SeriesLeftOutWarning } from "../src/core/warni
 import { Dataset, LeftOutSeries } from "../src/datasets/dataset.ts";
 import { Card, Served, Share } from "../src/datasets/publication.ts";
 import type { ShareUrl } from "../src/datasets/publication.ts";
-import { recipe } from "../src/datasets/recipe.ts";
+import { memberVersion } from "../src/core/ref.ts";
 import { latestYear } from "../src/core/periods.ts";
 import { RawResponse, Transport } from "../src/http/transport.ts";
-import { Answer, answerFromBody, SearchWarning } from "../src/search/answer.ts";
-import { Catalogue, Code, Match, Node } from "../src/search/lookup-results.ts";
+import { answerFromV2Body } from "../src/search/answer-v2.ts";
+import { Answer, SearchWarning } from "../src/search/answer.ts";
+import { Code } from "../src/search/lookup-results.ts";
 import { StatVar, StatVars } from "../src/search/stat-vars.ts";
-import type { GraphNode } from "../src/search/lookup-results.ts";
-import type { CatalogueResponse, EntityRef, ResolveResult } from "../src/wire.ts";
-import { NO_EXCHANGES, replay, scenarioBytes, scenarios } from "./replay.ts";
-import { specMember } from "./support.ts";
+import { FLOWS, member } from "./datasets.ts";
+import { mockFetch, recordedV2 } from "./support.ts";
 
 const SPEC_ID = `spec_${"3f1a".repeat(8)}`;
 const VERSION = `cv_${"b92d".repeat(8)}`;
 
-const dataset = await Dataset.create(
-  [
-    {
-      parts: [],
-      spec: { spec_id: SPEC_ID, definition: {} },
-      sentence: "Germany's gross ODA disbursements to Nigeria.",
-      contentVersion: VERSION,
-      manifest: {},
-      digest: "sha256:offline",
-      rendering: { format: "parquet", bundle: false },
-      data: await scenarioBytes("answer-definite-fetch.parquet"),
-    },
-  ],
-  { layout: "long" },
-);
-
-const recorded = (await scenarios()).find(({ name }) => name === "answer-definite-fetch")!;
-const answer = answerFromBody(
-  structuredClone(recorded.exchanges[0]!.response.json),
-  { transport: replay(NO_EXCHANGES).transport },
-  null,
-);
-
-const lookup = clientOver(new Transport({ baseUrl: "https://api.example", apiKey: false })).lookup;
-
-const KENYA: EntityRef = { ref: "country/KEN", label: "Kenya", kind: "country" };
-const GERMANY: EntityRef = { ref: "country/DEU", label: "Germany", kind: "country" };
-
-/** A resolver result for `input`, with the members its status uses. */
-const result = (input: string, members: Partial<ResolveResult>): ResolveResult => ({
-  input,
-  status: "resolved",
-  entity: null,
-  matched: null,
-  reading: null,
-  projection: null,
-  member_count: null,
-  members: null,
-  candidates: null,
-  near_matches: null,
-  ...members,
+/** A transport that sends nothing: a request fails the test. */
+const transport = new Transport({
+  baseUrl: "https://api.example/v2",
+  apiKey: false,
+  fetch: mockFetch().fetch,
 });
+const client = clientOver(transport);
 
-const georgias = ["country/GEO", "geoId/13", "geoId/13a", "geoId/13b"].map(
-  (ref, index): EntityRef => ({
-    ref,
-    label: "Georgia",
-    kind: index === 0 ? "country" : "place_other",
-  }),
-);
-
-const kenyaNode = (label: string): GraphNode => ({
-  ref: "country/KEN",
-  label,
-  types: ["Country"],
-  description: null,
-  links: {},
-  gaps: [],
-  built_from: {},
-  kind: "country",
-  country: { contained_in: [], membership: null },
-});
-
-const catalogueOf = (version: string, example: string): CatalogueResponse => ({
-  catalogue_version: version,
-  counts: {
-    indicators: 108917,
-    datasets: 92,
-    publishers: 42,
-    countries: 246,
-    aid: { donors: 172, recipients: 235, years: { first: 1960, last: 2025 } },
-    by_origin: {
-      dfo: { indicators: 1200, datasets: 30, publishers: 12 },
-      data_commons: { indicators: 107717, datasets: 62, publishers: 30 },
-      un: { indicators: 0, datasets: 0, publishers: 0 },
-    },
-  },
-  examples: [{ text: example, template: "", stat_var: "", place: "country/KEN" }],
-});
+/** A dataset of one version with `taint` in its sentence, source, spec id and version. */
+const datasetOf = (taint: string) =>
+  Dataset.create([
+    member(FLOWS, {
+      spec: { spec_id: `${SPEC_ID}${taint}`, definition: {} },
+      sentence: `Germany's gross ODA disbursements to Nigeria.${taint}`,
+      contentVersion: `${VERSION}${taint}`,
+      manifest: { citation: { text: "", sources: [{ ref: "oecd", label: `OECD${taint}` }] } },
+    }),
+  ]);
+const dataset = await datasetOf("");
+const answer = answerFromV2Body(await recordedV2("search-1.json"), { transport }, null);
 
 // Each row builds the object and gives what it prints: the whole text when `whole` is set, which
 // holds at most two lines of at most 200 characters, else the start of the text.
+const CARD_ID = "comp_01K6ZV8Q4T3N7R2M9X5B1C0DEF";
 const cardOf = (title: string): Card =>
   new Card({
-    id: "cmp_ad956b407b1623ec17cfcd55",
+    id: CARD_ID,
     revision: 1,
     kind: "line",
     ref: dataset.ref,
     title,
-    heldUntil: null,
-    pinned: false,
-    writeToken: "cmw_secret",
-    series: 40,
-    seriesCut: 28,
   });
 
 const shareOf = (url: ShareUrl): Share =>
@@ -124,77 +60,21 @@ const shareOf = (url: ShareUrl): Share =>
     id: "k3Qx8vTa",
     url,
     embedUrl: "https://developmentfinance.org/embed/k3Qx8vTa",
-    dataUrls: ["https://developmentfinance.org/api/v1/presentation/shares/k3Qx8vTa/slots/1/data"],
+    dataUrls: ["https://developmentfinance.org/v2/components/k3Qx8vTa/data?slot=1"],
     revision: 2,
     latest: true,
-    writeToken: "shw_secret",
   });
 
 const ROWS: [string, () => { toString(): string }, string, boolean][] = [
-  ["answer", () => answer, String(answer).split("\n")[0]!, false],
+  [
+    "answer",
+    () => answer,
+    "Germany's gross ODA disbursements to Nigeria for basic health care",
+    false,
+  ],
   ["dataset", () => dataset, "<Dataset Germany's gross ODA disbursements to Nigeria.\n", false],
   ["dataset-ref", () => dataset.ref, `DatasetRef(1 member: ${SPEC_ID} at ${VERSION}, exact)`, true],
-  [
-    "lookup",
-    () => lookup,
-    "<Lookup: resolve(names), node(dcid), errorCode(code), catalogue(), statVars()>",
-    true,
-  ],
-  [
-    "match-resolved",
-    () => new Match(result("Kenya", { entity: KENYA })),
-    "Kenya -> Kenya  country/KEN  (country)",
-    true,
-  ],
-  [
-    "match-resolved-near",
-    () => new Match(result("Georgia", { entity: georgias[0]!, near_matches: [georgias[1]!] })),
-    "Georgia -> Georgia  country/GEO  (country)  +1 near match",
-    true,
-  ],
-  [
-    "match-resolved-near-matches",
-    () =>
-      new Match(result("Georgia", { entity: georgias[0]!, near_matches: georgias.slice(1, 3) })),
-    "Georgia -> Georgia  country/GEO  (country)  +2 near matches",
-    true,
-  ],
-  [
-    "match-ambiguous",
-    () => new Match(result("Georgia", { status: "ambiguous", candidates: georgias })),
-    "Georgia -> ambiguous: Georgia  country/GEO | Georgia  geoId/13 | Georgia  geoId/13a | +1 more",
-    true,
-  ],
-  [
-    "match-not-found-nearest",
-    () => new Match(result("Germny", { status: "not_found", near_matches: [GERMANY] })),
-    "Germny -> not found; nearest: Germany  country/DEU",
-    true,
-  ],
-  [
-    "match-not-found",
-    () => new Match(result("Xqzzy", { status: "not_found", near_matches: [] })),
-    "Xqzzy -> not found",
-    true,
-  ],
-  [
-    "match-not-held",
-    () =>
-      new Match(
-        result("Atlantis", {
-          status: "not_held",
-          entity: { ref: "dc/x", label: "Atlantis", kind: null },
-        }),
-      ),
-    "Atlantis -> not held: Atlantis  dc/x",
-    true,
-  ],
-  [
-    "node",
-    () => new Node(kenyaNode("Kenya")),
-    "Kenya  country/KEN  (country)  types: Country",
-    true,
-  ],
+  ["lookup", () => client.lookup, "<Lookup: errorCode(code), statVars()>", true],
   [
     "code",
     () =>
@@ -208,13 +88,6 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
         detail: null,
       }),
     "spec_not_found: No definition is registered at this id.",
-    true,
-  ],
-  [
-    "catalogue",
-    () => new Catalogue(catalogueOf("cat_1", "Life expectancy in Kenya")),
-    "108,917 indicators, 92 datasets, 42 publishers, 246 countries; " +
-      '1 example question, such as "Life expectancy in Kenya"',
     true,
   ],
   [
@@ -274,28 +147,19 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
   ],
   ["latest-year", () => latestYear(-4), "latestYear(-4)", true],
   [
-    "recipe",
-    () => recipe({ spec_id: SPEC_ID, definition: {} }).rank({ by: "origin", limit: 10 }),
-    `recipe(${SPEC_ID}).rank({ by: "origin", limit: 10 })`,
-    true,
-  ],
-  [
-    "left-out-series-named-by-role",
+    "left-out-series-of-a-computed-value",
     () =>
-      new LeftOutSeries(
-        {
-          coordinates: {
-            stat_var: `dcid:ops_${"f72f".repeat(8)}`,
-            financingRecipient: "country/NGA",
-          },
-          step: { verb: "growth", node: 0 },
-          side: "data",
-          reason: "endpoint_missing",
-          rows: 1,
+      new LeftOutSeries({
+        coordinates: {
+          stat_var: `dcid:ops_${"f72f".repeat(8)}`,
+          financingRecipient: "country/NGA",
         },
-        { financingRecipient: "destination" },
-      ),
-    "LeftOutSeries(destination=country/NGA: growth dropped 1 row from data, endpoint_missing)",
+        step: { verb: "growth", node: 0 },
+        side: "data",
+        reason: "endpoint_missing",
+        rows: 1,
+      }),
+    "LeftOutSeries(financingRecipient=country/NGA: growth dropped 1 row from data, endpoint_missing)",
     true,
   ],
   [
@@ -312,23 +176,11 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
       "dropped 2 rows from other, unmatched_key)",
     true,
   ],
-  [
-    "analysis",
-    () => clientOver(new Transport({ baseUrl: "https://api.example", apiKey: false })).analysis,
-    "<Analysis: filter, aggregate, growth, rank, quotientOf, shareOf, join, sumOf, compare>",
-    true,
-  ],
-  [
-    "cards",
-    () => clientOver(new Transport({ baseUrl: "https://api.example", apiKey: false })).cards,
-    "<Cards: line, bar, table, stat, source>",
-    true,
-  ],
+  ["cards", () => client.cards, "<Cards: line, bar, table, stat, source>", true],
   [
     "card",
     () => cardOf("German ODA, last ten years"),
-    `Card(line cmp_ad956b407b1623ec17cfcd55, "German ODA, last ten years", 40 series, draws ` +
-      `${SPEC_ID} at ${VERSION})`,
+    `Card(line ${CARD_ID}, "German ODA, last ten years", draws ` + `${SPEC_ID} at ${VERSION})`,
     true,
   ],
   [
@@ -342,17 +194,15 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
     () =>
       new Served({
         slot: 1,
-        cardId: "cmp_ad956b407b1623ec17cfcd55",
+        cardId: CARD_ID,
         cardRevision: 1,
         specId: `ops_${"a".repeat(32)}`,
         contentVersion: `ocv_${"b".repeat(32)}`,
         firstServed: new Date("2026-09-24T08:00:00Z"),
-        pinned: false,
-        heldUntil: new Date("2026-11-23T00:00:00Z"),
         fetchable: true,
       }),
-    `Served(slot 1 cmp_ad956b407b1623ec17cfcd55 from 24 Sep 2026: ops_${"a".repeat(32)} at ` +
-      `ocv_${"b".repeat(32)} · fetchable until 23 Nov 2026)`,
+    `Served(slot 1 ${CARD_ID} from 24 Sep 2026: ops_${"a".repeat(32)} at ` +
+      `ocv_${"b".repeat(32)} · fetchable)`,
     true,
   ],
   [
@@ -365,28 +215,12 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
         specId: null,
         contentVersion: null,
         firstServed: new Date("2026-09-24T08:00:00Z"),
-        pinned: false,
-        heldUntil: null,
         fetchable: false,
       }),
     "Served(slot 2 showed no card from 24 Sep 2026)",
     true,
   ],
 ];
-
-test("a match cuts its text, each name and its line, and counts the candidates it leaves out", () => {
-  const long = "Kenya's percent ".repeat(10);
-  const candidates = Array.from({ length: 120 }, () => ({
-    ref: `x/${"y".repeat(80)}`,
-    label: long,
-    kind: "place_other" as const,
-  }));
-  const text = String(new Match(result(long, { status: "ambiguous", candidates })));
-  const cut = (width: number) => `${long.slice(0, width - 1).trimEnd()}…`;
-  assert.ok(text.startsWith(`${cut(40)} -> ambiguous: ${cut(30)}  x/`), text);
-  assert.equal(Array.from(text).length, 180);
-  assert.ok(text.endsWith("…"), text);
-});
 
 for (const [name, build, expected, whole] of ROWS) {
   test(`${name} prints its summary in a template string and through util.inspect`, () => {
@@ -483,8 +317,8 @@ const TAINT = "x\u001b[2J\u009by\nz";
 // eslint-disable-next-line no-control-regex -- the pattern names the controls it matches
 const STEERING = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
 
-// The members of a Search response whose text an answer shows.
-const SHOWN_MEMBERS = new Set(["rendered_sentence", "text", "label", "message", "reason"]);
+// The members of a `/v2` answer whose text an answer shows.
+const SHOWN_MEMBERS = new Set(["sentence", "detail", "label"]);
 
 /** `body` with `taint` appended to each string an answer shows. */
 function tainted(body: unknown, taint: string): unknown {
@@ -500,36 +334,18 @@ function tainted(body: unknown, taint: string): unknown {
   );
 }
 
-const SCENARIOS = await scenarios();
-const answerClient = clientOver(replay(NO_EXCHANGES).transport);
-
-/** The answer a recorded scenario's first response gives, with `taint` in its shown text. */
-const answerOf = (name: string) => (taint: string) =>
-  answerFromBody(
-    tainted(SCENARIOS.find((record) => record.name === name)!.exchanges[0]!.response.json, taint),
-    { transport: replay(NO_EXCHANGES).transport },
-    null,
-  );
-
-const DATASET_BYTES = await scenarioBytes("answer-definite-fetch.parquet");
-
-/** A dataset with `taint` in its sentence, source, spec id and version. */
-const datasetOf = (taint: string) =>
-  Dataset.create(
-    [
-      {
-        parts: [],
-        spec: { spec_id: `${SPEC_ID}${taint}`, definition: {} },
-        sentence: `Germany's gross ODA disbursements to Nigeria.${taint}`,
-        contentVersion: `${VERSION}${taint}`,
-        manifest: { citation: { text: "", sources: [{ ref: "oecd", label: `OECD${taint}` }] } },
-        digest: "sha256:offline",
-        rendering: { format: "parquet", bundle: false },
-        data: DATASET_BYTES,
-      },
-    ],
-    { layout: "long" },
-  );
+/** The recorded answers the rows below read, each read with `taint` in its shown text. */
+const ANSWERS = new Map(
+  await Promise.all(
+    ["search-1", "search-2", "search-4"].map(async (name) => {
+      const body = await recordedV2(`${name}.json`);
+      return [
+        name,
+        (taint: string) => answerFromV2Body(tainted(body, taint), { transport }, null),
+      ] as const;
+    }),
+  ),
+);
 
 // Each row builds an object whose display shows server text with `taint` in it. The empty
 // taint builds the clean twin, whose lines the tainted display must keep.
@@ -541,26 +357,23 @@ const DATASETS = new Map([
 ]);
 
 const TAINTED_ROWS: [string, (taint: string) => { toString(): string }][] = [
-  ["a definite answer", answerOf("answer-definite-fetch")],
+  ["a definite answer", ANSWERS.get("search-1")!],
   [
     "a revived definite answer",
-    (taint) => Answer.fromJSON(answerOf("answer-definite-fetch")(taint).toJSON(), answerClient),
+    (taint) => Answer.fromJSON(ANSWERS.get("search-1")!(taint).toJSON(), client),
   ],
-  ["an answer awaiting a choice", answerOf("answer-candidates-choose-fetch")],
-  ["a partly answered answer", answerOf("answer-mixed-fetch-partial")],
-  ["a declined answer", answerOf("answer-declined")],
-  ["a dataset", (taint) => DATASETS.get(taint)!],
+  ["an answer awaiting a choice", ANSWERS.get("search-2")!],
+  ["a partly answered answer", ANSWERS.get("search-4")!],
   [
-    "a match",
+    "a declined answer",
     (taint) =>
-      new Match(
-        result(`Kenya${taint}`, {
-          status: "ambiguous",
-          candidates: [{ ...KENYA, label: `Kenya${taint}`, ref: `country/KEN${taint}` }],
-        }),
+      answerFromV2Body(
+        { status: "declined", refusal: { code: `out_of_reach${taint}`, action: "stop" } },
+        { transport },
+        null,
       ),
   ],
-  ["a node", (taint) => new Node(kenyaNode(`Kenya${taint}`))],
+  ["a dataset", (taint) => DATASETS.get(taint)!],
   [
     "a code",
     (taint) =>
@@ -574,7 +387,6 @@ const TAINTED_ROWS: [string, (taint: string) => { toString(): string }][] = [
         detail: null,
       }),
   ],
-  ["a catalogue", (taint) => new Catalogue(catalogueOf("cat_1", `GDP${taint}`))],
   [
     "a StatVar",
     (taint) => new StatVar(`Count_Person${taint}`, `People${taint}`, [`dfo${taint}`], [], []),
@@ -608,8 +420,8 @@ for (const [name, build] of TAINTED_ROWS) {
 }
 
 test("an answer and a dataset keep the server text their display cleans", () => {
-  assert.ok(answerOf("answer-definite-fetch")(TAINT).sentence?.endsWith(TAINT));
+  assert.ok(ANSWERS.get("search-1")!(TAINT).sentence?.endsWith(TAINT));
   const data = DATASETS.get(TAINT)!;
   assert.ok(data.sentence.endsWith(TAINT));
-  assert.ok(specMember(data.ref.members[0]).contentVersion.endsWith(TAINT));
+  assert.ok(memberVersion(data.ref.members[0]!)[1].endsWith(TAINT));
 });

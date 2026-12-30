@@ -1,18 +1,14 @@
-"""Answers from `POST /v2/search/resolve`, read into the same `AsyncAnswer` a
-`/api/v1` search returns.
+"""Answers from `POST /v2/search/resolve`, read into an `AsyncAnswer`.
 
-A client built with `search_api="v2"` posts a question as `{"question": ...}`
-and a search by series codes as a `parts` body, one part per code
-(`parts_body`), buffered, under the client's `v2_base_url`. A problem maps as
-every `/v2` problem does (`dfo._datasets.v2.v2_error`).
+A client posts a question as `{"question": ...}` and a search by series codes as a
+`parts` body, one part per code (`dfo._search.structured.parts_body`), buffered. A
+problem maps as every `/v2` problem does (`dfo._datasets.v2.v2_error`).
 
-`answer_from_v2_body` reads the answer. Each member lands where the `/api/v1`
-reader puts the same fact:
+`answer_from_v2_body` reads the answer:
 
 - a definite part's `dataset` is its `spec`, a `Spec` holding the dataset id
   and the part's sentence and no definition, as a `/v2` fetch's member spec
-  is; `answer.datasets` lists the ids, and `answer.specs` is empty, since no
-  spec holds a definition to build from;
+  is; `answer.datasets` lists the ids;
 - a candidate's `dataset` is its spec, its `sentence` its label's stand-in,
   and its `reason` and `warnings` are kept;
 - a part's `question` is its `variable_text`, `steps` its `operations`, a
@@ -31,11 +27,11 @@ reader puts the same fact:
 A part's `tokens` are its sentence and are not read for references. A part
 asked by a series code is checked against its `names` of kind `code`: a
 definite part whose code names are not that code alone, each with `exact`
-true, is a gap of kind `no_data`, as in a `/api/v1` answer. A code name whose
+true, is a gap of kind `no_data`. A code name whose
 `exact` is false or missing leaves the gap, so `fetch` asks the reader to
 confirm the series.
 
-The actions on a `/v2` answer post to `/v2` alone:
+The actions on an answer post:
 
 - a chosen candidate, or a followed alternative that names a dataset and
   carries no edit, posts `{"base": <dataset id>}` to `/v2/search/resolve`,
@@ -96,12 +92,12 @@ from dfo._core.types import (
     UnsupportedPart,
 )
 from dfo._datasets.build import response_json
-from dfo._datasets.edits import V2_ROLES, stored_edit
-from dfo._datasets.fetch import SessionSource
+from dfo._datasets.edits import stored_edit
 from dfo._datasets.v2 import _send
+from dfo._http.transport import SessionSource
 from dfo._search import display as _display
 from dfo._search.answer import AsyncAnswer, _gap
-from dfo._search.answer_json import V2_FORMAT_VERSION
+from dfo._search.answer_json import FORMAT_VERSION
 from dfo._search.structured import check_reply, held_code_gap
 
 RESOLVE_V2_PATH = "/search/resolve"
@@ -111,45 +107,6 @@ _DECLINED = "declined"
 _STATUSES = frozenset(
     ("definite", "candidates", "no_data", "unsupported", "mixed", _DECLINED)
 )
-# The v2 role each `role_text` a parsed entity posts reads as.
-_ROLES = {"from": "provider", "to": "recipient"}
-
-
-def parts_body(parsed: Mapping[str, Any]) -> dict[str, Any]:
-    """The `/v2` parts body that asks what a parsed input from
-    `dfo._search.structured.parsed_input` asks, member for member.
-
-    `variable_text` is `text`, `source_code` `code`, `time_text` `time`, each
-    entity a row naming its `node` and its role (`from` as `provider`, `to` as
-    `recipient`, none as `place`), each source mention a `sources` row,
-    `open_roles` map `origin` to `provider` and `destination` to `recipient`, and
-    `separate` is carried word for word.
-    """
-    return {"parts": [_part_request(part) for part in parsed["parts"]]}
-
-
-def _part_request(part: Mapping[str, Any]) -> dict[str, Any]:
-    body: dict[str, Any] = {"text": part["variable_text"]}
-    if part.get("separate"):
-        body["separate"] = True
-    if open_roles := part.get("open_roles"):
-        body["open_roles"] = [V2_ROLES.get(role, role) for role in open_roles]
-    if entities := part.get("entities"):
-        body["entities"] = [
-            {
-                "text": entity["text"],
-                "node": entity["dcid"],
-                "role": _ROLES.get(entity.get("role_text", ""), "place"),
-            }
-            for entity in entities
-        ]
-    if (time := part.get("time_text")) is not None:
-        body["time"] = time
-    if sources := part.get("sources"):
-        body["sources"] = [{"text": source["text"]} for source in sources]
-    if (code := part.get("source_code")) is not None:
-        body["code"] = code
-    return body
 
 
 async def resolve_v2(
@@ -164,11 +121,15 @@ async def resolve_v2(
     """Post one body to `/v2/search/resolve` and read the answer.
 
     Args:
-        source: Returns the session to post through; its transport has a
-            `v2_base_url`.
+        source: Returns the session to post through, read when the request
+            runs.
         body: A question or parts body.
         question: The question the answer stands for, kept on it.
-        timeout: As `dfo._search.answer.resolve` takes it.
+        timeout: The longest the call waits, retries included, in seconds; each
+            attempt reads until then. None waits without limit, and
+            `CLIENT_TIMEOUT` takes the client's `timeout`, else `SEARCH_TIMEOUT`.
+            In the synchronous client, platform name resolution can run past
+            this bound; the asynchronous client can cancel it.
         codes: The series code each part is checked against, in part order,
             for a search by codes.
 
@@ -188,26 +149,17 @@ async def resolve_v2(
         )
 
 
-def _v2_base(source: SessionSource) -> str:
-    base = source().transport.v2_base_url
-    if base is None:
-        raise client_error(
-            CONTRACT_VIOLATION,
-            'A /v2 answer\'s requests need a client built with data_api="v2"',
-        )
-    return base
-
-
 async def _post_answer(
     source: SessionSource, body: Mapping[str, Any], /, *, timeout: CallTimeout
 ) -> tuple[Any, str | None]:
     """Post one body to `/v2/search/resolve`: the decoded answer and its trace id."""
-    base = _v2_base(source)
-    transport = source().transport
+    # The session holds its client open until the reply is read.
+    session = source()
+    transport = session.transport
     response = await _send(
         transport,
         "POST",
-        f"{base}{RESOLVE_V2_PATH}",
+        f"{transport.base_url}{RESOLVE_V2_PATH}",
         json=dict(body),
         deadline=transport.deadline(
             transport.call_timeout(timeout, default=SEARCH_TIMEOUT)
@@ -287,8 +239,8 @@ async def follow_v2(
     codes = _cleared(answer._codes, index)
     edit = alternative.raw.get("edit")
     if isinstance(edit, Mapping):
-        _v2_base(answer._source)
-        transport = answer._source().transport
+        session = answer._source()
+        transport = session.transport
         dataset = await stored_edit(
             transport,
             edit,
@@ -306,8 +258,7 @@ async def _asked(
 ) -> AsyncAnswer:
     """Search's answer to an alternative's or option's ask, in place of part
     `index` when it answers with one part to an ask of at most one coded part,
-    else whole, as a new question. Either way the answer holds no `/api/v1`
-    search."""
+    else whole, as a new question."""
     question = ask.get("question")
     question = question if isinstance(question, str) else None
     body, trace_id = await _post_answer(answer._source, ask, timeout=CLIENT_TIMEOUT)
@@ -628,14 +579,16 @@ def answer_from_v2_body(
 ) -> AsyncAnswer:
     """Read a decoded `/v2` answer into an `AsyncAnswer`.
 
-    `codes` are as `dfo._search.answer.answer_from_body` takes them. A question
-    in words is checked against no code.
+    `codes` are the series codes each part is checked against, one per part in
+    order and None for a part checked against none, as a search by codes asked them
+    or a choice or follow carried them. A question in words is checked against no
+    code.
 
     Raises:
-        ContractError: The body is not an object, it names no status, a declined answer has no refusal, any other answer
-            has no parts, a part names no status or lacks a member the client
-            acts on, or, for a search by codes, the parts do not match the
-            codes one to one (`contract_violation`).
+        ContractError: The body is not an object, it names no status, a declined answer
+            has no refusal, any other answer has no parts, a part names no status
+            or lacks a member the client acts on, or, for a search by codes, the
+            parts do not match the codes one to one (`contract_violation`).
     """
     if not isinstance(body, Mapping):
         raise client_error(CONTRACT_VIOLATION, "The Search answer is not an object")
@@ -663,7 +616,6 @@ def answer_from_v2_body(
             raw=body,
             _source=source,
             _json=_saved(question, body, None, trace_id),
-            _v2=True,
         )
     listed = body.get("parts")
     if not isinstance(listed, list) or not listed:
@@ -713,7 +665,6 @@ def answer_from_v2_body(
         _source=source,
         _codes=tuple(codes) if codes is not None else None,
         _json=_saved(question, body, codes, trace_id),
-        _v2=True,
     )
 
 
@@ -726,7 +677,7 @@ def _saved(
     """The answer as `to_json` writes it: format 4, holding the answer whole
     with its trace id as `trace_id`, which `from_json` takes off again."""
     saved: dict[str, Any] = {
-        "format_version": V2_FORMAT_VERSION,
+        "format_version": FORMAT_VERSION,
         "question": question,
         "answer": body if trace_id is None else {**body, "trace_id": trace_id},
     }
@@ -865,16 +816,16 @@ def _candidate(item: object, pointer: str) -> Candidate:
 
 
 def saved_gaps(gaps: Sequence[Gap], /) -> tuple[Gap, ...]:
-    """The gaps of a `/v2` answer with each part's `raw` in the `/api/v1` part
-    form, which a saved Dataset and its provenance store and `dfo.load` reads
-    back. The parts are equal, since a part's `raw` takes no part in equality."""
+    """The gaps of an answer with each part's `raw` in the form a saved Dataset and
+    its provenance store and `dfo.load` reads back. The parts are equal, since a part's
+    `raw` takes no part in equality."""
     return tuple(
-        replace(gap, part=replace(gap.part, raw=_v1_part(gap.part))) for gap in gaps
+        replace(gap, part=replace(gap.part, raw=_saved_part(gap.part))) for gap in gaps
     )
 
 
-def _v1_part(part: Part) -> dict[str, Any]:
-    """A `/v2` part in the `/api/v1` form of the facts a gap holds: its status,
+def _saved_part(part: Part) -> dict[str, Any]:
+    """A part in the form a saved gap holds its facts in: its status,
     question and sentence, its warnings, and the candidates with theirs,
     refusal options or code its status reads. The candidates' warnings are one
     list per spec, in the order of `specs`, so two of one dataset keep their own."""
@@ -884,15 +835,17 @@ def _v1_part(part: Part) -> dict[str, Any]:
     if part.sentence is not None:
         body["rendered_sentence"] = part.sentence
     if part.warnings:
-        body["warnings"] = _v1_warnings(part.warnings)
+        body["warnings"] = _saved_warnings(part.warnings)
     match part:
         case DefinitePart():
-            body["spec"] = _v1_spec(part.spec)
+            body["spec"] = _saved_spec(part.spec)
         case CandidatesPart():
             body["candidates"] = {
-                "specs": [_v1_spec(each.spec) for each in part.candidates],
+                "specs": [_saved_spec(each.spec) for each in part.candidates],
                 "truncated": part.truncated,
-                "warnings": [_v1_warnings(each.warnings) for each in part.candidates],
+                "warnings": [
+                    _saved_warnings(each.warnings) for each in part.candidates
+                ],
             }
         case NoDataPart():
             body["no_data"] = {
@@ -912,7 +865,7 @@ def _v1_part(part: Part) -> dict[str, Any]:
     return body
 
 
-def _v1_warnings(warnings: Sequence[Notice]) -> list[dict[str, Any]]:
+def _saved_warnings(warnings: Sequence[Notice]) -> list[dict[str, Any]]:
     return [
         {
             "code": each.code,
@@ -925,7 +878,7 @@ def _v1_warnings(warnings: Sequence[Notice]) -> list[dict[str, Any]]:
     ]
 
 
-def _v1_spec(spec: Spec) -> dict[str, Any]:
+def _saved_spec(spec: Spec) -> dict[str, Any]:
     return {
         "spec_id": spec.spec_id,
         "definition": {"spec_id": spec.spec_id, "identity": {}},

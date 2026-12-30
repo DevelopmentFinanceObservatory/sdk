@@ -3,14 +3,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { isKnownPart, PART_STATUSES } from "../src/core/parts.ts";
-import type {
-  DefinitePart,
-  OperationEnvelope,
-  Part,
-  RequestedOperation,
-  Resolution,
-  UnknownPart,
-} from "../src/wire.ts";
+import type { DefinitePart, Part } from "../src/core/parts.ts";
+import type { KnownPart, PartDefinite, UnknownPart, Warning } from "../src/wire.ts";
+import type { Part as WirePart } from "../src/wire.ts";
 
 /** Compiles only when the two types are the same. */
 // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- a type-level proof
@@ -36,8 +31,8 @@ function describePart(part: Part): string {
   }
 }
 
-test("Resolution parts hold UnknownPart, and isKnownPart separates it from the known parts", () => {
-  const parts: Resolution["parts"] = [
+test("a part of a status this release does not know is an UnknownPart", () => {
+  const parts: Part[] = [
     { status: "status_from_a_newer_server" },
     { status: "unsupported", unsupported: { code: "capability_unavailable" } },
   ];
@@ -86,8 +81,9 @@ test("isKnownPart needs the members the client checks for the part's status", ()
   }
 });
 
-test("string enums accept values the server adds; Operation is RequestedOperation", () => {
-  const status: OperationEnvelope["status"] = "status_from_a_newer_server";
-  const verb: RequestedOperation["verb"] = "verb_from_a_newer_server";
-  assert.ok(status && verb);
+test("a wire part joins the four statuses with UnknownPart, and string enums stay open", () => {
+  sameType<WirePart, KnownPart | UnknownPart>();
+  sameType<Extract<KnownPart, { status: "definite" }>, PartDefinite>();
+  const severity: Warning["severity"] = "severity_from_a_newer_server";
+  assert.ok(severity);
 });

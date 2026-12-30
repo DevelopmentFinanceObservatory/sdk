@@ -20,8 +20,8 @@ import dfo
 from dfo._core.errors import DfoError, InvalidRequestError
 from dfo._core.refs import DatasetRef
 from dfo._core.types import FormatError, Rendering
+from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import BundleError, BundleLimits, load
-from dfo._datasets.cache import sha256_digest
 from dfo._datasets.dataset import in_reading_order
 from tests._data import DATA
 

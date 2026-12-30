@@ -46,10 +46,10 @@ from typing import Any, override
 import httpx2
 import pyarrow.parquet as pq
 import pytest
+from dfo._sync._datasets.fetch import Session
 
 import dfo
 from dfo import Client, Dataset, DatasetRef, Spec
-from dfo._sync._datasets.fetch import Session
 from dfo._sync._http.transport import Transport
 from dfo.errors import (
     InvalidRequestError,

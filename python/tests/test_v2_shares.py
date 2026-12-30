@@ -6,7 +6,6 @@ import dataclasses
 import json
 import pickle
 import re
-import warnings
 from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import date
@@ -19,7 +18,6 @@ import pytest
 from dfo._client.client import AsyncClient
 from dfo._core.errors import (
     ContractError,
-    DfoDeprecationWarning,
     DfoError,
     DfoTimeoutError,
     InvalidRequestError,
@@ -28,10 +26,11 @@ from dfo._core.errors import (
     QuotaExceededError,
     VersionUnavailableError,
 )
+from dfo._core.types import Spec
 from dfo._datasets.dataset import build_dataset
 from dfo._datasets.publication import Card, Share
-from tests._async.datasets.test_publication import dataset, derived
-from tests._datasets import other_member, recorded_member
+from tests._datasets import card as stored_card
+from tests._datasets import dataset, other_member, recorded_member, saved_v1
 from tests._v2_bodies import (
     NEVER_RETRIED,
     component_reply,
@@ -126,7 +125,6 @@ class PageServer:
         return client(
             self.reply,
             **{
-                "component_api": "v2",
                 "max_retries": 2,
                 "clock": self.clock,
                 "sleep": self.sleep,
@@ -988,8 +986,7 @@ async def test_the_copies_stay_out_of_a_shares_fields() -> None:
     async with server.client() as api:
         share = await api.share(await api.cards.line(dataset()), latest=True)
     (made,) = server.live_cards
-    public = ["id", "url", "embed_url", "data_urls", "revision", "latest"]
-    names = [*public, "write_token"]
+    names = ["id", "url", "embed_url", "data_urls", "revision", "latest"]
     assert [one.name for one in dataclasses.fields(share)] == names
     assert list(dataclasses.asdict(share)) == names
     assert made not in repr(share)
@@ -997,7 +994,7 @@ async def test_the_copies_stay_out_of_a_shares_fields() -> None:
 
 
 def test_a_share_pickled_without_copies_loads() -> None:
-    values = ["7NHGA70g", "u", "e", ("d",), 1, True, None]
+    values = ["7NHGA70g", "u", "e", ("d",), 1, True]
     share = Share.__new__(Share)
     share.__setstate__(values)
     assert share == Share(*values)
@@ -1063,7 +1060,7 @@ async def test_file_url_links_the_version_and_writes_nothing(
 
 async def test_a_default_share_fetch_reads_the_exact_drawn_v2_version() -> None:
     server = PageServer()
-    async with server.client(base_url=SITE, component_api=None) as api:
+    async with server.client(base_url=SITE) as api:
         page = await api.share(await api.cards.line(dataset()), latest=False)
         drawn = await api.shown_frame(page)
         path = f"/v2/datasets/{drawn.spec_id}/versions/{drawn.content_version}"
@@ -1107,13 +1104,7 @@ async def test_file_url_of_an_expired_version_raises_and_rebuilds_nothing() -> N
 
 async def test_a_pin_that_fails_part_way_names_the_versions_it_cited() -> None:
     member = recorded_member()
-    data = build_dataset(
-        [member, other_member()],
-        layout="long",
-        complete=True,
-        missing=(),
-        stale=False,
-    )
+    data = build_dataset([member, other_member()])
     server = PageServer()
     ids = (member.spec.spec_id, member.content_version)
     server.versions["/v2/datasets/{}/versions/{}".format(*ids)] = facts(*ids)
@@ -1175,13 +1166,33 @@ async def test_one_timeout_bounds_every_request_of_a_version_call(
 @pytest.mark.parametrize(
     "call",
     [
-        lambda api: api.cards.line(derived()),
-        lambda api: api.keep(derived()),
-        lambda api: api.cite(derived()),
+        lambda api: api.cards.line(saved_v1("rank")),
+        lambda api: api.keep(saved_v1("rank")),
+        lambda api: api.cite(saved_v1("rank")),
+        lambda api: api.pin(saved_v1("rank")),
+        lambda api: api.file_url(saved_v1("rank").members[0]),
+        lambda api: api.file_url(saved_v1("rank").ref.members[0]),
+        lambda api: api.file_url(dataset()),
+        lambda api: api.cards.line(Spec("spec_" + "a" * 32, {})),
+        lambda api: api.cards.line("spec_" + "a" * 32),
+        lambda api: api.cards.line(
+            build_dataset([recorded_member(), other_member()]).ref
+        ),
     ],
-    ids=["line", "keep", "cite"],
+    ids=[
+        "computed-line",
+        "computed-keep",
+        "computed-cite",
+        "computed-pin",
+        "computed-file-url",
+        "computed-ref-file-url",
+        "dataset-file-url",
+        "spec-line",
+        "text-line",
+        "several-versions-line",
+    ],
 )
-async def test_computed_data_is_refused_before_any_request(
+async def test_anything_but_one_version_is_refused_before_any_request(
     call: Callable[..., Any],
 ) -> None:
     server = PageServer()
@@ -1191,36 +1202,48 @@ async def test_computed_data_is_refused_before_any_request(
     assert refused.value.code == "invalid_argument" and server.calls == []
 
 
-async def test_a_write_token_is_refused_before_any_request() -> None:
+@pytest.mark.parametrize(
+    ("cards", "options"),
+    [
+        ([], {"latest": True}),
+        ("comp_x", {"latest": True}),
+        ([stored_card(), "comp_x"], {"latest": True}),
+        (stored_card(), {"latest": "yes"}),
+        (stored_card(), {"latest": False, "replace": OLD}),
+        (stored_card(), {"latest": True, "replace": "k3Qx8vTa"}),
+    ],
+    ids=[
+        "no-cards",
+        "card-id",
+        "mixed-cards",
+        "latest-not-bool",
+        "replace-a-snapshot",
+        "bare-id",
+    ],
+)
+async def test_a_malformed_share_is_refused_unsent(
+    cards: Any, options: dict[str, Any]
+) -> None:
     server = PageServer()
-    token = "shw_iGYq8-qYahz4BaNQ1NC1Dg"
     async with server.client() as api:
-        card = await api.cards.line(dataset())
-        server.calls.clear()
-        for call in (
-            lambda: api.share(card, latest=True, write_token=token),
-            lambda: api.snapshot(OLD, write_token=token),
-            lambda: api.unshare(OLD, write_token=token),
-        ):
-            with pytest.raises(InvalidRequestError) as refused:
-                await call()
-            assert refused.value.code == "invalid_argument"
-    assert server.calls == []
+        with pytest.raises(InvalidRequestError) as caught:
+            await api.share(cards, **options)
+    assert caught.value.code == "invalid_argument" and server.calls == []
 
 
-async def test_a_default_client_refuses_a_v2_page_before_any_request() -> None:
+async def test_a_card_of_a_ref_draws_its_version_with_every_series() -> None:
     server = PageServer()
-    url = f"{SITE}/s/comp_{1:026d}"
-    async with server.client(component_api="v1") as api:
-        for call in (api.history, api.shown_frame, api.fetch, api.unshare):
-            with (
-                warnings.catch_warnings(),
-                pytest.raises(InvalidRequestError, match="component_api") as refused,
-            ):
-                warnings.simplefilter("error", DfoDeprecationWarning)
-                await call(url)
-            assert refused.value.code == "invalid_argument"
-    assert server.calls == []
+    ref = dataset().ref
+    async with server.client() as api:
+        made = await api.cards.source(ref)
+    assert made.ref == ref and server.calls == ["POST card"]
+    ((sent, _),) = server.created.values()
+    (member,) = ref.members
+    assert sent == {
+        "kind": "source",
+        "source": {"dataset": member.dataset, "version": member.version},
+        "published": True,
+    }
 
 
 @pytest.mark.parametrize("fixed", [False, True])

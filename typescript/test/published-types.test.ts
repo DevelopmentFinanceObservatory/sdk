@@ -17,32 +17,29 @@ const PACKAGE = fileURLToPath(new URL("..", import.meta.url));
 const TSC = join(PACKAGE, "node_modules", "typescript", "bin", "tsc");
 
 const CONSUMER = `
-import { Client, Dataset, latestYear, recipe } from "@developmentfinance/client";
+import { Client, Dataset, latestYear } from "@developmentfinance/client";
 import type { Answer, Spec } from "@developmentfinance/client";
 import {
   InvalidRequestError,
   isDfoError,
   SeriesLeftOutWarning,
 } from "@developmentfinance/client/errors";
-import type { Alternative, ProblemIssue } from "@developmentfinance/client/errors";
 import { isDatasetMember, isDerived, partFacts } from "@developmentfinance/client/types";
 import type {
   AnswerKind,
   AnswerStatus,
   Card,
   CardKind,
+  Code,
   Departure,
   GapKind,
   KeptSeries,
   LeftOutSeries,
   Lookup,
-  Match,
-  Node,
   Notice,
   Part,
   PartFacts,
   PartyTotalsLeftOut,
-  Recipe,
   Served,
   Severity,
   Share,
@@ -51,37 +48,32 @@ import type {
 } from "@developmentfinance/client/types";
 
 export async function rows(question: string): Promise<number> {
-  const client = new Client({ baseUrl: "https://example.org/api", apiKey: false });
+  const client = new Client({ baseUrl: "https://example.org", apiKey: false });
   const answer: Answer = await client.search(question);
   const parts: readonly Part[] = answer.parts;
-  const spec: Spec = answer.specs[0]!;
-  const dataset: Dataset = await client.fetch(spec);
+  const dataset: Dataset = await client.fetch(answer.datasets[0]!);
   const bytes: Uint8Array = await dataset.toBytes();
   const lookup: Lookup = client.lookup;
-  const node: Node = await lookup.node("country/NGA");
-  const matches: readonly Match[] = await lookup.resolve("Kenya");
-  const near: number = matches[0]?.nearMatches.length ?? 0;
+  const meaning: Code = await lookup.errorCode("dataset_unknown");
   const ours: StatVars = await lookup.statVars({ origin: "dfo", dataset: "dataset/IDS" });
   const first: StatVar | undefined = ours.items[0];
   const datasets: readonly string[] = first?.datasets ?? [];
   const total: number | null = ours.total;
-  return parts.length + dataset.rowCount + bytes.length + node.dcid.length + near + datasets.length + (total ?? 0);
+  return parts.length + dataset.rowCount + bytes.length + meaning.code.length + datasets.length + (total ?? 0);
 }
 
-// An answer's dataset and a spec's dataset are both a Dataset.
+// An answer's dataset and one named by its id are both a Dataset.
 export async function either(answer: Answer, client: Client, whole: boolean): Promise<Dataset> {
   const dataset: Dataset = await answer.fetch({ partial: true });
-  return whole ? dataset : client.fetch(answer.specs[0]!);
+  return whole ? dataset : client.fetch(answer.datasets[0]!);
 }
 
-// An answer's kind is closed, and its diagnostics are typed.
+// An answer's kind and status are closed.
 export function described(answer: Answer): string {
   const kind: AnswerKind = answer.kind;
   const status: AnswerStatus = answer.status;
   const kinds: readonly GapKind[] = answer.gaps.map((gap) => gap.kind);
-  const total: number | undefined = answer.diagnostics.timing_ms?.total;
-  const tokens: number | undefined = answer.diagnostics.llm_usage?.["input_tokens"];
-  return [kind, status, kinds.join(), total ?? 0, tokens ?? 0].join(" ");
+  return [kind, status, kinds.join()].join(" ");
 }
 
 // The facts an answer's parts state are typed from the types entry point.
@@ -98,13 +90,6 @@ export function stated(answer: Answer): number {
 
 export const known = (error: unknown): boolean => isDfoError(error);
 
-// A refusal's issues and alternatives are typed from the errors entry point.
-export function remedies(error: InvalidRequestError): number {
-  const issues: readonly ProblemIssue[] = error.issues;
-  const alternatives: readonly Alternative[] = error.alternatives;
-  return issues.length + alternatives.length;
-}
-
 // What a client reads is open: a value a newer server sends typechecks, and the known ones
 // complete. Answer and dataset warnings are both notices.
 export function loud(answer: Answer, dataset: Dataset): boolean {
@@ -114,21 +99,15 @@ export function loud(answer: Answer, dataset: Dataset): boolean {
   return notices.some((notice) => notice.severity === severe) || unseen === "closest_match";
 }
 
-// A recipe chains steps without I/O; a fetch runs it, and the analysis calls run one step.
-export async function analysed(client: Client, spec: Spec): Promise<number> {
-  const chain: Recipe = recipe(spec)
-    .growth({ by: "origin", window: [latestYear(-4), latestYear()] })
-    .rank({ by: "origin", limit: 10 });
-  const fastest: Dataset = await client.fetch(chain, { strict: true });
-  const top = await client.analysis.rank(fastest, { by: "origin", window: [2020, latestYear()] });
-  const share = await client.analysis.shareOf(top, { by: "origin" });
-  const newest = await client.fetch(top.ref, { latest: true });
+// A pin fixes the versions a dataset holds, and a dataset names what its totals left out.
+export async function pinned(client: Client, dataset: Dataset): Promise<number> {
+  const kept = await client.pin(dataset);
+  const newest = await client.fetch(kept.ref, { latest: true });
   const dropped: readonly LeftOutSeries[] = newest.leftOut;
-  const kept = await client.pin(await client.fetch(spec));
   const totals: readonly PartyTotalsLeftOut[] = kept.partyTotalsLeftOut;
   const series: readonly KeptSeries[] = totals.flatMap(({ keptIn }) => keptIn);
   const loud = new SeriesLeftOutWarning("series_left_out", "x").code === "series_left_out";
-  return dropped.length + totals.length + series.length + share.rowCount + (kept.pinned && loud ? 1 : 0);
+  return dropped.length + totals.length + series.length + (kept.pinned && loud ? 1 : 0);
 }
 
 // A member's spec is a Spec or a DerivedSpec; the guards narrow it, and only a Spec fetches.
@@ -149,35 +128,23 @@ export async function published(client: Client, dataset: Dataset): Promise<numbe
   });
   const kind: CardKind = chart.kind;
   const tile: Share = await client.share(chart, { latest: true });
-  const token: string | null = tile.writeToken;
   const stat = await client.cards.stat(dataset.ref, {
     year: latestYear(),
     compareTo: latestYear(-1),
     change: "percent",
   });
   const swapped = await client.share([stat], { latest: true, replace: tile });
-  const fixed = await client.snapshot(swapped.url, { writeToken: token ?? "" });
+  const fixed = await client.snapshot(swapped.url);
   const embedded: Served[] = [...(await client.history(fixed.embedUrl))];
   const served: readonly Served[] = await client.history(fixed);
   const shown: Dataset = await client.fetch(fixed, { slot: 1, asOf: "2026-10-28" });
   await client.unshare(fixed);
-  // A v2 card's create reply does not count its series, so both counts can be undefined.
-  const series: number = chart.series === undefined ? 0 : chart.series + (chart.seriesCut ?? 0);
-  const timed = await client.analysis.rank(shown, { by: "origin", timeout: 5_000, strict: true });
-  return (
-    served.length +
-    embedded.length +
-    kind.length +
-    shown.rowCount +
-    series +
-    timed.rowCount +
-    (chart.heldUntil?.getTime() ?? 0)
-  );
+  return served.length + embedded.length + kind.length + shown.rowCount;
 }
 
 // The mistakes a type check should catch, each of which fails to compile.
 export async function mistakes(client: Client, answer: Answer): Promise<void> {
-  const spec = answer.specs[0]!;
+  const spec = answer.datasets[0]!;
   // @ts-expect-error A misspelt option.
   await client.fetch(spec, { windw: "all" });
   // @ts-expect-error A layout the client does not have.
@@ -197,29 +164,15 @@ export async function mistakes(client: Client, answer: Answer): Promise<void> {
   console.log(dataset.rows);
   // @ts-expect-error A misspelt gap kind.
   for (const gap of answer.gaps) if (gap.kind === "nodata") console.log(gap);
-  // @ts-expect-error A node kind the resolver does not take.
-  await client.lookup.resolve(["Nigeria"], { kinds: ["countries"] });
   // @ts-expect-error An origin the StatVar list does not have.
   await client.lookup.statVars({ origin: "oecd" });
   // @ts-expect-error A StatVar list is not an array; its StatVars are its items.
   (await client.lookup.statVars()).map((item: unknown) => item);
   // @ts-expect-error A retry count as a string.
   new Client({ maxRetries: "3" });
-  // @ts-expect-error A Date where a node takes a YYYY-MM-DD date.
-  await client.lookup.node("country/NGA", { asOf: new Date() });
-  // @ts-expect-error An aggregation the operations do not name.
-  recipe(spec).aggregate({ how: "median" });
-  // @ts-expect-error A limit as a string.
-  recipe(spec).rank({ by: "origin", limit: "10" });
-  // @ts-expect-error A window of one year.
-  await client.analysis.growth(spec, { window: [2020] });
-  // @ts-expect-error A spec id where a recipe starts from a spec.
-  recipe("spec_123");
-  // @ts-expect-error A growth change in the stat card's word.
-  recipe(spec).growth({ window: [2020, 2024], change: "percent" });
-  // @ts-expect-error A stat card change in growth's word.
+  // @ts-expect-error A change the stat card does not have.
   await client.cards.stat(dataset, { change: "relative" });
-  // @ts-expect-error A dataset id, which a /v2 client fetches, takes the frame layout alone.
+  // @ts-expect-error A layout of an older client: a dataset takes the frame layout alone.
   await client.fetch("spec_123", { layout: "long" });
   // @ts-expect-error A share without latest.
   await client.share(await client.cards.source(dataset), {});

@@ -5,8 +5,8 @@ client the caller builds. `dfo.configure` sets the client they use.
 """
 
 from dfo._client.default import default_client
+from dfo._core.periods import Year
 from dfo._datasets.publication import Card, CardSelection, Source, StatChange
-from dfo._datasets.recipe import Year
 
 
 def line(
@@ -21,7 +21,7 @@ def line(
 
     Args:
         data: A Dataset, or a ref of one version. The card draws every series it
-            holds, so narrow it with `dfo.analysis.filter` first.
+            holds, unless `select` names some.
         window: The first and last years drawn, such as
             `(latest_year(-9), latest_year())`, which DFO settles each time the
             card is drawn; None draws every year.

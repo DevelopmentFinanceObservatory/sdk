@@ -125,16 +125,16 @@ export function firstLogged<T>(
 export const idTokenHeaders = (token = process.env["DFO_E2E_ID_TOKEN"]): Record<string, string> =>
   token ? { "X-Serverless-Authorization": `Bearer ${token}` } : {};
 
-/** A recorded reply the Python client's tests share, under python/tests/data/: the analysis
- *  runner's answers, derived manifests and frames, recorded once for both clients. */
+/** A fixture the Python client's tests share, under python/tests/data/. */
 const recordedUrl = (name: string): URL =>
   new URL(`../../python/tests/data/${name}`, import.meta.url);
 
 export const recordedJson = async <T = Record<string, unknown>>(name: string): Promise<T> =>
   JSON.parse(await readFile(recordedUrl(name), "utf8")) as T;
 
-export const recordedBytes = async (name: string): Promise<Uint8Array<ArrayBuffer>> =>
-  new Uint8Array(await readFile(recordedUrl(name)));
+/** A `/v2` reply the Python client's tests share, under python/tests/data-v2/. */
+export const recordedV2 = async (name: string): Promise<Record<string, unknown>> =>
+  JSON.parse(await readFile(recordedUrl(`../data-v2/${name}`), "utf8")) as Record<string, unknown>;
 
 /** `member`, asserted present and a member with a spec: a dataset or derived member, not a
  *  `/v2` version member. */

@@ -1,15 +1,13 @@
 """A `Dataset` from the facts of a `/v2` version and its Parquet file.
 
 A `/v2` version serves its facts (route 8 or route 10 of the `/v2` contract) and a
-Parquet file: the rows of the frame a `/api/v1` fetch with `layout="frame"` holds,
-one column per axis, with the names of their codes beside them, such as
-`financingProvider_label` and `unit_label`. The Dataset is the frame layout, so
+Parquet file: the rows of the pipeline frame, one column per axis, with the names
+of their codes beside them, such as `financingProvider_label` and `unit_label`. So
 `time_period` is text. Every column but `value`, and the two amounts of a share,
 is text, and `stat_var` has no `dcid:` prefix.
 
 `member_from_facts` reads the facts into the manifest members `build_dataset`
-reads, so a `/v2` Dataset is made by the code that makes a `/api/v1` one, and
-several versions stack into one Dataset as a `/api/v1` ref's members stack:
+reads:
 
 - the member's spec is the facts' `dataset`, with the facts' `sentence` and an
   empty definition, since the facts carry no definition;
@@ -31,11 +29,7 @@ from typing import Any
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import client_error
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, Spec
-from dfo._datasets.build import rendering_for
-from dfo._datasets.dataset import Dataset, FetchedMember, build_dataset
-
-# The Dataset's layout: the Parquet file has the rows of the pipeline frame.
-LAYOUT = "frame"
+from dfo._datasets.dataset import FetchedMember
 
 
 def dataset_id_of(facts: Mapping[str, Any]) -> object:
@@ -58,8 +52,8 @@ def _text(value: object) -> str | None:
 
 
 def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """The members of a v1 manifest that `build_dataset` reads, from a version's
-    facts: `citation`, `warnings`, `retention` and `coverage.rows`."""
+    """The manifest members `build_dataset` reads, from a version's facts:
+    `citation`, `warnings`, `retention` and `coverage.rows`."""
     sources = []
     for entry in _list(facts.get("citation")):
         cited = _object(entry)
@@ -129,62 +123,11 @@ def member_from_facts(
         )
     sentence = _text(facts.get("sentence")) or ""
     return FetchedMember(
-        parts=(),
         spec=Spec(dataset, {}, sentence or None),
         sentence=sentence,
         content_version=version,
         manifest=facts_manifest(facts),
         digest=digest,
         data=data,
-        rendering=rendering_for(LAYOUT, party_totals=True),
         fetched_at=fetched_at,
-        v2=True,
     )
-
-
-def dataset_from_versions(
-    members: Sequence[FetchedMember], *, caller: str = "dfo"
-) -> Dataset:
-    """The Dataset of one or more `/v2` versions, in the order given. Several
-    versions stack into one table whose first column, `part`, holds each
-    version's sentence, as the members of a `/api/v1` ref stack.
-
-    Raises:
-        ContractError: A Parquet breaks a rule `build_dataset` checks, or two
-            versions hold a column whose types cannot widen to one.
-    """
-    return build_dataset(
-        members,
-        layout=LAYOUT,
-        complete=True,
-        missing=(),
-        stale=False,
-        caller=caller,
-    )
-
-
-def dataset_from_facts(
-    facts: Mapping[str, Any],
-    data: bytes,
-    *,
-    digest: str,
-    fetched_at: datetime,
-    caller: str = "dfo",
-) -> Dataset:
-    """The Dataset of one `/v2` version: its facts and its Parquet file.
-
-    Args:
-        facts: The version's facts, as route 8 or route 10 served them.
-        data: The Parquet file's bytes, already checked against the
-            `sha256` the facts give them.
-        digest: The SHA-256 of `data`, `sha256:<hex>`.
-        fetched_at: When `data` left the server.
-        caller: The fetching client's hint name, `client` or `dfo`.
-
-    Raises:
-        ContractError: The facts' `id` is not a version id or their `dataset` not
-            a spec id (`contract_violation`); the Parquet breaks a rule
-            `build_dataset` checks.
-    """
-    member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
-    return dataset_from_versions([member], caller=caller)

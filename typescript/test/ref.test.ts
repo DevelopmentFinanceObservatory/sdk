@@ -2,14 +2,7 @@ import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
 import { describe, test } from "node:test";
 
-import {
-  DatasetRef,
-  FormatError,
-  isDatasetMember,
-  isDerived,
-  renderingFor,
-  renderingMatches,
-} from "../src/core/ref.ts";
+import { DatasetRef, FormatError, isDatasetMember, isDerived } from "../src/core/ref.ts";
 import { contractJson, specMember } from "./support.ts";
 
 type RefRecord = {
@@ -294,7 +287,6 @@ describe("a party-totals cut in a ref", () => {
     const plain = DatasetRef.fromJSON(JSON.stringify(ref));
     assert.equal(JSON.stringify(plain), JSON.stringify(ref));
     assert.ok(!("without_party_totals" in specMember(plain.members[0]).rendering));
-    assert.ok(!("without_party_totals" in renderingFor("long")));
 
     const cut = structuredClone(ref);
     const artifact = cut.members[0]!["artifact"] as { rendering: Record<string, unknown> };
@@ -302,35 +294,6 @@ describe("a party-totals cut in a ref", () => {
     const loaded = DatasetRef.fromJSON(JSON.stringify(cut));
     assert.equal(specMember(loaded.members[0]).rendering.without_party_totals, true);
     assert.equal(JSON.stringify(loaded), JSON.stringify(cut));
-  });
-
-  // The contract matches an artifact on format, bundle and frame layout only, so the cut flag
-  // on either side changes nothing and the layout still does.
-  test("matches an artifact whatever party totals either side leaves out", () => {
-    const plain = renderingFor("long");
-    const cut = renderingFor("long", true);
-    const served = { format: "parquet", bundle: false, layout: 4 };
-    // Each row gives a rendering, a manifest artifact's rendering object, and whether they match.
-    for (const [rendering, object, matches] of [
-      [plain, served, true],
-      [plain, { ...served, without_party_totals: true }, true],
-      [plain, { ...served, without_party_totals: false }, true],
-      [cut, served, true],
-      [cut, { ...served, without_party_totals: true }, true],
-      [cut, { ...served, layout: "frame", without_party_totals: true }, false],
-      [
-        renderingFor("frame", true),
-        { ...served, layout: "frame", without_party_totals: true },
-        true,
-      ],
-      [renderingFor("frame", true), { ...served, without_party_totals: true }, false],
-    ] as const) {
-      assert.equal(
-        renderingMatches(rendering, object),
-        matches,
-        JSON.stringify([rendering, object]),
-      );
-    }
   });
 });
 

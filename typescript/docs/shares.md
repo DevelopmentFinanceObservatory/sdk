@@ -4,30 +4,30 @@
 
 Cards and shares are public. Anyone with a share's link sees its page and can download the data behind each card from its data URLs, with no key. Share only data you would publish.
 
-The examples on this page form one program. Each block after the first continues it. The examples draw figures DFO computes, which are part of the legacy API, so they select it with `dataApi: "v1"`.
+A card or share belongs to the account key that made it, and only that key can change it or take it down. One made without a key has no owner, so it stays as it is. Set `DFO_API_KEY` before you publish something you want to change later.
+
+The examples on this page form one program. Each block after the first continues it.
 
 ## Make cards and publish a share
 
-A card draws one version of one dataset, every series it holds, so narrow the rows first. Make a line chart and a headline number of German aid per person in Kenya, then publish both:
+A card draws one version of one dataset, every series it holds unless `select` names some. Make a line chart and a headline number of German aid to Kenya, then publish both:
 
 ```text
-Card(line cmp_01M6292M9NTCMEE39WWMRRJXKZ, "German aid per person in Kenya", 1 series, draws ops_0fe63aa61ade066c970f174bf2392339 at ocv_129d9b2f36f398bb414c5f7a97230804)
-Card(stat cmp_01M6292MB9ZN8GGHMP87CHF20A, "Change since 2018", 1 series, draws ops_0fe63aa61ade066c970f174bf2392339 at ocv_129d9b2f36f398bb414c5f7a97230804)
-Share(live https://developmentfinance.org/s/7NHGA70g, 2 slots, revision 1)
-https://developmentfinance.org/s/7NHGA70g
-https://developmentfinance.org/embed/7NHGA70g
+Card(line comp_01KA1V6R0N8Y3T5W2Q9XHZ4M7D, "German aid to Kenya", draws spec_9228e0b343069b1ef9b7f8710c92b03f at cv_b92d94774702c7f05f2075d0b03dd756)
+Card(stat comp_01KA1V6S4B7C1E9G5J2KMN8P3R, "Change since 2018", draws spec_9228e0b343069b1ef9b7f8710c92b03f at cv_b92d94774702c7f05f2075d0b03dd756)
+Share(live https://developmentfinance.org/s/k3Qx8vTa, 2 slots, revision 1)
+https://developmentfinance.org/s/k3Qx8vTa
+https://developmentfinance.org/embed/k3Qx8vTa
 ```
 
 ```ts
 import { Client, latestYear } from "@developmentfinance/client";
 
-const client = new Client({ dataApi: "v1" });
+const client = new Client();
 const aid = await (await client.search("ODA from Germany to Kenya, 2018 to 2023")).fetch();
-const people = await (await client.search("Kenya population, 2018 to 2023")).fetch();
-const perPerson = await client.analysis.quotientOf(aid, people, { on: { destination: "place" } });
 
-const line = await client.cards.line(perPerson, { title: "German aid per person in Kenya" });
-const stat = await client.cards.stat(perPerson, {
+const line = await client.cards.line(aid, { title: "German aid to Kenya" });
+const stat = await client.cards.stat(aid, {
   year: 2023,
   compareTo: 2018,
   change: "percent",
@@ -42,96 +42,68 @@ console.log(share.url);
 console.log(share.embedUrl);
 ```
 
-Each card takes a slot, numbered from 1 in the order given. `share.url` is the page, `share.embedUrl` the same cards for an iframe, and `share.dataUrls` holds one download link per slot.
+Each card takes a slot, numbered from 1 in the order given. `share.url` is the page, `share.embedUrl` the same cards for an iframe, and `share.dataUrls` holds one CSV link per slot.
 
 `latest` has no default, because it decides what the link shows over time:
 
-- `latest: true` makes a live share. Each card follows new data. A card of a dataset fetched from a spec or a recipe draws the newest version each time DFO publishes one, and a window of `latestYear(...)` moves with it. A live share also takes new cards under the same link.
+- `latest: true` makes a live share. Each card draws the newest version of its dataset each time DFO publishes one, and a window of `latestYear(...)` moves with it. A live share also takes new cards under the same link.
 - `latest: false` makes a snapshot. Each card keeps the version it draws today, for good.
 
 Each caller has a daily allowance of cards. Once it is spent, `client.cards` raises `QuotaExceededError` (`allowance_exhausted`) with `retryAfterMs`, the milliseconds until it resets.
 
 `client.cards` has five kinds:
 
-| Method                                               | Draws                                                           |
-| ---------------------------------------------------- | --------------------------------------------------------------- |
-| `line(data, { window?, title? })`                    | One line per series over time                                   |
-| `bar(data, { window?, title? })`                     | Bars that compare the series' members or the years              |
-| `table(data, { window?, title? })`                   | Every series over the years                                     |
-| `stat(data, { year?, compareTo?, change?, title? })` | One value of a single series, with its change since `compareTo` |
-| `source(data)`                                       | The source, licence, dates, and citation of the data            |
+| Method                                                        | Draws                                                           |
+| ------------------------------------------------------------- | --------------------------------------------------------------- |
+| `line(data, { window?, title?, select? })`                    | One line per series over time                                   |
+| `bar(data, { window?, title?, select? })`                     | Bars that compare the series' members or the years              |
+| `table(data, { window?, title?, select? })`                   | Every series over the years                                     |
+| `stat(data, { year?, compareTo?, change?, title?, select? })` | One value of a single series, with its change since `compareTo` |
+| `source(data)`                                                | The source, licence, dates, and citation of the data            |
 
-`window` takes `[start, end]`, each a year or a `latestYear(offset)`. A stat card's `change: "difference"`, the default, is the shown value minus the earlier one, in the data's unit. `change: "percent"` is that difference as a percentage of the earlier value: 25 is a 25% rise. Without a title, DFO writes one from the data.
+`window` takes `[start, end]`, each a year or a `latestYear(offset)`. `select` maps frame columns to the values the card draws, such as `{ financingRecipient: ["country/KEN"] }`. A stat card's `change: "difference"`, the default, is the shown value minus the earlier one, in the data's unit. `change: "percent"` is that difference as a percentage of the earlier value: 25 is a 25% rise. Without a title, DFO writes one from the data. A title holds at most 120 characters.
 
-## Keep the write token
-
-DFO gives a share's write token, `shw_…`, once, in the reply that makes the share. The client keeps it on the `Share` as `share.writeToken` and leaves it out of the text form. Changing or taking down the share later needs it, so store it beside the URL, on your server:
-
-```ts
-const stored = JSON.stringify({ url: share.url, writeToken: share.writeToken });
-```
-
-Anyone with the token can change the share or take it down. A lost token cannot be recovered, and the share stays up.
+To draw a ranking, a share or a growth rate, store the calculation as a dataset first, as [Compute a figure](compute.md#store-the-calculation-on-dfo) shows, and make a card of what `client.fetch` returns.
 
 ## Replace the cards of a live share
 
 `client.share(cards, { latest: true, replace: share })` puts new cards on a live share under the same URLs, and raises its revision:
 
 ```text
-Share(live https://developmentfinance.org/s/7NHGA70g, 2 slots, revision 2)
+Share(live https://developmentfinance.org/s/k3Qx8vTa, 2 slots, revision 2)
 ```
 
+<!-- docs-check: skip: needs the key that made the share -->
+
 ```ts
-const recent = await client.cards.table(perPerson, {
+const recent = await client.cards.table(aid, {
   window: [latestYear(-2), latestYear()],
-  title: "German aid per person in Kenya, last three years",
+  title: "German aid to Kenya, last three years",
 });
 share = await client.share([recent, stat], { latest: true, replace: share });
 console.log(String(share));
 ```
 
-A `Share` carries its token. In a later request, pass the URL and the stored token:
-
-```ts
-const saved = JSON.parse(stored) as { url: `${string}/s/${string}`; writeToken: string };
-share = await client.share([recent, stat], {
-  latest: true,
-  replace: saved.url,
-  writeToken: saved.writeToken,
-});
-```
-
-`replace` takes a `Share` or the URL of its page or embed. A snapshot cannot be replaced. `replace` with `latest: false` raises `InvalidRequestError` before any request, and DFO refuses a snapshot's URL with `share_not_replaceable`. A replace with fewer cards leaves the later slots empty. Their data URLs answer not found, and `client.fetch(share, { slot: n })` of an empty slot rejects with `NotFoundError`.
+`replace` takes a `Share` or the URL of its page or embed, so a later request needs the URL and the same key. A snapshot cannot be replaced. `replace` with `latest: false` raises `InvalidRequestError` before any request, and a snapshot's URL raises `share_not_replaceable` before anything is written. A replace with fewer cards leaves the later slots empty. Their data URLs answer not found, and `client.fetch(share, { slot: n })` of an empty slot rejects with an error.
 
 ## Fix a live share as a snapshot
 
 `client.snapshot(share)` turns a live share into a snapshot under the same URLs. Each slot keeps the version it shows now:
 
 ```text
-Share(snapshot https://developmentfinance.org/s/7NHGA70g, 2 slots, revision 4)
+Share(snapshot https://developmentfinance.org/s/k3Qx8vTa, 2 slots, revision 3)
 ```
+
+<!-- docs-check: skip: needs the key that made the share -->
 
 ```ts
 share = await client.snapshot(share);
 console.log(String(share));
 ```
 
-It sends the share's own token, or the one passed as `writeToken`.
-
 ## Get what a share showed on a date
 
 `client.fetch(share)` returns the dataset a slot shows now, `client.history(share)` lists what each slot has served, and `client.fetch(share, { asOf })` returns what a slot showed on a past date. Pass `slot` when the share has more than one:
-
-```text
-<Dataset Computed by DFO: quotient_of.
-  Source: OECD DAC2A; World Development Indicators
-  Derived: quotient_of by financingRecipient, from 2 readings
-  Shown by: share 7NHGA70g, slot 1 "German aid per person in Kenya, last three years", on 28 October 2026
-  Version: ocv_129d9b2f36f398bb414c5f7a97230804 (exact), pinned
-  Rows: 6, time_period as text, such as "2022" or "2021/2022"
-  Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>
-Served(slot 1 cmp_01M6291ENV6KNJHFWJHWNR7JD9 from 28 Oct 2026: ops_0fe63aa61ade066c970f174bf2392339 at ocv_129d9b2f36f398bb414c5f7a97230804 · fetchable)
-```
 
 ```ts
 const shown = await client.fetch(share, { slot: 1 });
@@ -142,50 +114,62 @@ for (const served of await client.history(share)) console.log(String(served));
 const today = await client.fetch(share.url, { slot: 1, asOf: new Date() });
 ```
 
-`asOf` takes a `Date` or an ISO string. A date string such as `"2026-10-28"` reads as the last millisecond of that day in UTC. The fetch returns the version the slot first served on or before that moment, and raises `InvalidRequestError` when the slot served nothing by then. Without `asOf`, it returns the version the slot shows now. The text form's `Shown by` line names the share, the slot, the card's title, and the day.
+`asOf` takes a `Date` or an ISO string. A date string such as `"2026-10-28"` reads as the last millisecond of that day in UTC. The fetch returns the version the slot first served on or before that moment, and raises `InvalidRequestError` when the slot served nothing by then. Without `asOf`, it returns the version the slot shows now. The text form's `Shown by` line names the share, the slot, the card's title, and the day. `client.shownFrame(share, { slot: 1 })` returns the dataset id and version alone, as a `ShownFrame`, and downloads nothing.
 
-`client.history(share)` lists every version each slot served, newest first, as `Served` entries, and needs no token. A slot's entry appears once the share serves it, when a page, an embed, or a fetch first reads the slot. An entry marked `fetchable` can still be fetched. Each version a share serves is pinned, so it stays fetchable while the share is up. When a replace leaves a slot without a card, `history` adds an entry for that slot with `cardId`, `cardRevision`, `specId`, and `contentVersion` all `null`, and `client.fetch(share, { slot: n, asOf })` throws `NotFoundError` for a moment after it, until a later replace fills the slot.
+`client.history(share)` lists every version each slot served, newest first, as `Served` entries, and needs no key. An entry marked `fetchable` can still be fetched. When a replace leaves a slot without a card, `history` adds an entry for that slot with `cardId`, `cardRevision`, `specId`, and `contentVersion` all `null`, until a later replace fills the slot.
 
-A share fetch reads the frame layout, and refuses the options that narrow a spec, `partyTotals`, `latest: true`, and any other layout, before any request.
+A share fetch refuses the options that narrow a dataset, `partyTotals`, and `latest: true` before any request.
 
 ## Take a share down
 
-`client.unshare(share)` takes the link down. Pass a URL with its stored token:
+`client.unshare(share)` takes the link down, and withdraws the copies of cards the share made for its page when it is given the `Share`:
+
+<!-- docs-check: skip: needs the key that made the share -->
 
 ```ts
-await client.unshare(saved.url, { writeToken: saved.writeToken });
+await client.unshare(share);
 ```
 
-Taking a share down again with its token succeeds, so a retry after a lost reply is safe. After that, `client.history` and `client.fetch` of the share raise `NotFoundError`.
+A URL takes down the page alone. Taking a share down again succeeds, so a retry after a lost reply is safe. After that, `client.history` and `client.fetch` of the share raise `NotFoundError`. [How cards and shares are stored](../README.md#how-cards-and-shares-are-stored) covers the copies.
+
+## Keep or cite a version
+
+`client.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text and permanent URL. It needs an account key. `client.keep(data)` stores the version in an unpublished source card and returns the card:
+
+<!-- docs-check: skip: needs an account key -->
+
+```ts
+const citation = await client.cite(aid);
+console.log(citation.text);
+console.log(citation.url);
+```
 
 ## Shares from CI
 
-A site that shows DFO cards can refresh them from a CI job. Make the share once by hand, as above, and keep its URL and write token for the job. The job then replaces the cards on each data refresh, and every link the page has published keeps working.
+A site that shows DFO cards can refresh them from a CI job. Make the share once by hand, as above, and give the job its URL and the key that made it. The job then replaces the cards on each data refresh, and every link the page has published keeps working.
 
-- Store `share.writeToken` as a CI secret, beside the share's URL and a DFO key. Anyone with the token can change the share or take it down, so keep it out of public repositories.
+- Store the key as a CI secret. Anyone with it can change the share or take it down.
 - Run the replace in its own job, triggered by a data refresh or a schedule. A site build runs on every push, and each run would otherwise publish to DFO.
-- Pass `replace` with the stored URL and token, so the job puts new cards on the live share under the same URLs.
+- Pass `replace` with the stored URL, so the job puts new cards on the live share under the same URLs.
 
-<!-- docs-check: skip: needs a key and a live share's write token -->
+<!-- docs-check: skip: needs a key and a live share -->
 
 ```ts
 import { Client } from "@developmentfinance/client";
 
-const client = new Client({ dataApi: "v1" });
+// Reads DFO_API_KEY, the key that made the share.
+const client = new Client();
 const aid = await (await client.search("ODA from Germany to Kenya, 2018 to 2023")).fetch();
-const people = await (await client.search("Kenya population, 2018 to 2023")).fetch();
-const perPerson = await client.analysis.quotientOf(aid, people, { on: { destination: "place" } });
-const line = await client.cards.line(perPerson, { title: "German aid per person in Kenya" });
+const line = await client.cards.line(aid, { title: "German aid to Kenya" });
 
 const share = await client.share([line], {
   latest: true,
   replace: process.env["SHARE_URL"] as `${string}/s/${string}`,
-  writeToken: process.env["SHARE_WRITE_TOKEN"] as string,
 });
 console.log(String(share));
 ```
 
-Two daily allowances apply. Each new share counts against the share allowance, and each card against the card allowance. A replace makes no new share, and each card it makes still counts against the card allowance, so a job that rebuilds many cards can reach it. `QuotaExceededError` (`allowance_exhausted`) carries `retryAfterMs`, the milliseconds until it resets.
+A replace makes no new share, and each card it makes counts against the card allowance, so a job that rebuilds many cards can reach it. `QuotaExceededError` (`allowance_exhausted`) carries `retryAfterMs`, the milliseconds until it resets.
 
 A pipeline that reads data needs no share. [Use DFO in a data pipeline](pipelines.md) covers refs, links, and offline tests.
 
@@ -195,55 +179,62 @@ A pipeline that reads data needs no share. [Use DFO in a data pipeline](pipeline
 
 Each method returns a `Promise<Card>`.
 
-| Method   | Signature                                            |
-| -------- | ---------------------------------------------------- |
-| `line`   | `line(data, { window?, title? })`                    |
-| `bar`    | `bar(data, { window?, title? })`                     |
-| `table`  | `table(data, { window?, title? })`                   |
-| `stat`   | `stat(data, { year?, compareTo?, change?, title? })` |
-| `source` | `source(data)`                                       |
+| Method   | Signature                                                     |
+| -------- | ------------------------------------------------------------- |
+| `line`   | `line(data, { window?, title?, select? })`                    |
+| `bar`    | `bar(data, { window?, title?, select? })`                     |
+| `table`  | `table(data, { window?, title?, select? })`                   |
+| `stat`   | `stat(data, { year?, compareTo?, change?, title?, select? })` |
+| `source` | `source(data)`                                                |
 
-`data` takes a `Dataset` or a `DatasetRef` of one version, a dataset version or a derived one. These raise `InvalidRequestError` (`invalid_argument`) before any request: a spec, a recipe, or a string, which you fetch first; a dataset of several members; a dataset with no rows; `compareTo` without `year`; and `change` without `compareTo`. `change` takes `"difference"` or `"percent"` (`StatChange`).
+`data` takes a `Dataset` or a `DatasetRef` of one version. These raise `InvalidRequestError` (`invalid_argument`) before any request: a spec or a string, which you fetch first; a dataset of several members; a dataset with no rows; `compareTo` without `year`; and `change` without `compareTo`. `change` takes `"difference"` or `"percent"` (`StatChange`).
 
 ### `Card`
 
-`id` (`cmp_…`), `revision`, `kind` (`line`, `bar`, `table`, `stat`, or `source`), `ref`, the version it draws, `title`, `heldUntil`, `pinned`, `series`, and `seriesCut`.
+`id` (`comp_…`), `revision`, `kind` (`line`, `bar`, `table`, `stat`, or `source`), `ref`, the version it draws, and `title`, null for a source card.
 
 ### `client.share`
 
-`client.share(cards, { latest, replace?, writeToken? })` returns `Promise<Share>`. `cards` takes a `Card` or an array of them. `replace` takes a live `Share` or its URL, and needs `latest: true`. `writeToken` goes with `replace` only, and wins over the `Share`'s own.
+`client.share(cards, { latest, replace? })` returns `Promise<Share>`. `cards` takes a `Card` or an array of 1 to 24. `replace` takes a live `Share` or its URL, and needs `latest: true`.
 
-### `client.snapshot`, `client.unshare`, `client.history`
+### `client.snapshot`, `client.unshare`, `client.history`, `client.shownFrame`
 
-- `client.snapshot(share, { writeToken? })` returns `Promise<Share>`.
-- `client.unshare(share, { writeToken? })` returns `Promise<void>`.
+- `client.snapshot(share)` returns `Promise<Share>`.
+- `client.unshare(share)` returns `Promise<void>`.
 - `client.history(share)` returns `Promise<readonly Served[]>`.
+- `client.shownFrame(share, { slot?, asOf? })` returns `Promise<ShownFrame>`.
 
-Each takes a `Share` or the URL of its page or embed, as `https://developmentfinance.org/s/7NHGA70g`. A bare share id raises `InvalidRequestError`. `snapshot` and `unshare` send `writeToken`, else the `Share`'s own token.
+Each takes a `Share` or the URL of its page or embed, as `https://developmentfinance.org/s/k3Qx8vTa`.
+
+### `client.keep`, `client.cite`
+
+- `client.keep(data)` returns `Promise<Card>`.
+- `client.cite(data)` returns `Promise<ComponentCitation>`, with `text` and `url`.
 
 ### `Share`
 
-`id`, `url`, `embedUrl`, `dataUrls`, one per slot, `revision`, `latest`, true for a live share, and `writeToken`, left out of the text form.
+`id` (`comp_…`), `url`, `embedUrl`, `dataUrls`, a CSV link per slot that shows a card, `revision`, and `latest`, true for a live share.
 
 ### `Served`
 
-An entry of `client.history`: `slot`, `cardId`, `cardRevision`, `specId`, `contentVersion`, all `null` for a slot left without a card, `firstServed`, a `Date`, `pinned`, `heldUntil`, and `fetchable`.
+An entry of `client.history`: `slot`, `cardId`, `cardRevision`, `specId`, `contentVersion`, all `null` for a slot left without a card, `firstServed`, a `Date`, and `fetchable`.
 
 ### Fetching a share
 
-`client.fetch(share, { asOf?, slot?, strict?, timeout?, signal?, onProgress? })` with a `Share` or its URL. `slot` counts from 1 and may be left out for a share of one slot.
+`client.fetch(share, { asOf?, slot?, strict?, timeout?, signal? })` with a `Share` or its URL. `slot` counts from 1 and may be left out for a share of one slot.
 
 ### Errors
 
-| Code                    | Class                   | Raised when                                                            |
-| ----------------------- | ----------------------- | ---------------------------------------------------------------------- |
-| `write_token_required`  | `InvalidRequestError`   | A change to a share carried no token                                   |
-| `write_token_invalid`   | `PermissionDeniedError` | The token is not the share's                                           |
-| `share_not_replaceable` | `InvalidRequestError`   | `replace` names a snapshot                                             |
-| `allowance_exhausted`   | `QuotaExceededError`    | The day's share allowance is spent; `retryAfterMs` says when it resets |
-| `not_found`             | `NotFoundError`         | No share has that id, or it was taken down                             |
+| Code                    | Class                 | Raised when                                                      |
+| ----------------------- | --------------------- | ---------------------------------------------------------------- |
+| `share_not_replaceable` | `InvalidRequestError` | `replace` names a snapshot                                       |
+| `allowance_exhausted`   | `QuotaExceededError`  | The day's allowance is spent; `retryAfterMs` says when it resets |
+| `not_found`             | `NotFoundError`       | No share has that id                                             |
+| `component_withdrawn`   | `NotFoundError`       | The share was taken down                                         |
+
+A change to a share another key made raises `PermissionDeniedError`.
 
 ## Next
 
-- [Compute a figure on DFO](compute.md) makes the derived results cards draw.
-- [Use it in a web app](web-apps.md) keeps the write token on your server.
+- [Compute a figure](compute.md) makes the rankings, shares and growth rates a card can draw.
+- [Use it in a web app](web-apps.md) keeps the key on your server.

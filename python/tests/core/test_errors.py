@@ -102,9 +102,6 @@ def _under_success(code: str) -> DfoError | None:
 BUILDERS: dict[str, Callable[[str], DfoError | None]] = {
     "constructor": lambda code: DfoError("refused", code=code, retryable=True),
     "problem_error": _refused,
-    "problem_error-fallback": lambda code: problem_error(
-        503, None, reason="", origin=ORIGIN, fallback_code=code
-    ),
     "success_problem": _under_success,
     "v2_error": lambda code: v2_error(_refused(code)),
     "job_problem": lambda code: _job_problem(
@@ -204,7 +201,7 @@ def test_an_error_pickles_with_its_fields() -> None:
 
 
 def test_a_version_not_pinned_error_pickles_with_its_held_until() -> None:
-    error = _errors.client_error(_codes.VERSION_NOT_PINNED, "Pin it first.")
+    error = VersionNotPinnedError("Pin it first.", code="version_not_pinned")
     error.held_until = date(2026, 12, 17)
     copy = pickle.loads(pickle.dumps(error))
     assert (type(copy), copy.code, copy.held_until) == (
@@ -366,7 +363,7 @@ _ERROR_CLASSES = {
 }
 
 
-def test_the_map_and_codes_hold_exactly_the_contract_client_codes() -> None:
+def test_the_map_holds_the_contract_client_codes_and_each_constant_is_its_row() -> None:
     by_status = [row["code"] for row in _CLIENT_ROWS if row["class"] == "by_status"]
     assert by_status == [REFUSAL_WITHOUT_CODE]
     assert {
@@ -380,8 +377,15 @@ def test_the_map_and_codes_hold_exactly_the_contract_client_codes() -> None:
     } == {
         row["code"].upper(): (row["code"], row["class"], row["retryable"])
         for row in _CLIENT_ROWS
-        if row["class"] != "by_status" and row["class"] not in _REASON_CLASSES
+        if row["code"].upper() in _CLIENT_CODES
     }
+    # The codes of a fetch this client does not make.
+    assert {
+        row["code"]
+        for row in _CLIENT_ROWS
+        if row["class"] not in {"by_status", *_REASON_CLASSES}
+        and row["code"].upper() not in _CLIENT_CODES
+    } == {"match_unresolved", "version_not_pinned", "version_unavailable"}
 
 
 @pytest.mark.parametrize(
@@ -435,23 +439,12 @@ def test_the_package_builds_errors() -> None:
 # value the client built itself, or a refusal the Python data model defines as a
 # `TypeError`.
 _BUILTIN_RAISES = {
-    # `main` prints it and exits 1.
-    ("_client/cli.py", "_cache_clear"),
     # Callers raise `FormatError` or `ContractError` in its place.
     ("_core/json_text.py", "_no_constant"),
     ("_core/json_text.py", "loads"),
     ("_core/json_text.py", "jcs_text"),
     ("_core/json_text.py", "_jcs_number"),
     ("_core/json_text.py", "_utf16"),
-    # `cache_path` raises `InvalidRequestError` in its place.
-    ("_config/paths.py", "_explicit_root"),
-    # The cache skips an id that is not a server id; a download checks its digest
-    # before it is stored.
-    ("_datasets/cache.py", "file_entry"),
-    ("_datasets/cache.py", "manifest_entry"),
-    ("_datasets/cache.py", "put_bytes"),
-    # A fetch records an aware time, and `put_bytes` passes on the naive refusal.
-    ("_datasets/cache.py", "fetch_time_text"),
     # Members and row counts the client assembled itself.
     ("_datasets/dataset.py", "__post_init__"),
     ("_datasets/dataset.py", "build_dataset"),
@@ -524,7 +517,7 @@ def test_every_client_raise_names_a_contract_code() -> None:
     assert problems == []
 
 
-def test_every_contract_client_code_is_raised() -> None:
+def test_every_client_code_constant_is_raised() -> None:
     used = {
         _constant(call) for _, callee, call in _raises() if callee == "client_error"
     }
@@ -600,19 +593,31 @@ _OWN_WARNING_BUILDERS = frozenset(
 _BUILDERS = frozenset({"_core/errors.py", "_core/codes.py"})
 
 
-def test_the_map_and_codes_hold_exactly_the_contract_warning_codes() -> None:
+def test_the_map_holds_the_contract_warning_codes_and_each_constant_is_its_row() -> (
+    None
+):
     assert {row["code"]: row["class"] for row in _WARNING_ROWS} == WARNING_CODES
     assert {
         name: (code.code, code.warning_class.__name__)
         for name, code in _WARNING_CODES.items()
-    } == {row["code"].upper(): (row["code"], row["class"]) for row in _WARNING_ROWS}
+    } == {
+        row["code"].upper(): (row["code"], row["class"])
+        for row in _WARNING_ROWS
+        if row["code"].upper() in _WARNING_CODES
+    }
+    # The codes of warnings this client has no call for.
+    assert {row["code"].upper() for row in _WARNING_ROWS} - set(_WARNING_CODES) == {
+        "REF_DIGEST_CHANGED",
+        "SERIES_LEFT_OUT",
+    }
 
 
 def test_every_client_warning_names_a_contract_code() -> None:
     """A warning of the client's own takes its code and class from one row.
 
     Only `client_warning` builds one, from a `WarningCode` in `dfo._core.codes`, so
-    no warning can carry a code `warning-codes.json` lacks, and every row is used.
+    no warning can carry a code `warning-codes.json` lacks, and every constant is
+    used.
     """
     problems = []
     used = set()

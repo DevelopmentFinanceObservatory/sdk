@@ -40,4 +40,3 @@ export {
   SeriesLeftOutWarning,
 } from "./core/warnings.ts";
 export type { WarningHandler } from "./core/warnings.ts";
-export type { Alternative, ProblemIssue } from "./wire.ts";
