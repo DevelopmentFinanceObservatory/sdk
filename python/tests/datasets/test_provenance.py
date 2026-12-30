@@ -33,6 +33,7 @@ def _validator() -> jsonschema.Draft202012Validator:
             "provenance.schema.json",
             "dataset-ref.schema.json",
             "saved-file.schema.json",
+            "actions.schema.json",
         )
     ]
     # The gap kinds these datasets hold, which the schema refers to elsewhere.

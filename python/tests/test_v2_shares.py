@@ -317,16 +317,6 @@ async def test_a_lost_reply_leaves_one_page_and_a_second_share_makes_another() -
     assert server.pages == [first.id, second.id]
 
 
-@pytest.mark.off_contract(
-    "the pinned contract predates share_code",
-    paths=(
-        "POST /v2/components",
-        "GET /v2/components/*",
-        "PATCH /v2/components/*",
-        "DELETE /v2/components/*",
-        "POST /v2/components/*/fix",
-    ),
-)
 async def test_a_page_with_a_code_is_addressed_and_taken_by_it() -> None:
     server = PageServer()
     server.coded = True

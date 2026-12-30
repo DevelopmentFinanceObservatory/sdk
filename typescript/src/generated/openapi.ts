@@ -186,7 +186,7 @@ export interface paths {
     };
     /**
      * Job state, progress, result or problem
-     * @description The one named GET write. A job read re-dispatches a job whose dispatch was lost or whose lease lapsed. A succeeded job's result names the exact version, and every continuation reads that version, never sending the version request again. A failed job's problem depends on who reads it. For a build stopped at its starting caller's queue cap, that caller reads 429 rate_limited and any other reader reads 503 capacity_exhausted. Without Prefer wait, a credential that does not resolve reads as another reader, and the read answers the job. An X-API-Key header or a repeated Authorization header answers 400 request_invalid on every read, with or without a wait.
+     * @description The one named GET write. A job read re-dispatches a job whose dispatch was lost or whose lease lapsed. A succeeded job's result names the exact version, and every continuation reads that version, never sending the version request again. A failed job's problem depends on who reads it. For a build stopped at its starting caller's queue cap, that caller reads 429 rate_limited and any other reader reads 503 capacity_exhausted. Without Prefer wait, a bearer token that does not resolve reads as another reader, and the read answers the job. An API key that is not valid or cannot be checked answers 401 or 503, and two different credentials or a repeated header answer 400 request_invalid, on every read, with or without a wait.
      */
     get: operations["getJob"];
     put?: never;
@@ -281,14 +281,14 @@ export interface paths {
     };
     /**
      * A component drawn on its data
-     * @description A v1 component or share id answers 308 to the component mapped from it. A page mapped from a live v1 share follows the share's revisions. When a takedown withdraws an item, the item stays withdrawn on the page until the share's next revision, even after the share's v1 slot moves to a version that was not taken down.
+     * @description A v1 component or share id answers 308 to the component mapped from it, and a page's share_code to the page. A page mapped from a live v1 share follows the share's revisions. When a takedown withdraws an item, the item stays withdrawn on the page until the share's next revision, even after the share's v1 slot moves to a version that was not taken down.
      */
     get: operations["getComponent"];
     put?: never;
     post?: never;
     /**
      * Withdraw
-     * @description The owner withdraws a component with If-Match, which is compared by its stored-state part only, so a takedown never draws the component and never waits for the graph. A component whose drawing is unavailable is withdrawn with the validator its read's problem returns. Withdrawing a citation leaves its version permanent. The answer is the component as stored, with withdrawn true. The same request sent again within 24 hours, with the same If-Match, answers it again, and any other DELETE of a withdrawn component answers 410 component_withdrawn. A 503 withdraws nothing, except where the outcome of the commit is unknown. The request deadline can cut the commit, or a connection can be lost before it is confirmed. Such a request answers an error, and the component may be withdrawn. Either way the same request is safe to send again.
+     * @description The owner withdraws a component with If-Match, which is compared by its stored-state part only, so a takedown never draws the component and never waits for the graph. A component whose drawing is unavailable is withdrawn with the validator its read's problem returns. Withdrawing a page also withdraws the components that the request which made the page made for its items, inline or as a copy. One that another owner has, or that another page still shows, in any revision, stays, and so does a component that the page names by its id. Withdrawing a citation leaves its version permanent. The answer is the component as stored, with withdrawn true. The same request sent again within 24 hours, with the same If-Match, answers it again, and any other DELETE of a withdrawn component answers 410 component_withdrawn. A 503 withdraws nothing, except where the outcome of the commit is unknown. The request deadline can cut the commit, or a connection can be lost before it is confirmed. Such a request answers an error, and the component may be withdrawn. Either way the same request is safe to send again.
      */
     delete: operations["withdrawComponent"];
     options?: never;
@@ -2770,6 +2770,8 @@ export interface components {
       layout?: components["schemas"]["ComponentLayoutCard"][];
       /** @description On every page and on no other kind. true when an item recorded in this revision of the page has no fixed revision, so the page can show a change made after its own revision. An item that is a page at a fixed revision also counts when an item recorded in that revision has none, at any depth. Notes count, and so do withdrawn and unpublished items. false when every item has a fixed revision, and on an empty page. The value of a revision never changes. A fix with require_snapshot true succeeds only when the page it saves reads false. */
       live?: boolean;
+      /** @description The short code of a page's address on the website, /s/{share_code} and /embed/{share_code}. It never changes. A page made from a v1 share has the id of that share. Absent on every other kind, on a page stored before pages had codes, while a change to the v1 share has not reached the page made from it, and where that share shows a note, title or view set on a card, a text card, a card stored by its values, or a theme, none of which a page holds. The address of a page without it has the id of the page. */
+      share_code?: string;
       revisions: {
         revision: number;
         /** Format: date-time */
@@ -3426,6 +3428,8 @@ export interface components {
       layout?: components["schemas"]["ComponentLayoutCard"][];
       /** @description On every page and on no other kind. true when an item recorded in this revision of the page has no fixed revision, so the page can show a change made after its own revision. An item that is a page at a fixed revision also counts when an item recorded in that revision has none, at any depth. Notes count, and so do withdrawn and unpublished items. false when every item has a fixed revision, and on an empty page. The value of a revision never changes. A fix with require_snapshot true succeeds only when the page it saves reads false. */
       live?: boolean;
+      /** @description The short code of a page's address on the website, /s/{share_code} and /embed/{share_code}. It never changes. A page made from a v1 share has the id of that share. Absent on every other kind, on a page stored before pages had codes, while a change to the v1 share has not reached the page made from it, and where that share shows a note, title or view set on a card, a text card, a card stored by its values, or a theme, none of which a page holds. The address of a page without it has the id of the page. */
+      share_code?: string;
       revisions: {
         revision: number;
         /** Format: date-time */

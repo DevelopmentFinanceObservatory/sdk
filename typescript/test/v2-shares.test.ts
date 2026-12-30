@@ -186,7 +186,7 @@ class PageServer {
       return unreadable(
         new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
       );
-    return this.coded ? offContract("the pinned contract predates share_code", answer) : answer;
+    return answer;
   }
 
   #create(key: string, sent: Body): Response {

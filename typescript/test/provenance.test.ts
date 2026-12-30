@@ -33,6 +33,7 @@ async function validator(): Promise<(value: unknown) => boolean> {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   ajv.addSchema(await contractJson<object>("dataset-ref.schema.json"));
   const schema = await contractJson<{ $id: string }>("provenance.schema.json");
+  ajv.addSchema(await contractJson<object>("actions.schema.json"));
   ajv.addSchema({
     $id: new URL("scenario.schema.json", schema.$id).href,
     $defs: { gap_kind: { enum: [...GAP_KINDS, "unknown"] } },
