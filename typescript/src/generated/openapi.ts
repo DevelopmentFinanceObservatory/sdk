@@ -50,7 +50,7 @@ export interface paths {
     put?: never;
     /**
      * Interpret a question or parts, or describe a dataset
-     * @description The one entry point for a model call. No question text travels in a URL. The body is a question, parts, or a base. Only a question body takes route. A base returns a one-part answer that describes the dataset. It makes no model call, reserves no spend, and is metered as read-heavy, like the options of a dataset. Accept text/event-stream asks for the stream. A base whose definition the engine refuses outright answers 200 with one unsupported part whose refusal has the engine's code, such as requested_option_unavailable. A derived base cannot be described and answers 200 with one unsupported part whose refusal is description_unavailable. A part that names a quarantined dataset id is an unsupported part whose refusal is identity_quarantined, so no event names the id. A base at either identity version, with or without party_totals, is described.
+     * @description The one entry point for a model call. No question text travels in a URL. The body is a question, parts, or a base. Only a question body takes route. A base returns a one-part answer that describes the dataset. It makes no model call, reserves no spend, and is metered as read-heavy, like the options of a dataset. Accept text/event-stream asks for the stream. A base whose definition the engine refuses outright answers 200 with one unsupported part whose refusal has the engine's code, such as requested_option_unavailable. A derived base cannot be described, nor can an identity version 1 base whose shape names a variable, and each answers 200 with one unsupported part whose refusal is description_unavailable. A part that names a quarantined dataset id is an unsupported part whose refusal is identity_quarantined, so no event names the id. A base at either identity version, with or without party_totals, is described.
      */
     post: operations["resolveQuestion"];
     delete?: never;
@@ -69,7 +69,7 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Store a definition, apply an edit, derive, or import a version 1 definition
+     * Store a definition, apply an edit, or derive
      * @description An edit whose set shape has another measure than the base's answers 422 edit_changes_shape at /set/shape. An edit of a base stored without a family, as a restore may store one, whose edited definition the taxonomy has families for answers 422 edit_changes_shape at /base, naming the families, since an edit sets no family; post the edited definition with one. A definition of a measure observed at places that names no role holds every place its data covers, and a derive over it has the column place. Where the full list of places is too large or cannot be read, its version holds the countries with data alone and says so in a coverage_below_scope warning. A definition of a flow that names its provider or its recipient and says nothing of the other holds the rows of every one, published group totals such as DAC countries among them. A derive reads those rows without the group totals, as from a definition that opens the party with party_totals left_out, and no step can name the party. That holds where the definition opens the other party with party_totals kept too, since party_totals speaks of the parties in open_roles alone. A step that does answers 422 derive_step_invalid, with a next that stores the input with the party opened, unless its definition names a variable, which opens no party. open_roles takes provider and recipient. Any other role there, place included, and a null provenance facet answer 422 requested_option_unavailable at the member, since no version of the definition could build; leave place out, and give a code column, such as crsPurpose, a line for each code by an aggregate step over the dataset, or by binding it to a set of codes. A derive over a stored definition with either answers the same at the input. A derive step its input's lines rule out answers 422 derive_step_invalid at its member, with the reason as cause. A rank's period is one year (latest, the default, {"latest":-2} or 2020), {"last":3}, a span such as {"from":2015,"to":"latest"}, whose two bounds are both stated, or all. Over several years it ranks each line by one value, which operation makes of them, sum by default, mean, max or min. operation goes with a period of several years alone, and beside a period of one year, which latest is and a rank with no period reads, it answers 400 request_invalid at operation. With per_period true it ranks each of the years apart and takes no operation. Its limit is 1 to 1000 or all, and 10 by default. Its values are the amounts, and with output position, which takes per_period true and limit all, each line's position in its year. A rank with those two and no output answers 400 request_invalid at limit. partition_by names the columns to rank within, one or a list, and leaves out a key column of the input to rank. An aggregate gives one row for each year, and with period all one row for all years, a sum or a mean labelled with the years it covers and a max or a min with the year it comes from. Its by may then be an empty list, for one figure. An aggregate whose input is a definition may name in by, plain or at a level, a code column the definition leaves out, when every variable of its datasets has a code in that column and the codes do not overlap, as crsPurpose does. It may name a column bound to one code too, whose lines are then that code and the codes below it. A level above a bound code answers 422 rollup_not_summable, unless the definition binds the code at that level as well. Its lines add up to the total without the column, and a code nobody listed has a line of its own. Any other step that names such a column answers 422 derive_step_invalid, with the edit in its detail; it reads that aggregate instead. A line for a code is what was reported under that code alone, so 112 leaves out what stands under 11220. The latest year of the steps over such an aggregate is counted over its totals, without the column, since a code with no figure in a year has no amount, and so is that of the steps over a stored calculation that holds the aggregate. The steps over any other stored calculation, such as a filter or a rank, count their latest year over its own rows, so it can be another year than the same steps give in one derive. A quotient, share, difference or sum of two amounts of money needs one currency, the same prices, one base year and one deflator on both sides, and its build answers 422 derive_step_invalid with cause cross_frame_unit_mismatch where they differ or are not known, unless both sides are the same series in the same unit, or series that one publisher keeps in one currency at one base year, such as exports and GDP in the World Development Indicators. Amounts in local currency also need one place on both sides, so pair them by place, and no step puts those of several places into one figure or ranks them together, which answers cause unit_heterogeneous. A stored calculation is served as it was built, and these rules and the prices in unit_label apply from its next build. A definition with several statistical variables is read as their sum by every step but a filter, and one whose variables are of two measures, such as gross and net, answers 422 derive_step_invalid at the build, naming both. A filter on value keeps them apart, so a step over it that takes one variable refuses it. A step reads one code of a column whose codes overlap, such as dac2aAidType, from each dataset. A rank or an aggregate that makes one value of several years is served whatever the share of years its members have, and the version's date_coverage_partial warning states how many years it asks for and names the members with fewer. To aggregate some of the years, add a filter step on period before it. An aggregate that adds rows together and has a value in under half of the combinations of its members, and of its years where it keeps them apart, answers 422 derive_step_invalid with cause coverage_insufficient. Codes are not counted, since a member with nothing under a code is no gap. An aggregate adds rows together unless its input has one member of each column its by leaves out, and one year where it keeps no years. With allow_sparse true it is served at any share. An aggregate whose operation is sum takes leave_out, a list of up to 8 entries, each a column of its input and up to 100 values, and adds up without the members they name. A member goes with every member the data place inside it, so a party goes with its bodies, a code with the codes below it, and a group with its members as each version is built. The definition keeps the names, and a rebuild leaves out what its version did. A column the input lacks answers 422 derive_step_invalid at leave_out, and so does a code whose id the column's code list lacks, with cause left_out_member_absent. A build answers it with cause left_out_member_absent where a name has no row of its own in what the step adds up, left_out_group_without_members where it is a group whose members are not known, left_out_member_held where a row that stays may include its amounts, and stat_var_unresolved where no row is left. A rank is served at any share with or without allow_sparse. A combinations_missing warning states how many of the combinations have a value where such an aggregate, or a rank with per_period true, has under half. A filter compares period with a year, latest or {"latest":-4}, counted from the one latest period of the derive, which resolved_periods states. Members of a step that contradict one another answer 400 request_invalid at the member. The output of a growth, and of a rank or an aggregate that makes one value of several years, has one value a line for all of them, through any filter. A rank over it takes only period latest; any other answers 422 derive_step_invalid with cause derived_input_unusable at the rank's period, and a growth over it answers it at the growth's input. Positions are no amounts, so a rank, a share, a relative growth, or an aggregate or compare whose operation is sum over them answers 422 derive_step_invalid with cause derived_input_ordinal at the side that has them, and a growth by difference is allowed. The by of a share, compare or join is the columns it matches its two sides on, at most 8, stated as a column, a list of columns both sides call by the same name, or a map from each column of input to the column of of with the same members, such as {"recipient":"place"}. The rows name each column as input does, and every step also matches on period, which by does not name. A by that repeats a column of either side or names period answers 400 request_invalid at by. A column a side lacks answers 422 derive_step_invalid at by, with cause share_of_key_unknown for a share, whose of answers it at of unless by is a map, and role_ambiguous for a compare or a join. A compare matches every key column of both sides. It needs no by where both have the same key columns, and a by that says the same is stored as none; one that leaves a key column out answers 422 derive_step_invalid with cause role_ambiguous. Members of one side with no match on the other are left out of the rows, and the version's members_left_out warning of kind unmatched names and counts them. Members both sides have, in no common period, are left out too, under kind period_unmatched, and members a quotient would divide by zero in every period under kind zero_denominator. Whatever else a step leaves out unasked the same warning names, under the kinds of x-warning-codes, such as single periods one side lacks, members of a growth with no value in its first or last year or no change to state, and members of a rank with no value in its period. A period that runs backwards once the latest period is known fails the build with derive_step_invalid and cause period_ends_before_it_starts. A share by columns has a match, which the stored step states. keyed divides each line by the line of the total, the input or step of names, with the same members of those columns, and pooled divides every line by the sum of the total's lines. A total that sums places of several levels, such as countries beside regions, fails the build with derive_step_invalid and cause place_levels_mixed; a filter step on place that keeps members of one level settles it. Places of a level the graph does not state count as mixed. A step whose figures surely count the same amounts twice fails the build with derive_step_invalid too. The cause is series_counted_twice where it adds two series of which one includes some of the other, such as total and long-term debt; stock_added_over_years where it adds the years of an amount of money at one date, such as a debt; and share_part_outside where it divides a part by a total that has none of it, or that lies inside it. pointer names the step, and params the inputs and the series. Where it is not certain, the version is stored with an amounts_overlap warning, and so is a rebuild that gives a stored version again. A share by a map is keyed, and match pooled beside one answers 400 request_invalid at match. A share by a column or a list posted with no match is keyed where each column is a key column of the total. It is pooled where every column of the total is a column of the share's input outside by, or where the total is a single line and the input has one member of each column of by. Any other total leaves two readings, such as a total with some of the columns, one member of a column or the same column under another name, and answers 422 derive_step_invalid with cause share_of_key_unknown at the share's of until the share states its match. A share posted with match keyed over a total that lacks the column answers the same. A fixed input whose version is withdrawn answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, at the input's version, /derive/inputs/{name}/version or /inputs/{name}/version.
      */
     post: operations["postDataset"];
@@ -430,7 +430,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -440,6 +440,7 @@ export interface components {
             | "file_redirects"
             | "component_writes"
             | "cite"
+            | "call"
           )
         | (string & {});
       rows_estimated?: number;
@@ -553,7 +554,7 @@ export interface components {
       entity_axes?: components["schemas"]["EntityAxis"][];
       licence?: components["schemas"]["Licence"];
       /**
-       * @description The part names one dataset. A warning may withhold its data (observations_withdrawn or withdrawal_check_failed), and the part then states no figure. (enum property replaced by openapi-typescript)
+       * @description The part names one dataset. It can differ from what the question asked, such as other years, and departures lists the differences. A warning may withhold its data (observations_withdrawn or withdrawal_check_failed), and the part then states no figure. (enum property replaced by openapi-typescript)
        * @enum {string}
        */
       status: "definite";
@@ -824,6 +825,14 @@ export interface components {
         /** @description The years between from and to with no data, in order, empty when there are none. A year in which a monthly or quarterly series has any period with data is no gap. Absent only when gaps_known is false, where some years between from and to may have no data. */
         gap_years?: number[];
       };
+      /** @description How many members of each side the question left open hold data in each of up to three calendar years, newest first, so that a latest answer can say what the years beside its own cover. A newest year with far fewer providers than the one before it may still be reported. A year counts the members the part's variables have at its places, also one with no data in the years the part names, and a year beside the part's own in which the dataset has any other member there, or may have one, is left out. Where the question names a unit or a method, the dataset is its data in them. A member whose rows a unit conversion leaves out in a year, for want of a price deflator or a currency of its own, does not count there. Each year is counted as entity_axes counts members, without the group totals a source publishes beside them. A side with nothing but totals in a year counts the totals. For a part that names years they end at the newest of those with data. A year with no known member is left out, so no count is 0, and so is one in which a unit conversion has no exchange rate for a member or the preview found other data than the coverage the counts are read from. The list is absent where the question names every side, where the measure has none, where the check of its places did not finish, where a table of a combined dataset has members that are not known, where the question names a unit or a method of a combined dataset, where the effect of a unit conversion on the rows is not known, where the part's figures are withheld, and on a version. */
+      recent_years?: {
+        year: number;
+        /** @description The providers with data in the year. Absent where the question names them, and where none is known in the year. */
+        providers?: number;
+        /** @description The recipients with data in the year. Absent where the question names them, and where none is known in the year. */
+        recipients?: number;
+      }[];
     };
     Candidate: {
       dataset: components["schemas"]["DatasetRef"];
@@ -877,6 +886,7 @@ export interface components {
       /** @description Of a derived version, the names of its inputs that carry this caution, which it passes on. The step and input in params are then names in the definition of that input. Absent where the caution is of the version's own build. */
       inputs?: string[];
     } & (unknown &
+      unknown &
       unknown &
       unknown &
       unknown &
@@ -974,7 +984,7 @@ export interface components {
       years?: [number, number][];
       /** @description On a unit option, the years in which the dataset has rows and the conversion tables have no exchange rate the option reads, as closed spans of first and last year. The edit then also sets the window to years. Absent when every such year has its rates, as at current prices in the currency the rows are in, which reads none. */
       years_without_rate?: [number, number][];
-      /** @description The measure the option would serve when it differs from the part's. */
+      /** @description What sets the figures of the option apart from the part's: the measure where it is another, and on a source, what of a provider's aid it counts where that is not what the part counts, such as bilateral flows only. */
       about?: string;
       /** @description Codes for how its numbers differ beyond the measure, such as overlapping_reporters or concept_narrower. For the source the part serves these codes are also its warnings. */
       caveats?: string[];
@@ -1012,15 +1022,15 @@ export interface components {
       | unknown
       | unknown
       | unknown;
-    /** @description The base's whole on one axis, the same figure with every other choice of the base kept. The provider axis widens to the option that counts every stream the base counts, and a flow side (donor, recipient) to its published total or its members summed. option names an option the axis offers as its whole or in its place, and its absence the whole the axis declares. A whole the base does not have answers 422 requested_option_unavailable or conflicting_requested_options with a cause, such as part_is_whole, whole_ambiguous, not_a_whole, part_outside_whole, option_not_covered, option_not_applicable, coverage_unknown, axis_absent or whole_moves_<axis>, and as alternatives an edit for each whole the base has in its place. */
+    /** @description The base's whole on one axis, the same figure with every other choice of the base kept. flow_scope widens to the option that counts every stream the base counts, such as bilateral and multilateral aid together, for the donors the base has. A flow side (donor, recipient) widens to its published total or its members summed, so donor is the axis for every provider. option names an option the axis offers as its whole or in its place, and its absence the whole the axis declares. A whole the base does not have answers 422 requested_option_unavailable or conflicting_requested_options with a cause, such as part_is_whole, whole_ambiguous, not_a_whole, part_outside_whole, option_not_covered, option_not_applicable, coverage_unknown, axis_absent or whole_moves_<axis>, and as alternatives an edit for each whole the base has in its place. */
     EditWhole: {
-      axis: ("provider" | "donor" | "recipient") | (string & {});
-      /** @description An option on axis, such as provider:inclusive or donor:members. */
+      axis: ("flow_scope" | "donor" | "recipient") | (string & {});
+      /** @description An option on axis, such as provider:inclusive on flow_scope or donor:members on donor. */
       option?: string;
     };
-    /** @description The whole an edit with whole minted, on the response of POST /v2/datasets only. kind is option for a provider option counting every stream the base counts, published_total for a side's published total, and sum_of_members for a side left open and summed over its members. rebind is the side option a provider whole takes beside option, such as DAC2a's total ODA to all recipients, absent where no side moves. */
+    /** @description The whole an edit with whole minted, on the response of POST /v2/datasets only. kind is option for a flow_scope option counting every stream the base counts, published_total for a side's published total, and sum_of_members for a side left open and summed over its members. rebind is the side option a flow_scope whole takes beside option, such as DAC2a's total ODA to all recipients, absent where no side moves. */
     DatasetWhole: {
-      axis: ("provider" | "donor" | "recipient") | (string & {});
+      axis: ("flow_scope" | "donor" | "recipient") | (string & {});
       kind: ("option" | "published_total" | "sum_of_members") | (string & {});
       option: components["schemas"]["LabelledOption"];
       rebind?: components["schemas"]["LabelledOption"];
@@ -1189,7 +1199,9 @@ export interface components {
     Dataset: {
       id: components["schemas"]["SpecId"];
       kind: ("base" | "derived") | (string & {});
-      /** @description The title of the latest version of a base dataset. A derived dataset has none here, and each of its versions states its own sentence. */
+      /** @description The title of the latest version of a base dataset. A derived dataset has none here, and each of its versions states its own title. */
+      title?: string;
+      /** @description The sentence of the latest version of a base dataset. A derived dataset has none here, and each of its versions states its own sentence. */
       sentence?: string;
       definition?: components["schemas"]["StoredDefinitionV2"];
       as_input?: components["schemas"]["DatasetAsInput"];
@@ -1568,7 +1580,10 @@ export interface components {
       by: "value";
       /** Order */
       order?: ("asc" | "desc") | (string & {});
-      /** Limit */
+      /**
+       * Limit
+       * @description Lines that tie with the last one are kept above it.
+       */
       limit?: number | "all";
       /** Period */
       period?:
@@ -1623,451 +1638,10 @@ export interface components {
     };
     StoredDefinitionV2:
       components["schemas"]["DefinitionBase"] | components["schemas"]["StoredDerivedV2"];
-    /**
-     * BaseIdentity
-     * @description The spec1 identity-core projection document for one Spec: exactly what
-     *     gets hashed to produce its spec_id, serialised once and echoed back
-     *     verbatim -- never re-derived by a second, parallel implementation.
-     *
-     *     Every Spec carries one, on `Spec.definition.identity` (see
-     *     `SpecDefinition`). A dataset_resubmit identity entry posts a prior Spec's own
-     *     `definition.identity` byte-for-byte as its edited `identity`. Directional
-     *     entities live directly in `identity.entities.origin` and
-     *     `identity.entities.destination`. StatVar members are graph state, derived from the
-     *     identity, and no member here.
-     *
-     *     The document is hashed whole. `"spec_"` plus the first 32 hex digits of
-     *     the SHA-256 of its RFC 8785 serialisation, with null members omitted, is
-     *     the Spec's spec_id.
-     */
-    DefinitionV1: {
-      /**
-       * Identity Version
-       * @description the identity domain separator this Spec was hashed under
-       * @default spec1
-       * @constant
-       */
-      identity_version?: "spec1";
-      /**
-       * Shape
-       * @description the shape this Spec was hashed under
-       */
-      shape:
-        | components["schemas"]["DefinitionV1_IdentityShapeSchema"]
-        | components["schemas"]["DefinitionV1_IdentityShapePin"];
-      /**
-       * Slots
-       * @description the what/how slots that feed identity -- where/when/source are excluded. A what/how property the identity leaves out is one no member it serves asserts: an identity over a family with no total carries only the slots the request binds or opens, or its one breakdown, so a member asserting any other is excluded
-       */
-      slots: components["schemas"]["DefinitionV1_IdentitySlot"][];
-      /**
-       * Entities
-       * @description the bound entities, keyed by role (observationAbout/origin/destination); {} when none were bound -- always present, never omitted. A role that appears carries at least one dcid: the identity core refuses a role with zero members, so an empty list must not be expressible here
-       */
-      entities?: {
-        [key: string]: string[];
-      };
-      /**
-       * Requested Window
-       * @description the requested date window this Spec was hashed under; always present -- {"kind": "all"} means no date was requested at all
-       */
-      requested_window:
-        | components["schemas"]["DefinitionV1_IdentityWindowAll"]
-        | components["schemas"]["DefinitionV1_IdentityWindowLatest"]
-        | components["schemas"]["DefinitionV1_IdentityWindowRange"];
-      /**
-       * Facets
-       * @description sparse facet bindings (provenance/measurementMethod/unit); omitted entirely when no facet axis is bound, never an empty object. A facet axis that appears is bound -- value, set, or (unit axis only) the request or national-currency form -- never unbound: the identity core refuses an unbound facet binding state, since a sparse map omits what is not bound rather than carrying it as unbound
-       */
-      facets?: {
-        [key: string]:
-          | components["schemas"]["DefinitionV1_IdentityBindingValue"]
-          | components["schemas"]["DefinitionV1_IdentityBindingSet"]
-          | components["schemas"]["DefinitionV1_IdentityFacetValueRequest"]
-          | components["schemas"]["DefinitionV1_IdentityFacetValueAbsent"]
-          | components["schemas"]["DefinitionV1_IdentityFacetValueNationalCurrency"];
-      } | null;
-      /**
-       * Open Roles
-       * @description the flow axes asked for member by member (every creditor, every donor), sorted and de-duplicated; omitted when none is. A role absent from both entities and open_roles asks for the total over that role. An open role is never also an entities key, and a pinned shape (kind='stat_var') carries none
-       */
-      open_roles?: components["schemas"]["DefinitionV1_RoleAxis"][] | null;
-    };
-    DefinitionV1_HeldKind: ("partial" | "projected") | (string & {});
-    /**
-     * IdentityBindingExact
-     * @description A single bound dcid, denoting that code alone -- never its subtree,
-     *     even where the code is a hierarchical (non-leaf) code (see
-     *     `docs/identity-v1.md` in `spec-kit` for the denotation rule: `value`
-     *     denotes a hierarchical code's whole subtree, `exact` denotes the code
-     *     alone). Slot-only: `_build_facet_binding` refuses `exact` on a facet.
-     *     No engine `Binding` arm maps onto this state and no minting site
-     *     produces it -- see `IdentityBinding`'s own docstring.
-     */
-    DefinitionV1_IdentityBindingExact: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      state: "exact";
-      /**
-       * Ref
-       * @description the bound dcid, denoting that code alone
-       */
-      ref: string;
-    };
-    /**
-     * IdentityBindingSet
-     * @description A bound dcid set, in the identity core's own binding wire shape.
-     */
-    DefinitionV1_IdentityBindingSet: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      state: "set";
-      /**
-       * Refs
-       * @description the bound dcids (dfo_spec_kit sorts and de-duplicates)
-       */
-      refs: string[];
-    };
-    /**
-     * IdentityBindingUnbound
-     * @description An unbound slot/facet binding.
-     */
-    DefinitionV1_IdentityBindingUnbound: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      state: "unbound";
-    };
-    /**
-     * IdentityBindingValue
-     * @description A single bound dcid, in the identity core's own binding wire shape.
-     */
-    DefinitionV1_IdentityBindingValue: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      state: "value";
-      /**
-       * Ref
-       * @description the bound dcid
-       */
-      ref: string;
-    };
-    /**
-     * IdentityCurrencyRole
-     * @description The role-shaped form of a unit request's `currency`: the currency of
-     *     the entity bound to this spec role, resolved per row. Field-for-field mirror
-     *     of the identity core's own `_CURRENCY_ROLE_KEYS`/`_CURRENCY_ROLES`
-     *     (`dfo_spec_kit.identity`'s `_build_currency`, the object arm).
-     */
-    DefinitionV1_IdentityCurrencyRole: {
-      /**
-       * Role
-       * @description the entity role whose bound entity's currency this request means
-       */
-      role: ("observationAbout" | "origin" | "destination") | (string & {});
-    };
-    /**
-     * IdentityFacetValueAbsent
-     * @description A measurementMethod or unit facet bound to no declared value:
-     *     `{"state": "value", "ref": null}` asks for the facets that declare no value
-     *     on the axis, the ones Data Commons serves without that member. An unbound
-     *     axis admits every facet; this binding admits only those without a value.
-     *     Mirrors the identity core's null facet ref (`docs/identity-v1.md` in
-     *     `spec-kit`). `ref` serialises as `null` even under `exclude_none`, since
-     *     the identity core refuses a value binding with neither `ref` nor `request`.
-     */
-    DefinitionV1_IdentityFacetValueAbsent: {
-      /**
-       * State
-       * @default value
-       * @constant
-       */
-      state?: "value";
-      /**
-       * Ref
-       * @description null: the facet declares no value on this axis
-       */
-      ref: null;
-    };
-    /**
-     * IdentityFacetValueNationalCurrency
-     * @description A unit-axis facet bound to each entity's own currency: at each entity bound to
-     *     `national_currency.role`, the facets whose unit is the one currency the graph's
-     *     `nationalCurrencyOf` names for that entity, served as published and never converted.
-     *     The conversion request naming the same role (`IdentityFacetValueRequest` with an
-     *     `IdentityCurrencyRole` currency) converts each row instead, and mints a different id.
-     *     Mirrors the identity core's national-currency binding (`docs/identity-v1.md` in
-     *     `spec-kit`).
-     */
-    DefinitionV1_IdentityFacetValueNationalCurrency: {
-      /**
-       * State
-       * @default value
-       * @constant
-       */
-      state?: "value";
-      /** @description the entity role whose bound entity's own currency the facets carry */
-      national_currency: components["schemas"]["DefinitionV1_IdentityCurrencyRole"];
-    };
-    /**
-     * IdentityFacetValueRequest
-     * @description A unit-axis facet bound via the request form: "serve whatever facet
-     *     honours this completed currency/prices/base_year request" rather than a
-     *     literal graph ref. `state` reuses the value-state spelling since this is
-     *     still a single-valued binding to the identity core -- `request` is what
-     *     distinguishes it from `IdentityBindingValue`'s `ref` form (see
-     *     `_facet_binding_tag`, this union's discriminator).
-     */
-    DefinitionV1_IdentityFacetValueRequest: {
-      /**
-       * State
-       * @default value
-       * @constant
-       */
-      state?: "value";
-      /** @description the completed unit-conversion request */
-      request: components["schemas"]["DefinitionV1_IdentityUnitRequest"];
-    };
-    /**
-     * IdentityShapeDenominatorRef
-     * @description The described arm's `measurement_denominator`, resolved to a dcid.
-     */
-    DefinitionV1_IdentityShapeDenominatorRef: {
-      /**
-       * Ref
-       * @description the resolved denominator StatVar's dcid
-       */
-      ref: string;
-    };
-    /**
-     * IdentityShapeDenominatorUnresolved
-     * @description The described arm's `measurement_denominator`, present on the graph but
-     *     never resolved to a dcid (e.g. a dcid-less ProvisionalNode) -- distinct
-     *     from the member being absent entirely, which means no denominator arc
-     *     exists at all.
-     */
-    DefinitionV1_IdentityShapeDenominatorUnresolved: {
-      /**
-       * Unresolved
-       * @description always the literal true -- the arc exists but names no dcid
-       * @default true
-       * @constant
-       */
-      unresolved?: true;
-    };
-    /**
-     * IdentityShapePin
-     * @description The pinned-ask arm of the identity core's `shape` union
-     *     (`kind: "stat_var"`): a single StatVar dcid, minted by Datasets'
-     *     statvar_set. See `BaseIdentity`'s cross-member validator -- when this arm
-     *     is chosen, `slots` must be empty.
-     */
-    DefinitionV1_IdentityShapePin: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      kind: "stat_var";
-      /**
-       * Id
-       * @description the pinned StatVar's dcid
-       */
-      id: string;
-    };
-    /**
-     * IdentityShapeSchema
-     * @description The described-ask arm of the identity core's `shape` union
-     *     (`kind: "statvar_schema"`): up to five sparse schema members mapping 1:1
-     *     onto Search's FiveTuple (see `engine.shape.identity_shape_for`, the
-     *     adapter that builds this from a ShapeDraft's or a grounded wire Shape's
-     *     five-tuple dcids). Minted by Search for every standard and family shape.
-     *
-     *     Every member is optional and sparse -- an absent member contributes no
-     *     bytes, the same sparse rule the facets map follows -- but an arm
-     *     describing nothing is invalid: at least one member must be present (see
-     *     `_at_least_one_schema_member`).
-     */
-    DefinitionV1_IdentityShapeSchema: {
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      kind: "statvar_schema";
-      /**
-       * Population Type
-       * @description the graph populationType dcid
-       */
-      population_type?: string | null;
-      /**
-       * Measured Property
-       * @description the graph measuredProperty dcid
-       */
-      measured_property?: string | null;
-      /**
-       * Stat Type
-       * @description the graph statType dcid, e.g. measuredValue
-       */
-      stat_type?: string | null;
-      /**
-       * Measurement Qualifier
-       * @description the graph measurementQualifier dcid, present only when the measured property is qualified
-       */
-      measurement_qualifier?: string | null;
-      /**
-       * Measurement Denominator
-       * @description the graph measurementDenominator, present only on a ratio or per-capita measure: {'ref': dcid} when resolved, {'unresolved': true} when the arc exists but names no dcid
-       */
-      measurement_denominator?:
-        | (
-            | components["schemas"]["DefinitionV1_IdentityShapeDenominatorRef"]
-            | components["schemas"]["DefinitionV1_IdentityShapeDenominatorUnresolved"]
-          )
-        | null;
-    };
-    /**
-     * IdentitySlot
-     * @description One what/how slot's identity contribution: property dcid + binding state.
-     *
-     *     Never a where/when/source slot: `where` is carried by entity roles instead,
-     *     `when` is carried by `requested_window` instead, and `source` is carried by
-     *     `facets.provenance` instead -- all three would otherwise hash resolved
-     *     graph state rather than what was actually asked. Every IdentitySlot here
-     *     carries a real constraint property by construction of the shape grammar.
-     */
-    DefinitionV1_IdentitySlot: {
-      /**
-       * Property
-       * @description the constraint property dcid
-       */
-      property: string;
-      /**
-       * Binding
-       * @description this slot's bound state
-       */
-      binding:
-        | components["schemas"]["DefinitionV1_IdentityBindingValue"]
-        | components["schemas"]["DefinitionV1_IdentityBindingSet"]
-        | components["schemas"]["DefinitionV1_IdentityBindingUnbound"]
-        | components["schemas"]["DefinitionV1_IdentityBindingExact"];
-    };
-    /**
-     * IdentityUnitRequest
-     * @description A completed unit-conversion request, in the identity core's own wire
-     *     shape (`dfo_spec_kit.identity`'s `_build_unit_request`) -- legal only
-     *     inside a unit-axis facet binding's `request` member
-     *     (`IdentityFacetValueRequest`; see `BaseIdentity`'s model validator, which
-     *     refuses this form on any other axis).
-     *
-     *     Field-for-field mirror of the identity core's own `_UNIT_REQUEST_KEYS`
-     *     schema: `currency` is upper-case ISO 4217 or a role object naming
-     *     the spec role whose bound entity's currency to use (see
-     *     `IdentityCurrency`; the identity core NFC-normalises a string spelling
-     *     but does not case-fold, so a lower-case currency refuses here rather
-     *     than silently normalising to a different meaning at hash time), `prices`
-     *     is current (nominal) or constant (real, anchored to
-     *     `base_year`), and `base_year` is present exactly when `prices=="constant"`
-     *     -- both directions enforced below, matching the identity core's own
-     *     `invalid_unit_request` pair of checks. `base_year` is `StrictInt`,
-     *     matching `_require_integral_number`'s own exclusion of `bool` (a Python
-     *     `int` subclass) and of numeric strings -- a lax `int` field would coerce
-     *     JSON `true` to `1` and `"2023"` to `2023`, hashing a malformed request
-     *     under an unintended base year instead of refusing it. Under simultaneous
-     *     violations
-     *     (e.g. a lower-case currency together with a missing base_year) the two
-     *     layers can report a different invariant first: this model's per-field
-     *     `currency` pattern validates ahead of `_base_year_matches_prices` (a
-     *     `mode="after"` validator, which never runs once a field has already
-     *     failed), while the identity core checks `prices`-vs-`base_year` before
-     *     the currency regex. Same HTTP status/code either way -- message content
-     *     only.
-     */
-    DefinitionV1_IdentityUnitRequest: {
-      /**
-       * Currency
-       * @description the requested currency, upper-case ISO 4217 (e.g. 'USD'), or a role object
-       */
-      currency: string | components["schemas"]["DefinitionV1_IdentityCurrencyRole"];
-      /**
-       * Prices
-       * @description 'current' (nominal) prices, or 'constant' (real, base_year-anchored) prices
-       */
-      prices: ("current" | "constant") | (string & {});
-      /**
-       * Base Year
-       * @description required exactly when prices=='constant'; absent when prices=='current'
-       */
-      base_year?: number | null;
-    };
-    /**
-     * IdentityWindowAll
-     * @description No date signal was requested at all.
-     */
-    DefinitionV1_IdentityWindowAll: {
-      /**
-       * Include
-       * @description the held-back years this window serves: "partial" for a source's partly reported period, "projected" for projected rows; absent serves neither
-       */
-      include?: components["schemas"]["DefinitionV1_HeldKind"][] | null;
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      kind: "all";
-    };
-    /**
-     * IdentityWindowLatest
-     * @description An explicit latest-ask: re-resolve to whatever year is CURRENTLY latest.
-     */
-    DefinitionV1_IdentityWindowLatest: {
-      /**
-       * Include
-       * @description the held-back years this window serves: "partial" for a source's partly reported period, "projected" for projected rows; absent serves neither
-       */
-      include?: components["schemas"]["DefinitionV1_HeldKind"][] | null;
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      kind: "latest";
-    };
-    /**
-     * IdentityWindowRange
-     * @description A concrete requested date range; at least one bound is always present.
-     */
-    DefinitionV1_IdentityWindowRange: {
-      /**
-       * Include
-       * @description the held-back years this window serves: "partial" for a source's partly reported period, "projected" for projected rows; absent serves neither
-       */
-      include?: components["schemas"]["DefinitionV1_HeldKind"][] | null;
-      /**
-       * @description discriminator enum property added by openapi-typescript
-       * @enum {string}
-       */
-      kind: "range";
-      /**
-       * Start Year
-       * @description absent means open-ended start
-       */
-      start_year?: number | null;
-      /**
-       * End Year
-       * @description absent means open-ended end
-       */
-      end_year?: number | null;
-    };
-    DefinitionV1_RoleAxis: ("origin" | "destination") | (string & {});
     /** @description The set of an edit. roles and facets merge by key, so a named role or facet axis is replaced whole and every other one stays. window, unit and open_roles are replaced whole. null inside facets is a binding, as in a definition. Removal is clear, beside set. A set shape whose measure differs from the base's refuses 422 edit_changes_shape; its slots may change. slots merges into the base shape's slots by property and keeps the measure, and goes without shape. */
     DefinitionSet: {
       shape?: components["schemas"]["DefinitionBase"]["shape"];
-      /** @description Constraint slots to bind, by property id, each to one code, which takes in its descendants. A named slot is replaced whole and every other slot stays. A slot bound to anything but one code answers 400 request_invalid at /set/slots, and so do a base whose shape names a variable and an edit that also sets shape. A code that is no code of the slot's code system answers 422 requested_option_unavailable at /set/slots/<property>. Each constraint-slot item of GET /v2/datasets/{id}/options carries the edit that sets its code here. */
+      /** @description Constraint slots to bind, by property id, each to one code, which takes in its descendants. A named slot is replaced whole and every other slot stays. A slot bound to anything but one code answers 400 request_invalid at /set/slots, and so do a base whose shape names a variable and an edit that also sets shape. A code that is no code of the slot's code system answers 422 requested_option_unavailable at /set/slots/<property>, as one in the slots of a definition's shape does at /definition/shape/slots/<property> and one in those of set.shape at /set/shape/slots/<property>, where a code the base already binds on that slot is accepted. Each constraint-slot item of GET /v2/datasets/{id}/options carries the edit that sets its code here. */
       slots?: {
         [key: string]: components["schemas"]["DefinitionBase_node"];
       };
@@ -2101,9 +1675,6 @@ export interface components {
       | components["schemas"]["Edit"]
       | {
           derive: components["schemas"]["DefinitionDerived"];
-        }
-      | {
-          import: components["schemas"]["DefinitionV1"];
         };
     /** @description One option of a dataset (GET /v2/datasets/{id}/options), split by kind. entity is a provider, recipient or place option, facet a source, unit or method option, slot a constraint slot's code, currency a currency the unit conversion converts to and base_year a base year it converts at. A kind the client does not know is an option it shows by id and label alone. */
     OptionItem:
@@ -2247,7 +1818,9 @@ export interface components {
       built_at: string;
       data_built_at?: components["schemas"]["DataBuiltAt"];
       release?: components["schemas"]["ReleaseId"];
-      /** @description What the version holds. Of a base version, its title. Of a derived version, what its last step does and to what, such as Ranked recipients by gross ODA, keeping the top 10. or, where the build chose the periods of a growth, the name of the result. The build of a derived version writes it once, and every read of the version gives the same. Absent where the build could not write it. */
+      /** @description A short name for the version, for a heading, a list or a file. It names the measure and the parties, and two versions can have the same one. Use sentence to tell versions apart. Of a derived version, what its last step does and to what, such as Ranked recipients by gross ODA, keeping the top 10. Absent where the build could not write it, and on a version built before versions had a title, whose sentence is its short name. */
+      title?: string;
+      /** @description What the version holds, complete enough that two datasets with different rows read differently. Of a base version, its title, the years, the unit, the sources, what of a provider's aid the figures count, and what the title leaves out, such as the members of a long list. Of a derived version, its last step with every choice it makes, the years, the unit, the steps before it and the sentence of each dataset it reads. The build writes it once, and every read of the version gives the same. Absent where the build could not write it. */
       sentence?: string;
       /** @description The SHA-256 of the canonical row bytes alone. It says whether the rows changed across versions and across a rebuild. Two derived versions with identical rows and different inputs have different ids and the same rows_sha256. */
       rows_sha256?: string;
@@ -2315,7 +1888,7 @@ export interface components {
       };
       /** @description Of a version of a definition with party_totals left_out, the entries it left out. Of a derived version, the group totals its inputs were read without, empty where there were none. */
       party_totals_left_out?: components["schemas"]["LabelledNode"][];
-      /** @description Of a derived version with a growth over a sum, the members that the sum adds in one of the two years compared and has no figure for in the other. One entry for each growth and each place or party the sum adds up. Two entries of one growth count the same rows, so their amounts do not add. Empty where every member has both years. Null where the members are not known, because the rows behind the sum do not tell them apart or cannot be read again. The sum can be a step, or a stored calculation that the growth reads. Absent where the version has no growth over a sum. */
+      /** @description Of a derived version with a growth over a sum, the members that the sum adds in one of the two years compared and has no figure for in the other. One entry for each growth and each place or party the sum adds up. Two entries of one growth count the same rows, so their amounts do not add. Empty where every member has both years. Null where the members are not known, because the rows behind the sum do not tell them apart or cannot be read again. The sum can be a step, or a stored calculation that the growth reads. Absent where the version has no growth over a sum. Where they alter a change enough to misread it, a one_year_members warning says so in words. */
       one_year_members?: components["schemas"]["OneYearMembers"][] | null;
       /** @description What relative periods resolved to. A derived dataset resolves them once for its whole tree by the rule half1, the newest period that at least half of the series of every input that a step with a relative period reads, directly or through the steps under it, hold, and every relative period of the tree counts from it. Two inputs that a step matches by columns are counted as pairs, each with the periods that both sides hold, so the period is one that at least half of the pairs have on both sides, also where one of the two inputs alone is read through a relative period and the other keeps its years. Where a definition or a filter lists 2 to 16 places or parties, the reader names them, and the rule is named1, the newest such period that every one of them has, where it is no more than 5 years older than the one half1 gives. Where half1 gives no period, or one more than 5 years older than the newest any of the named has, it is the newest that all of them with a value in those 5 years have, and the others are left out. A year without a row that counts as zero, in which another series of the input has a row, is one they have, and the rows of that year then state the zero. A longer list, or a role left open, is a group, for which half1 stands. Where no period meets the pairs or the names, the period is the one the rule gives without them, and left_out has the series that lack it. A rebuild resolves them the same way. A version whose tree has no relative period but a growth start the build chose states from alone. */
       resolved_periods?:
@@ -2531,7 +2104,7 @@ export interface components {
       status: string;
       done: boolean;
     };
-    /** @description The exact version the job built. Every continuation reads it (follow href), and nothing sends the version request again. A job that ends a rebuild returning another cv_ has requested, rows_changed and changed as the version request does. */
+    /** @description The exact version the job built. Every continuation reads it (follow href), and nothing sends the version request again. A job that ends a rebuild returning another cv_ has requested, rows_changed and changed as the version request does. files is empty once the version is withdrawn, and href then answers why. */
     JobResult: {
       /** @constant */
       kind: "version";
@@ -3327,6 +2900,35 @@ export interface components {
           };
         };
       };
+      /** @description What search holds, and questions to ask it. Left out where the deployment serves no search, or has no catalogue loaded. */
+      catalogue?: {
+        /** @description The published catalogue the counts and examples come from. */
+        version: string;
+        counts: {
+          /** @description The statistical variables search can serve. */
+          indicators: number;
+          datasets: number;
+          publishers: number;
+          /** @description The countries with data. */
+          countries: number;
+          /** @description The donors with aid data. A total of several donors is not counted. */
+          donors: number;
+          /** @description The recipients with aid data. A total of several recipients is not counted. */
+          recipients: number;
+          /** @description The first and last year with aid data. Left out when there is none. */
+          aid_years?: {
+            from: number;
+            to: number;
+          };
+        };
+        /** @description Questions that have an answer, each about one country. */
+        examples: {
+          /** @description The words to send to POST /v2/search/resolve. */
+          question: string;
+          /** @description The country the question is about. */
+          place: string;
+        }[];
+      };
       /** @description The operations deprecated now, each with its sunset. Empty when none is. */
       deprecations: {
         href: string;
@@ -3472,7 +3074,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -3482,6 +3084,7 @@ export interface components {
             | "file_redirects"
             | "component_writes"
             | "cite"
+            | "call"
           )
         | (string & {});
       rows_estimated?: number;
@@ -3540,7 +3143,9 @@ export interface components {
       built_at: string;
       data_built_at?: components["schemas"]["DataBuiltAt"];
       release?: components["schemas"]["ReleaseId"];
-      /** @description What the version holds. Of a base version, its title. Of a derived version, what its last step does and to what, such as Ranked recipients by gross ODA, keeping the top 10. or, where the build chose the periods of a growth, the name of the result. The build of a derived version writes it once, and every read of the version gives the same. Absent where the build could not write it. */
+      /** @description A short name for the version, for a heading, a list or a file. It names the measure and the parties, and two versions can have the same one. Use sentence to tell versions apart. Of a derived version, what its last step does and to what, such as Ranked recipients by gross ODA, keeping the top 10. Absent where the build could not write it, and on a version built before versions had a title, whose sentence is its short name. */
+      title?: string;
+      /** @description What the version holds, complete enough that two datasets with different rows read differently. Of a base version, its title, the years, the unit, the sources, what of a provider's aid the figures count, and what the title leaves out, such as the members of a long list. Of a derived version, its last step with every choice it makes, the years, the unit, the steps before it and the sentence of each dataset it reads. The build writes it once, and every read of the version gives the same. Absent where the build could not write it. */
       sentence?: string;
       /** @description The SHA-256 of the canonical row bytes alone. It says whether the rows changed across versions and across a rebuild. Two derived versions with identical rows and different inputs have different ids and the same rows_sha256. */
       rows_sha256?: string;
@@ -3608,7 +3213,7 @@ export interface components {
       };
       /** @description Of a version of a definition with party_totals left_out, the entries it left out. Of a derived version, the group totals its inputs were read without, empty where there were none. */
       party_totals_left_out?: components["schemas"]["LabelledNode"][];
-      /** @description Of a derived version with a growth over a sum, the members that the sum adds in one of the two years compared and has no figure for in the other. One entry for each growth and each place or party the sum adds up. Two entries of one growth count the same rows, so their amounts do not add. Empty where every member has both years. Null where the members are not known, because the rows behind the sum do not tell them apart or cannot be read again. The sum can be a step, or a stored calculation that the growth reads. Absent where the version has no growth over a sum. */
+      /** @description Of a derived version with a growth over a sum, the members that the sum adds in one of the two years compared and has no figure for in the other. One entry for each growth and each place or party the sum adds up. Two entries of one growth count the same rows, so their amounts do not add. Empty where every member has both years. Null where the members are not known, because the rows behind the sum do not tell them apart or cannot be read again. The sum can be a step, or a stored calculation that the growth reads. Absent where the version has no growth over a sum. Where they alter a change enough to misread it, a one_year_members warning says so in words. */
       one_year_members?: components["schemas"]["OneYearMembers"][] | null;
       /** @description What relative periods resolved to. A derived dataset resolves them once for its whole tree by the rule half1, the newest period that at least half of the series of every input that a step with a relative period reads, directly or through the steps under it, hold, and every relative period of the tree counts from it. Two inputs that a step matches by columns are counted as pairs, each with the periods that both sides hold, so the period is one that at least half of the pairs have on both sides, also where one of the two inputs alone is read through a relative period and the other keeps its years. Where a definition or a filter lists 2 to 16 places or parties, the reader names them, and the rule is named1, the newest such period that every one of them has, where it is no more than 5 years older than the one half1 gives. Where half1 gives no period, or one more than 5 years older than the newest any of the named has, it is the newest that all of them with a value in those 5 years have, and the others are left out. A year without a row that counts as zero, in which another series of the input has a row, is one they have, and the rows of that year then state the zero. A longer list, or a role left open, is a group, for which half1 stands. Where no period meets the pairs or the names, the period is the one the rule gives without them, and left_out has the series that lack it. A rebuild resolves them the same way. A version whose tree has no relative period but a growth start the build chose states from alone. */
       resolved_periods?:
@@ -4102,7 +3707,7 @@ export interface operations {
   getDatasetOptions: {
     parameters: {
       query: {
-        /** @description The axis to list, with the values AlternativeScope.axis uses. provider, recipient and place list the part's entity options, with coverage, no parent, and the edit that picks each. source, unit and method list the facet options on provenance, unit and measurement method. currency lists the currencies the dataset's unit conversion converts to, each with the years and base years it converts and the edits that state it at current and at constant prices. base_year, with currency=, lists the base years a constant-price request in that currency converts at, each with the edit that states it. Any other value is the property id of one of the dataset's constraint slots, and its options carry rows, rows_exact, parent and the edit that binds the slot to the option's code (set.slots). A value the dataset does not take answers 400 request_invalid, and the detail lists the values it does. A derived dataset lists no options and answers 404 not_found. A stored definition the engine refuses answers 422 with the engine's code, as POST /v2/search/resolve does for the same base. provider, recipient and place answer it only for a unit no member can change, which is recipe_not_declared, facet_binding_unsupported, or a rate_coverage_gap whose tables lack a rate for the currency the unit names, and list their options otherwise, since another member can bring data; rate_coverage_gap states in detail and params what the conversion lacks, the base years that work at constant prices, and in detail the years that convert where a narrower window is the way on. A dataset with no data in its window lists its options. A dataset at either identity version, with or without party_totals, lists its options, and each edit names that dataset as its base. */
+        /** @description The axis to list. provider, recipient and place are the roles of the dataset and list the part's entity options, so provider lists the donors. It is another axis than the provider of AlternativeScope.axis, whose options count bilateral and multilateral aid. The three come with coverage, no parent, and the edit that picks each. source, unit and method list the facet options on provenance, unit and measurement method. currency lists the currencies the dataset's unit conversion converts to, each with the years and base years it converts and the edits that state it at current and at constant prices. base_year, with currency=, lists the base years a constant-price request in that currency converts at, each with the edit that states it. Any other value is the property id of one of the dataset's constraint slots, and its options carry rows, rows_exact, parent and the edit that binds the slot to the option's code (set.slots). A value the dataset does not take answers 400 request_invalid, and the detail lists the values it does. A derived dataset lists no options and answers 404 not_found. A stored definition the engine refuses answers 422 with the engine's code, as POST /v2/search/resolve does for the same base. provider, recipient and place answer it only for a unit no member can change, which is recipe_not_declared, facet_binding_unsupported, or a rate_coverage_gap whose tables lack a rate for the currency the unit names, and list their options otherwise, since another member can bring data; rate_coverage_gap states in detail and params what the conversion lacks, the base years that work at constant prices, and in detail the years that convert where a narrower window is the way on. A dataset with no data in its window lists its options. A dataset at either identity version, with or without party_totals, lists its options, and each edit names that dataset as its base. An identity version 1 dataset whose shape names a variable has no axis to choose on and answers 422 pinned_variable. */
         axis: string;
         /** @description The ISO 4217 code of a currency axis=currency lists, whose base years axis=base_year lists. Required with axis=base_year and refused with any other axis, each 400 request_invalid, as is a currency the dataset does not convert to. */
         currency?: string;
@@ -4255,7 +3860,7 @@ export interface operations {
           "application/json": components["schemas"]["VersionFacts"];
         };
       };
-      /** @description None stored, built inside the wait. The new version's facts. */
+      /** @description None stored, or a rebuild, and built inside the wait. The facts of the version the build made. A rebuild whose data are unchanged returns the version it names, with the built_at it had. */
       201: {
         headers: {
           "Cache-Control": components["headers"]["CacheNoStore"];
@@ -4300,6 +3905,7 @@ export interface operations {
           "X-RateLimit-Limit": components["headers"]["RateLimitLimit"];
           "X-RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
           "X-RateLimit-Reset": components["headers"]["RateLimitReset"];
+          "Preference-Applied": components["headers"]["PreferenceApplied"];
           [name: string]: unknown;
         };
         content?: never;
@@ -5194,40 +4800,6 @@ export type StoredDerivedV2Rank = components["schemas"]["StoredDerivedV2_Rank"];
 export type StoredDerivedV2Share = components["schemas"]["StoredDerivedV2_Share"];
 export type StoredDerivedV2Span = components["schemas"]["StoredDerivedV2_Span"];
 export type StoredDefinitionV2 = components["schemas"]["StoredDefinitionV2"];
-export type DefinitionV1 = components["schemas"]["DefinitionV1"];
-export type DefinitionV1HeldKind = components["schemas"]["DefinitionV1_HeldKind"];
-export type DefinitionV1IdentityBindingExact =
-  components["schemas"]["DefinitionV1_IdentityBindingExact"];
-export type DefinitionV1IdentityBindingSet =
-  components["schemas"]["DefinitionV1_IdentityBindingSet"];
-export type DefinitionV1IdentityBindingUnbound =
-  components["schemas"]["DefinitionV1_IdentityBindingUnbound"];
-export type DefinitionV1IdentityBindingValue =
-  components["schemas"]["DefinitionV1_IdentityBindingValue"];
-export type DefinitionV1IdentityCurrencyRole =
-  components["schemas"]["DefinitionV1_IdentityCurrencyRole"];
-export type DefinitionV1IdentityFacetValueAbsent =
-  components["schemas"]["DefinitionV1_IdentityFacetValueAbsent"];
-export type DefinitionV1IdentityFacetValueNationalCurrency =
-  components["schemas"]["DefinitionV1_IdentityFacetValueNationalCurrency"];
-export type DefinitionV1IdentityFacetValueRequest =
-  components["schemas"]["DefinitionV1_IdentityFacetValueRequest"];
-export type DefinitionV1IdentityShapeDenominatorRef =
-  components["schemas"]["DefinitionV1_IdentityShapeDenominatorRef"];
-export type DefinitionV1IdentityShapeDenominatorUnresolved =
-  components["schemas"]["DefinitionV1_IdentityShapeDenominatorUnresolved"];
-export type DefinitionV1IdentityShapePin = components["schemas"]["DefinitionV1_IdentityShapePin"];
-export type DefinitionV1IdentityShapeSchema =
-  components["schemas"]["DefinitionV1_IdentityShapeSchema"];
-export type DefinitionV1IdentitySlot = components["schemas"]["DefinitionV1_IdentitySlot"];
-export type DefinitionV1IdentityUnitRequest =
-  components["schemas"]["DefinitionV1_IdentityUnitRequest"];
-export type DefinitionV1IdentityWindowAll = components["schemas"]["DefinitionV1_IdentityWindowAll"];
-export type DefinitionV1IdentityWindowLatest =
-  components["schemas"]["DefinitionV1_IdentityWindowLatest"];
-export type DefinitionV1IdentityWindowRange =
-  components["schemas"]["DefinitionV1_IdentityWindowRange"];
-export type DefinitionV1RoleAxis = components["schemas"]["DefinitionV1_RoleAxis"];
 export type DefinitionSet = components["schemas"]["DefinitionSet"];
 export type DefinitionDerived = components["schemas"]["DefinitionDerived"];
 export type DatasetCreateRequest = components["schemas"]["DatasetCreateRequest"];

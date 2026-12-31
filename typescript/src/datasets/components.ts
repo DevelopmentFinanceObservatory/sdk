@@ -1067,7 +1067,9 @@ export async function citeVersion(
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
   const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
-  const name = typeof facts.sentence === "string" ? facts.sentence.replace(/\.$/, "") : dataset;
+  // A version built before datasets had a title states its sentence alone.
+  const stated = facts.title || facts.sentence;
+  const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
   const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
   const publishers = sources
     .flatMap((source) =>
