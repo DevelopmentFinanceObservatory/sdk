@@ -35,7 +35,12 @@ from dfo._core.errors import (
     ServerError,
     VersionUnavailableError,
 )
-from dfo._core.refs import DatasetRef, VersionRefMember, member_version
+from dfo._core.refs import (
+    DatasetRef,
+    DerivedRefMember,
+    VersionRefMember,
+    member_version,
+)
 from dfo._core.refusals import error_class as error_class_for
 from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.build import sha256_digest
@@ -59,7 +64,15 @@ from tests._fetch_support import (
 )
 from tests._replies import STRICT_CONTRACT
 from tests._v2_bodies import NEVER_RETRIED, problem_body
-from tests._versions import DATASET, FILE, SENTENCE, VERSION, VersionServer, facts
+from tests._versions import (
+    DATASET,
+    FILE,
+    SENTENCE,
+    VERSION,
+    VersionServer,
+    dataset_body,
+    facts,
+)
 
 pytestmark = pytest.mark.anyio
 V2 = f"{ORIGIN}/v2"
@@ -518,6 +531,38 @@ async def test_a_download_is_tried_as_often_as_the_retries_allow() -> None:
             await fetch_version(transport, DATASET)
     assert caught.value.code == "download_failed"
     assert calls(server).count(f"GET {SIGNED}") == 2
+
+
+async def test_a_download_and_its_link_request_share_the_retries() -> None:
+    busy = problem_response("service_unavailable", {"retry-after": "1"}, retry_after=1)
+    server = Server(
+        json_response(200, facts()), busy, redirect(), httpx2.Response(503), busy
+    )
+    async with make(server, max_retries=2) as transport:
+        with pytest.raises(ServerError):
+            await fetch_version(transport, DATASET)
+    assert calls(server).count(f"GET {ROWS}?format=parquet") == 3
+
+
+async def test_a_coroutine_a_progress_handler_returns_is_awaited() -> None:
+    progress = {"rows_written": 5, "rows_estimated": None}
+    replies = (
+        json_response(
+            202, job("queued", progress=progress), {"location": f"/v2/jobs/{JOB}"}
+        ),
+        json_response(200, job("succeeded", result=job_result())),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    seen: list[int] = []
+
+    async def show(progress: BuildProgress) -> None:
+        seen.append(progress.rows_written)
+
+    async with v2_client(Server(*replies)) as client:
+        await client.fetch(DATASET, on_progress=show)
+    assert seen == [5, 0]
 
 
 async def test_a_fetch_reports_the_progress_of_its_build() -> None:
@@ -1291,7 +1336,7 @@ REF_VECTORS = sorted(
 @pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
 async def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
     """A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept
-    for them."""
+    for them, which it does for no computed one."""
     ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
     named = [member_version(member) for member in ref.members]
     old = [
@@ -1305,6 +1350,10 @@ async def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
     }
     server = VersionServer(moved=moves)
     async with v2_client(server) as client:
+        if any(isinstance(member, DerivedRefMember) for member in ref.members):
+            with pytest.raises(VersionUnavailableError):
+                await client.fetch(ref)
+            return
         data = await client.fetch(ref)
     assert [member_version(member) for member in data.ref.members] == [
         moves.get(pair, pair) for pair in named
@@ -1335,17 +1384,25 @@ async def test_the_latest_of_a_v1_ref_saved_without_totals_leaves_them_out() -> 
     assert data.members[0].spec.spec_id == FIRST_EDIT
 
 
-async def test_a_computed_version_of_v1_is_read_at_the_one_kept_for_it() -> None:
+async def test_a_computed_version_of_v1_names_the_dataset_it_moved_to() -> None:
     old = ("ops_" + "5" * 32, "ocv_" + "6" * 32)
     server = VersionServer(moved={old: (DATASET, VERSION)})
     async with make(server) as transport:
-        data = await fetch_version(transport, old[0], version=old[1])
-    assert_kept(data, (DATASET, VERSION))
+        with pytest.raises(VersionUnavailableError) as caught:
+            await fetch_version(transport, old[0], version=old[1])
+    assert caught.value.code == "version_unavailable"
+    for named in (old[1], DATASET, "latest=True"):
+        assert named in str(caught.value)
+    assert not any("/data?" in call for call in calls(server))
 
 
-def assert_kept(data: Dataset, kept: tuple[str, str]) -> None:
-    (member,) = data.ref.members
-    assert member_version(member) == kept
+async def test_a_version_dfo_did_not_keep_says_how_to_read_the_latest() -> None:
+    server = Server(problem_response("version_unknown", {}))
+    async with make(server) as transport:
+        with pytest.raises(NotFoundError) as caught:
+            await fetch_version(transport, DATASET, version=VERSION)
+    assert caught.value.code == "version_unknown"
+    assert "latest=True" in str(caught.value)
 
 
 class Datasets:
@@ -1358,23 +1415,6 @@ class Datasets:
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         return self.replies[request.url.path.rsplit("/", 1)[-1]]
-
-
-def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
-    """The dataset `GET /v2/datasets/{id}` answers, at its latest `version`."""
-    href = f"/v2/datasets/{dataset}/versions"
-    latest = version and {
-        "id": version,
-        "built_at": "2026-12-12T11:30:00Z",
-        "retention": "permanent",
-        "href": f"{href}/{version}",
-    }
-    return {
-        "id": dataset,
-        "kind": "base",
-        "latest_version": latest,
-        "links": {"versions": href},
-    }
 
 
 async def test_a_check_reads_each_latest_version_on_v2() -> None:

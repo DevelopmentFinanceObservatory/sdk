@@ -34,7 +34,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
 - `cite` and `pin` read the stored version from the reply to the citation.
 - `cite` gives the permanent link of the version, `https://developmentfinance.org/v/cv_…`, in its URL and text. It gave the address of the API.
-- A download that fails in a way that can clear is tried again through a new signed URL, within `maxRetries`. One failure ended the fetch.
+- A download that fails in a way that can clear is tried again through a new signed URL. The download and the request for its URL share `maxRetries`. One failure ended the fetch.
 - An aborted `signal` stops the fetch of a share while its page is read. The fetch ran on until its timeout.
 - `data.partyTotalsLeftOut` lists the totals a `/v2` version leaves out. It was always empty.
 - `PartSource.measureLabel` and `measureDiffers` say when a source shows another measure than the part. They were always null and false.
@@ -45,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Share.url`, `embedUrl` and `dataUrls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.toJSON()` writes format 2, which clients before this release refuse. `fromJSON` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - Breaking: the client calls `/v2` alone, because DFO does not serve `/api/v1`. `baseUrl` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `baseUrl` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` throws `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `baseUrl`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
-- Breaking: `answer.toJSON()` writes format 4 alone, and `Answer.fromJSON` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `client.fetch` of a ref made through `/api/v1` reads the version DFO kept for each one it names. `load`, `Dataset.fromBytes`, `DatasetRef.fromJSON` and `Provenance.fromJSON` read every earlier format.
+- Breaking: `answer.toJSON()` writes format 4 alone, and `Answer.fromJSON` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `client.fetch` of a ref made through `/api/v1` reads the versions it names where DFO kept them, which it did for those pinned or cited. For any other it throws an error that says to use `latest: true`. `load`, `Dataset.fromBytes`, `DatasetRef.fromJSON` and `Provenance.fromJSON` read every earlier format.
 - Breaking: `@developmentfinance/client/wire` holds the schemas of the `/v2` document alone, such as `Problem`, `Alternative` and `DatasetCreateRequest`. The schemas of `/api/v1`, such as `ProblemDetails`, `OperationResource` and `SlotOption`, are gone.
 - The declined-answer text names `client.lookup.statVars()` as the next step.
 - A `Dataset` as the input of a calculation is read at the version it holds, as a ref is. An id or a `Spec` follows the latest.

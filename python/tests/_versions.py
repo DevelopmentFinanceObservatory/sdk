@@ -111,11 +111,28 @@ _VERSION_PATH = re.compile(
 )
 
 
+def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
+    """The dataset `GET /v2/datasets/{id}` answers, at its latest `version`."""
+    href = f"/v2/datasets/{dataset}/versions"
+    latest = version and {
+        "id": version,
+        "built_at": "2026-12-12T11:30:00Z",
+        "retention": "permanent",
+        "href": f"{href}/{version}",
+    }
+    return {
+        "id": dataset,
+        "kind": "base",
+        "latest_version": latest,
+        "links": {"versions": href},
+    }
+
+
 class VersionServer:
     """Serves the facts and canonical Parquet of any version a request names, at
     its exact id or through the version request, which answers `latest`. A version
-    in `moved` is answered with a 308 to the one it maps to. Any other request gets
-    a 404 problem."""
+    in `moved` is answered with a 308 to the one it maps to, and an `ocv_` one, as the
+    API does, with a 308 to the dataset alone. Any other request gets a 404 problem."""
 
     def __init__(
         self,
@@ -132,12 +149,16 @@ class VersionServer:
         if url.host == "storage.googleapis.com":
             dataset = url.path.rsplit("/", 2)[-2]
             return parquet(member_parquet(dataset))
+        if url.path in {f"/v2/datasets/{kept[0]}" for kept in self.moved.values()}:
+            return json_response(200, dataset_body(url.path.rsplit("/", 1)[-1], None))
         found = _VERSION_PATH.fullmatch(url.path)
         if found is None:
             return problem("not_found")
         dataset, version, rows = found.groups()
         if (kept := self.moved.get((dataset, version))) is not None:
-            location = f"/v2/datasets/{kept[0]}/versions/{kept[1]}"
+            location = f"/v2/datasets/{kept[0]}"
+            if not version.startswith("ocv_"):
+                location += f"/versions/{kept[1]}"
             return httpx2.Response(308, headers={"location": location})
         if rows:
             return redirect(

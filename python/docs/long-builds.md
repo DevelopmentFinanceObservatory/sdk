@@ -38,7 +38,7 @@ def show(progress: dfo.types.BuildProgress) -> None:
 data = dfo.fetch(dataset, on_progress=show)
 ```
 
-A version DFO has built already reports nothing. With `on_progress` the client asks again every 5 seconds.
+`AsyncClient` also takes an async function and awaits it. A version DFO has built already reports nothing. With `on_progress` the client asks again every 5 seconds.
 
 ## Set a deadline
 

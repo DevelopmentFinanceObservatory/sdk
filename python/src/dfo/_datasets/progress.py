@@ -21,4 +21,5 @@ class BuildProgress:
 
 
 type ProgressHandler = Callable[[BuildProgress], object]
-"""What a fetch calls with a build's progress while it waits."""
+"""What a fetch calls with a build's progress while it waits. `AsyncClient` awaits an
+awaitable result."""

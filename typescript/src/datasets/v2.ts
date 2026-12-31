@@ -160,7 +160,7 @@ export type Sent = { response: RawResponse; url: URL };
 export type V2Call = {
   deadline: number;
   signal?: AbortSignal | undefined;
-  onProgress?: ((progress: BuildProgress) => void) | undefined;
+  onProgress?: ((progress: BuildProgress) => unknown) | undefined;
 };
 
 /** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or `PROGRESS_WAIT_S` when the call
@@ -197,7 +197,14 @@ export async function send(
     wait = false,
     attemptTimeout,
     keepOpaque = false,
-  }: { json?: unknown; wait?: boolean; attemptTimeout?: number; keepOpaque?: boolean } = {},
+    maxRetries = transport.maxRetries,
+  }: {
+    json?: unknown;
+    wait?: boolean;
+    attemptTimeout?: number;
+    keepOpaque?: boolean;
+    maxRetries?: number;
+  } = {},
 ): Promise<Sent> {
   let attempt = 0;
   let moves = 0;
@@ -227,7 +234,7 @@ export async function send(
       if (!(failure instanceof DfoError)) throw failure;
       const error = v2Error(failure);
       const pause =
-        error.retryable && attempt < transport.maxRetries
+        error.retryable && attempt < maxRetries
           ? transport.refusalWait(error, attempt, call.deadline)
           : undefined;
       if (pause === undefined) throw error;
@@ -389,7 +396,7 @@ async function finishedJob(
   for (let reads = 0; ; reads += 1) {
     const status = job["status"];
     const progress = progressOf(job);
-    if (progress !== null) call.onProgress?.(progress);
+    if (progress !== null) await call.onProgress?.(progress);
     if (status === "succeeded") {
       const href = objectAt(job["result"])["href"];
       if (typeof href !== "string") {
@@ -442,17 +449,17 @@ async function finishedJob(
   }
 }
 
-/** Downloads a file through its rows URL. A download that fails in a way that can clear is tried
- *  again through a new signed URL, as many times as the client's `maxRetries` allows. */
+/** Downloads a file through its rows URL. A failure of the request for the signed URL or of the
+ *  download that can clear is tried again through a new signed URL. Both share the `maxRetries` of
+ *  one call. */
 async function rows(
   transport: Transport,
   url: URL,
   call: V2Call,
 ): Promise<Uint8Array<ArrayBuffer>> {
   for (let attempt = 0; ; attempt += 1) {
-    const download = await signedFile(transport, url, call);
     try {
-      return await download();
+      return await signedFile(transport, url, call);
     } catch (error) {
       const pause =
         error instanceof DfoError && error.retryable && attempt < transport.maxRetries
@@ -464,14 +471,14 @@ async function rows(
   }
 }
 
-/** The download of the signed URL a rows URL's 302 names. In a browser, which hides the 302's
+/** Downloads the signed URL a rows URL's 302 names, once. In a browser, which hides the 302's
  *  `Location`, it asks the rows URL again and the browser follows the redirect. */
 async function signedFile(
   transport: Transport,
   url: URL,
   call: V2Call,
-): Promise<() => Promise<Uint8Array<ArrayBuffer>>> {
-  const sent = await send(transport, "GET", url, call, { keepOpaque: true });
+): Promise<Uint8Array<ArrayBuffer>> {
+  const sent = await send(transport, "GET", url, call, { keepOpaque: true, maxRetries: 0 });
   const download = {
     deadline: call.deadline,
     signal: call.signal,
@@ -479,11 +486,10 @@ async function signedFile(
     stall: DOWNLOAD_STALL_MS,
   };
   if (sent.response.opaqueRedirect) {
-    return () => transport.fetchSigned(sent.url, { ...download, follow: true });
+    return transport.fetchSigned(sent.url, { ...download, follow: true });
   }
   if (sent.response.status !== 302) throw unexpected(sent, "GET");
-  const signed = new URL(locationOf(sent, "GET"));
-  return () => transport.fetchSigned(signed, download);
+  return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
 /** The manifest `Dataset.create` reads, from a version's facts: `citation`, `warnings`,
@@ -809,15 +815,36 @@ function servedFacts(sent: Sent): ServedFacts {
   return { facts, sent, served: servedIdentity(sent, facts) };
 }
 
-/** The facts of a stored version. It builds nothing. */
+/**
+ * The facts of a stored version. It builds nothing.
+ *
+ * @throws {VersionUnavailableError} DFO moved the version's dataset and kept no version for it
+ *   (`version_unavailable`).
+ * @throws {NotFoundError} DFO holds no such version (`version_unknown`).
+ */
 async function storedFacts(
   transport: Transport,
   { dataset, version }: VersionRefMember,
   call: V2Call,
 ): Promise<ServedFacts> {
   const url = new URL(`${transport.baseUrl.href}/datasets/${dataset}/versions/${version}`);
-  const sent = await send(transport, "GET", url, call);
+  const newest = "client.fetch(ref, { latest: true }) reads the newest version.";
+  let sent: Sent;
+  try {
+    sent = await send(transport, "GET", url, call);
+  } catch (error) {
+    throw error instanceof DfoError && error.code === "version_unknown"
+      ? withHint(error, `DFO kept no such version. ${newest}`, { cause: error })
+      : error;
+  }
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  const moved = DATASET_PATH.exec(sent.url.pathname);
+  if (moved !== null) {
+    throw clientError("version_unavailable", {
+      detail: `DFO kept no version for ${version}. Its dataset is now ${moved[1]}, and ${newest}`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
   return servedFacts(sent);
 }
 

@@ -206,7 +206,7 @@ print(newest.ref)
 
 Two refs are equal when they name the same datasets at the same versions, so `newest.ref == saved.ref` means the server holds no newer data. `dfo.fetch(saved.ref)` without `latest` returns the exact versions the ref names. A ref also travels on its own as JSON, through `data.ref.to_json()` and `dfo.DatasetRef.from_json(text)`, in a format the TypeScript client reads too.
 
-`DatasetRef.from_json` and `dfo.load` read every format an earlier release wrote. `dfo.fetch` of a ref saved from `/api/v1` reads the version DFO kept for each one it names, and the ref of the result names the ids of `/v2`.
+`DatasetRef.from_json` and `dfo.load` read every format an earlier release wrote. `dfo.fetch` of a ref saved from `/api/v1` works where DFO kept the versions it names, which are those pinned or cited, and the ref of the result names the ids of `/v2`. For a version DFO did not keep it raises `NotFoundError`, and for a computed one `VersionUnavailableError`. `dfo.fetch(ref, latest=True)` reads the newest version of each dataset instead.
 
 `latest="stored"` reads the newest version DFO has built, and builds one only for a dataset that has none. `data.stale` is then True when a check for newer data is due. It suits a page that must answer at once.
 

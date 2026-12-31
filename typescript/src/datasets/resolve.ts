@@ -57,8 +57,9 @@ export async function fetchDataset(
   target: Spec | DatasetRef | Share | Recipe | string,
   options: FetchOptions = {},
 ): Promise<Dataset> {
-  const { window, entities, facets, currency, priceBasis, baseYear, latest, asOf, slot, ...rest } =
+  const { window, entities, facets, currency, priceBasis, baseYear, asOf, slot, ...rest } =
     checkOptions(FETCH_OPTIONS, options);
+  const latest = rest.latest ?? undefined;
   const { strict, partyTotals, onProgress } = rest;
   if (!LATEST.includes(latest)) {
     throw invalid(`latest is true, false or "stored", not ${capped(JSON.stringify(latest))}.`);

@@ -400,8 +400,9 @@ function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
  *  `DatasetRef.fromJSON` reads one written by any DFO client, `client.fetch(ref)` fetches those
  *  versions, and `client.fetch(ref, { latest: true })` the newest versions of its datasets, into
  *  one Dataset of a member each in the ref's order. A ref holds dataset members, derived members
- *  or version members, one kind per ref. `client.fetch` takes a ref of version members, which name
- *  `/v2` dataset versions, and refuses the other two kinds, whose versions DFO does not serve. */
+ *  or version members, one kind per ref. Dataset and derived members were saved from
+ *  `/api/v1`: `client.fetch` reads each version DFO kept, one that was pinned or cited, and throws
+ *  for any other. */
 export class DatasetRef {
   readonly members: readonly (RefMember | DerivedRefMember | VersionRefMember)[];
 

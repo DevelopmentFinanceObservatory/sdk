@@ -613,6 +613,35 @@ describe("a /v2 fetch", () => {
     assert.equal(calls(seen).filter((call) => call === `GET ${SIGNED}`).length, 2);
   });
 
+  test("shares the retries between a download and the request for its URL", async () => {
+    const busy = () => v2Problem("service_unavailable");
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      busy,
+      signedRedirect,
+      () => new Response(null, { status: 503 }),
+      busy,
+    );
+    const { sleep } = recordingSleep();
+    const error = await rejection(
+      fetchVersion(transportOf(fetch, { maxRetries: 2, sleep }), DATASET),
+    );
+    assert.ok(error instanceof ServerError);
+    assert.equal(calls(seen).filter((call) => call === `GET ${ROWS}`).length, 3);
+  });
+
+  test("awaits an async progress handler", async () => {
+    const { fetch } = mockFetch(
+      json(job("queued", { progress: { rows_written: 5, rows_estimated: null } }), 202, {
+        location: `/v2/jobs/${JOB}`,
+      }),
+    );
+    const onProgress = () => Promise.reject(new Error("the handler failed"));
+    await assert.rejects(clientOver(transportOf(fetch)).fetch(DATASET, { onProgress }), {
+      message: "the handler failed",
+    });
+  });
+
   test("reports the progress of its build", async () => {
     const at = (written: number, estimated: number | null) => ({
       progress: { rows_written: written, rows_estimated: estimated },
@@ -1510,11 +1539,17 @@ function versionServer(
       return Promise.resolve(file(memberFile(url.pathname.split("/").at(-2)!))());
     }
     const found = VERSION_PATH.exec(url.pathname);
+    const asked = url.pathname.split("/").at(-1)!;
+    if ([...kept.values()].some(([dataset]) => dataset === asked)) {
+      return Promise.resolve(json(datasetBody(asked, null))());
+    }
     if (found === null) return Promise.resolve(problemOf(404, "not_found", "stop")());
     const [, dataset, version, rowsPath] = found as unknown as [string, string, string?, string?];
     const target = kept.get(version ?? "");
     if (target !== undefined) {
-      return Promise.resolve(moved(`/v2/datasets/${target[0]}/versions/${target[1]}`, 308)());
+      // The API moves a computed version to the dataset alone.
+      const kept = version!.startsWith("ocv_") ? "" : `/versions/${target[1]}`;
+      return Promise.resolve(moved(`/v2/datasets/${target[0]}${kept}`, 308)());
     }
     if (rowsPath !== undefined) {
       return Promise.resolve(
@@ -1603,7 +1638,8 @@ describe("every DatasetRef the contract accepts", async () => {
   const accepted = records.filter((record) => record.expect === "accept");
   assert.ok(accepted.length > 0, "the contract accepts no ref");
   for (const record of accepted) {
-    // A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept for them.
+    // A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept for them,
+    // which it does for no computed one.
     test(`is fetched: ${record.name}`, async () => {
       const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
       const id = (index: number) => index.toString(16).padStart(32, "0");
@@ -1616,7 +1652,12 @@ describe("every DatasetRef the contract accepts", async () => {
           ]),
       );
       const { fetch } = versionServer(VERSION, kept);
-      const data = await clientOver(transportOf(fetch)).fetch(ref);
+      const read = clientOver(transportOf(fetch)).fetch(ref);
+      if (ref.members.some((member) => memberVersion(member)[1].startsWith("ocv_"))) {
+        assert.ok((await rejection(read)) instanceof VersionUnavailableError);
+        return;
+      }
+      const data = await read;
       assert.deepEqual(
         data.ref.members.map((member) => memberVersion(member)),
         ref.members.map((member) => {
@@ -1669,11 +1710,37 @@ describe("every DatasetRef the contract accepts", async () => {
     assert.equal(data.members[0]!.contentVersion, VERSION);
   });
 
-  test("a computed version of the old API is read at the one kept for it", async () => {
+  test("a computed version of the old API names the dataset it moved to", async () => {
     const old = { dataset: `ops_${"5".repeat(32)}`, version: `ocv_${"6".repeat(32)}` };
-    const { fetch } = versionServer(VERSION, new Map([[old.version, [DATASET, VERSION] as const]]));
-    const data = await fetchVersion(transportOf(fetch), old.dataset, { version: old.version });
-    assert.deepEqual(memberVersion(data.ref.members[0]!), [DATASET, VERSION]);
+    const { fetch, seen } = versionServer(
+      VERSION,
+      new Map([[old.version, [DATASET, VERSION] as const]]),
+    );
+    const error = await rejection(
+      fetchVersion(transportOf(fetch), old.dataset, { version: old.version }),
+    );
+    assert.ok(error instanceof VersionUnavailableError);
+    assert.equal(error.code, "version_unavailable");
+    for (const named of [old.version, DATASET, "latest: true"]) {
+      assert.ok(error.message.includes(named), named);
+    }
+    assert.ok(!calls(seen).some((call) => call.includes("/data?")));
+  });
+
+  test("a version DFO did not keep says how to read the latest", async () => {
+    const { fetch } = mockFetch(() => v2Problem("version_unknown"));
+    const error = await rejection(fetchVersion(transportOf(fetch), DATASET, { version: VERSION }));
+    assert.ok(error instanceof NotFoundError);
+    assert.equal(error.code, "version_unknown");
+    assert.match(error.message, /latest: true/);
+  });
+
+  test("a latest of null is one not given", async () => {
+    const plain = versionServer();
+    const given = versionServer();
+    await clientOver(transportOf(plain.fetch)).fetch(TWO);
+    await clientOver(transportOf(given.fetch)).fetch(TWO, { latest: null });
+    assert.deepEqual(calls(given.seen), calls(plain.seen));
   });
 });
 

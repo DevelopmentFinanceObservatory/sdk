@@ -373,7 +373,7 @@ def test_the_map_holds_the_contract_client_codes_and_each_constant_is_its_row() 
         for row in _CLIENT_ROWS
         if row["class"] not in {"by_status", *_REASON_CLASSES}
         and row["code"].upper() not in _CLIENT_CODES
-    } == {"match_unresolved", "version_not_pinned", "version_unavailable"}
+    } == {"match_unresolved", "version_not_pinned"}
 
 
 @pytest.mark.parametrize(

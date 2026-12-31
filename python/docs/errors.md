@@ -296,7 +296,7 @@ A server refusal carries a code from the platform's registry, and the client rai
 
 ### Client codes
 
-The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved` or `version_unavailable`.
+The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved`.
 
 | Code                          | Class                     | Retryable | Raised when                                                                                                                                                                                                         |
 | ----------------------------- | ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

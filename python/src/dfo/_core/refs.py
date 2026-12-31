@@ -426,8 +426,8 @@ class DatasetRef:
     dataset versions. `dfo.fetch(ref)` fetches them into one Dataset, a member each
     in the ref's order, and `dfo.fetch(ref, latest=True)` fetches the latest
     versions of their datasets. A ref of dataset or derived members was saved from
-    DFO's `/api/v1`. `dfo.fetch` reads the versions DFO kept for them, whose ref
-    names them by their own ids.
+    DFO's `/api/v1`. `dfo.fetch` reads each version DFO kept, one that was pinned or
+    cited, whose ref names it by its own ids, and raises for any other.
 
     Two refs are equal when they name the same specs at the same versions in the
     same renderings, in order, a derived member the same recipe, and a version

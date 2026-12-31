@@ -58,6 +58,7 @@ from dfo._core.codes import (
     DIGEST_MISMATCH,
     INVALID_ARGUMENT,
     UNEXPECTED_RESPONSE,
+    VERSION_UNAVAILABLE,
 )
 from dfo._core.errors import (
     AuthenticationError,
@@ -91,7 +92,7 @@ from dfo._datasets.version_facts import (
     member_from_facts,
 )
 from dfo._generated.error_map import ACTIONS
-from dfo._http.hooks import async_each, async_offload
+from dfo._http.hooks import async_each, async_notify, async_offload
 from dfo._http.transport import AsyncTransport
 
 # The longest `Prefer: wait` the contract takes, in seconds.
@@ -182,8 +183,10 @@ async def _send(
     params: Mapping[str, str | Sequence[str]] | None = None,
     wait: int | None = None,
     attempt_timeout: float | None = None,
+    max_retries: int | None = None,
 ) -> httpx2.Response:
-    """Send one `/v2` request, following a 308 and retrying a retryable refusal.
+    """Send one `/v2` request, following a 308 and retrying a retryable refusal at
+    most `max_retries` times, or the transport's when None.
 
     `wait` is the longest `Prefer: wait` to send, in seconds; None sends none.
     `attempt_timeout` bounds one attempt that sends no `Prefer: wait`; None
@@ -195,6 +198,8 @@ async def _send(
             origin, or moves past `_MOVES_MAX` (`contract_violation`).
     """
     attempt = moves = 0
+    if max_retries is None:
+        max_retries = transport.max_retries
     while True:
         seconds = None if wait is None else _wait(transport, deadline, wait)
         try:
@@ -226,7 +231,7 @@ async def _send(
             url = transport.origin_url(_location(response))
             continue
         pause = None
-        if error.retryable and attempt < transport.max_retries:
+        if error.retryable and attempt < max_retries:
             pause = transport.refusal_wait(error, attempt, deadline)
         if pause is None:
             raise error
@@ -390,7 +395,7 @@ async def _finished_job(
         status = job.get("status")
         job_id = job.get("id")
         if on_progress is not None and (progress := _progress(job)) is not None:
-            on_progress(progress)
+            await async_notify(on_progress, progress)
         if status == "succeeded":
             result = job.get("result")
             href = result.get("href") if isinstance(result, Mapping) else None
@@ -464,14 +469,16 @@ def _progress(job: Mapping[str, Any]) -> BuildProgress | None:
 
 async def _rows(transport: AsyncTransport, url: str, deadline: float | None) -> bytes:
     """Download a file through its rows URL, which answers 302 to a signed URL. A
-    download that fails in a way that can clear is tried again through a new signed
-    URL, as many times as `max_retries` allows."""
+    failure of either request that can clear is tried again through a new signed URL.
+    Both share the `max_retries` of one call."""
     attempt = 0
     while True:
-        response = await _send(transport, "GET", url, deadline=deadline)
-        if response.status_code != 302:
-            raise _unexpected(response)
         try:
+            response = await _send(
+                transport, "GET", url, deadline=deadline, max_retries=0
+            )
+            if response.status_code != 302:
+                raise _unexpected(response)
             return await transport.download(_location(response), deadline=deadline)
         except DfoError as error:
             pause = None
@@ -737,10 +744,29 @@ async def _stored_facts(
     transport: AsyncTransport, url: str, deadline: float | None
 ) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
     """The facts of the stored version at `url`, the response that carried them,
-    and the version `served_identity` reads. It builds nothing."""
-    response = await _send(transport, "GET", url, deadline=deadline)
+    and the version `served_identity` reads. It builds nothing.
+
+    Raises:
+        VersionUnavailableError: DFO moved the version's dataset and kept no version
+            for it (`version_unavailable`).
+        NotFoundError: DFO holds no such version (`version_unknown`).
+    """
+    newest = f"{transport.caller}.fetch(ref, latest=True) reads the newest version"
+    try:
+        response = await _send(transport, "GET", url, deadline=deadline)
+    except DfoError as error:
+        if error.code != "version_unknown":
+            raise
+        raise with_hint(error, f"DFO kept no such version. {newest}.") from error
     if response.status_code != 200:
         raise _unexpected(response)
+    if (moved := _DATASET_PATH.search(response.request.url.path)) is not None:
+        raise client_error(
+            VERSION_UNAVAILABLE,
+            f"DFO kept no version for {urlsplit(url).path.rsplit('/', 1)[-1]}. Its "
+            f"dataset is now {moved[1]}, and {newest}",
+            trace_id=trace_id_of(response),
+        )
     facts = _object(response)
     return facts, response, served_identity(response, facts)
 

@@ -63,8 +63,9 @@ export type CallOptions = {
   /** Raises the first dataset warning, a `DataWarning`, instead of passing it to the warning
    *  handler. */
   strict?: boolean;
-  /** Called with the progress of a build every few seconds while the fetch waits on it. */
-  onProgress?: ((progress: BuildProgress) => void) | undefined;
+  /** Called with the progress of a build every few seconds while the fetch waits on it. The fetch
+   *  awaits a promise it returns. */
+  onProgress?: ((progress: BuildProgress) => unknown) | undefined;
   /** The frame layout, the one a fetch returns. */
   layout?: "frame";
   /** Keep the rows of parties the code index declares totals, such as the DAC total beside its
@@ -81,7 +82,7 @@ export type SpecFetchOptions = CallOptions &
   Conversion & {
     /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
      *  says whether a check for some is due. It builds only where DFO stores no version. */
-    latest?: "stored" | false;
+    latest?: "stored" | false | null;
   };
 
 /** The options a dataset id takes, which are a spec's. */
@@ -92,7 +93,7 @@ export type RefFetchOptions = Omit<CallOptions, "partyTotals"> & {
   /** `true` fetches the latest version of each member's dataset, in place of the exact versions
    *  the ref names, and `"stored"` the version DFO stores as the latest, without waiting for
    *  newer data. */
-  latest?: boolean | "stored";
+  latest?: boolean | "stored" | null;
 };
 
 /** The options a recipe takes. */
@@ -102,7 +103,7 @@ export type RecipeFetchOptions = Pick<
 > & {
   /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
    *  says whether a check for some is due. It builds only where DFO stores no version. */
-  latest?: "stored" | false;
+  latest?: "stored" | false | null;
 };
 
 /** The options a share, or its URL, takes. */
