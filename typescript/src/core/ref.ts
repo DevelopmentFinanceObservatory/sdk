@@ -239,7 +239,7 @@ const VERSION_FORMAT = 3;
 /** A dataset spec's id, and the id of a recipe's frame DFO computed. */
 export const SPEC_ID = /^spec_[0-9a-f]{32}$/;
 export const OPS_ID = /^ops_[0-9a-f]{32}$/;
-const DERIVED_VERSION = /^ocv_[0-9a-f]{32}$/;
+export const DERIVED_VERSION = /^ocv_[0-9a-f]{32}$/;
 const OUTPUT_DIGEST = /^out_[0-9a-f]{32}$/;
 const NORMAL_FORM_HASH = /^rnf_[0-9a-f]{32}$/;
 const REPLAY_KEY = /^rpk_[0-9a-f]{32}$/;
@@ -369,18 +369,24 @@ function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
   );
 }
 
-/** Whether version member `from` is `to`, or one the server moved to `to`. */
-const movedTo = (from: VersionRefMember, to: VersionRefMember): boolean =>
-  from.version === to.version ||
-  (to.movedFrom ?? []).some(
-    ({ dataset, version }) => dataset === from.dataset && version === from.version,
+/** Whether `from` is version member `to`, or one the server moved to it. */
+function movedTo(from: AnyRefMember, to: AnyRefMember): boolean {
+  if (!isVersionMember(to)) return false;
+  const [fromDataset, fromVersion] = memberVersion(from);
+  return (
+    fromVersion === to.version ||
+    (to.movedFrom ?? []).some(
+      ({ dataset, version }) => dataset === fromDataset && version === fromVersion,
+    )
   );
+}
 
 /** Whether two members hold the same output: derived members with one output digest, dataset
- *  members at one version with the same party-totals cut, or version members of one version. */
+ *  members at one version with the same party-totals cut, or a version member and one that names
+ *  its version or was moved to it. */
 function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
   if (isVersionMember(a) || isVersionMember(b)) {
-    return isVersionMember(a) && isVersionMember(b) && (movedTo(a, b) || movedTo(b, a));
+    return movedTo(a, b) || movedTo(b, a);
   }
   if (isDerived(a) && isDerived(b)) return a.outputDigest === b.outputDigest;
   if (isDerived(a) || isDerived(b)) return false;
@@ -426,7 +432,7 @@ export class DatasetRef {
   /**
    * Whether `other` holds the same output: as many members, and at each position derived members
    * with the same output digest, dataset members at the same version with the same party-totals
-   * cut, or version members of the same version, or of a version the server moved to the other,
+   * cut, or a version member and one that names its version, or a version the server moved to it,
    * as `movedFrom` records it. Recipes, roots, execution identities, layouts and file formats are left
    * out, so an engine release or an upstream rebuild that moves no number keeps it true.
    *

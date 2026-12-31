@@ -12,7 +12,7 @@ import { clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
 import { DfoError, InvalidRequestError } from "../src/core/errors.ts";
 import { Match, Node, NodeMember } from "../src/core/lookup-results.ts";
-import { DatasetRef } from "../src/core/ref.ts";
+import { DatasetRef, memberVersion } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import type { FetchOptions } from "../src/datasets/fetch.ts";
@@ -301,7 +301,6 @@ const calls = (seen: readonly Seen[]): string[] =>
 const version = new DatasetRef([{ dataset: A, version: CV }]).members[0]!;
 const twoMembers = new DatasetRef([version, { dataset: B, version: CV }]);
 const v1 = await oldDataset("partial-answer");
-const v1Rank = await oldDataset("rank");
 const share = new Share({
   id: "k3Qx8vTa",
   url: "https://developmentfinance.org/s/k3Qx8vTa",
@@ -335,9 +334,6 @@ describe("refusals before any request", () => {
     ["an option in the Python spelling", () => step.rank(as({ partition_by: "x" })), /partitionBy/],
     ["a ref of two members", () => analysis.rank(twoMembers), /names 2/],
     ["a ref of none", () => analysis.rank(new DatasetRef([])), /names none/],
-    ["a ref of a v1 member", () => analysis.rank(v1.ref), /\/api\/v1/],
-    ["a Dataset of a v1 member", () => analysis.rank(v1), /\/api\/v1/],
-    ["a v1 frame of an analysis", () => analysis.rank(v1Rank), /\/api\/v1/],
     ["a share", () => analysis.rank(share as unknown as RecipeInput), /a share/],
     ["a share's URL as the other", () => step.sumOf(as(share.url)), /a share/],
     ["a name", () => analysis.rank(as("ODA to Kenya")), /ODA to Kenya/],
@@ -423,9 +419,33 @@ describe("client.fetch(recipe)", () => {
       const start = seen.length;
       await client.fetch(data.ref);
       assert.equal(calls(seen)[start], `GET /v2/datasets/${C}/versions/${CV}`);
-      assert.deepEqual(analysis.rank(data).derive().inputs, { in0: C });
+      assert.deepEqual(analysis.rank(data).derive().inputs, {
+        in0: { dataset: C, version: CV },
+      });
     });
   }
+
+  test("a version an earlier client saved is read at the one kept for it", async () => {
+    const [dataset, version] = memberVersion(v1.ref.members[0]!);
+    const kept = { dataset: B, version: `cv_${"7".repeat(32)}` };
+    const location = `/v2/datasets/${kept.dataset}/versions/${kept.version}`;
+    const { client, seen } = clientOf(
+      () => new Response(null, { status: 308, headers: { location } }),
+      json({ ...facts(), id: kept.version, dataset: { id: B, href: `/v2/datasets/${B}` } }),
+      json(stored, 201),
+      json(facts()),
+      redirect,
+      file,
+    );
+    await client.fetch(analysis.rank(v1).shareOf({ total: v1.ref }));
+    assert.deepEqual(calls(seen).slice(0, 3), [
+      `GET /v2/datasets/${dataset}/versions/${version}`,
+      `GET ${location}`,
+      "POST /v2/datasets",
+    ]);
+    const { derive } = JSON.parse(seen[2]!.body!) as { derive: { inputs: unknown } };
+    assert.deepEqual(derive.inputs, { in0: kept });
+  });
 
   test("strict raises what a step left out", async () => {
     const { client } = clientOf(json(stored, 201), json(facts("warn")));

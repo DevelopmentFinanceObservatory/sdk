@@ -4,6 +4,7 @@ file, and a server of any version a request names."""
 import hashlib
 import io
 import re
+from collections.abc import Mapping
 from typing import Any
 
 import httpx2
@@ -105,16 +106,24 @@ def member_parquet(dataset: str) -> bytes:
     return sink.getvalue()
 
 
-_VERSION_PATH = re.compile(r"/v2/datasets/(spec_\w+)/versions(?:/(cv_\w+))?(/data)?")
+_VERSION_PATH = re.compile(
+    r"/v2/datasets/((?:spec|ops)_\w+)/versions(?:/(o?cv_\w+))?(/data)?"
+)
 
 
 class VersionServer:
     """Serves the facts and canonical Parquet of any version a request names, at
-    its exact id or through the version request, which answers `latest`. Any
-    other request gets a 404 problem."""
+    its exact id or through the version request, which answers `latest`. A version
+    in `moved` is answered with a 308 to the one it maps to. Any other request gets
+    a 404 problem."""
 
-    def __init__(self, latest: str = VERSION) -> None:
+    def __init__(
+        self,
+        latest: str = VERSION,
+        moved: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+    ) -> None:
         self.latest = latest
+        self.moved = moved or {}
         self.requests: list[httpx2.Request] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
@@ -127,6 +136,9 @@ class VersionServer:
         if found is None:
             return problem("not_found")
         dataset, version, rows = found.groups()
+        if (kept := self.moved.get((dataset, version))) is not None:
+            location = f"/v2/datasets/{kept[0]}/versions/{kept[1]}"
+            return httpx2.Response(308, headers={"location": location})
         if rows:
             return redirect(
                 f"https://storage.googleapis.com/bucket/{dataset}/{version}"

@@ -120,9 +120,9 @@ def saved_v1(name: str) -> Dataset:
     return load_saved(DATA / f"saved-v1-{name}.parquet")
 
 
-def v1_ref() -> DatasetRef:
-    """A ref of one version of DFO's `/api/v1`."""
-    stored = json.loads((CONTRACT / "refs" / "ref-one-member.json").read_text())
+def v1_ref(name: str = "ref-one-member") -> DatasetRef:
+    """A ref of one version of DFO's `/api/v1`, as `contract/refs/<name>.json` holds."""
+    stored = json.loads((CONTRACT / "refs" / f"{name}.json").read_text())
     ref = DatasetRef.from_json(json.dumps(stored["ref"]))
     assert isinstance(ref.members[0], RefMember)
     return ref
