@@ -177,6 +177,7 @@ const ANSWER_FETCH_OPTIONS = declareOptions<AnswerFetchOptions>("answer.fetch", 
   signal: true,
   timeout: true,
   strict: true,
+  onProgress: true,
   layout: true,
   partyTotals: true,
   window: true,
@@ -439,7 +440,11 @@ export class Answer {
       (this.#context.onWarning ?? emitWarning)(warning);
     }
     const { transport } = this.#context;
-    const call = { deadline: transport.callDeadline(checked.timeout), signal: checked.signal };
+    const call = {
+      deadline: transport.callDeadline(checked.timeout),
+      signal: checked.signal,
+      onProgress: checked.onProgress,
+    };
     const datasets =
       change === null
         ? this.datasets

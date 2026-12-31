@@ -50,6 +50,7 @@ from dfo._core.types import PriceBasis, Spec, Window
 from dfo._datasets.analysis import Recipe
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
+from dfo._datasets.progress import ProgressHandler
 from dfo._datasets.publication import (
     Card,
     ComponentCitation,
@@ -251,7 +252,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -261,8 +264,9 @@ def fetch(
     target: DatasetRef,
     /,
     *,
-    latest: bool = False,
+    latest: bool | Literal["stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -272,7 +276,9 @@ def fetch(
     target: Recipe,
     /,
     *,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -285,6 +291,7 @@ def fetch(
     as_of: Moment | None = None,
     slot: int | None = None,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -303,7 +310,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -315,6 +324,7 @@ def fetch(
     /,
     *,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -333,8 +343,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
-    latest: bool = False,
+    latest: bool | Literal["stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, the exact versions a ref names, the latest
@@ -350,9 +361,8 @@ def fetch(
 
     Raises:
         InvalidRequestError: The target is not a dataset id, a `Spec`, a
-            `DatasetRef`, a `Recipe`, or a `Share` or its URL; a ref names versions of the
-            API DFO no longer serves; or an option is malformed or one the
-            target does not take (`invalid_argument`).
+            `DatasetRef`, a `Recipe`, or a `Share` or its URL; or an option is
+            malformed or one the target does not take (`invalid_argument`).
         VersionUnavailableError: A ref's version can no longer be fetched.
         ContractError: A file is not Parquet (`unexpected_response`), or lacks a
             `time_period` or numeric `value` column (`contract_violation`).
@@ -377,6 +387,7 @@ def fetch(
         party_totals=party_totals,
         latest=latest,
         strict=strict,
+        on_progress=on_progress,
         timeout=timeout,
     )
 

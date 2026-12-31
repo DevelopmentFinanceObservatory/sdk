@@ -48,6 +48,7 @@ client's `max_retries` allows.
 import dataclasses
 import re
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 
@@ -74,7 +75,7 @@ from dfo._core.errors import (
     with_hint,
 )
 from dfo._core.parse import parse_notices
-from dfo._core.refs import OPS_ID, VersionRefMember
+from dfo._core.refs import DERIVED_VERSION, OPS_ID, VersionRefMember
 from dfo._core.refusals import (
     error_class,
     problem_error,
@@ -84,6 +85,7 @@ from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, FormatError, Rendering
 from dfo._datasets.build import check_strict, response_json, sha256_digest
 from dfo._datasets.dataset import Dataset, FetchedMember, build_dataset, fetch_time
+from dfo._datasets.progress import BuildProgress, ProgressHandler
 from dfo._datasets.version_facts import (
     dataset_id_of,
     facts_manifest,
@@ -95,6 +97,11 @@ from dfo._sync._http.transport import Transport
 
 # The longest `Prefer: wait` the contract takes, in seconds.
 WAIT_MAX_S = 60
+
+# The longest a request waits on a build whose progress the caller follows, since a
+# held request reports nothing until it answers.
+_PROGRESS_WAIT_S = 5
+
 
 # The most datasets a stored-versions check reads at once.
 _CHECKS_AT_ONCE = 8
@@ -140,12 +147,12 @@ def v2_error(error: DfoError) -> DfoError:
     return recast(error, cls, retryable=action == "retry", retry_after=retry_after)
 
 
-def _wait(transport: Transport, deadline: float | None) -> int:
-    """The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or the whole
+def _wait(transport: Transport, deadline: float | None, longest: int) -> int:
+    """The `Prefer: wait` seconds a request sends: `longest`, or the whole
     seconds left before `deadline` when fewer."""
     if deadline is None:
-        return WAIT_MAX_S
-    return max(0, min(WAIT_MAX_S, int(deadline - transport.now())))
+        return longest
+    return max(0, min(longest, int(deadline - transport.now())))
 
 
 def _location(response: httpx2.Response) -> str:
@@ -174,11 +181,12 @@ def _send(
     deadline: float | None,
     json: Any = None,
     params: Mapping[str, str | Sequence[str]] | None = None,
-    wait: bool = False,
+    wait: int | None = None,
     attempt_timeout: float | None = None,
 ) -> httpx2.Response:
     """Send one `/v2` request, following a 308 and retrying a retryable refusal.
 
+    `wait` is the longest `Prefer: wait` to send, in seconds; None sends none.
     `attempt_timeout` bounds one attempt that sends no `Prefer: wait`; None
     takes the transport's.
 
@@ -189,7 +197,7 @@ def _send(
     """
     attempt = moves = 0
     while True:
-        seconds = _wait(transport, deadline) if wait else None
+        seconds = None if wait is None else _wait(transport, deadline, wait)
         try:
             response = transport.request(
                 method,
@@ -366,8 +374,10 @@ def _finished_job(
     job: Mapping[str, Any],
     response: httpx2.Response,
     deadline: float | None,
+    on_progress: ProgressHandler | None,
 ) -> str:
     """Read a job until it ends, and return the href of the version it built.
+    `on_progress` gets the progress each read reports.
 
     Raises:
         DfoError: The job failed, with its problem mapped by `v2_error`.
@@ -380,6 +390,8 @@ def _finished_job(
     while True:
         status = job.get("status")
         job_id = job.get("id")
+        if on_progress is not None and (progress := _progress(job)) is not None:
+            on_progress(progress)
         if status == "succeeded":
             result = job.get("result")
             href = result.get("href") if isinstance(result, Mapping) else None
@@ -423,7 +435,11 @@ def _finished_job(
                 wait = min(wait, max(deadline - transport.now(), 0.0))
             transport.sleep(wait)
         response = _send(
-            transport, "GET", f"{base}/jobs/{job_id}", deadline=deadline, wait=True
+            transport,
+            "GET",
+            f"{base}/jobs/{job_id}",
+            deadline=deadline,
+            wait=_build_wait(on_progress),
         )
         if response.status_code != 200:
             raise _unexpected(response)
@@ -431,12 +447,41 @@ def _finished_job(
         reads += 1
 
 
+def _build_wait(on_progress: ProgressHandler | None) -> int:
+    return WAIT_MAX_S if on_progress is None else _PROGRESS_WAIT_S
+
+
+def _progress(job: Mapping[str, Any]) -> BuildProgress | None:
+    """The progress a job reports, or None when it reports none."""
+    progress = _object_at(job.get("progress"))
+    dataset = dataset_id_of(job)
+    written, estimated = progress.get("rows_written"), progress.get("rows_estimated")
+    if not isinstance(dataset, str) or not isinstance(written, int):
+        return None
+    return BuildProgress(
+        dataset, written, estimated if isinstance(estimated, int) else None
+    )
+
+
 def _rows(transport: Transport, url: str, deadline: float | None) -> bytes:
-    """Download a file through its rows URL, which answers 302 to a signed URL."""
-    response = _send(transport, "GET", url, deadline=deadline)
-    if response.status_code != 302:
-        raise _unexpected(response)
-    return transport.download(_location(response), deadline=deadline)
+    """Download a file through its rows URL, which answers 302 to a signed URL. A
+    download that fails in a way that can clear is tried again through a new signed
+    URL, as many times as `max_retries` allows."""
+    attempt = 0
+    while True:
+        response = _send(transport, "GET", url, deadline=deadline)
+        if response.status_code != 302:
+            raise _unexpected(response)
+        try:
+            return transport.download(_location(response), deadline=deadline)
+        except DfoError as error:
+            pause = None
+            if error.retryable and attempt < transport.max_retries:
+                pause = transport.refusal_wait(error, attempt, deadline)
+            if pause is None:
+                raise
+        transport.sleep(pause)
+        attempt += 1
 
 
 def fetch_version(
@@ -444,7 +489,9 @@ def fetch_version(
     dataset_id: str,
     *,
     version: str | None = None,
+    stored: bool = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
     deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
@@ -457,6 +504,8 @@ def fetch_version(
             The server moves an old id to its identity version 2 dataset with a
             308.
         version: The `cv_` id of the version to fetch, or None for the latest.
+        stored: As for `fetch_versions`.
+        on_progress: As for `fetch_versions`.
         strict: Raise the facts' first warning above `info` as a
             `DataWarning` in place of issuing each.
         timeout: The longest the fetch takes, in seconds, waits on the build
@@ -484,7 +533,9 @@ def fetch_version(
     return fetch_versions(
         transport,
         [(dataset_id, version)],
+        stored=stored,
         strict=strict,
+        on_progress=on_progress,
         timeout=timeout,
         deadline=deadline,
     )
@@ -495,7 +546,9 @@ def fetch_versions(
     versions: Sequence[tuple[str, str | None]],
     *,
     parts: Sequence[tuple[str, ...]] | None = None,
+    stored: bool = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
     deadline: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
@@ -509,7 +562,11 @@ def fetch_versions(
         parts: The words of the answer parts each pair answers, one entry per pair,
             for a fetch from an answer. Pairs served as one version share a member,
             which names the parts of each.
+        stored: Read the version DFO stores as each dataset's latest, for a pair
+            that names none, and build one only where DFO stores none.
         strict: As for `fetch_version`.
+        on_progress: Called with a build's progress about every
+            `_PROGRESS_WAIT_S` seconds while the fetch waits on it.
         timeout: The longest the whole fetch takes, in seconds, every version
             included; None waits as long as the builds take.
         deadline: The deadline of a call that already selected the versions.
@@ -537,8 +594,15 @@ def fetch_versions(
     # one version make one member, which answers each and downloads its file once.
     members: dict[tuple[str, str], tuple[FetchedMember, tuple[str, str | None]]] = {}
     for index, (dataset_id, version) in enumerate(versions):
+        latest = None
+        if stored and version is None:
+            latest = _stored_latest(transport, dataset_id, deadline)
         facts, response, served = _version_facts(
-            transport, dataset_id, version, deadline=deadline
+            transport,
+            dataset_id if latest is None else latest.dataset,
+            version if latest is None else latest.version,
+            deadline=deadline,
+            on_progress=on_progress,
         )
         moves = _moves((dataset_id, version), served)
         answered = parts[index] if parts is not None else ()
@@ -559,10 +623,17 @@ def fetch_versions(
                     "fetch them in separate refs",
                 )
         member = _member(
-            transport, facts, response, moves, strict=strict, deadline=deadline
+            transport,
+            facts,
+            response,
+            moves,
+            strict=strict,
+            deadline=deadline,
+            on_progress=on_progress,
         )
+        stale = latest is not None and latest.stale
         members[key] = (
-            dataclasses.replace(member, parts=answered),
+            dataclasses.replace(member, parts=answered, stale=stale),
             (dataset_id, version),
         )
     return sync_offload(
@@ -599,8 +670,9 @@ def _with_moves(
 
 
 def _check_ids(dataset_id: object, version: object) -> None:
-    """Refuse a dataset id that is not a `spec_` or `ops_` id, or a version that
-    is neither None nor a `cv_` id (`invalid_argument`)."""
+    """Refuse a dataset id that is not a `spec_` or `ops_` id, or a version that is
+    neither None nor a `cv_` id, or under an `ops_` id an `ocv_` id
+    (`invalid_argument`)."""
     if not isinstance(dataset_id, str) or not (
         SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id)
     ):
@@ -609,7 +681,11 @@ def _check_ids(dataset_id: object, version: object) -> None:
             f"A /v2 fetch takes a spec_ or ops_ id, not {dataset_id!r}",
         )
     if version is not None and not (
-        isinstance(version, str) and CONTENT_VERSION.fullmatch(version)
+        isinstance(version, str)
+        and (
+            CONTENT_VERSION.fullmatch(version)
+            or (OPS_ID.fullmatch(dataset_id) and DERIVED_VERSION.fullmatch(version))
+        )
     ):
         raise client_error(
             INVALID_ARGUMENT, f"A /v2 version is a cv_ id, not {version!r}"
@@ -622,6 +698,7 @@ def _version_facts(
     version: str | None,
     *,
     deadline: float | None,
+    on_progress: ProgressHandler | None,
 ) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
     """The facts of one requested version, the response that carried them, and
     the version `served_identity` reads from the URL it came from. The facts are
@@ -631,7 +708,11 @@ def _version_facts(
     base = transport.base_url
     if version is None:
         response = _version_request(
-            transport, f"{base}/datasets/{dataset_id}/versions", {}, deadline
+            transport,
+            f"{base}/datasets/{dataset_id}/versions",
+            {},
+            deadline,
+            on_progress,
         )
         facts = _object(response)
         return facts, response, served_identity(response, facts)
@@ -644,7 +725,7 @@ def _version_facts(
         if rebuild is None:
             raise
         url, body = rebuild
-        response = _version_request(transport, url, body, deadline)
+        response = _version_request(transport, url, body, deadline, on_progress)
         facts = _object(response)
         served = served_identity(response, facts)
         if served.version != version:
@@ -663,6 +744,20 @@ def _stored_facts(
         raise _unexpected(response)
     facts = _object(response)
     return facts, response, served_identity(response, facts)
+
+
+def kept_version(
+    transport: Transport, dataset: str, version: str, deadline: float | None
+) -> VersionRefMember:
+    """The version DFO keeps for one an earlier client saved, which may move it to a
+    dataset and version of other ids. Nothing is built.
+
+    Raises:
+        DfoError: DFO keeps no such version.
+    """
+    url = f"{transport.base_url}/datasets/{dataset}/versions/{version}"
+    _, _, served = _stored_facts(transport, url, deadline)
+    return served
 
 
 # The dataset id a dataset route's path names: `.../datasets/{id}`.
@@ -687,7 +782,8 @@ def latest_versions(
 
     def read(dataset_id: str) -> str | None:
         try:
-            return _latest_version(transport, dataset_id, deadline)
+            latest = _stored_latest(transport, dataset_id, deadline)
+            return None if latest is None else latest.version
         except DfoError as error:
             raise with_hint(
                 error, f"The check was reading the latest version of {dataset_id}."
@@ -728,9 +824,19 @@ def dataset_object(
     return body, response
 
 
-def _latest_version(
+@dataclass(frozen=True, slots=True)
+class _StoredLatest:
+    """The version DFO stores as a dataset's latest: the dataset's own id, the
+    version's, and whether DFO marks it as due a check for newer data."""
+
+    dataset: str
+    version: str
+    stale: bool
+
+
+def _stored_latest(
     transport: Transport, dataset_id: str, deadline: float | None
-) -> str | None:
+) -> _StoredLatest | None:
     body, response = dataset_object(transport, dataset_id, deadline)
     latest = body.get("latest_version")
     if latest is None and "latest_version" in body:
@@ -743,7 +849,7 @@ def _latest_version(
             "null nor a version with a cv_ id",
             trace_id=trace_id_of(response),
         )
-    return version
+    return _StoredLatest(body["id"], version, _object_at(latest).get("stale") is True)
 
 
 def version_file_url(
@@ -790,16 +896,26 @@ def _version_request(
     url: str,
     body: Mapping[str, Any],
     deadline: float | None,
+    on_progress: ProgressHandler | None,
 ) -> httpx2.Response:
     """Send the version request at `url` with `body` and return the response
     that holds the facts: its 200 or 201, or the version a 202's job built,
     read at the job's result."""
-    response = _send(transport, "POST", url, deadline=deadline, json=body, wait=True)
+    response = _send(
+        transport,
+        "POST",
+        url,
+        deadline=deadline,
+        json=body,
+        wait=_build_wait(on_progress),
+    )
     match response.status_code:
         case 200 | 201:
             return response
         case 202:
-            href = _finished_job(transport, _object(response), response, deadline)
+            href = _finished_job(
+                transport, _object(response), response, deadline, on_progress
+            )
             response = _send(
                 transport, "GET", transport.origin_url(href), deadline=deadline
             )
@@ -878,6 +994,7 @@ def _member(
     *,
     strict: bool,
     deadline: float | None,
+    on_progress: ProgressHandler | None,
 ) -> FetchedMember:
     """The member of a version's facts and the Parquet file they name,
     recording `moved_from`, the requested exact versions the server moved to
@@ -898,7 +1015,7 @@ def _member(
         if rebuild is None:
             raise
         url, body = rebuild
-        response = _version_request(transport, url, body, deadline)
+        response = _version_request(transport, url, body, deadline, on_progress)
         facts = _object(response)
         rebuilt = served_identity(response, facts)
         if rebuilt.version != served.version:

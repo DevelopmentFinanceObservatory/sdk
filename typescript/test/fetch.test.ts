@@ -90,7 +90,12 @@ describe("a fetch refuses before any request", () => {
     ["a ref given entities", REF, { entities: { origin: ["country/FRA"] } }, /not entities/],
     ["a ref given partyTotals", REF, { partyTotals: true }, /not partyTotals/],
     ["a ref given a slot", REF, { slot: 1 }, /asOf and slot pick what a share showed/],
-    ["a ref given latest that is text", REF, { latest: "yes" }, /latest is true or false/],
+    [
+      "a ref given latest that is text",
+      REF,
+      { latest: "yes" },
+      /latest is true, false or "stored"/,
+    ],
   ] as const) {
     test(name, () => refused(target, options, message));
   }

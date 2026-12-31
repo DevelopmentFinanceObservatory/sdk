@@ -8,6 +8,7 @@ this file, so the sync client passes the same tests.
 
 import io
 import json
+import pickle
 import warnings
 from collections.abc import Callable, Mapping
 from datetime import date
@@ -34,17 +35,19 @@ from dfo._core.errors import (
     ServerError,
     VersionUnavailableError,
 )
-from dfo._core.refs import DatasetRef, VersionRefMember
+from dfo._core.refs import DatasetRef, VersionRefMember, member_version
 from dfo._core.refusals import error_class as error_class_for
 from dfo._core.types import FormatError, Rendering, Spec
 from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import load
-from dfo._datasets.dataset import Dataset, Provenance
+from dfo._datasets.dataset import Dataset, PartyTotalsLeftOut, Provenance
+from dfo._datasets.progress import BuildProgress
 from dfo._datasets.stored_versions import StoredVersions
 from dfo._datasets.v2 import fetch_version
 from dfo._datasets.version_facts import facts_manifest
 from dfo._http.transport import AsyncTransport, Session
 from tests._data import CONTRACT
+from tests._datasets import v1_ref
 from tests._fetch_support import (
     BASE,
     ORIGIN,
@@ -483,6 +486,147 @@ async def test_a_pending_file_is_asked_for_again_after_its_retry_after() -> None
     assert calls(server)[1:3] == [f"GET {ROWS}?format=parquet"] * 2
     assert timeline.sleeps == [20.0]
     assert_version(got)
+
+
+async def test_a_download_that_breaks_is_tried_again_through_a_new_signed_url() -> None:
+    timeline = Timeline()
+    fresh = SIGNED + "&again=1"
+    server = Server(
+        json_response(200, facts()),
+        redirect(),
+        httpx2.Response(503),
+        redirect(fresh),
+        parquet(FILE),
+    )
+    async with make(server, timeline) as transport:
+        got = await fetch_version(transport, DATASET)
+    assert calls(server)[1:] == [
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+        f"GET {ROWS}?format=parquet",
+        f"GET {fresh}",
+    ]
+    assert len(timeline.sleeps) == 1
+    assert_version(got)
+
+
+async def test_a_download_is_tried_as_often_as_the_retries_allow() -> None:
+    replies = [reply for _ in range(2) for reply in (redirect(), httpx2.Response(503))]
+    server = Server(json_response(200, facts()), *replies)
+    async with make(server, max_retries=1) as transport:
+        with pytest.raises(ServerError) as caught:
+            await fetch_version(transport, DATASET)
+    assert caught.value.code == "download_failed"
+    assert calls(server).count(f"GET {SIGNED}") == 2
+
+
+async def test_a_fetch_reports_the_progress_of_its_build() -> None:
+    def at(written: int, estimated: int | None) -> dict[str, Any]:
+        return {"rows_written": written, "rows_estimated": estimated}
+
+    server = Server(
+        json_response(
+            202, job("queued", progress=at(0, None)), {"location": f"/v2/jobs/{JOB}"}
+        ),
+        json_response(
+            200,
+            job("running", progress=at(500, 900)),
+            {"preference-applied": "wait=5"},
+        ),
+        json_response(
+            200,
+            job("succeeded", progress=at(900, 900), result=job_result()),
+            {"preference-applied": "wait=5"},
+        ),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    seen: list[BuildProgress] = []
+    async with v2_client(server) as client:
+        await client.fetch(DATASET, on_progress=seen.append)
+    assert seen == [
+        BuildProgress(DATASET, 0, None),
+        BuildProgress(DATASET, 500, 900),
+        BuildProgress(DATASET, 900, 900),
+    ]
+    # A request held for a minute would report nothing for that minute.
+    assert {r.headers.get("prefer") for r in server.requests[:3]} == {"wait=5"}
+
+
+async def test_the_stored_latest_is_read_without_a_build_and_says_if_it_is_stale() -> (
+    None
+):
+    body = dataset_body(DATASET, VERSION)
+    body["latest_version"]["stale"] = True
+    server = Server(
+        json_response(200, body), json_response(200, facts()), redirect(), parquet(FILE)
+    )
+    async with v2_client(server) as client:
+        data = await client.fetch(DATASET, latest="stored")
+    assert calls(server)[:2] == [f"GET {V2}/datasets/{DATASET}", f"GET {VERSION_URL}"]
+    assert data.stale
+    assert "  Stale: " in repr(data)
+    assert load(data.to_bytes()).stale
+
+
+async def test_a_dataset_with_no_stored_version_is_built() -> None:
+    server = Server(
+        json_response(200, dataset_body(DATASET, None)),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    async with v2_client(server) as client:
+        data = await client.fetch(DATASET, latest="stored")
+    assert calls(server)[1] == f"POST {VERSIONS}"
+    assert_version(data)
+
+
+async def test_the_facts_of_a_computed_version_are_kept_through_save_and_load() -> None:
+    inputs = {"in0": "cv_" + "1" * 32}
+    resolved = {
+        "period": "2022",
+        "rule": "half1",
+        "left_out": [{"input": "in0", "label": "Ghana"}],
+        "from": {"step0": "2015"},
+    }
+    totals = [{"id": "World", "label": "World (total)"}]
+    server = Server(
+        json_response(
+            200,
+            facts()
+            | {
+                "inputs": inputs,
+                "resolved_periods": resolved,
+                "party_totals_left_out": totals,
+            },
+        ),
+        redirect(),
+        parquet(FILE),
+    )
+    async with v2_client(server) as client:
+        data = await client.fetch(DATASET)
+    for each in (data, load(data.to_bytes()), pickle.loads(pickle.dumps(data))):
+        (member,) = each.members
+        assert each.cite_as == member.cite_as == facts()["cite_as"]
+        assert (member.inputs, member.resolved_periods) == (inputs, resolved)
+        assert each.party_totals_left_out == (
+            PartyTotalsLeftOut(
+                spec_id=DATASET,
+                role=None,
+                every_provenance=True,
+                entities=("World",),
+                labels={"World": "World (total)"},
+            ),
+        )
+        assert "  Party totals left out: 1" in repr(each)
+    (recorded,) = json.loads(data.provenance.to_json())["members"]
+    assert (recorded["cite_as"], recorded["inputs"], recorded["resolved_periods"]) == (
+        facts()["cite_as"],
+        inputs,
+        resolved,
+    )
 
 
 async def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
@@ -1047,7 +1191,7 @@ async def test_two_refs_that_move_to_one_dataset_at_two_versions_are_refused() -
     "options",
     [
         {"layout": "long"},
-        {"latest": "stored"},
+        {"latest": "newest"},
         {"strict": 1},
         {"slot": 1},
         {"as_of": "2026-10-28"},
@@ -1146,20 +1290,62 @@ REF_VECTORS = sorted(
 
 @pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
 async def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
-    """A ref of `/v2` versions reads them, and one of `/api/v1` is refused unsent."""
+    """A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept
+    for them."""
     ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
-    server = VersionServer()
+    named = [member_version(member) for member in ref.members]
+    old = [
+        member_version(member)
+        for member in ref.members
+        if not isinstance(member, VersionRefMember)
+    ]
+    moves = {
+        pair: (f"spec_{index:032x}", f"cv_{index:032x}")
+        for index, pair in enumerate(old)
+    }
+    server = VersionServer(moved=moves)
     async with v2_client(server) as client:
-        if all(isinstance(m, VersionRefMember) for m in ref.members):
-            data = await client.fetch(ref)
-        else:
-            with pytest.raises(InvalidRequestError) as caught:
-                await client.fetch(ref)
-            assert caught.value.code == "invalid_argument"
-            assert server.requests == []
-            return
-    assert data.ref == ref
-    assert load(data.to_bytes()).ref == ref
+        data = await client.fetch(ref)
+    assert [member_version(member) for member in data.ref.members] == [
+        moves.get(pair, pair) for pair in named
+    ]
+    assert data.ref.same_data(ref)
+    assert ref.same_data(data.ref)
+    assert load(data.to_bytes()).ref == data.ref
+
+
+async def test_the_latest_of_a_v1_ref_is_the_latest_of_each_dataset() -> None:
+    ref = v1_ref("ref-one-member")
+    ((dataset, _),) = [member_version(member) for member in ref.members]
+    server = VersionServer(latest=OTHER_VERSION)
+    async with v2_client(server) as client:
+        data = await client.fetch(ref, latest=True)
+    assert calls(server)[0] == f"POST {V2}/datasets/{dataset}/versions"
+    assert data.members[0].content_version == OTHER_VERSION
+
+
+async def test_the_latest_of_a_v1_ref_saved_without_totals_leaves_them_out() -> None:
+    ref = v1_ref("ref-without-party-totals")
+    ref = DatasetRef.from_json(ref.to_json().replace(SECOND, DATASET))
+    roles = {"provider": ["country/DEU"], "recipient": ["country/NGA"]}
+    server = EditServer({"roles": roles}, takes=("provider", "recipient"))
+    async with v2_client(server) as client:
+        data = await client.fetch(ref, latest=True)
+    assert server.edits == [{"base": DATASET, "set": {"party_totals": "left_out"}}]
+    assert data.members[0].spec.spec_id == FIRST_EDIT
+
+
+async def test_a_computed_version_of_v1_is_read_at_the_one_kept_for_it() -> None:
+    old = ("ops_" + "5" * 32, "ocv_" + "6" * 32)
+    server = VersionServer(moved={old: (DATASET, VERSION)})
+    async with make(server) as transport:
+        data = await fetch_version(transport, old[0], version=old[1])
+    assert_kept(data, (DATASET, VERSION))
+
+
+def assert_kept(data: Dataset, kept: tuple[str, str]) -> None:
+    (member,) = data.ref.members
+    assert member_version(member) == kept
 
 
 class Datasets:

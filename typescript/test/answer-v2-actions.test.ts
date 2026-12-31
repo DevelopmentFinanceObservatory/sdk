@@ -903,17 +903,14 @@ describe("fetch", () => {
     );
   });
 
-  for (const options of [{ layout: "long" }, { onProgress: () => undefined }]) {
-    test(`refuses ${Object.keys(options)[0]!} before any request`, async () => {
-      const { answer, seen } = await answerOver("search-oda-deu-ken.json");
-      await assert.rejects(
-        answer.fetch(options as unknown as AnswerFetchOptions),
-        (error: unknown) =>
-          error instanceof InvalidRequestError && error.code === "invalid_argument",
-      );
-      assert.equal(seen.length, 0);
-    });
-  }
+  test("refuses layout before any request", async () => {
+    const { answer, seen } = await answerOver("search-oda-deu-ken.json");
+    await assert.rejects(
+      answer.fetch({ layout: "long" } as unknown as AnswerFetchOptions),
+      (error: unknown) => error instanceof InvalidRequestError && error.code === "invalid_argument",
+    );
+    assert.equal(seen.length, 0);
+  });
 
   test("stacks every dataset of an answer, one a choice settled included", async () => {
     const fixture = await v2Of("search-two-parts-candidates.json");

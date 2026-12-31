@@ -15,7 +15,8 @@ types a call's `timeout`, and `CLIENT_TIMEOUT`, its default, stands for the clie
 `MaxRetriesArgument` type a client's `timeout` and `max_retries`, and
 `FROM_ENVIRONMENT`, their default, reads `DFO_TIMEOUT` and `DFO_MAX_RETRIES`.
 
-`Recipe` is what the functions of `dfo.analysis` return.
+`BuildProgress` is what a fetch calls its `on_progress` with, and `ProgressHandler`
+types that function. `Recipe` is what the functions of `dfo.analysis` return.
 
 `Match`, `Node` and `Members` are what `dfo.lookup.resolve`, `node` and `members`
 return. A `NodeMember` is one of `Members.items`, and `Member` one version inside a
@@ -88,6 +89,7 @@ from dfo._datasets.dataset import (
     LeftOutStep,
     PartyTotalsLeftOut,
 )
+from dfo._datasets.progress import BuildProgress, ProgressHandler
 from dfo._datasets.publication import (
     Card,
     CardKind,
@@ -111,6 +113,7 @@ __all__ = [
     "Alternative",
     "Assumption",
     "AsyncAnswer",
+    "BuildProgress",
     "BundleLimits",
     "CallTimeout",
     "Candidate",
@@ -150,6 +153,7 @@ __all__ = [
     "PartSource",
     "PartyTotalsLeftOut",
     "PriceBasis",
+    "ProgressHandler",
     "RawResponse",
     "Recipe",
     "RefMember",

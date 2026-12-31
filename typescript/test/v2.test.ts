@@ -23,12 +23,19 @@ import {
   ServerError,
   VersionUnavailableError,
 } from "../src/core/errors.ts";
-import { DatasetRef, FormatError, isVersionMember } from "../src/core/ref.ts";
+import {
+  DatasetRef,
+  FormatError,
+  isDerived,
+  isVersionMember,
+  memberVersion,
+} from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { Dataset, Provenance } from "../src/datasets/dataset.ts";
 import type { EditOptions } from "../src/datasets/edits.ts";
+import type { BuildProgress } from "../src/datasets/fetch.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { StoredVersions } from "../src/datasets/stored-versions.ts";
 import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
@@ -147,6 +154,27 @@ const job = (status: string, members: Record<string, unknown> = {}) => ({
   progress: { rows_written: 0, rows_estimated: null },
   created_at: "2026-12-12T11:29:00Z",
   ...members,
+});
+
+/** The dataset `GET /v2/datasets/{id}` answers, at its latest `version`. */
+const datasetBody = (
+  dataset: string,
+  version: string | null,
+  members: Record<string, unknown> = {},
+) => ({
+  id: dataset,
+  kind: "base",
+  latest_version:
+    version === null
+      ? null
+      : {
+          id: version,
+          built_at: "2026-12-12T11:30:00Z",
+          retention: "permanent",
+          href: `/v2/datasets/${dataset}/versions/${version}`,
+          ...members,
+        },
+  links: { versions: `/v2/datasets/${dataset}/versions` },
 });
 
 const problemOf =
@@ -549,6 +577,142 @@ describe("a /v2 fetch", () => {
     await assertVersion(data);
   });
 
+  test("tries a download that breaks again through a new signed URL", async () => {
+    const { sleep, waits } = recordingSleep();
+    const fresh = `${SIGNED}&again=1`;
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      signedRedirect,
+      () => new Response(null, { status: 503 }),
+      moved(fresh, 302),
+      file(),
+    );
+    const data = await fetchVersion(transportOf(fetch, { sleep }), DATASET);
+    assert.deepEqual(calls(seen).slice(1), [
+      `GET ${ROWS}`,
+      `GET ${SIGNED}`,
+      `GET ${ROWS}`,
+      `GET ${fresh}`,
+    ]);
+    assert.equal(waits.length, 1);
+    await assertVersion(data);
+  });
+
+  test("tries a download as often as the retries allow", async () => {
+    const broken = () => new Response(null, { status: 503 });
+    const { fetch, seen } = mockFetch(
+      json(facts()),
+      signedRedirect,
+      broken,
+      signedRedirect,
+      broken,
+    );
+    const error = await rejection(fetchVersion(transportOf(fetch, { maxRetries: 1 }), DATASET));
+    assert.ok(error instanceof ServerError);
+    assert.equal(error.code, "download_failed");
+    assert.equal(calls(seen).filter((call) => call === `GET ${SIGNED}`).length, 2);
+  });
+
+  test("reports the progress of its build", async () => {
+    const at = (written: number, estimated: number | null) => ({
+      progress: { rows_written: written, rows_estimated: estimated },
+    });
+    const { fetch, seen } = mockFetch(
+      json(job("queued", at(0, null)), 202, { location: `/v2/jobs/${JOB}` }),
+      json(job("running", at(500, 900)), 200, { "preference-applied": "wait=5" }),
+      json(job("succeeded", { ...at(900, 900), result: jobResult() }), 200, {
+        "preference-applied": "wait=5",
+      }),
+      json(facts()),
+      signedRedirect,
+      file(),
+    );
+    const reported: BuildProgress[] = [];
+    await clientOver(transportOf(fetch)).fetch(DATASET, {
+      onProgress: (progress) => reported.push(progress),
+    });
+    assert.deepEqual(reported, [
+      { dataset: DATASET, rowsWritten: 0, rowsEstimated: null },
+      { dataset: DATASET, rowsWritten: 500, rowsEstimated: 900 },
+      { dataset: DATASET, rowsWritten: 900, rowsEstimated: 900 },
+    ]);
+    // A request held for a minute would report nothing for that minute.
+    assert.deepEqual(
+      seen.slice(0, 3).map((request) => request.headers.get("prefer")),
+      ["wait=5", "wait=5", "wait=5"],
+    );
+  });
+
+  test("reads the stored latest without a build, and says if it is stale", async () => {
+    const { fetch, seen } = mockFetch(
+      json(datasetBody(DATASET, VERSION, { stale: true })),
+      json(facts()),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(DATASET, { latest: "stored" });
+    assert.deepEqual(calls(seen).slice(0, 2), [
+      `GET ${V2}/datasets/${DATASET}`,
+      `GET ${VERSION_URL}`,
+    ]);
+    assert.ok(data.stale);
+    assert.match(String(data), /\n {2}Stale: /);
+    assert.ok((await Dataset.fromBytes(await data.toBytes())).stale);
+  });
+
+  test("builds a dataset that has no stored version", async () => {
+    const { fetch, seen } = mockFetch(
+      json(datasetBody(DATASET, null)),
+      json(facts()),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(DATASET, { latest: "stored" });
+    assert.equal(calls(seen)[1], `POST ${VERSIONS}`);
+    await assertVersion(data);
+  });
+
+  test("keeps the facts of a computed version through save and load", async () => {
+    const inputs = { in0: `cv_${"1".repeat(32)}` };
+    const resolved = {
+      period: "2022",
+      rule: "half1",
+      left_out: [{ input: "in0", label: "Ghana" }],
+      from: { step0: "2015" },
+    };
+    const totals = [{ id: "World", label: "World (total)" }];
+    const { fetch } = mockFetch(
+      json({ ...facts(), inputs, resolved_periods: resolved, party_totals_left_out: totals }),
+      signedRedirect,
+      file(),
+    );
+    const data = await clientOver(transportOf(fetch)).fetch(DATASET);
+    const link = facts()["cite_as"];
+    for (const each of [data, await Dataset.fromBytes(await data.toBytes())]) {
+      const [member] = each.members;
+      assert.ok(member !== undefined && !isDerived(member));
+      assert.deepEqual([each.citeAs, member.citeAs], [link, link]);
+      assert.deepEqual([member.inputs, member.resolvedPeriods], [inputs, resolved]);
+      assert.deepEqual(
+        each.partyTotalsLeftOut.map(({ specId, role, entities, labels }) => [
+          specId,
+          role,
+          entities,
+          labels,
+        ]),
+        [[DATASET, null, ["World"], { World: "World (total)" }]],
+      );
+      assert.match(String(each), /\n {2}Party totals left out: 1/);
+    }
+    const [recorded] = data.provenance.toJSON().members;
+    assert.deepEqual(
+      [recorded!.cite_as, recorded!.inputs, recorded!.resolved_periods],
+      [link, inputs, resolved],
+    );
+    const record = Provenance.fromJSON(JSON.stringify(data.provenance));
+    assert.ok(record.equals(data.provenance));
+  });
+
   test("follows a permanent redirect with the same method and body", async () => {
     const { fetch, seen } = mockFetch(
       moved(`/v2/datasets/${DATASET}/versions`, 308),
@@ -720,7 +884,7 @@ describe("client.fetch of a dataset id", () => {
     await assertVersion(data);
   });
 
-  for (const options of [{ layout: "long" }, { latest: true }, { onProgress: () => undefined }]) {
+  for (const options of [{ layout: "long" }, { latest: true }]) {
     test(`refuses ${Object.keys(options)[0]} without a request`, async () => {
       const { fetch, seen } = mockFetch();
       const error = await rejection(fetchDataset(transportOf(fetch), DATASET, options as never));
@@ -1202,11 +1366,7 @@ describe("a ref of a /v2 version", () => {
     assert.equal(seen.length, 6);
   });
 
-  for (const options of [
-    { layout: "long" },
-    { latest: "stored" },
-    { onProgress: () => undefined },
-  ] as const) {
+  for (const options of [{ layout: "long" }, { latest: "newest" }, { slot: 1 }] as const) {
     test(`refuses ${JSON.stringify(Object.keys(options)[0])} without a request`, async () => {
       const data = await v2Dataset();
       const { fetch, seen } = mockFetch();
@@ -1328,12 +1488,15 @@ const memberFile = (dataset: string): Uint8Array =>
     }),
   );
 
-const VERSION_PATH = /^\/v2\/datasets\/(spec_\w+)\/versions(?:\/(cv_\w+))?(\/data)?$/;
+const VERSION_PATH = /^\/v2\/datasets\/((?:spec|ops)_\w+)\/versions(?:\/(o?cv_\w+))?(\/data)?$/;
 
 /** A `fetch` that serves the facts and canonical Parquet of any version a request names, at its
- *  exact id or through the version request, which answers `latest`. Any other request gets a
- *  404 problem. */
-function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen: Seen[] } {
+ *  exact id or through the version request, which answers `latest`. A version in `kept` is
+ *  answered with a 308 to the one it maps to. Any other request gets a 404 problem. */
+function versionServer(
+  latest = VERSION,
+  kept: ReadonlyMap<string, readonly [dataset: string, version: string]> = new Map(),
+): { fetch: typeof globalThis.fetch; seen: Seen[] } {
   const seen: Seen[] = [];
   const fetch: typeof globalThis.fetch = (input, init = {}) => {
     const url = new URL(input instanceof Request ? input.url : input);
@@ -1349,6 +1512,10 @@ function versionServer(latest = VERSION): { fetch: typeof globalThis.fetch; seen
     const found = VERSION_PATH.exec(url.pathname);
     if (found === null) return Promise.resolve(problemOf(404, "not_found", "stop")());
     const [, dataset, version, rowsPath] = found as unknown as [string, string, string?, string?];
+    const target = kept.get(version ?? "");
+    if (target !== undefined) {
+      return Promise.resolve(moved(`/v2/datasets/${target[0]}/versions/${target[1]}`, 308)());
+    }
     if (rowsPath !== undefined) {
       return Promise.resolve(
         moved(`https://storage.googleapis.com/bucket/${dataset}/${version}`, 302)(),
@@ -1436,23 +1603,78 @@ describe("every DatasetRef the contract accepts", async () => {
   const accepted = records.filter((record) => record.expect === "accept");
   assert.ok(accepted.length > 0, "the contract accepts no ref");
   for (const record of accepted) {
-    // A ref of versions fetches to a Dataset of each version in the ref's order. The rest name
-    // versions of an API DFO does not serve, so they are refused before a request.
-    test(`is fetched or refused: ${record.name}`, async () => {
+    // A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept for them.
+    test(`is fetched: ${record.name}`, async () => {
       const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
-      const { fetch, seen } = versionServer();
-      const client = clientOver(transportOf(fetch));
-      if (!ref.members.every(isVersionMember)) {
-        const error = await rejection(client.fetch(ref));
-        assert.equal(error.code, "invalid_argument");
-        assert.equal(seen.length, 0);
-        return;
-      }
-      const data = await client.fetch(ref);
-      assert.ok(data.ref.equals(ref));
-      assert.ok((await Dataset.fromBytes(await data.toBytes())).ref.equals(ref));
+      const id = (index: number) => index.toString(16).padStart(32, "0");
+      const kept = new Map(
+        ref.members
+          .filter((member) => !isVersionMember(member))
+          .map((member, index) => [
+            memberVersion(member)[1],
+            [`spec_${id(index)}`, `cv_${id(index)}`] as const,
+          ]),
+      );
+      const { fetch } = versionServer(VERSION, kept);
+      const data = await clientOver(transportOf(fetch)).fetch(ref);
+      assert.deepEqual(
+        data.ref.members.map((member) => memberVersion(member)),
+        ref.members.map((member) => {
+          const named = memberVersion(member);
+          return kept.get(named[1]) ?? named;
+        }),
+      );
+      assert.ok(data.ref.sameData(ref));
+      assert.ok(ref.sameData(data.ref));
+      const saved = await Dataset.fromBytes(await data.toBytes());
+      assert.ok(saved.ref.equals(DatasetRef.fromJSON(JSON.stringify(data.ref))));
     });
   }
+
+  const refOf = (name: string): DatasetRef =>
+    DatasetRef.fromJSON(JSON.stringify(records.find((record) => record.name === name)!.ref));
+
+  test("the latest of an old ref is the latest of each dataset", async () => {
+    const ref = refOf("ref-one-member");
+    const { fetch, seen } = versionServer(OTHER_VERSION);
+    const data = await clientOver(transportOf(fetch)).fetch(ref, { latest: true });
+    const [dataset] = memberVersion(ref.members[0]!);
+    assert.equal(calls(seen)[0], `POST ${V2}/datasets/${dataset}/versions`);
+    assert.equal(data.members[0]!.contentVersion, OTHER_VERSION);
+  });
+
+  test("the latest of an old ref saved without totals leaves them out", async () => {
+    const ref = refOf("ref-without-party-totals");
+    const [dataset] = memberVersion(ref.members[0]!);
+    const edited = `spec_${"e".repeat(32)}`;
+    const versions = versionServer();
+    const edits: unknown[] = [];
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      if (url.pathname === "/v2/datasets") {
+        edits.push(JSON.parse(init!.body as string));
+        return Promise.resolve(json(datasetBody(edited, null), 201)());
+      }
+      if (url.pathname === `/v2/datasets/${dataset}`) {
+        const shape = { measure: "amount", population_type: "FinancialFlow" };
+        const roles = { provider: ["country/DEU"], recipient: ["country/NGA"] };
+        const definition = { identity_version: 2, shape, roles };
+        return Promise.resolve(json({ ...datasetBody(dataset, null), definition })());
+      }
+      return versions.fetch(input, init);
+    };
+    const data = await clientOver(transportOf(fetch)).fetch(ref, { latest: true });
+    assert.deepEqual(edits, [{ base: dataset, set: { party_totals: "left_out" } }]);
+    assert.equal(calls(versions.seen)[0], `POST ${V2}/datasets/${edited}/versions`);
+    assert.equal(data.members[0]!.contentVersion, VERSION);
+  });
+
+  test("a computed version of the old API is read at the one kept for it", async () => {
+    const old = { dataset: `ops_${"5".repeat(32)}`, version: `ocv_${"6".repeat(32)}` };
+    const { fetch } = versionServer(VERSION, new Map([[old.version, [DATASET, VERSION] as const]]));
+    const data = await fetchVersion(transportOf(fetch), old.dataset, { version: old.version });
+    assert.deepEqual(memberVersion(data.ref.members[0]!), [DATASET, VERSION]);
+  });
 });
 
 describe("a stored-versions check on /v2", () => {
@@ -1460,22 +1682,6 @@ describe("a stored-versions check on /v2", () => {
   const EMPTY = `spec_${"b".repeat(32)}`;
   const NEWER = `cv_${"2".repeat(32)}`;
   const spec = (specId: string): Spec => ({ spec_id: specId, definition: {} });
-
-  /** The dataset `GET /v2/datasets/{id}` answers, at its latest `version`. */
-  const datasetBody = (dataset: string, version: string | null) => ({
-    id: dataset,
-    kind: "base",
-    latest_version:
-      version === null
-        ? null
-        : {
-            id: version,
-            built_at: "2026-12-12T11:30:00Z",
-            retention: "permanent",
-            href: `/v2/datasets/${dataset}/versions/${version}`,
-          },
-    links: { versions: `/v2/datasets/${dataset}/versions` },
-  });
 
   /** A fetch that answers each dataset read by its id, whatever the order. */
   const byId = (answer: (id: string) => Response | Promise<Response>) => {
