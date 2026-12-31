@@ -366,7 +366,7 @@ export interface components {
   schemas: {
     SpecId: string;
     VersionId: string;
-    /** @description A dataset id where an old id is accepted. On GET /v2/datasets/{id}, its options, a version request and the versions list, an old id with a publishable mapping answers 308 to the same path on its identity version 2 dataset. GET /v2/datasets/{id}/versions/{cv} and its data serve a version stored under the old id in place, and redirect only a mapped version. In a request body a mapped old id is replaced by its identity version 2 id before anything is stored, so a response names identity version 2 ids. Once /api/v1 is removed, an old id with a held record answers 410 dataset_not_carried_over. */
+    /** @description A dataset id where an old id is accepted. On GET /v2/datasets/{id}, its options, a version request and the versions list, an old id with a publishable mapping answers 308 to the same path on its identity version 2 dataset. GET /v2/datasets/{id}/versions/{cv} and its data serve a version stored under the old id in place, and redirect only a mapped version. In a request body a mapped old id is replaced by its identity version 2 id before anything is stored, so a response names identity version 2 ids. An old id that was set aside when the old ids were mapped answers 410 dataset_not_carried_over. A version stored under it is still served. */
     DatasetOrOldId: components["schemas"]["SpecId"] | string;
     Ulid: string;
     JobId: string;
@@ -410,7 +410,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the caller's own part of the daily model spend, which GET /v2 does not state. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -421,6 +421,7 @@ export interface components {
             | "component_writes"
             | "cite"
             | "call"
+            | "model_spend"
           )
         | (string & {});
       rows_estimated?: number;
@@ -666,6 +667,7 @@ export interface components {
       /** Format: uri */
       url: string;
     };
+    /** @description A dataset by its id, with its address. Where the answer is about a stored version whose dataset is an old id with no version 2 dataset, href is the version's own address, since the dataset's answers 410 dataset_not_carried_over. */
     DatasetRef: {
       id: components["schemas"]["SpecId"];
       href: string;
@@ -805,6 +807,14 @@ export interface components {
         /** @description The years between from and to with no data, in order, empty when there are none. A year in which a monthly or quarterly series has any period with data is no gap. Absent only when gaps_known is false, where some years between from and to may have no data. */
         gap_years?: number[];
       };
+      /** @description How many members of each side the question left open hold data in each of up to three calendar years, newest first, so that a latest answer can say what the years beside its own cover. A newest year with far fewer providers than the one before it may still be reported. A year counts the members the part's variables have at its places, also one with no data in the years the part names, and a year beside the part's own in which the dataset has any other member there, or may have one, is left out. Where the question names a unit or a method, the dataset is its data in them. A member whose rows a unit conversion leaves out in a year, for want of a price deflator or a currency of its own, does not count there. Each year is counted as entity_axes counts members, without the group totals a source publishes beside them. A side with nothing but totals in a year counts the totals. For a part that names years they end at the newest of those with data. A year with no known member is left out, so no count is 0, and so is one in which a unit conversion has no exchange rate for a member or the preview found other data than the coverage the counts are read from. The list is absent where the question names every side, where the measure has none, where the check of its places did not finish, where a table of a combined dataset has members that are not known, where the question names a unit or a method of a combined dataset, where the effect of a unit conversion on the rows is not known, where the part's figures are withheld, and on a version. */
+      recent_years?: {
+        year: number;
+        /** @description The providers with data in the year. Absent where the question names them, and where none is known in the year. */
+        providers?: number;
+        /** @description The recipients with data in the year. Absent where the question names them, and where none is known in the year. */
+        recipients?: number;
+      }[];
     };
     Candidate: {
       dataset: components["schemas"]["DatasetRef"];
@@ -2063,7 +2073,10 @@ export interface components {
               version: components["schemas"]["VersionId"];
             };
       };
-      steps: components["schemas"]["StoredDerivedV2"]["steps"];
+      steps: components["schemas"]["StoredDerivedV2"]["steps"] &
+        {
+          as?: string;
+        }[];
     };
     DatasetCreateRequest:
       | {
@@ -3382,7 +3395,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the caller's own part of the daily model spend, which GET /v2 does not state. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -3393,6 +3406,7 @@ export interface components {
             | "component_writes"
             | "cite"
             | "call"
+            | "model_spend"
           )
         | (string & {});
       rows_estimated?: number;
@@ -3777,7 +3791,7 @@ export interface components {
     /** @description RFC 8594. When the operation stops answering, on every response of an operation the service document's deprecations lists. */
     Sunset: string;
     RetryAfter: number;
-    /** @description On every response of api to a request a limit counts, in the no-store class, for any caller and on any status, 304, 401 and 429 included. The caller's per-minute limit of the request's metered class, which for a version request is read-heavy, or on a 429 from a build limit or a daily limit the limit that refused it. An invalid credential reports the address bucket without charging it. A response the edge serves from its cache, and any response in the stored or short class, has none. Listed in Access-Control-Expose-Headers. */
+    /** @description On every response of api to a request a limit counts, in the no-store class, for any caller and on any status, 304, 401 and 429 included. The caller's per-minute limit of the request's metered class, which for a version request is read-heavy, or on a 429 from a build limit or a daily limit other than model_spend the limit that refused it. An invalid credential reports the address bucket without charging it. A response the edge serves from its cache, and any response in the stored or short class, has none. Listed in Access-Control-Expose-Headers. */
     RateLimitLimit: number;
     /** @description What remains of the count that X-RateLimit-Limit names, on the same responses. It is the serving instance's advisory count, so another instance can answer with a different one. */
     RateLimitRemaining: number;

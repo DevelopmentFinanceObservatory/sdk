@@ -22,7 +22,6 @@ import type { Answer, Spec } from "@developmentfinance/client";
 import {
   InvalidRequestError,
   isDfoError,
-  SeriesLeftOutWarning,
 } from "@developmentfinance/client/errors";
 import { isDatasetMember, isDerived, partFacts } from "@developmentfinance/client/types";
 import type {
@@ -106,8 +105,7 @@ export async function pinned(client: Client, dataset: Dataset): Promise<number> 
   const dropped: readonly LeftOutSeries[] = newest.leftOut;
   const totals: readonly PartyTotalsLeftOut[] = kept.partyTotalsLeftOut;
   const series: readonly KeptSeries[] = totals.flatMap(({ keptIn }) => keptIn);
-  const loud = new SeriesLeftOutWarning("series_left_out", "x").code === "series_left_out";
-  return dropped.length + totals.length + series.length + (kept.pinned && loud ? 1 : 0);
+  return dropped.length + totals.length + series.length + (kept.pinned ? 1 : 0);
 }
 
 // A member's spec is a Spec or a DerivedSpec; the guards narrow it, and only a Spec fetches.

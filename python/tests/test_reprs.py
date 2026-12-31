@@ -13,7 +13,6 @@ from dfo._core.errors import (
     DfoWarning,
     NotFoundError,
     SearchWarning,
-    SeriesLeftOutWarning,
 )
 from dfo._core.lookup_results import Code, Match, Members, Node, NodeMember
 from dfo._core.parse import parse_part
@@ -432,12 +431,6 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         "async-cards",
         lambda: object.__new__(AsyncCards),
         "<AsyncCards: line, bar, table, stat, source>",
-        True,
-    ),
-    (
-        "series-left-out-warning",
-        lambda: SeriesLeftOutWarning("3 series left out."),
-        "SeriesLeftOutWarning('3 series left out.')",
         True,
     ),
     (

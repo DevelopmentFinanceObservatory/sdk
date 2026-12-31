@@ -52,6 +52,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** write tokens: the `write_token` argument of `share`, `snapshot` and `unshare`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
 - **Breaking:** `answer.specs`, for which `answer.datasets` gives the ids, and `Spec.unit_conversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the currencies.
 - **Breaking:** `InvalidRequestError.issues` and `alternatives`, and `dfo.errors.Alternative` and `ProblemIssue`. `error.problem` holds the problem document.
+- **Breaking:** `SeriesLeftOutWarning`, whose code DFO no longer has. `/v2` states what a step left out in the dataset's warnings.
 - **Breaking:** the types `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason` and `SummedReading`. `/v2` lists the codes of the first four as open strings, so annotate them with `str`.
 
 ## [0.12.0]

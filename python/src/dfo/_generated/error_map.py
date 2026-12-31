@@ -77,7 +77,6 @@ type WarningCodeName = Literal[
     "name_deprecated",
     "ref_digest_changed",
     "route_deprecated",
-    "series_left_out",
     "server_warning",
 ]
 
@@ -86,7 +85,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "binding_invalid": "fix_request",
     "binding_mismatch": "ask_data_question",
     "capacity_exhausted": "report",
-    "catalogue_question": "ask_data_question",
+    "catalogue_question": "fix_request",
     "code_not_found": "check_id",
     "component_withdrawn": "check_id",
     "conflicting_requested_options": "fix_request",
@@ -98,7 +97,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "denominator_not_available": "ask_data_question",
     "derive_step_invalid": "fix_request",
     "derived_membership_requires_version": "fix_request",
-    "description_unavailable": "ask_data_question",
+    "description_unavailable": "stop",
     "edit_changes_shape": "fix_request",
     "edit_conflict": "fix_request",
     "entity_ambiguous": "choose",
@@ -127,7 +126,7 @@ ACTIONS: Final[dict[str, Action]] = {
     "not_found": "check_id",
     "only_alternate_has_data": "ask_data_question",
     "open_role_unavailable": "fix_request",
-    "out_of_scope": "ask_data_question",
+    "out_of_scope": "stop",
     "payload_too_large": "fix_request",
     "pinned_variable": "fix_request",
     "placement_error": "fix_request",
@@ -180,7 +179,10 @@ GAP_KINDS: Final[dict[str, GapKind]] = {
     "entity_set_too_large": "unsupported",
     "facet_not_available": "no_data",
     "no_matching_slice": "no_data",
+    "no_member_asserts_bound_properties": "no_data",
+    "no_member_has_data_at_place": "no_data",
     "no_observations": "no_data",
+    "only_alternate_has_data": "no_data",
     "qualifier_not_bound": "not_understood",
     "rate_coverage_gap": "no_data",
     "role_incompatible": "unsupported",
@@ -249,7 +251,6 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
     "name_deprecated": "DfoDeprecationWarning",
     "ref_digest_changed": "DfoWarning",
     "route_deprecated": "DfoDeprecationWarning",
-    "series_left_out": "SeriesLeftOutWarning",
     "server_warning": "DfoWarning",
 }
 

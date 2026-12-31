@@ -86,7 +86,6 @@ test("each entry point exports these names and no others", async () => {
       "QuotaExceededError",
       "RateLimitError",
       "SearchWarning",
-      "SeriesLeftOutWarning",
       "ServerError",
       "VersionNotPinnedError",
       "VersionUnavailableError",

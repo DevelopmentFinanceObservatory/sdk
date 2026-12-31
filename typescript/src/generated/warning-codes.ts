@@ -7,6 +7,5 @@ export const CLIENT_WARNING_CODES = {
   name_deprecated: "DfoDeprecationWarning",
   ref_digest_changed: "DfoWarning",
   route_deprecated: "DfoDeprecationWarning",
-  series_left_out: "SeriesLeftOutWarning",
   server_warning: "DfoWarning",
 } as const;

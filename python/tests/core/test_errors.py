@@ -607,8 +607,7 @@ def test_the_map_holds_the_contract_warning_codes_and_each_constant_is_its_row()
     }
     # The codes of warnings this client has no call for.
     assert {row["code"].upper() for row in _WARNING_ROWS} - set(_WARNING_CODES) == {
-        "REF_DIGEST_CHANGED",
-        "SERIES_LEFT_OUT",
+        "REF_DIGEST_CHANGED"
     }
 
 

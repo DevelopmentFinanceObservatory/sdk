@@ -172,14 +172,6 @@ class SearchWarning(DfoWarning):
     """
 
 
-class SeriesLeftOutWarning(DfoWarning):
-    """An operation behind a Dataset dropped series for missing data.
-
-    It is the class of the `series_left_out` warning code. `Dataset.left_out` lists
-    the series a saved derived Dataset left out.
-    """
-
-
 class DfoDeprecationWarning(DfoWarning, DeprecationWarning):
     """A call, or a route the server marked, that goes away in a later release."""
 
