@@ -18,7 +18,7 @@ import pytest
 
 import dfo
 from dfo._core.errors import DfoError, InvalidRequestError
-from dfo._core.refs import DatasetRef
+from dfo._core.refs import DatasetRef, VersionRefMember
 from dfo._core.types import FormatError, Rendering
 from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import BundleError, BundleLimits, load
@@ -136,6 +136,32 @@ def test_a_zip_bundle_names_its_exact_version() -> None:
     assert member.rendering == Rendering("csv", True)
     assert data.ref is not None
     assert DatasetRef.from_json(data.ref.to_json()) == data.ref
+
+
+def test_a_bundle_from_v2_opens_with_the_version_its_ids_name(tmp_path: Path) -> None:
+    """Its `spec` is an id alone, and its definition is a file of its own."""
+    link = f"https://developmentfinance.org/v/{CONTENT_VERSION}"
+    definition = {}
+
+    def as_v2(package: dict[str, Any]) -> None:
+        definition.update(package["dfo"]["spec"]["identity"])
+        package["dfo"]["spec"] = {"spec_id": SPEC_ID}
+        package["dfo"]["links"]["version"] = link
+
+    folder, zipped = edited(tmp_path, package_edit(as_v2))
+    bare = load(zipped)
+    (folder / "definition.json").write_text(json.dumps(definition))
+    for path in (folder, zipped_from(folder, tmp_path / "defined.zip")):
+        data = load(path)
+        assert data.to_arrow().equals(bare_table())
+        assert (
+            data.ref
+            == bare.ref
+            == DatasetRef((VersionRefMember(SPEC_ID, CONTENT_VERSION),))
+        )
+        assert data.cite_as == link
+        assert data.members[0].spec.roles["origin"] == ("country/DEU",)
+        assert load(data.to_bytes()).ref == data.ref
 
 
 def test_a_bundle_carries_its_sources_and_licence() -> None:
