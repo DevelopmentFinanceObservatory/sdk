@@ -36,10 +36,6 @@ export class DataWarning extends DfoWarning {
   }
 }
 
-/** An operation behind a dataset dropped series for missing data. Its code is
- *  `series_left_out`. */
-export class SeriesLeftOutWarning extends DfoWarning {}
-
 /** How the readings an answer builds differ from the question: departures, computations Search
  *  did not run, and its warnings above `info`, including those Search gives a converted
  *  reading. */
@@ -49,7 +45,7 @@ Object.defineProperty(SearchWarning.prototype, "name", {
   configurable: true,
 });
 
-const WARNING_CLASSES = { DfoWarning, DfoDeprecationWarning, DataWarning, SeriesLeftOutWarning };
+const WARNING_CLASSES = { DfoWarning, DfoDeprecationWarning, DataWarning };
 
 for (const [name, warningClass] of Object.entries(WARNING_CLASSES)) {
   Object.defineProperty(warningClass.prototype, "name", { value: name, configurable: true });

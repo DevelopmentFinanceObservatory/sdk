@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 import { clientOver } from "../src/client.ts";
 import { DfoError, NotFoundError, serverCode } from "../src/core/errors.ts";
 import { describing } from "../src/core/trace.ts";
-import { DataWarning, DfoWarning, SeriesLeftOutWarning } from "../src/core/warnings.ts";
+import { DataWarning, DfoWarning } from "../src/core/warnings.ts";
 import { Dataset, LeftOutSeries } from "../src/datasets/dataset.ts";
 import { Card, Served, Share } from "../src/datasets/publication.ts";
 import type { ShareUrl } from "../src/datasets/publication.ts";
@@ -324,12 +324,6 @@ for (const [name, build, message] of [
     "Differs:\n  shows 2022\n[closest_match]",
   ],
   ["a warning with no code", () => new DfoWarning(null, "Differs."), "Differs."],
-  [
-    "a series-left-out warning",
-    () =>
-      new SeriesLeftOutWarning("series_left_out", "3 series left out for missing data by growth"),
-    "3 series left out for missing data by growth [series_left_out]",
-  ],
   [
     "an error whose trace id holds terminal controls",
     () => new DfoError({ code: "invalid_argument", detail: "Bad.", traceId: "x\u001b[31mRED" }),

@@ -62,7 +62,6 @@ type ClientCodeName = Literal[
     "resource_limit",
     "response_too_large",
     "unexpected_response",
-    "version_not_pinned",
     "version_unavailable",
 ]
 # Every code the client raises itself, the one whose class follows the status
@@ -75,7 +74,6 @@ type WarningCodeName = Literal[
     "name_deprecated",
     "ref_digest_changed",
     "route_deprecated",
-    "series_left_out",
     "server_warning",
 ]
 
@@ -333,7 +331,6 @@ CLIENT_CODES: Final[dict[ClientCodeName, tuple[str, bool]]] = {
     "resource_limit": ("BundleError", False),
     "response_too_large": ("ServerError", False),
     "unexpected_response": ("ContractError", False),
-    "version_not_pinned": ("VersionNotPinnedError", False),
     "version_unavailable": ("VersionUnavailableError", False),
 }
 
@@ -345,7 +342,6 @@ WARNING_CODES: Final[dict[WarningCodeName, str]] = {
     "name_deprecated": "DfoDeprecationWarning",
     "ref_digest_changed": "DfoWarning",
     "route_deprecated": "DfoDeprecationWarning",
-    "series_left_out": "SeriesLeftOutWarning",
     "server_warning": "DfoWarning",
 }
 
