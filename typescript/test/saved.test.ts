@@ -94,6 +94,15 @@ describe("the contract's saved-file examples", async () => {
           [loaded.pinned, loaded.heldUntil?.toISOString().slice(0, 10) ?? null],
           [stated.pinned, stated.held_until],
         );
+        // The words each version member answers, which a save writes back.
+        const parts = example.metadata["dfo.version_parts"];
+        assert.deepEqual(written["dfo.version_parts"], parts);
+        if (parts !== undefined) {
+          assert.deepEqual(
+            loaded.members.map((held) => held.parts),
+            JSON.parse(parts),
+          );
+        }
         return;
       }
       await assert.rejects(Dataset.fromBytes(content), (error: unknown) => {

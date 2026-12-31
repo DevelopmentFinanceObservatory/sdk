@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Literal, Never
 
-from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
-from dfo._core.errors import NotFoundError, client_error
+from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT, NODE_NOT_HELD
+from dfo._core.errors import client_error
 from dfo._core.nearest import nearest
 from dfo._core.text import cited, single_line
 
@@ -281,9 +281,8 @@ def _check_held(name: str, value: str, held: frozenset[str] | None) -> None:
         return
     near = nearest(value, _within_reach(value, held))
     hint = f" Did you mean {cited(near)}?" if near is not None else ""
-    raise NotFoundError(
-        f"The StatVar table holds no {name} {cited(value)}.{hint}",
-        code="node_not_held",
+    raise client_error(
+        NODE_NOT_HELD, f"The StatVar table holds no {name} {cited(value)}.{hint}"
     )
 
 

@@ -20,6 +20,7 @@ from dfo._core.errors import (
     IncompleteAnswerError,
     InvalidRequestError,
     NetworkError,
+    NotFoundError,
     ServerError,
     WarningCode,
 )
@@ -59,12 +60,14 @@ INVALID_ARGUMENT: Final = _client("invalid_argument", InvalidRequestError)
 KEY_EMPTY: Final = _client("key_empty", AuthenticationError)
 KEY_INVALID: Final = _client("key_invalid", AuthenticationError)
 NETWORK_ERROR: Final = _client("network_error", NetworkError)
+NODE_NOT_HELD: Final = _client("node_not_held", NotFoundError)
 OFFLINE: Final = _client("offline", NetworkError)
 PROFILE_NOT_FOUND: Final = _client("profile_not_found", AuthenticationError)
 PROFILE_WITHOUT_KEY: Final = _client("profile_without_key", AuthenticationError)
 PROXY_INVALID: Final = _client("proxy_invalid", InvalidRequestError)
 REF_UNAVAILABLE: Final = _client("ref_unavailable", InvalidRequestError)
 RESPONSE_TOO_LARGE: Final = _client("response_too_large", ServerError)
+SHARE_NOT_REPLACEABLE: Final = _client("share_not_replaceable", InvalidRequestError)
 UNEXPECTED_RESPONSE: Final = _client("unexpected_response", ContractError)
 KEY_CHECKSUM_MISMATCH: Final = _warning("key_checksum_mismatch", DfoWarning)
 KEY_NOT_BASE62: Final = _warning("key_not_base62", DfoWarning)

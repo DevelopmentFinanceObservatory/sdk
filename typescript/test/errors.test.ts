@@ -83,16 +83,16 @@ for (const [name, build] of Object.entries(builders)) {
 }
 
 test("a code maps on its action before its HTTP status", () => {
-  assert.equal(errorClassFor("snapshot_revoked", 404), VersionUnavailableError);
-  assert.equal(errorClassFor("artifact_not_found", 500), NotFoundError);
+  assert.equal(errorClassFor("version_withdrawn", 404), VersionUnavailableError);
+  assert.equal(errorClassFor("version_unknown", 500), NotFoundError);
   assert.equal(errorClassFor("internal_error", 400), ServerError);
-  assert.equal(errorClassFor("unsupported_schema_version", 400), ContractError);
+  assert.equal(errorClassFor("method_not_allowed", 400), ContractError);
   assert.equal(errorClassFor("entity_ambiguous", 422), IncompleteAnswerError);
 });
 
-test("a write token that does not fit stops the caller with a PermissionDeniedError", () => {
-  assert.equal(actionFor("write_token_invalid"), "stop");
-  assert.equal(errorClassFor("write_token_invalid", 400), PermissionDeniedError);
+test("a refusal nothing the caller obtains can lift raises PermissionDeniedError", () => {
+  assert.equal(actionFor("licence_not_redistributable"), "stop");
+  assert.equal(errorClassFor("licence_not_redistributable", 400), PermissionDeniedError);
 });
 
 test("an extend_deadline action raises DfoTimeoutError", () => {
@@ -169,13 +169,13 @@ test("a refusal with no code takes the class and retryable flag its status maps 
 });
 
 test("isDfoError holds across copies of the package and rejects look-alikes", () => {
-  const error = new NotFoundError({ code: serverCode("snapshot_not_found"), status: 404 });
+  const error = new NotFoundError({ code: serverCode("version_unknown"), status: 404 });
   assert.ok(isDfoError(error));
   assert.equal(error.name, "NotFoundError");
   // A second copy of the package brands its errors with the same registered symbol.
   const fromOtherCopy = Object.assign(new Error("x"), { [Symbol.for("dfo.error")]: true });
   assert.ok(isDfoError(fromOtherCopy));
-  assert.ok(!isDfoError(Object.assign(new Error("x"), { code: "snapshot_not_found" })));
+  assert.ok(!isDfoError(Object.assign(new Error("x"), { code: "version_unknown" })));
   assert.ok(!isDfoError(null));
 });
 

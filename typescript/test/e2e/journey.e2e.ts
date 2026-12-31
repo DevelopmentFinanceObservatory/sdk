@@ -139,17 +139,10 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
 /** Validates a provenance record against the contract's schema, with the schemas it names. */
 async function provenanceValidator() {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
-  for (const name of ["actions", "dataset-ref", "saved-file", "stored-versions"]) {
+  for (const name of ["actions", "dataset-ref"]) {
     ajv.addSchema(await contractJson<object>(`${name}.schema.json`));
   }
-  const schema = await contractJson<{ $id: string }>("provenance.schema.json");
-  // Some revisions of the contract take the gap kinds from this schema. Ajv resolves every
-  // reference as it compiles, and no gap kind is checked here, since the dataset lacks nothing.
-  ajv.addSchema({
-    $id: schema.$id.replace("provenance.schema.json", "scenario.schema.json"),
-    $defs: { gap_kind: { type: "string" } },
-  });
-  return ajv.compile(schema);
+  return ajv.compile(await contractJson<object>("provenance.schema.json"));
 }
 
 const FRAME_COLUMNS = ["stat_var", "time_period", "value", "unit"];

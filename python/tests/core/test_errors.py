@@ -146,11 +146,11 @@ def test_the_map_holds_exactly_the_contract_codes() -> None:
     assert {row["code"]: row["action"] for row in _ROWS} == ACTIONS
 
 
-def test_a_write_token_that_does_not_fit_stops_the_caller() -> None:
-    body = {"code": "write_token_invalid", "detail": "Refused."}
+def test_a_refusal_nothing_can_lift_stops_the_caller() -> None:
+    body = {"code": "licence_not_redistributable", "detail": "Refused."}
     error = problem_error(403, body, reason="Forbidden", origin=ORIGIN)
     assert type(error) is PermissionDeniedError
-    assert ACTIONS["write_token_invalid"] == "stop"
+    assert ACTIONS["licence_not_redistributable"] == "stop"
 
 
 def test_every_contract_action_maps_to_a_class() -> None:
@@ -190,12 +190,12 @@ def test_the_standard_classes_are_also_builtin_errors() -> None:
 
 def test_an_error_pickles_with_its_fields() -> None:
     error = problem_error(
-        404, {"code": "spec_not_found", "detail": "Gone."}, reason="", origin=ORIGIN
+        404, {"code": "dataset_unknown", "detail": "Gone."}, reason="", origin=ORIGIN
     )
     copy = pickle.loads(pickle.dumps(error))
     assert (type(copy), copy.code, copy.status) == (
         NotFoundError,
-        "spec_not_found",
+        "dataset_unknown",
         404,
     )
 

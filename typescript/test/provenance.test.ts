@@ -8,7 +8,6 @@ import { FormatError } from "../src/core/ref.ts";
 import { Dataset, pinnedDataset, Provenance } from "../src/datasets/dataset.ts";
 import type { ProvenanceJson } from "../src/datasets/dataset.ts";
 import type { Gap } from "../src/search/answer.ts";
-import { GAP_KINDS } from "../src/generated/actions.ts";
 import { FLOWS, member, oldDataset, savedMetadata } from "./datasets.ts";
 import { contractJson } from "./support.ts";
 
@@ -27,18 +26,12 @@ const records = async (): Promise<ProvenanceRecord[]> => {
   return Promise.all(names.map((name) => contractJson<ProvenanceRecord>(`provenance/${name}`)));
 };
 
-/** The provenance schema, with the schemas it refers to by `$id`. Of the scenario schema it takes
- *  the gap kinds alone, given here as the client's own with `unknown`. */
+/** The provenance schema, with the schemas it refers to by `$id`. */
 async function validator(): Promise<(value: unknown) => boolean> {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   ajv.addSchema(await contractJson<object>("dataset-ref.schema.json"));
-  const schema = await contractJson<{ $id: string }>("provenance.schema.json");
   ajv.addSchema(await contractJson<object>("actions.schema.json"));
-  ajv.addSchema({
-    $id: new URL("scenario.schema.json", schema.$id).href,
-    $defs: { gap_kind: { enum: [...GAP_KINDS, "unknown"] } },
-  });
-  const validate = ajv.compile(schema);
+  const validate = ajv.compile(await contractJson<object>("provenance.schema.json"));
   return (value) => {
     const valid = validate(value);
     assert.ok(valid, JSON.stringify(validate.errors));

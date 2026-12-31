@@ -174,7 +174,7 @@ class Code:
     warning with that code means.
 
     Attributes:
-        code: The code, such as `spec_not_found`.
+        code: The code, such as `dataset_unknown`.
         definition: What the code means, when the registry defines it.
         raw: The server's entry, as decoded: its title, classification and the
             routes that send it.

@@ -16,7 +16,6 @@ export type CodeRegistryEntry = {
   code: string;
   classification: ("refusal" | "warning") | (string & {}) | null;
   definition: string | null;
-  lifecycle: ("active" | "retired") | (string & {}) | null;
   /** Where each surface of DFO answers the code. */
   mappings: Record<string, unknown>[];
   title: string | null;
@@ -230,7 +229,7 @@ export class Code {
     Object.freeze(this);
   }
 
-  /** `spec_not_found: No definition is registered at this id, ...`. */
+  /** `dataset_unknown: No dataset with this id is stored, ...`. */
   toString(): string {
     return clippedLine(this.definition === null ? this.code : `${this.code}: ${this.definition}`);
   }

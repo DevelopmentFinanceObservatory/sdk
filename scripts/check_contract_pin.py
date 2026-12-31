@@ -10,7 +10,6 @@ from sync_contract import (
     FetchError,
     apis_path,
     git,
-    layout_of,
     source_rev,
     tracked_files,
 )
@@ -42,9 +41,8 @@ def check_pin(checkout: Path, target: str = "HEAD") -> None:
         raise FetchError(f"The apis revision {target} does not include {source}")
     for ref, required in ((source, REQUIRED), (target, CORE_FILES)):
         files = tracked_files(checkout, ref)
-        layout = layout_of(files)
         for name in required:
-            path = apis_path(name, layout)
+            path = apis_path(name)
             if path not in files:
                 raise FetchError(f"apis at {ref} lacks {path}")
 

@@ -2,9 +2,8 @@
 """Sync client data and the `/v2` contract from the apis commit in contract/SOURCE.
 
 Use --from PATH_TO_APIS to record a clean local revision. The data comes from the
-revision's `contract/client`, or from `packages/client-contract` where apis keeps its
-one copy there; the file names are the same in both. The copy holds the strict
-`/v2` contract document, which the generators read and the test suites validate served
+revision's package `packages/client-contract`. The copy also holds the strict `/v2`
+contract document, which the generators read and the test suites validate served
 replies against.
 """
 
@@ -18,8 +17,7 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -43,6 +41,7 @@ REQUIRED = (
     "refs/ref-party-totals.json",
     "refs/ref-without-party-totals.json",
     "route-tombstones.json",
+    "rules/base-url.json",
     "rules/client-identity.json",
     "rules/credentials-file.json",
     "rules/credentials-path.json",
@@ -62,38 +61,14 @@ REQUIRED = (
 ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.tar.gz"
 
 
-@dataclass(frozen=True)
-class Layout:
-    """Where an apis revision keeps the client contract."""
-
-    data: PurePosixPath
-    readme: PurePosixPath
-
-    def file(self, path: PurePosixPath) -> PurePosixPath | None:
-        """Where a file of this layout lands in the copy, or None for any other."""
-        if path == self.readme:
-            return PurePosixPath("README.md")
-        if not path.is_relative_to(self.data):
-            return None
-        relative = path.relative_to(self.data)
-        return relative if is_contract_file(relative) else None
-
-
-CLIENT = Layout(
-    PurePosixPath("contract/client"), PurePosixPath("contract/client/README.md")
-)
-PACKAGE = Layout(
-    PurePosixPath("packages/client-contract/src/dfo_client_contract"),
-    PurePosixPath("packages/client-contract/README.md"),
-)
-# A revision that holds both copies is read from the first.
-LAYOUTS = (CLIENT, PACKAGE)
-# The apis directories that hold both layouts and the documents.
-CONTRACT_ROOTS = ("contract", "packages/client-contract")
-# The apis files outside either layout, by their name in the copy.
+# The apis directory of the contract's data files, which keep their names in the copy.
+DATA = PurePosixPath("packages/client-contract/src/dfo_client_contract")
+# The apis files outside `DATA`, by their name in the copy.
 DOCUMENTS = {
+    "README.md": PurePosixPath("packages/client-contract/README.md"),
     "v2/openapi.strict.json": PurePosixPath("contract/v2/openapi.strict.json"),
 }
+SOURCES = (str(DATA), *map(str, DOCUMENTS.values()))
 OWN_FILES = frozenset({"README.md", "SOURCE", MARKER})
 CODE_SUFFIXES = frozenset({".py", ".pyc", ".typed"})
 IGNORED_NAMES = frozenset({".DS_Store"})
@@ -127,38 +102,26 @@ def is_contract_file(path: PurePosixPath) -> bool:
     )
 
 
-def layout_of(paths: Iterable[PurePosixPath]) -> Layout:
-    """The first layout with a contract file among `paths`, an apis file listing."""
-    files = list(paths)
-    for layout in LAYOUTS:
-        if any(layout.file(path) for path in files):
-            return layout
-    return LAYOUTS[-1]
-
-
 def tracked_files(apis: Path, rev: str) -> set[PurePosixPath]:
-    """The files `rev` holds in the directories a layout or a document can name."""
-    listing = git(
-        apis,
-        *("ls-tree", "-r", "--name-only", rev, "--"),
-        *CONTRACT_ROOTS,
-    )
+    """The files `rev` holds in `DATA`, and those of `DOCUMENTS` it holds."""
+    listing = git(apis, "ls-tree", "-r", "--name-only", rev, "--", *SOURCES)
     return {PurePosixPath(line) for line in listing.splitlines()}
 
 
-def apis_path(name: str, layout: Layout) -> PurePosixPath:
+def apis_path(name: str) -> PurePosixPath:
     """The path in apis of the file the copy holds as `name`."""
-    if name == "README.md":
-        return layout.readme
-    return DOCUMENTS.get(name) or layout.data / name
+    return DOCUMENTS.get(name) or DATA / name
 
 
-def destination(path: PurePosixPath, layout: Layout) -> PurePosixPath | None:
+def destination(path: PurePosixPath) -> PurePosixPath | None:
     """Where an apis file lands in the copy, or None when it stays out."""
     for name, source in DOCUMENTS.items():
         if path == source:
             return PurePosixPath(name)
-    return layout.file(path)
+    if not path.is_relative_to(DATA):
+        return None
+    relative = path.relative_to(DATA)
+    return relative if is_contract_file(relative) else None
 
 
 def recorded(name: str) -> str | None:
@@ -218,16 +181,10 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
 def extract(archive: tarfile.TarFile, target: Path) -> int:
     """Extract the contract files of an apis archive into `target`."""
     # The archive holds one top-level directory, `apis-<rev>/`.
-    files = {
-        member: PurePosixPath(member.name.partition("/")[2])
-        for member in archive.getmembers()
-        if member.isfile()
-    }
-    layout = layout_of(files.values())
     count = 0
-    for member, path in files.items():
-        landing = destination(path, layout)
-        if landing is None:
+    for member in archive.getmembers():
+        landing = destination(PurePosixPath(member.name.partition("/")[2]))
+        if landing is None or not member.isfile():
             continue
         renamed = member.replace(name=landing.as_posix(), deep=False)
         archive.extract(renamed, target, filter="data")
@@ -305,11 +262,10 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
     def fill(target: Path) -> int:
         if not dirty:
             tracked = tracked_files(apis, rev)
-            layout = layout_of(tracked)
             data = subprocess.run(
                 [
                     *("git", "-C", str(apis), "archive", "--prefix=apis/", rev, "--"),
-                    *sorted(str(path) for path in tracked if destination(path, layout)),
+                    *sorted(str(path) for path in tracked if destination(path)),
                 ],
                 check=True,
                 stdout=subprocess.PIPE,
@@ -317,19 +273,17 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 return extract(archive, target)
 
-        files = [
-            PurePosixPath(path.relative_to(apis).as_posix())
-            for root in CONTRACT_ROOTS
-            for path in sorted((apis / root).rglob("*"))
-            if path.is_file()
+        paths = [
+            *sorted((apis / DATA).rglob("*")),
+            *(apis / source for source in DOCUMENTS.values()),
         ]
-        layout = layout_of(files)
         count = 0
-        for path in files:
-            if (landing := destination(path, layout)) is None:
+        for path in paths:
+            landing = destination(PurePosixPath(path.relative_to(apis).as_posix()))
+            if landing is None or not path.is_file():
                 continue
             (target / landing).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(apis / path, target / landing)
+            shutil.copyfile(path, target / landing)
             count += 1
         return count
 
@@ -369,13 +323,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     apis = args.checkout
-    if not any((apis / layout.data).is_dir() for layout in LAYOUTS):
-        parser.error(f"{apis} holds neither {CLIENT.data} nor {PACKAGE.data}")
-    sources = [
-        *(str(path) for layout in LAYOUTS for path in (layout.data, layout.readme)),
-        *map(str, DOCUMENTS.values()),
-    ]
-    dirty = git(apis, "status", "--porcelain", "--", *sources)
+    if not (apis / DATA).is_dir():
+        parser.error(f"{apis} does not hold {DATA}")
+    dirty = git(apis, "status", "--porcelain", "--", *SOURCES)
     if dirty and not args.allow_dirty:
         parser.error(
             f"the client contract in {apis} has uncommitted changes, so SOURCE would "

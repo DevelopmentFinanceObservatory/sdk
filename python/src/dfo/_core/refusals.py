@@ -77,8 +77,8 @@ _RESPONSE_CODES = frozenset({UNEXPECTED_RESPONSE.code, CONTRACT_VIOLATION.code})
 
 # A code, a refusal's or a registry's, is lower-case snake case of at most
 # `CODE_MAX_LENGTH` characters. Other text in a refusal code's place is no code.
-# The longest code the contract names, `directional_children_unsupported`, has 32
-# characters, so 64 leaves it twice that.
+# The longest code the contract names, `derived_membership_requires_version`, has
+# 35 characters.
 CODE_MAX_LENGTH = 64
 CODE = re.compile(rf"[a-z][a-z0-9_]{{0,{CODE_MAX_LENGTH - 1}}}")
 

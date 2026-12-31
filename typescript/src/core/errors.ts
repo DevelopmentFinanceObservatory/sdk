@@ -20,7 +20,7 @@ declare const SERVER_CODE: unique symbol;
  *  client raises itself takes a `ClientErrorCode`. */
 export type ServerErrorCode = string & { readonly [SERVER_CODE]: true };
 
-/** A refusal code's shape: lower-case snake case, such as `spec_not_found`, of at most 64
+/** A refusal code's shape: lower-case snake case, such as `dataset_unknown`, of at most 64
  *  characters. The longest code the registry holds has 40. */
 export const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
@@ -428,6 +428,7 @@ const CLIENT_CLASSES = {
   IncompleteAnswerError,
   InvalidRequestError,
   NetworkError,
+  NotFoundError,
   ServerError,
   VersionNotPinnedError,
   VersionUnavailableError,
