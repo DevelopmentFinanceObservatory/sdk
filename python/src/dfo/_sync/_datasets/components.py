@@ -1156,12 +1156,13 @@ def cite_version(
         (("dataset", "object"), ("version", "string")),
         "/source",
     )
-    url = transport.origin_url(
-        f"{transport.base_url}/datasets/{quote(_dataset_id(source), safe='')}"
+    path = (
+        f"/datasets/{quote(_dataset_id(source), safe='')}"
         f"/versions/{quote(source['version'], safe='')}"
     )
+    address = transport.origin_url(transport.base_url + path)
     facts = require_members(
-        response_json(transport.request("GET", url, deadline=deadline)),
+        response_json(transport.request("GET", address, deadline=deadline)),
         "VersionFacts",
         (("id", "string"),),
     )
@@ -1169,6 +1170,8 @@ def cite_version(
         raise client_error(
             CONTRACT_VIOLATION, "The citation's facts named another version"
         )
+    cite_as = facts.get("cite_as")
+    url = cite_as if isinstance(cite_as, str) else address
     sentence = facts.get("sentence")
     name = sentence.removesuffix(".") if isinstance(sentence, str) else dataset
     sources = "; ".join(

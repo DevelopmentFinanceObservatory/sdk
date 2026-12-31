@@ -1059,13 +1059,14 @@ export async function citeVersion(
   const cited = isRecord(citation.source) ? citation.source.version : undefined;
   if (specId === undefined || typeof cited !== "string")
     return invalid("The citation reply names no dataset version.");
-  const url = transport.originUrl(
+  const address = transport.originUrl(
     `${transport.baseUrl.href}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
   ).href;
-  const facts = (await transport.request({ url, deadline })).body;
+  const facts = (await transport.request({ url: address, deadline })).body;
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
   const name = typeof facts.sentence === "string" ? facts.sentence.replace(/\.$/, "") : dataset;
+  const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
   const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
   const publishers = sources
     .flatMap((source) =>

@@ -1023,7 +1023,7 @@ test("a citation opens with the dataset's sentence", async () => {
     [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
     [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
   );
-  assert.equal(citation.url, `${site}${memberPath}`);
+  assert.equal(citation.url, `https://developmentfinance.org/v/${member.contentVersion}`);
   assert.equal(
     citation.text,
     `Population of Kenya, 2018 to 2023, from WDI (${member.contentVersion}). ` +
