@@ -43,6 +43,6 @@ The client has the search, choose, fetch, ref, lookup, card, and share calls und
 
 ## The contract
 
-Both clients follow the [client contract](https://github.com/DevelopmentFinanceObservatory/apis/blob/4d6486f9e134b7dc4ccf193bbd3da364552e79b8/packages/client-contract/README.md) kept in apis, which `contract/` copies at the commit `contract/SOURCE` names. A dataset ref and a saved answer written by one client work in the other. The TypeScript client reads the credentials file the Python CLI writes. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the contract is synced and how releases are cut.
+Both clients follow the [client contract](https://github.com/DevelopmentFinanceObservatory/apis/blob/c51352fca5e9a6ee4bf77af934ba9b18776a6d52/packages/client-contract/README.md) kept in apis, which `contract/` copies at the commit `contract/SOURCE` names. A dataset ref and a saved answer written by one client work in the other. The TypeScript client reads the credentials file the Python CLI writes. [CONTRIBUTING.md](CONTRIBUTING.md) explains how the contract is synced and how releases are cut.
 
 The upstream schema covers routes the clients have no method for. `client.request` sends a request to any route under the base URL.

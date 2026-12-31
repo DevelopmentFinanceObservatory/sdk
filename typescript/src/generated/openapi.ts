@@ -320,26 +320,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/v2/mcp": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * MCP over Streamable HTTP
-     * @description JSON-RPC 2.0 per the MCP Streamable HTTP transport. Not modelled in detail. GET answers 405 method_not_allowed with Allow POST, so the server opens no standing stream.
-     */
-    post: operations["mcp"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/v/{cv}": {
     parameters: {
       query?: never;
@@ -1049,7 +1029,7 @@ export interface components {
           base: components["schemas"]["DatasetOrOldId"];
           skip_cache?: components["schemas"]["SkipCacheRequest"];
         };
-    /** @description The conversation the parts are asked in. The engine reads it as the parsed door of /v1/search/resolve reads the same members. */
+    /** @description The conversation the parts are asked in. */
     AnswerContext: {
       /** @description The user's own message for the turn, as written. On a body of one part, the scope words it states, such as bilateral, excluding multilateral, net, gross, grant equivalent or commitments, become explicit scope entries and total a total intent, read in place of the part's text. A body of several parts reads each part's own text. Absent reads the part's text. */
       user_message?: string;
@@ -1173,7 +1153,7 @@ export interface components {
     };
     /** @description true asks for the Studio offer. The answer then has route, and so has the interpretation event. A router that calls a model reserves its spend as every model call does. */
     RouteRequest: boolean;
-    /** @description true asks for an answer computed afresh, without the memo or any cache of model calls, as the nightly eval needs. Only a first-party caller may send it. Any other caller that sends it answers 403 forbidden. */
+    /** @description true asks for an answer computed afresh, without the response cache or any cache of model calls, as the nightly eval needs. Only a first-party caller may send it. Any other caller that sends it answers 403 forbidden. */
     SkipCacheRequest: boolean;
     SseAccepted: {
       release?: components["schemas"]["ReleaseId"];
@@ -1626,20 +1606,14 @@ export interface components {
       components["schemas"]["DefinitionBase"] | components["schemas"]["StoredDerivedV2"];
     /**
      * BaseIdentity
-     * @description The spec1 identity-core projection document for one Spec: exactly what
-     *     gets hashed to produce its spec_id, serialised once and echoed back
-     *     verbatim -- never re-derived by a second, parallel implementation.
+     * @description The identity version 1 definition of one dataset: exactly what is hashed to
+     *     produce its spec_id, serialised once and returned verbatim.
      *
-     *     Every Spec carries one, on `Spec.definition.identity` (see
-     *     `SpecDefinition`). A dataset_resubmit identity entry posts a prior Spec's own
-     *     `definition.identity` byte-for-byte as its edited `identity`. Directional
-     *     entities live directly in `identity.entities.origin` and
-     *     `identity.entities.destination`. StatVar members are graph state, derived from the
-     *     identity, and no member here.
+     *     Directional entities are directly in `entities.origin` and `entities.destination`. StatVar
+     *     members are derived from the definition, which has no member for them.
      *
-     *     The document is hashed whole. `"spec_"` plus the first 32 hex digits of
-     *     the SHA-256 of its RFC 8785 serialisation, with null members omitted, is
-     *     the Spec's spec_id.
+     *     The document is hashed whole. `"spec_"` plus the first 32 hex digits of the SHA-256 of its
+     *     RFC 8785 serialisation, with null members omitted, is the spec_id.
      */
     DefinitionV1: {
       /**
@@ -2750,7 +2724,7 @@ export interface components {
     ComponentSelect: {
       series?: string;
       limit?: number;
-      /** @description Chart fields from the pinned intent schemas of GET /internal/presentation/catalogue. The component supplies type, title and frame_ref. */
+      /** @description Chart fields from the pinned intent schema of the chart type. The component supplies type, title and frame_ref. */
       intent?: Record<string, never>;
     };
     /** @description The members of a component that a read and the answer to a write both state. */
@@ -3353,64 +3327,6 @@ export interface components {
       /** @description The requests that follow for this item, such as the rebuild of an expired version. */
       next?: components["schemas"]["NextRequest"][];
     };
-    /** @description JSON-RPC 2.0. Only the tool call is modelled, and only to name the tools. */
-    McpRequest: {
-      /** @constant */
-      jsonrpc: "2.0";
-      id?: string | number;
-      method: string;
-      params?: {
-        name?:
-          | ("search" | "refine" | "get_data" | "run_steps" | "chart" | "describe" | "get_skill")
-          | (string & {});
-        arguments?: Record<string, never>;
-      };
-    };
-    /** @description structuredContent of get_data. The facts page from a version request, the answer from POST /v2/search/resolve or the job from GET /v2/jobs/{id}. For a dataset and a version, and after a job, the facts from GET /v2/datasets/{id}/versions/{cv}. */
-    McpGetDataResult:
-      | components["schemas"]["McpFacts"]
-      | components["schemas"]["McpAnswer"]
-      | components["schemas"]["Job"];
-    /** @description The MCP page of an answer, the answer with three things left out. In a part it keeps the first alternative of every relation and, of the scope relation, the active option of every axis, and leaves out the other alternatives. It leaves out about and rows on the alternatives it keeps, and it leaves out open_axes. The text says how many alternatives a part has beyond those shown. The full answer is the HTTP body of POST /v2/search/resolve. A page over the cap of 6,000 characters is cut until it fits, in this order. Assumption and departure detail goes first. Then the alternatives of later parts go, last part first, and each such part has alternatives_truncated true. Then later parts are reduced to status, dataset id and sentence, last part first. The first part is never reduced. */
-    McpAnswer: {
-      release: components["schemas"]["Answer"]["release"];
-      question: components["schemas"]["Answer"]["question"];
-      status: components["schemas"]["Answer"]["status"];
-      sentence?: components["schemas"]["Answer"]["sentence"];
-      parts: [components["schemas"]["McpPart"]];
-      refusal?: components["schemas"]["Answer"]["refusal"];
-      warnings?: components["schemas"]["Answer"]["warnings"];
-      guides?: components["schemas"]["Answer"]["guides"];
-      next?: components["schemas"]["Answer"]["next"];
-      as_of?: components["schemas"]["Answer"]["as_of"];
-      route?: components["schemas"]["Answer"]["route"];
-    } & unknown;
-    /** @description A part on the MCP page of an answer, with one alternative of every relation and the active scope option of every axis. A part whose alternatives the cut removed has alternatives_truncated true. */
-    McpPart: {
-      status: "McpPart";
-    } & (Omit<components["schemas"]["PartExtensible"], "status"> & {
-      alternatives?: unknown & unknown & unknown & unknown & unknown & unknown & unknown;
-    });
-    /** @description A later part the cut reduced to status, dataset id and sentence, keeping alternatives_truncated. Never the first part. */
-    McpReducedPart: {
-      index: number;
-      status: ("definite" | "candidates" | "no_data" | "unsupported") | (string & {});
-      dataset?: {
-        id: components["schemas"]["SpecId"];
-      };
-      sentence?: string;
-      /** @constant */
-      alternatives_truncated?: true;
-    };
-    /** @description The same page the text shows, five series, series_total, the page token, coverage, unit, citation, warnings, ids, file links and a next bound to the version. It leaves out preview and trace, which are at the facts link. The page fits in 6,000 characters. */
-    McpFacts: {
-      files?: components["schemas"]["Files"];
-      retention?: components["schemas"]["Retention"];
-      expires_at?: components["schemas"]["RetentionExpiresAt"];
-      series?: unknown;
-      preview?: never;
-      trace?: never;
-    } & components["schemas"]["VersionFactsBaseExtensible"];
     /** @description The members of a component that a read and the answer to a write both state. */
     ComponentBaseExtensible: {
       id: components["schemas"]["ComponentId"];
@@ -3459,13 +3375,6 @@ export interface components {
           | (string & {});
       };
     };
-    /** @description Split by status, each with the members it requires. A part of any status may have alternatives. Only a definite part has open_axes and licence. A part whose status the client does not know is one it cannot read, and is not a part with no data. The client shows its sentence where it has one and still reads the other parts. */
-    PartExtensible:
-      | components["schemas"]["PartDefinite"]
-      | components["schemas"]["PartCandidates"]
-      | components["schemas"]["PartNoData"]
-      | components["schemas"]["PartUnsupported"]
-      | UnknownPart;
     /** @description The values the problem names, read by the same parser as a refusal's params. unauthenticated with cause build_over_anonymous_cap carries rows_estimated and cap where the build is over the rows an anonymous caller may build, and requests_estimated and requests_cap where it is over the source requests. derive_step_invalid with cause series_counted_twice, stock_added_over_years or share_part_outside carries step, inputs and members, amounts, period and periods where it has them, and others. With cause period_ends_before_it_starts it carries step, from and to. */
     ProblemParamsExtensible: {
       frame_reason?: string;
@@ -4979,43 +4888,6 @@ export interface operations {
       default: components["responses"]["Problem"];
     };
   };
-  mcp: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        "application/json": components["schemas"]["McpRequest"];
-      };
-    };
-    responses: {
-      /** @description JSON-RPC response, or an SSE stream for that one request. */
-      200: {
-        headers: {
-          "Cache-Control": components["headers"]["CacheNoStore"];
-          "x-dfo-commit": components["headers"]["DfoCommit"];
-          "x-dfo-trace-id": components["headers"]["DfoTraceId"];
-          "Server-Timing": components["headers"]["ServerTiming"];
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": Record<string, never>;
-          "text/event-stream": string;
-        };
-      };
-      400: components["responses"]["Problem"];
-      403: components["responses"]["Problem"];
-      413: components["responses"]["Problem"];
-      415: components["responses"]["ProblemUnsupportedMediaTypePost"];
-      429: components["responses"]["ProblemRetry"];
-      500: components["responses"]["ProblemRetry"];
-      503: components["responses"]["ProblemRetry"];
-      default: components["responses"]["Problem"];
-    };
-  };
   getCitation: {
     parameters: {
       query?: never;
@@ -5310,15 +5182,8 @@ export type MemberPage = components["schemas"]["MemberPage"];
 export type ComponentPage = components["schemas"]["ComponentPage"];
 export type ServiceDocument = components["schemas"]["ServiceDocument"];
 export type ItemProblem = components["schemas"]["ItemProblem"];
-export type McpRequest = components["schemas"]["McpRequest"];
-export type McpGetDataResult = components["schemas"]["McpGetDataResult"];
-export type McpAnswer = components["schemas"]["McpAnswer"];
-export type McpPart = components["schemas"]["McpPart"];
-export type McpReducedPart = components["schemas"]["McpReducedPart"];
-export type McpFacts = components["schemas"]["McpFacts"];
 export type ComponentBaseExtensible = components["schemas"]["ComponentBaseExtensible"];
 export type ComponentDrawnOnExtensible = components["schemas"]["ComponentDrawnOnExtensible"];
-export type PartExtensible = components["schemas"]["PartExtensible"];
 export type ProblemParamsExtensible = components["schemas"]["ProblemParamsExtensible"];
 export type RetentionRuleExtensible = components["schemas"]["RetentionRuleExtensible"];
 export type VersionFactsBaseExtensible = components["schemas"]["VersionFactsBaseExtensible"];
