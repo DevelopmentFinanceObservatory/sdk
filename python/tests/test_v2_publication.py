@@ -574,7 +574,17 @@ async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
     assert history[0].card_id is None and not history[0].fetchable
 
 
-async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Population of Kenya", "Population of Kenya"),
+        (None, "Population of Kenya, 2018 to 2023, from WDI"),
+    ],
+    ids=["title", "sentence-alone"],
+)
+async def test_keep_and_cite_use_distinct_publication_and_retention_intents(
+    title, name
+):
     bodies = []
     data = dataset()
     (version,) = data.members
@@ -588,6 +598,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
                 json=version_facts(
                     version.spec.spec_id,
                     version.content_version,
+                    **({"title": title} if title else {}),
                     sentence="Population of Kenya, 2018 to 2023, from WDI.",
                     citation=[{"source": "World Bank"}],
                 ),
@@ -603,7 +614,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
     assert private.id == CARD
     assert citation.url == f"https://developmentfinance.org{path}"
     assert citation.text == (
-        f"Population of Kenya, 2018 to 2023, from WDI ({version.content_version}). "
+        f"{name} ({version.content_version}). "
         f"Development Finance Observatory. World Bank. {citation.url}"
     )
     assert [body.get("published") for body in bodies] == [False, None]
