@@ -14,6 +14,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `party_totals=False` leaves group totals out of a dataset that names one party of a flow and says nothing of the other, by opening that party. The table then has a row for each provider or recipient. It raises `InvalidRequestError` for a dataset of one variable, which cannot open one.
 - `dfo.lookup.members(id, relation=...)` lists every member of a group, or the codes of a code list, as a `Members` of `NodeMember` items.
 - `Notice.params` of a `/v2` warning holds what the server says of it, such as the members a step left out.
+- `on_progress` on every fetch takes a function that receives a `BuildProgress` with the rows written and estimated.
+- `data.cite_as` is the permanent link to cite a version by. A computed member has `inputs` and `resolved_periods`. `data.save` and `data.provenance` keep all three.
+- `dfo.load` opens a bundle downloaded from `/v2`, and its ref fetches the same version.
+- A client warns once, with `name_deprecated`, when `DFO_CACHE_DIR` or `BBLOCKS_CACHE_DIR` is set, since it keeps no downloads.
 
 ### Fixed
 
@@ -28,6 +32,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
 - A `/v2` table with several sources cites every one of them in `sources`, `licence` and the saved file. It cited the first alone.
 - `cite` and `pin` read the stored version from the reply to the citation.
+- `cite` gives the permanent link of the version, `https://developmentfinance.org/v/cv_…`, in its URL and text. It gave the address of the API.
+- A download that fails in a way that can clear is tried again through a new signed URL, within `max_retries`. One failure ended the fetch.
+- `data.party_totals_left_out` lists the totals a `/v2` version leaves out. It was always empty.
+- `PartSource.measure_label` and `measure_differs` say when a source shows another measure than the part. They were always None and False.
 - A search under way finishes when `dfo.configure` replaces the default client. It failed with a closed connection before.
 - `stored_versions` reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once from `AsyncClient` and one after another from `Client`. It takes a stored calculation by its own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id.
 
@@ -38,16 +46,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `Share.url`, `embed_url` and `data_urls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.to_json()` writes format 2, which clients before this release refuse. `from_json` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - **Breaking:** the client calls `/v2` alone, because DFO does not serve `/api/v1`. `base_url` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `base_url` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` raises `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `base_url`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
-- **Breaking:** `answer.to_json()` writes format 4 alone, and `Answer.from_json` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `dfo.fetch` of a ref made through `/api/v1` raises `InvalidRequestError` before any request. `dfo.load`, `DatasetRef.from_json` and `Provenance.from_json` read every earlier format.
+- **Breaking:** `answer.to_json()` writes format 4 alone, and `Answer.from_json` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `dfo.fetch` of a ref made through `/api/v1` reads the version DFO kept for each one it names. `dfo.load`, `DatasetRef.from_json` and `Provenance.from_json` read every earlier format.
 - `DFO_PROGRESS=0` hides the status line a notebook shows while Search runs. `DFO_OFFLINE=1` refuses every request, a fetch of a ref included, since the client keeps no downloads.
 - The declined-answer text names `dfo.lookup.stat_vars()` as the next step.
-- `print(answer)` leaves out the line that listed a part's other sources. `part.sources` holds them.
+- A `Dataset` as the input of a calculation is read at the version it holds, as a ref is. An id or a `Spec` follows the latest.
+- `latest="stored"` reads the newest version DFO has built, for a dataset id, a `Spec`, a recipe or a ref, and `data.stale` says when a check for newer data is due.
 
 ### Removed
 
 - **Breaking:** `client.analysis`, `dfo.analysis.recipe`, `Recipe.tree`, `data.stat_vars_summed`, and the `by` of `rank` and `growth`, which `aggregate` before them replaces. A derived dataset saved by an earlier release loads.
 - **Breaking:** `lookup.catalogue`, the options `kinds`, `code_system` and `expand_members` of `lookup.resolve`, the option `as_of` of `lookup.node`, `Match.near_matches`, `Node.types`, and the types `Catalogue`, `Entity` and `ResolveKind`. `lookup.stat_vars` lists every indicator, and `lookup.members` the members of a group.
-- **Breaking:** the fetch options `layout="long"`, `latest="stored"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`. `dfo.stored_versions` says whether DFO holds newer data.
+- **Breaking:** the fetch options `layout="long"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`.
+- **Breaking:** `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - **Breaking:** the disk cache, with the client options `cache_dir` and `cache`, the variables `DFO_CACHE_DIR` and `BBLOCKS_CACHE_DIR`, `data.from_cache`, and the command `dfo cache clear`. `data.save(path)` and `dfo.load(path)` keep a dataset on disk.
 - **Breaking:** write tokens: the `write_token` argument of `share`, `snapshot` and `unshare`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
 - **Breaking:** `answer.specs`, for which `answer.datasets` gives the ids, and `Spec.unit_conversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the currencies.

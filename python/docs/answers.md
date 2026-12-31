@@ -132,7 +132,7 @@ if offered:
     print(answer.follow(offered[0].key).sentence)
 ```
 
-The other parts keep their answers. An index into `part.sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words, as in `answer.follow(key, part="gross ODA")`. `caveats` holds codes for how a source's figures differ, such as `concept_narrower`.
+The other parts keep their answers. An index into `part.sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words, as in `answer.follow(key, part="gross ODA")`. `caveats` holds codes for how a source's figures differ, such as `concept_narrower`, and `measure_label` names the measure of a source that shows another one than the part. `print(answer)` lists the sources to follow.
 
 Following the current row or a greyed one raises `InvalidRequestError` with the code `choice_invalid` before any request, and a greyed row's `reason` says why its source cannot answer, such as `role_not_published`.
 

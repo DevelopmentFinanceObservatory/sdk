@@ -123,7 +123,7 @@ dataset/InternationalAidTransparencyInitiative offered
 Net ODA disbursements to Kenya from 74 providers in 2022. Current US dollars · OECD Creditor Reporting System (CRS). Assumed: every provider.
 ```
 
-`follow` takes the row's `key` or its exact `label` and returns Search's answer, with no model call. The other parts keep their answers. An index into the part's `sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", { part: "gross ODA" })`. A row's `caveats` holds codes for how that source's figures differ, such as `overlapping_reporters`. Following the current row or a greyed one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
+`follow` takes the row's `key` or its exact `label` and returns Search's answer, with no model call. The other parts keep their answers. An index into the part's `sources` also names a row, but it holds only within the answer it came from, since another search can list the rows in another order, so a script names the row by its key. Without `part`, `follow` reads the only part with a row to follow. In a question of several parts, name the part by its index or its words: `answer.follow("provenance/OECDCreditorReportingSystem", { part: "gross ODA" })`. A row's `caveats` holds codes for how that source's figures differ, such as `overlapping_reporters`, and `measureLabel` names the measure of a row that shows another one than the part. `String(answer)` lists the rows to follow. Following the current row or a greyed one throws `InvalidRequestError` with the code `choice_invalid` before any request. A greyed row's `reason` says why its source cannot answer.
 
 `answer.facts[i].alternatives` lists every other reading Search offers for a part, such as another measure or unit. Each `Alternative` has a `relation`, an `axis` and a `label`, and `answer.follow(alternative)` reads the part that way.
 
@@ -178,7 +178,7 @@ console.log(kinds.filter((kind) => kind === "total").length);
 
 `financingProvider_party_kind` tells the rows apart: `party` for one donor, `total` for a group, and `residual` for an amount the source gives to no single donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch({ partyTotals: true })` returns the same table and repeats that note as a `SearchWarning`. `client.fetch(dataset)` fetches the reading you have already read, and issues no `SearchWarning`.
 
-`data.partyTotalsLeftOut` holds the totals a saved file names as left out of its table, one `PartyTotalsLeftOut` per member, party role, provenance and set of kept series. It is empty on a dataset the client fetched. `String(data)` counts the totals on its `Party totals left out` line, and `data.toBytes()` keeps them.
+`data.partyTotalsLeftOut` names the totals each table leaves out, one `PartyTotalsLeftOut` per member that leaves any out, with their ids in `entities` and names in `labels`. `String(data)` counts the totals on its `Party totals left out` line, and `data.toBytes()` keeps them.
 
 ## Stop a call
 
@@ -210,6 +210,17 @@ try {
 
 An aborted signal rejects with its own `reason`, untouched. A `timeout` raises `DfoTimeoutError` with the code `deadline_exceeded`. A fetch stopped either way leaves its build running on the server, and the same fetch made again joins it.
 
+`onProgress` takes a function that receives a `BuildProgress` each time the server reports on a build, at least every 5 seconds: `dataset`, `rowsWritten`, and `rowsEstimated`, null until the server has an estimate. A version DFO has built already reports nothing:
+
+```ts
+const [gdp] = (await client.search("GDP of Kenya")).datasets;
+if (gdp !== undefined) {
+  await client.fetch(gdp, {
+    onProgress: ({ rowsWritten, rowsEstimated }) => console.log(rowsWritten, rowsEstimated),
+  });
+}
+```
+
 ## Keep a dataset and refresh it
 
 `data.ref` names the exact versions a dataset holds. Save it as JSON, and `client.fetch(ref)` returns those versions again. `{ latest: true }` builds the newest version of the same reading, and `ref.equals` tells you whether the data changed. A member also carries `retention`, the server's value for its version: `temporary` (held until `heldUntil`), `kept` (neither pinned nor dated) or `permanent`, which alone counts as `pinned`. A value the client does not list reads as `temporary` with no date, and a saved file does not keep it:
@@ -238,7 +249,7 @@ const newest = await client.fetch(ref, { latest: true });
 console.log(newest.ref.equals(ref) ? "unchanged" : "new data");
 ```
 
-`equals` compares the ids and versions as written. `sameData` also follows a version DFO moved to another id. The ref format is shared with the Python client, so a ref saved by one reads in the other. A ref holds its reading whole, so a fetch of one refuses `window`, `entities`, `facets`, a conversion and `partyTotals`. A version the server can no longer build raises `VersionUnavailableError`, and `{ latest: true }` fetches the current one. [Use DFO in a data pipeline](docs/pipelines.md) builds the whole loop: search by series code, pin, refresh, link a reading, record provenance, and test offline.
+`equals` compares the ids and versions as written. `sameData` also follows a version DFO moved to another id. The ref format is shared with the Python client, so a ref saved by one reads in the other. A ref holds its reading whole, so a fetch of one refuses `window`, `entities`, `facets`, a conversion and `partyTotals`. A version the server can no longer build raises `VersionUnavailableError`, and `{ latest: true }` fetches the current one. `{ latest: "stored" }` reads the newest version DFO has built without starting a build, and `data.stale` is true when a check for newer data is due. A ref saved from `/api/v1` fetches the version DFO kept for each one it names. `data.citeAs` is the permanent link to cite a version by, and a computed member lists the version of each input in `inputs` and the periods it settled on in `resolvedPeriods`. [Use DFO in a data pipeline](docs/pipelines.md) builds the whole loop: search by series code, pin, refresh, link a reading, record provenance, and test offline.
 
 ## Save the rows and read them back
 
@@ -441,7 +452,7 @@ Branch on the class, or on `error.code` for one case. The bracket's text may cha
 | `ContractError`           | A response the client cannot act on. Upgrade the package                                                       |
 | `BundleError`             | `Dataset.fromBytes` or `load` read bytes that hold no saved dataset (`not_a_bundle`)                           |
 
-`client.lookup.errorCode(code)` explains one of DFO's own error or warning codes, and rejects with `NotFoundError` (`code_not_found`) for a code its registry does not hold, such as `dataset_unknown`. The client raises these itself: `answer_declined`, `answer_incomplete`, `base_url_invalid`, `choice_invalid`, `contract_violation`, `credentials_file_invalid`, `credentials_file_unreadable`, `deadline_exceeded`, `digest_mismatch`, `download_failed`, `header_invalid`, `insecure_transport`, `invalid_argument`, `key_empty`, `key_invalid`, `network_error`, `not_a_bundle`, `profile_not_found`, `profile_without_key`, `ref_unavailable`, `refusal_without_code`, `response_too_large`, and `unexpected_response`. Every DFO client shares its client codes, so `VersionNotPinnedError` and other codes appear in the types of a client that never raises them.
+`client.lookup.errorCode(code)` explains one of DFO's own error or warning codes, and rejects with `NotFoundError` (`code_not_found`) for a code its registry does not hold, such as `dataset_unknown`. The client raises these itself: `answer_declined`, `answer_incomplete`, `base_url_invalid`, `choice_invalid`, `contract_violation`, `credentials_file_invalid`, `credentials_file_unreadable`, `deadline_exceeded`, `digest_mismatch`, `download_failed`, `header_invalid`, `insecure_transport`, `invalid_argument`, `key_empty`, `key_invalid`, `network_error`, `not_a_bundle`, `profile_not_found`, `profile_without_key`, `ref_unavailable`, `refusal_without_code`, `response_too_large`, and `unexpected_response`. Every DFO client shares its client codes, so some codes appear in the types of a client that never raises them.
 
 Some faults raise other errors. An aborted call rejects with its signal's `reason`. A `strict` fetch throws its first `SearchWarning` or `DataWarning` in place of passing it to `onWarning`.
 

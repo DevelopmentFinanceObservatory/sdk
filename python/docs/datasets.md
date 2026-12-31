@@ -128,7 +128,7 @@ print(totals.nlargest(3, "value")[["financingProvider_label", "value"]])
 
 `financingProvider_party_kind` and `financingRecipient_party_kind` hold `party` for one provider or recipient, `total` for a group, and `residual` for an amount the source gives to no single one, such as "unallocated". A sum over a table fetched with `party_totals=True` counts a donor again in every group it belongs to, so filter to the kinds you want first. `answer.fetch(party_totals=True)` keeps the totals for every reading in an answer.
 
-A Dataset loaded from a file an earlier release saved can list in `data.party_totals_left_out` the totals its fetch left out, one `dfo.types.PartyTotalsLeftOut` per member, party role, provenance and set of kept series. The tuple is empty for any other dataset.
+`data.party_totals_left_out` names the totals each table leaves out, one `dfo.types.PartyTotalsLeftOut` per member that leaves any out, with their ids in `entities` and names in `labels`.
 
 ## Read the columns
 
@@ -206,7 +206,9 @@ print(newest.ref)
 
 Two refs are equal when they name the same datasets at the same versions, so `newest.ref == saved.ref` means the server holds no newer data. `dfo.fetch(saved.ref)` without `latest` returns the exact versions the ref names. A ref also travels on its own as JSON, through `data.ref.to_json()` and `dfo.DatasetRef.from_json(text)`, in a format the TypeScript client reads too.
 
-`DatasetRef.from_json` and `dfo.load` read every format an earlier release wrote. A ref made through `/api/v1` names versions `/v2` does not hold, so `dfo.fetch` refuses it before any request, and the error names the id to fetch for the newest version, as in `dfo.fetch("spec_…")`.
+`DatasetRef.from_json` and `dfo.load` read every format an earlier release wrote. `dfo.fetch` of a ref saved from `/api/v1` reads the version DFO kept for each one it names, and the ref of the result names the ids of `/v2`.
+
+`latest="stored"` reads the newest version DFO has built, and builds one only for a dataset that has none. `data.stale` is then True when a check for newer data is due. It suits a page that must answer at once.
 
 ### Check for newer data
 
@@ -248,14 +250,15 @@ print(len(data))
 ## What a dataset holds
 
 - `sentence`: what the data shows, as the version's title. It names the measure, and the years and the unit are in the `time_period` and `unit_label` columns.
-- `members`: one per dataset, each with its `spec`, `content_version`, `citation` and `parts`, the words of the question it answers.
+- `members`: one per dataset, each with its `spec`, `content_version`, `cite_as`, `citation` and `parts`, the words of the question it answers. A computed member also has `inputs`, the version each input was read at, and `resolved_periods`, the periods its relative ones settled on.
 - `ref`: the exact versions, to fetch the same rows again.
+- `cite_as`: the permanent link to cite the version by, or None for a dataset of several members.
 - `citation`, `sources` and `licence`: the sources to cite and their terms. `citation.sources` holds each source's label, licence and URL, and `citation.text` is empty for a version fetched from `/v2`. `dfo.cite` returns a citation text with a permanent URL.
 - `warnings`, `departures`, `requested_operations`, and `assumptions`: how the data differs from the question and what Search assumed. The last three come from the parts `answer.fetch()` fetched, and are empty for any other fetch.
 - `complete` and `missing`: whether every part of the question has a member, and the parts a partial fetch left out.
 - `held_until` and `pinned`: how long the server keeps the versions.
 - `fetched_at`: when the data left the server, as a UTC `datetime`, or None when a saved file holds no time.
-- `stale`: True for a file an earlier release saved from its cache, without asking for a newer version.
+- `stale`: whether a fetch with `latest="stored"` read a version due a check for newer data, or a file an earlier release saved came from its cache.
 - `question`: the question the data answers, when it came from `answer.fetch()`, else None.
 - `layout_version`: the column set, `frame` for a fetch. A file an earlier release saved can hold another.
 
@@ -267,14 +270,15 @@ The saved file keeps the provenance in the Parquet key-value metadata, under the
 - `dfo.sources`: the sources, as a JSON array of strings.
 - `dfo.licence`: the licence, as plain text.
 - `dfo.dataset`: a JSON object of the rest: each member's citation, the warnings, departures, requested operations and assumptions, `complete`, `missing`, `held_until`, `pinned`, `stale`, `layout_version`, and the row count of each member.
-- `dfo.ref`: optional, the ref as `ref.to_json()` writes it. A bundle opened from a folder has none.
+- `dfo.ref`: optional, the ref as `ref.to_json()` writes it. A bundle of `/api/v1` opened from a folder has none.
 - `dfo.question`: optional, the question, as a JSON string. Added in 0.2.0.
 - `dfo.fetched_at`: optional, when the data left the server, as a JSON string `YYYY-MM-DDTHH:MM:SSZ`. Added in 0.2.0.
 - `dfo.retention`: written with `dfo.ref`, each member's retention, as a JSON array of `{"pinned", "held_until"}`, one per member in order. A file without it reads every member as pinned when `pinned` is true, and with both None otherwise. Added in 0.3.0.
 - `dfo.version_parts`: optional, the words of the question each member answers, as a JSON array of one array of strings per member, in order. A file without it reads every member's `parts` as empty.
+- `dfo.version_facts`: optional, what DFO states of each member's version, as a JSON array of one object per member with `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` where they apply. A client before this release ignores it.
 - `dfo.left_out`: a derived dataset only, the series its steps left out, as a JSON object of `series` and `complete`.
 - `dfo.steps`: a derived dataset only, its steps, as a JSON array of `verb`, `by` and `limit`. A step of a ranking split by `per` also holds `per`, a list of columns, and only a format 3 file may hold it.
-- `dfo.party_totals_left_out`: optional, the party totals the fetch left out, as a JSON array of entries with `spec_id`, `role`, `entities`, and `provenance` and `kept_in` where they apply. A derived dataset's entries name its readings' spec ids, in the order of its readings. Added in 0.2.0.
+- `dfo.party_totals_left_out`: a file of `/api/v1` data only, the party totals the fetch left out, as a JSON array of entries with `spec_id`, `role`, `entities`, and `provenance` and `kept_in` where they apply. A derived dataset's entries name its readings' spec ids, in the order of its readings. Added in 0.2.0.
 
 `dfo.load` reads each key back, `question` and `fetched_at` included, and writes a loaded file back in the format it had. A 0.1.0 client ignores the keys added in 0.2.0, and a 0.2.0 client the key added in 0.3.0.
 

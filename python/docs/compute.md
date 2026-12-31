@@ -75,7 +75,7 @@ DFO runs the steps in one build. A recipe that reads another recipe sends its st
 
 ## Follow new data, or fix the versions
 
-A calculation over dataset ids follows its inputs. `dfo.fetch(ref, latest=True)`, or the same recipe again, returns a version computed from their latest versions:
+A calculation over dataset ids or specs follows its inputs. `dfo.fetch(ref, latest=True)`, or the same recipe again, returns a version computed from their latest versions:
 
 ```python
 result = dfo.fetch(top)
@@ -84,14 +84,14 @@ newest = dfo.fetch(result.ref, latest=True)
 print(newest.ref == result.ref)  # True while DFO holds no newer data
 ```
 
-A `DatasetRef` as an input fixes the version, so the calculation reads those rows each time it runs:
+A `Dataset` or a `DatasetRef` as an input fixes the version it holds, so the calculation reads those rows each time it runs:
 
 ```python
 data = dfo.fetch(donors)
-fixed = dfo.fetch(analysis.rank(data.ref, limit=3))
+fixed = dfo.fetch(analysis.rank(data, limit=3))
 ```
 
-A `Dataset` as an input follows its dataset's latest version. Pass `data.ref` for the version you hold.
+A chart that should follow new data needs dataset ids as inputs, since a calculation over fixed versions never changes.
 
 `data.save`, `dfo.pin`, `dfo.cite`, `dfo.cards` and `dfo.share` take a computed dataset as they take a fetched one.
 

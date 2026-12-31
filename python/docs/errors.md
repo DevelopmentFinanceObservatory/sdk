@@ -296,7 +296,7 @@ A server refusal carries a code from the platform's registry, and the client rai
 
 ### Client codes
 
-The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved`, `version_not_pinned` or `version_unavailable`.
+The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved` or `version_unavailable`.
 
 | Code                          | Class                     | Retryable | Raised when                                                                                                                                                                                                         |
 | ----------------------------- | ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -328,13 +328,12 @@ The client raises these codes itself, for a fault it finds before a request or i
 | `profile_not_found`           | `AuthenticationError`     | no        | `DFO_PROFILE` names a profile the credentials file lacks                                                                                                                                                            |
 | `profile_without_key`         | `AuthenticationError`     | no        | The chosen profile in the credentials file has no key                                                                                                                                                               |
 | `proxy_invalid`               | `InvalidRequestError`     | no        | A proxy URL read from the environment has a scheme other than http, https, socks5 or socks5h                                                                                                                        |
-| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from a bundle folder, which names no version, is asked for its ref                                                                                                                                   |
+| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from the folder of an `/api/v1` bundle, which names no version, is asked for its ref                                                                                                                                   |
 | `refusal_without_code`        | by status                 | by status | A refusal whose body has no problem document, or a problem document without a code                                                                                                                                  |
 | `repeated_spec_id`            | `FormatError`             | no        | A stored DatasetRef holds one spec_id in two members                                                                                                                                                                |
 | `resource_limit`              | `BundleError`             | no        | A bundle passes a bound its reader sets on its descriptor, entries, resources, bytes or workbooks                                                                                                                   |
 | `response_too_large`          | `ServerError`             | no        | A decoded response body passes its size cap                                                                                                                                                                         |
 | `unexpected_response`         | `ContractError`           | no        | A response the call does not act on, such as a redirect it does not follow, a body that is not JSON, or a status the route does not answer                                                                          |
-| `version_not_pinned`          | `VersionNotPinnedError`   | no        | A file URL is asked for a stored version that is not pinned                                                                                                                                                         |
 | `version_unavailable`         | `VersionUnavailableError` | no        | A stored version can no longer be fetched, and no refusal names why                                                                                                                                                 |
 
 ### Errors about your files
@@ -357,7 +356,7 @@ except FormatError as error:
 
 Warnings derive from `dfo.errors.DfoWarning`, a `UserWarning`, and point at the line in your code that caused them. `SearchWarning` says Search's reading differs from the question, and `DataWarning` carries a warning the server attached to the data, with its `code` and `severity`. Both carry the `trace_id` of the response. `fetch(strict=True)` raises them as errors.
 
-The clients share these warning codes. No call of this release issues `ref_digest_changed` or `series_left_out`:
+The clients share these warning codes. No call of this release issues `ref_digest_changed`:
 
 | Code                    | Class                   | Issued when                                                                                                                       |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
@@ -367,7 +366,6 @@ The clients share these warning codes. No call of this release issues `ref_diges
 | `name_deprecated`       | `DfoDeprecationWarning` | A call uses a name a later release removes, such as `lookup.code`. The message names the replacement                              |
 | `ref_digest_changed`    | `DfoWarning`            | A ref's version served a file whose digest differs, because the server rendered the same data again (the client returns the data) |
 | `route_deprecated`      | `DfoDeprecationWarning` | A response carries a `Deprecation` or `Sunset` header, once per process for each pair of values                                   |
-| `series_left_out`       | `SeriesLeftOutWarning`  | A derived Dataset left series out for missing data, once per fetch (the client returns the data)                                  |
 | `server_warning`        | `DfoWarning`            | A response carries an `x-dfo-warning` header, once per process per message                                                        |
 
 To turn every DFO warning into an error for a test run:

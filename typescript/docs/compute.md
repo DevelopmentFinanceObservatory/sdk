@@ -88,7 +88,7 @@ DFO runs the steps in one build. A recipe that reads another recipe sends its st
 
 ## Follow new data, or fix the versions
 
-A calculation over dataset ids follows its inputs. `client.fetch(ref, { latest: true })`, or the same recipe again, returns a version computed from their latest versions:
+A calculation over dataset ids or specs follows its inputs. `client.fetch(ref, { latest: true })`, or the same recipe again, returns a version computed from their latest versions:
 
 ```ts
 const sameRows = await client.fetch(result.ref);
@@ -96,15 +96,15 @@ const newest = await client.fetch(result.ref, { latest: true });
 console.log(newest.ref.sameData(sameRows.ref)); // true while DFO holds no newer data
 ```
 
-A `DatasetRef` as an input fixes the version, so the calculation reads those rows each time it runs:
+A `Dataset` or a `DatasetRef` as an input fixes the version it holds, so the calculation reads those rows each time it runs:
 
 ```ts
 const data = await client.fetch(donors);
 const recent = { period: latestYear(-1), limit: 3 };
-const fixed = await client.fetch(analysis.rank(data.ref, recent));
+const fixed = await client.fetch(analysis.rank(data, recent));
 ```
 
-A `Dataset` as an input follows its dataset's latest version. Pass `data.ref` for the version you hold.
+A chart that should follow new data needs dataset ids as inputs, since a calculation over fixed versions never changes.
 
 `data.save`, `client.pin`, `client.cite`, `client.cards` and `client.share` take a computed dataset as they take a fetched one.
 
