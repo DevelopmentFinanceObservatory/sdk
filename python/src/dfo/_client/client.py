@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, Literal, Self, overload
 
 from dfo._config.keys import ApiKeyArgument
+from dfo._config.paths import warn_of_cache_variables
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
 from dfo._core.raw_response import RawResponse
@@ -148,6 +149,7 @@ class AsyncClient:
             caller=self._caller,
         )
         self._attach(Session(transport))
+        warn_of_cache_variables()
 
     @classmethod
     def _over(cls, session: Session, /) -> Self:
