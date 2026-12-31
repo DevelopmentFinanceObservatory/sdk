@@ -982,28 +982,41 @@ test("fileUrl of an expired version throws and rebuilds nothing", async () => {
   assert.deepEqual(server.calls, ["GET version"]);
 });
 
-test("a citation opens with the dataset's sentence", async () => {
-  const server = new PageServer();
-  server.versions.set(memberPath, () =>
-    Response.json(
-      versionFacts(member.spec.spec_id, member.contentVersion, {
-        sentence: "Population of Kenya, 2018 to 2023, from WDI.",
-        citation: [{ source: "World Bank" }],
-      }),
-    ),
-  );
-  const citation = await server.client().cite(stored);
-  assert.deepEqual(
-    [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
-    [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
-  );
-  assert.equal(citation.url, `${site}${memberPath}`);
-  assert.equal(
-    citation.text,
-    `Population of Kenya, 2018 to 2023, from WDI (${member.contentVersion}). ` +
-      `Development Finance Observatory. World Bank. ${citation.url}`,
-  );
-});
+const cited: [string, { title?: string; sentence: string }, string][] = [
+  [
+    "title",
+    { title: "Population of Kenya", sentence: "Population of Kenya, 2018 to 2023, from WDI." },
+    "Population of Kenya",
+  ],
+  [
+    "sentence where it has no title",
+    { sentence: "Population of Kenya, 2018 to 2023, from WDI." },
+    "Population of Kenya, 2018 to 2023, from WDI",
+  ],
+];
+for (const [opening, names, name] of cited)
+  test(`a citation opens with the dataset's ${opening}`, async () => {
+    const server = new PageServer();
+    server.versions.set(memberPath, () =>
+      Response.json(
+        versionFacts(member.spec.spec_id, member.contentVersion, {
+          ...names,
+          citation: [{ source: "World Bank" }],
+        }),
+      ),
+    );
+    const citation = await server.client().cite(stored);
+    assert.deepEqual(
+      [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
+      [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
+    );
+    assert.equal(citation.url, `${site}${memberPath}`);
+    assert.equal(
+      citation.text,
+      `${name} (${member.contentVersion}). ` +
+        `Development Finance Observatory. World Bank. ${citation.url}`,
+    );
+  });
 
 const calls: [
   string,

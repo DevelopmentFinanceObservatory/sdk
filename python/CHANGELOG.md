@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The text of a `/v2` citation from `dfo.cite(data)` opens with the dataset's short `title`. It opened with the whole sentence, which a version without a title still gets.
 - `Share.url`, `embed_url` and `data_urls` of a `/v2` page name it by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and a `/v2` client takes either form of URL. A client with `component_api="v1"` cannot tell a code from a v1 share id, so it answers not found for a page's code.
 - `StoredVersions.data_api` says which API a check read. `to_json()` writes a `/v2` check as format 2, which clients before this release refuse, and a `/api/v1` check as format 1, as before. `changed_since` raises `InvalidRequestError` (`invalid_argument`) when one check read `/api/v1` and the other `/v2`, since their versions do not compare.
 
