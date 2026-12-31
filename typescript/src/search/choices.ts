@@ -6,7 +6,9 @@
 import type { Answer, Candidate, Gap, Option } from "./answer.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
+import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
+import type { Alternative } from "../core/parse.ts";
 import { partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
 import { inline, trimEnd } from "../core/text.ts";
@@ -159,3 +161,22 @@ export function pick(gap: Gap, key: ChoiceKey): Candidate | Option {
 export function isAnswered(answer: Answer, index: number): boolean {
   return !answer.gaps.some((gap) => gap.partIndex === index);
 }
+
+/** Whether an alternative names a dataset, carries an edit, or carries an ask to follow. */
+export const followable = (alternative: Alternative): boolean =>
+  isRecord(alternative.raw["edit"]) ||
+  alternative.dataset !== null ||
+  isRecord(alternative.raw["ask"]);
+
+/** A part's source rows: its `scope` alternatives on axis `source`, in the order `sources`
+ *  lists them. */
+export const sourceRows = (answer: Answer, index: number): readonly Alternative[] =>
+  answer.facts[index]!.alternatives.filter(
+    (each) => each.relation === "scope" && each.axis === "source",
+  );
+
+/** The sources `follow` can read a part from in place of its own. */
+export const otherSources = (answer: Answer, index: number): readonly Alternative[] =>
+  sourceRows(answer, index).filter(
+    (row) => row.available !== false && row.active !== true && followable(row),
+  );

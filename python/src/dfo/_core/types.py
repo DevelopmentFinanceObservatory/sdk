@@ -38,10 +38,8 @@ type Window = Literal["all", "latest"] | tuple[int, int]
 # year's (`constant`).
 type PriceBasis = Literal["current", "constant"]
 
-# What a source row stands for: the row back to the part's first answer
-# (`default`), a dataset that publishes the same quantity (`equivalent`), or
-# another publisher of the answer's own series (`same_series`).
-type SourceKind = Literal["default", "equivalent", "same_series"]
+# What a source row stands for: a dataset that publishes the same quantity.
+type SourceKind = Literal["equivalent"]
 
 # Whether a source row can answer the question: `offered` or `greyed`.
 type SourceStatus = Literal["offered", "greyed"]
@@ -370,18 +368,17 @@ class PartSource:
         key: The source's graph node, such as "provenance/OECDDAC2A", or its label
             when the server names no node.
         label: The source's name, such as "OECD DAC2a".
-        kind: `equivalent`, a source that publishes the same quantity. A gap a file
-            saved from `/api/v1` holds can also have `default`, the part's first
-            answer, or `same_series`, another publisher of the answer's own series.
+        kind: `equivalent`, a source that publishes the same quantity. A file saved
+            from `/api/v1` can hold another value.
         status: `offered` when the row is current or can be followed, or
             `greyed` when the source cannot answer the question.
         current: Whether the part's answer reads from this source.
         reason: Why a greyed row cannot answer, such as `role_not_published`;
             None on an offered row.
-        measure_label: The measure an answer from this source shows, in a gap a
-            file saved from `/api/v1` holds; None otherwise.
-        measure_differs: Whether that measure differs from the part's first
-            answer's.
+        measure_label: The measure an answer from this source shows, when it
+            differs from the part's; None otherwise.
+        measure_differs: Whether an answer from this source shows another measure
+            than the part's.
         caveats: Codes for how the source's figures differ, such as
             `concept_narrower`.
         request: The Search input that read the source, in a gap a file saved from

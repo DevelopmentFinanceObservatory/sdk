@@ -461,7 +461,7 @@ def _followed(
             CHOICE_INVALID,
             f"{named} cannot answer {at} ({alternative.reason or 'not available'}).",
         )
-    if not _followable(alternative):
+    if not _display.followable(alternative):
         raise client_error(
             CHOICE_INVALID, f"{named} carries no dataset, edit or ask to follow."
         )
@@ -512,32 +512,10 @@ def _offered(part: Part) -> tuple[Alternative, ...]:
     return part.alternatives + (refusal.alternatives if refusal is not None else ())
 
 
-def _followable(alternative: Alternative) -> bool:
-    """Whether an alternative names a dataset, carries an edit, or carries an
-    ask to follow."""
-    raw = alternative.raw
-    return (
-        isinstance(raw.get("edit"), Mapping)
-        or alternative.dataset is not None
-        or isinstance(raw.get("ask"), Mapping)
-    )
-
-
-def _source_rows(part: Part) -> list[tuple[PartSource, Alternative]]:
-    """A part's source rows, each with the `scope` alternative it reads."""
-    by_raw = {id(each.raw): each for each in part.alternatives}
-    return [(row, by_raw[id(row.raw)]) for row in part.sources]
-
-
 def _sourced_part(answer: AsyncAnswer) -> int:
     """The index of the only part with a source row to follow."""
     listed = [
-        index
-        for index, part in enumerate(answer.parts)
-        if any(
-            row.status == "offered" and not row.current and _followable(alternative)
-            for row, alternative in _source_rows(part)
-        )
+        index for index, part in enumerate(answer.parts) if _display.other_sources(part)
     ]
     if len(listed) == 1:
         return listed[0]
@@ -555,7 +533,7 @@ def _sourced_part(answer: AsyncAnswer) -> int:
 def _source_alternative(part: Part, index: int, key: int | str) -> Alternative:
     """The source alternative `key` names among a part's rows: by index, else by
     `key` (its node), else by exact label."""
-    rows = _source_rows(part)
+    rows = _display.source_rows(part)
     if not rows:
         raise client_error(CHOICE_INVALID, f"Part {index} lists no sources.")
     if isinstance(key, int):
@@ -796,6 +774,8 @@ def _common(part: Mapping[str, Any], status: str) -> dict[str, Any]:
                 status="offered" if each.available is not False else "greyed",
                 current=each.active is True,
                 reason=each.reason if each.available is False else None,
+                measure_label=_text(each.raw.get("about")),
+                measure_differs=_text(each.raw.get("about")) is not None,
                 caveats=each.caveats,
                 raw=each.raw,
             )

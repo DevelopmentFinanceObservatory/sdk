@@ -10,10 +10,9 @@ import { frozenJson, isRecord, list, objects, present, strings, text } from "./j
 import type { Frozen } from "./json.ts";
 import type { Assumption, Departure, Notice, RequestedOperation } from "./facts.ts";
 
-/** What a source row stands for: the row back to the part's first answer (`default`), a dataset
- *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
- *  (`same_series`); another string from a newer server. */
-export type SourceKind = "default" | "equivalent" | "same_series" | (string & {});
+/** What a source row stands for: a dataset that publishes the same quantity (`equivalent`);
+ *  another string from a newer server, or in a file saved from `/api/v1`. */
+export type SourceKind = "equivalent" | (string & {});
 
 /** Whether a source row can answer the question: `offered` or `greyed`; another string from a
  *  newer server. */
@@ -41,8 +40,7 @@ export type PartSource = {
   readonly key: string;
   /** The source's name, such as "OECD DAC2a". */
   readonly label: string;
-  /** `default`, `equivalent` (a dataset that publishes the same quantity, whose series can
-   *  differ) or `same_series` (another publisher of the answer's own series). */
+  /** `equivalent`, a dataset that publishes the same quantity, whose series can differ. */
   readonly kind: SourceKind;
   /** `offered` when the row is current or can be followed, `greyed` when the source cannot answer
    *  the question. */
@@ -51,10 +49,10 @@ export type PartSource = {
   readonly current: boolean;
   /** Why a greyed row cannot answer, such as `role_not_published`; null on an offered row. */
   readonly reason: SourceReason | null;
-  /** The measure an answer from this source shows, such as "gross disbursements". Only a row of a
-   *  saved file's gap names one; null on every other row. */
+  /** The measure an answer from this source shows, such as "gross disbursements", when it differs
+   *  from the part's; null otherwise. */
   readonly measureLabel: string | null;
-  /** Whether that measure differs from the part's first answer's; false where it names none. */
+  /** Whether an answer from this source shows another measure than the part's. */
   readonly measureDiffers: boolean;
   /** Codes for how the source's figures differ from the first answer's beyond the measure, such
    *  as `concept_narrower`. */

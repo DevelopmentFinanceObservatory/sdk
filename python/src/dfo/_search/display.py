@@ -11,12 +11,13 @@ import importlib
 import json
 import os
 import sys
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, Protocol
 
 from dfo._core.text import single_line
 from dfo._core.types import (
+    Alternative,
     Candidate,
     DefinitePart,
     Departure,
@@ -24,6 +25,7 @@ from dfo._core.types import (
     Notice,
     Option,
     Part,
+    PartSource,
     option_line,
 )
 
@@ -122,6 +124,7 @@ def answer_text(
             [
                 answer.sentence or "",
                 *(f"  {line}" for line in lines),
+                *_follow_lines(answer),
                 _FETCH_LINE,
             ]
         )
@@ -262,10 +265,56 @@ def _incomplete(
         for gap in answer.gaps
         if (call := _choose_call(answer, gap, several=several)) is not None
     )
+    lines.extend(_follow_lines(answer))
     if count:
         noun = "part" if count == 1 else "parts"
         lines.append(f"  Or take the answered {noun}: answer.fetch(partial=True)")
     return _text_lines(lines)
+
+
+def followable(alternative: Alternative, /) -> bool:
+    """Whether an alternative names a dataset, carries an edit, or carries an
+    ask to follow."""
+    raw = alternative.raw
+    return (
+        isinstance(raw.get("edit"), Mapping)
+        or alternative.dataset is not None
+        or isinstance(raw.get("ask"), Mapping)
+    )
+
+
+def source_rows(part: Part, /) -> list[tuple[PartSource, Alternative]]:
+    """A part's source rows, each with the `scope` alternative it reads."""
+    by_raw = {id(each.raw): each for each in part.alternatives}
+    return [(row, by_raw[id(row.raw)]) for row in part.sources]
+
+
+def other_sources(part: Part, /) -> list[PartSource]:
+    """The sources `follow` can read a part from in place of its own."""
+    return [
+        row
+        for row, alternative in source_rows(part)
+        if row.status == "offered" and not row.current and followable(alternative)
+    ]
+
+
+def _follow_lines(answer: AnswerView) -> list[str]:
+    """One line per part with another source to read: their names and the call that
+    follows the first, naming the part when several have one."""
+    offered = [
+        (index, rows)
+        for index, part in enumerate(answer.parts)
+        if (rows := other_sources(part))
+    ]
+    lines = []
+    for index, rows in offered:
+        lead, part = "Other sources", ""
+        if len(offered) > 1:
+            lead += f" for {_quote(answer.parts[index].variable_text)}"
+            part = f", part={_named_part(answer, index)}"
+        names = ", ".join(row.label or row.key for row in rows)
+        lines.append(f"  {lead}: {names} · answer.follow({_quote(rows[0].key)}{part})")
+    return lines
 
 
 def _named_part(answer: AnswerView, index: int) -> str:

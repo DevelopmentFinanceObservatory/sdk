@@ -453,6 +453,41 @@ describe("follow (mock route 5)", () => {
     assert.equal(next.question, answer.question);
   });
 
+  test("a source names the other measure it shows", async () => {
+    const body = await withSources();
+    partsOf(body)[0]!["alternatives"] = (partsOf(body)[0]!["alternatives"] as Body[]).map((row) =>
+      row["label"] === "OECD CRS" ? { ...row, about: "commitments" } : row,
+    );
+    conforms("Answer", body);
+    const { sources } = answerFromV2Body(body, { transport: transportOf(mockFetch().fetch) }, "q")
+      .facts[0]!;
+    assert.deepEqual(
+      sources.map((row) => [row.label, row.measureLabel, row.measureDiffers]),
+      [
+        ["OECD DAC2a", null, false],
+        ["OECD CRS", "commitments", true],
+        ["IATI", null, false],
+      ],
+    );
+  });
+
+  test("the printed answer lists the sources to follow", async () => {
+    const lines = (answer: Answer): string[] =>
+      String(answer)
+        .split("\n")
+        .filter((line) => line.includes("Other sources"));
+    const { answer } = await sourcedAnswer();
+    assert.deepEqual(lines(answer), [
+      '  Other sources: OECD CRS · await answer.follow("provenance/OECDCreditorReportingSystem")',
+    ]);
+    const plain = answerFromV2Body(
+      await v2Of("search-oda-deu-ken.json"),
+      { transport: transportOf(mockFetch().fetch) },
+      "q",
+    );
+    assert.deepEqual(lines(plain), []);
+  });
+
   test("a row is named by its index or label, and an already stored edit answers 200", async () => {
     for (const key of [1, "OECD CRS"]) {
       const { answer, seen } = await sourcedAnswer(

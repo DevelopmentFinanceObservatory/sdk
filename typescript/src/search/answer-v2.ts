@@ -60,7 +60,7 @@
  */
 import { Answer } from "./answer.ts";
 import type { AnswerContext, Candidate, Gap, Option, SearchOptions } from "./answer.ts";
-import { partIndex } from "./choices.ts";
+import { followable, otherSources, partIndex, sourceRows } from "./choices.ts";
 import type { ChoiceKey, SourceKey } from "./choices.ts";
 import { checkReply } from "./structured.ts";
 import type { CodePart } from "./structured.ts";
@@ -518,27 +518,10 @@ function held(
   throw refuse(`${named} is not an alternative of ${where}.`);
 }
 
-/** Whether an alternative names a dataset, carries an edit, or carries an ask to follow. */
-const followable = (alternative: Alternative): boolean =>
-  isRecord(alternative.raw["edit"]) ||
-  alternative.dataset !== null ||
-  isRecord(alternative.raw["ask"]);
-
-/** A part's source rows: its `scope` alternatives on axis `source`, in the order `sources`
- *  lists them. */
-const sourceRows = (answer: Answer, index: number): readonly Alternative[] =>
-  answer.facts[index]!.alternatives.filter(
-    (each) => each.relation === "scope" && each.axis === "source",
-  );
-
 /** The index of the only part with a source row to follow. */
 function sourcedPart(answer: Answer): number {
   const listed = answer.parts.flatMap((_, index) =>
-    sourceRows(answer, index).some(
-      (row) => row.available !== false && row.active !== true && followable(row),
-    )
-      ? [index]
-      : [],
+    otherSources(answer, index).length > 0 ? [index] : [],
   );
   if (listed.length === 1) return listed[0]!;
   if (listed.length === 0) throw refuse("No part of this answer has another source to follow.");
@@ -827,6 +810,8 @@ function sourceOf(each: Alternative): Record<string, unknown> {
     status: each.available === false ? "greyed" : "offered",
     current: each.active === true,
     reason: each.available === false ? each.reason : null,
+    measure_label: text(each.raw["about"]),
+    measure_differs: text(each.raw["about"]) !== null,
     caveats: [...each.caveats],
     request: null,
   };
