@@ -10,6 +10,7 @@ import { readParquet, decodeStored } from "./parquet.ts";
 import { rowRange } from "./reading-order.ts";
 import type { ParquetFile, Table } from "./parquet.ts";
 import { partyTotalsEntry } from "./party-totals.ts";
+import { memberStatements, versionStatements, versionTotals } from "./version-statements.ts";
 import type { PartyTotalsLeftOut } from "./party-totals.ts";
 import type {
   Citation,
@@ -52,8 +53,9 @@ type Retention = Pick<Member, "pinned" | "heldUntil">;
  *  partitioned ranking saves 3, which lets a step carry `per`. Format 2 steps are the closed
  *  `{verb, by, limit}`. A dataset of versions fetched through `/v2` saves 4, whose `dfo.ref` is a
  *  format 3 ref and which adds `dfo.version_files`, each member's digest and sentence, which the
- *  ref does not name, and `dfo.version_parts`, the words of the answer parts each member answers,
- *  when a member answers any. */
+ *  ref does not name, `dfo.version_parts`, the words of the answer parts each member answers,
+ *  when a member answers any, and `dfo.version_facts`, what each member's facts state of its
+ *  citation link, its inputs and the group totals it left out. */
 export const SAVED_FORMAT_VERSION = 1;
 export const SAVED_DERIVED_FORMAT_VERSION = 2;
 export const SAVED_PER_FORMAT_VERSION = 3;
@@ -271,11 +273,19 @@ function savedState(file: ParquetFile): Omit<SavedDataset, "table"> {
   });
   const versionFiles = loadVersionFiles(values.get("dfo.version_files"), stored);
   const versionParts = loadVersionParts(values.get("dfo.version_parts"), stored);
+  const versionFacts = loadVersionFacts(values.get("dfo.version_facts"), stored);
   const members = stored.map((member, index): Member | DerivedMember => {
     const citation = loadCitation(citations[index], `/dfo.dataset/member_citations/${index}`);
     const retention = retentions[index]!;
     if (!isVersionMember(member)) return { ...member, citation, ...retention };
-    return versionMember(member, versionFiles[index]!, citation, retention, versionParts[index]!);
+    return versionMember(
+      member,
+      versionFiles[index]!,
+      citation,
+      retention,
+      versionParts[index]!,
+      versionFacts[index]!,
+    );
   });
   checkRetention({ pinned, heldUntil }, members, "/dfo.dataset");
   const memberRows = loadMemberRows(rest["member_rows"], members.length, file.rows);
@@ -323,13 +333,20 @@ function savedState(file: ParquetFile): Omit<SavedDataset, "table"> {
       fetchedAt === undefined
         ? null
         : loadTime(decodeValue(fetchedAt, "/dfo.fetched_at"), "/dfo.fetched_at"),
-    partyTotalsLeftOut: partyTotals === undefined ? [] : loadPartyTotals(partyTotals, stored),
+    partyTotalsLeftOut:
+      partyTotals === undefined
+        ? versionTotals(
+            stored.map((member, index) => [
+              memberVersion(member)[0],
+              versionStatements(versionFacts[index]!),
+            ]),
+          )
+        : loadPartyTotals(partyTotals, stored),
+    stale: flag(rest, "stale"),
     ...(derived
       ? loadDerived(values, version === String(SAVED_PER_FORMAT_VERSION))
       : { leftOut: [], leftOutComplete: true, steps: [] }),
   };
-  // Python reads `stale` too. This client keeps no cache, so a saved dataset is never stale.
-  flag(rest, "stale");
   return { state, memberRows };
 }
 
@@ -855,6 +872,27 @@ function loadVersionParts(
   return members.map((member) => (isVersionMember(member) ? parts[next++]! : []));
 }
 
+/** A saved file's `dfo.version_facts`, what each version member's facts state, as
+ *  `versionStatements` reads them. Empty for every other member and in a file with none. */
+function loadVersionFacts(
+  value: string | undefined,
+  members: readonly AnyRefMember[],
+): Readonly<Record<string, unknown>>[] {
+  if (value === undefined) return members.map(() => ({}));
+  const pointer = "/dfo.version_facts";
+  const entries = arrayAt(decodeValue(value, pointer), pointer);
+  const count = members.filter(isVersionMember).length;
+  if (entries.length !== count) {
+    throw invalid(
+      pointer,
+      `holds ${entries.length} entries for the ${count} /v2 versions dfo.ref names`,
+    );
+  }
+  const facts = entries.map((entry, index) => objectAt(entry, `${pointer}/${index}`));
+  let next = 0;
+  return members.map((member) => (isVersionMember(member) ? facts[next++]! : {}));
+}
+
 /** The words of the answer parts a version member answers. */
 export function loadParts(value: unknown, pointer: string): readonly string[] {
   return arrayAt(value, pointer).map((item, index) => {
@@ -865,13 +903,15 @@ export function loadParts(value: unknown, pointer: string): readonly string[] {
 }
 
 /** A version member as a dataset holds it: its ids, with the digest and sentence `file` gives,
- *  its citation, its retention and the words of the answer parts it answers. */
+ *  its citation, its retention, the words of the answer parts it answers and what its `facts`
+ *  state. */
 export function versionMember(
   stored: VersionRefMember,
   file: VersionFile | null,
   citation: Citation,
   retention: Retention,
   parts: readonly string[],
+  facts: Readonly<Record<string, unknown>>,
 ): Member {
   if (file === null) throw invalid("/dfo.version_files", "missing for a /v2 version");
   return {
@@ -883,6 +923,7 @@ export function versionMember(
     digest: file.digest,
     rendering: FRAME_RENDERING,
     ...retention,
+    ...memberStatements(versionStatements(facts)),
     v2: true,
   };
 }

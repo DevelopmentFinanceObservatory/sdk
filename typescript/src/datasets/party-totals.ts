@@ -16,18 +16,17 @@ export type KeptSeries = {
 };
 
 /**
- * Group totals on one party role that a fetch left out of one member's rows. A fetch leaves
- * party totals out by default, so a sum over `value` counts each flow once. `partyTotals: true`
- * keeps them. DFO names what the cut dropped in the version's manifest, one entry per party role,
- * provenance and set of kept series and periods, and the dataset gathers those entries in member
- * order, then in the manifest's order. Two entries can share a role and a provenance. A derived
- * dataset's entries describe each reading its recipe ran on, in the order of its ref's roots.
+ * Group totals left out of one member's rows. A `/v2` version has one entry, which names no role.
+ * A file saved from `/api/v1` has one per party role, provenance and set of kept series and
+ * periods, in member order. Two of its entries can share a role and a provenance. The entries of a
+ * frame DFO computed describe each reading its recipe ran on, in the order of its ref's roots.
  */
 export type PartyTotalsLeftOut = {
   /** The spec of the member whose rows lost the totals, or for a derived dataset the reading's. */
   readonly specId: string;
-  /** The party role, by DFO's column name, such as `financingProvider`. */
-  readonly role: string;
+  /** The party role, by DFO's column name, such as `financingProvider`. null for a `/v2` version,
+   *  which does not name it. */
+  readonly role: string | null;
   /** The key a caller names the role by in `entities`, `origin` or `destination`, or null for a
    *  column the client does not know. */
   readonly roleKey: string | null;
@@ -42,6 +41,9 @@ export type PartyTotalsLeftOut = {
   /** The series whose rows kept these totals, each with the periods where they stayed, in the
    *  manifest's order; empty when the totals left every series in every period. */
   readonly keptIn: readonly KeptSeries[];
+  /** The name of each total by its dcid, such as `{ DACCountriesTotal: "DAC countries" }`; empty
+   *  for a file saved from `/api/v1`. */
+  readonly labels: Readonly<Record<string, string>>;
 };
 
 /** A non-empty string. */
@@ -142,6 +144,7 @@ export function partyTotalsEntry(entry: unknown, specId: string): PartyTotalsLef
     provenance: provenance ?? null,
     everyProvenance: !Object.hasOwn(entry, "provenance"),
     keptIn: Object.freeze(keptIn),
+    labels: Object.freeze({}),
   });
 }
 
@@ -153,7 +156,7 @@ export function partyTotalsLine(
   entries: readonly PartyTotalsLeftOut[],
   derived: boolean,
 ): string | undefined {
-  const byRole = new Map<string, { roleKey: string | null; dcids: Set<string> }>();
+  const byRole = new Map<string | null, { roleKey: string | null; dcids: Set<string> }>();
   for (const { role, roleKey, entities } of entries) {
     const counted = byRole.get(role) ?? { roleKey, dcids: new Set<string>() };
     for (const entity of entities) counted.dcids.add(entity);
@@ -163,7 +166,8 @@ export function partyTotalsLine(
   const counts = [...byRole]
     .map(
       ([role, { roleKey, dcids }]) =>
-        `${dcids.size.toLocaleString("en-GB")} on ${role}` +
+        dcids.size.toLocaleString("en-GB") +
+        (role === null ? "" : ` on ${role}`) +
         (roleKey === null ? "" : ` (${roleKey})`),
     )
     .join(", ");

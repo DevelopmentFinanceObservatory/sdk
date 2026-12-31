@@ -19,7 +19,9 @@ reads:
   is the id of the `dataset` it is about;
 - `retention` becomes `state`, and with `expires_at` the `pinned` flag (true for
   `permanent` only) and `held_until` (the date a `temporary` version expires);
-- `coverage.rows` counts the rows the file must hold.
+- `coverage.rows` counts the rows the file must hold;
+- `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` are kept as
+  served, where the facts state them.
 """
 
 from collections.abc import Mapping, Sequence
@@ -29,7 +31,7 @@ from typing import Any
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import client_error
 from dfo._core.types import CONTENT_VERSION, SPEC_ID, Spec
-from dfo._datasets.dataset import FetchedMember
+from dfo._datasets.dataset import FetchedMember, version_statements
 
 
 def dataset_id_of(facts: Mapping[str, Any]) -> object:
@@ -87,7 +89,7 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
             "pinned": retention == "permanent",
             "held_until": facts.get("expires_at") if retention == "temporary" else None,
         }
-    return manifest
+    return manifest | version_statements(facts)
 
 
 def member_from_facts(
