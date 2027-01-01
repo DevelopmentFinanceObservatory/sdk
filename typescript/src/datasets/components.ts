@@ -706,6 +706,8 @@ async function withdrawCopies(
   );
 }
 
+/** The validator a withdrawal of `id` sends. The owner's read of a component DFO cannot draw
+ *  answers a problem whose `current` has it. */
 async function withdrawalTag(transport: Transport, id: string, deadline: number): Promise<string> {
   try {
     return (await validated(transport, id, deadline)).tag;

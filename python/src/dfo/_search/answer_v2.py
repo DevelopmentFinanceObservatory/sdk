@@ -7,9 +7,10 @@ A part asked by a series code is checked against its `names` of kind `code`. A d
 part whose code names are not that code alone, each with `exact` true, is a gap of kind
 `no_data`, so `fetch` asks the reader to confirm the series.
 
-A chosen candidate posts `{"base": <dataset id>}`, which describes that dataset as a
-one-part answer with no model call. An alternative with an `edit` first posts the edit
-to `POST /v2/datasets`. One with only an `ask`, and a chosen option, post the ask.
+A chosen candidate, or an alternative that names a dataset and has no `edit`, posts
+`{"base": <dataset id>}`, which describes that dataset as a one-part answer with no model
+call. An alternative with an `edit` posts the edit to `POST /v2/datasets`, then the stored
+dataset's id as a `base`. One with only an `ask`, and a chosen option, post the ask.
 
 A reply of one part replaces the chosen part alone. An ask answered with another number
 of parts, or declined, and an alternative of a declined answer's refusal, are a new

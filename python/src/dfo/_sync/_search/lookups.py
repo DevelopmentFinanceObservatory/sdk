@@ -122,9 +122,9 @@ def _lookup_body[T](
     """The result `read` makes of a lookup's decoded body, once the body has what
     `schema` requires.
 
-    A body that is a problem document sent with a success status raises as the class the
-    contract maps its code to, else as `ContractError`, and so does any other body that
-    `schema` or `read` refuses.
+    When `schema` or `read` refuses the body, a problem document sent with a success
+    status raises as the class the contract maps its code to. Any other body, or a code
+    the contract does not map, raises `ContractError`.
     """
     body = response_json(response)
     try:

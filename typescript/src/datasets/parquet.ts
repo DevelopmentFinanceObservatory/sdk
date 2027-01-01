@@ -594,6 +594,7 @@ export async function decodeRows(table: Table): Promise<Row[]> {
   const rows: Row[] = [];
   for (let index = 0; index < count; index += 1) {
     rows.push(
+      // fromEntries defines each column as an own property, `__proto__` included.
       Object.fromEntries(
         columns.map((column) => [column.name, rowValue(column.values[index], column)]),
       ),

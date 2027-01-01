@@ -7,7 +7,8 @@ are checked on small tables without the network.
 
 This run writes `compute-python.json` to `DFO_E2E_DIR`. When `compute-typescript.json`
 exists there, the recipes start from the inputs it names, and the ids and digests must
-be equal. CONTRIBUTING.md ("Live journeys") gives the command and the settings.
+be equal. CONTRIBUTING.md ("Live journeys") gives the command and the other
+settings. `DFO_E2E_ID_TOKEN` is a Google ID token, for a target Cloud Run keeps private.
 """
 
 import json

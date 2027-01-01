@@ -5,10 +5,11 @@
  * in `contract/v2/openapi.strict.json`. The body of each component write is checked too, so a
  * double cannot accept a body the API refuses.
  *
- * A status of 400 or above that only `default` covers is a violation. A path is checked from its
- * first `v2` segment, so a client whose base URL sits under a prefix (`/w/run/v2`) is checked too.
- * A reply that followed a redirect is checked at its final URL, and left out when that URL is on
- * another origin. A body is checked once the client has read the whole of it.
+ * A status of 400 or above that only `default` covers is a violation. Any other path is checked
+ * from its first `v2` segment, if it has one, so a client whose base URL sits under a prefix
+ * (`/w/run/v2`) is checked too. A reply that followed a redirect is checked at its final URL, and
+ * left out when that URL is on another origin. A body is checked once the client has read the whole
+ * of it.
  *
  * A reply served off the contract on purpose is wrapped in `offContract(reason, response)`, which
  * leaves it out. It does not exempt a request.
