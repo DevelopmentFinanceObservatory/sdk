@@ -272,7 +272,7 @@ Three classes carry more:
 - `VersionUnavailableError.newest_version` is the version a rebuild of an expired one returned in its place, or None. `dfo.fetch(ref, latest=True)` reads the newest version.
 - `ContractError.pointer` is the JSON Pointer of the member at fault, or None.
 
-A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the reason the step was refused. That of `model_unavailable` is `spend_share_spent` or `spend_in_flight`, and that of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
+A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the reason the step was refused. That of `model_unavailable` is `spend_in_flight`. When model spend for new questions is used, `allowance_exhausted` has `model_spend` as `error.problem["params"]["allowance"]`, and its cause is `spend_caller_spent` for your own part or `spend_share_spent` for the part all callers of your tier share. That of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
 
 ### Server codes
 
