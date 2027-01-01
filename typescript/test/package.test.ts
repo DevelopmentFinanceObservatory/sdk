@@ -236,6 +236,7 @@ test("each entry point exports these names and no others", async () => {
       "StoredVersionsJson",
       "StoredVersionsOptions",
       "UnknownPart",
+      "UnshareOptions",
       "UnsupportedPart",
       "Value",
       "VersionPeriods",

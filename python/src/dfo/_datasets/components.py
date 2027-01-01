@@ -787,13 +787,25 @@ async def snapshot_v2(
 
 
 async def withdraw_v2(
-    transport: AsyncTransport, target: object, *, deadline: float | None
+    transport: AsyncTransport,
+    target: object,
+    *,
+    write_token: str | None,
+    deadline: float | None,
 ) -> None:
     """Withdraw the page, then the copies `target` says were made for it.
     A component already withdrawn counts as done."""
+    if write_token is not None:
+        await _delete(
+            transport,
+            _target_id(transport, target),
+            {"x-dfo-write-token": write_token},
+            deadline=deadline,
+        )
+        return
     with _withdrawn_is_done():
         page, tag = await _editable(transport, target, deadline=deadline)
-        await _delete(transport, page["id"], tag, deadline=deadline)
+        await _delete(transport, page["id"], {"If-Match": tag}, deadline=deadline)
     await _withdraw_copies(transport, _copies_of(target), deadline=deadline)
 
 
@@ -819,7 +831,7 @@ async def _withdraw_copies(
                     tag = (error.problem or {}).get("current")
                     if not isinstance(tag, str) or not _ETAG.fullmatch(tag):
                         raise
-                await _delete(transport, copy, tag, deadline=deadline)
+                await _delete(transport, copy, {"If-Match": tag}, deadline=deadline)
         except DfoError as error:
             failures[copy] = error
         else:
@@ -884,12 +896,16 @@ def _next_unshare(error: DfoError) -> tuple[str, ...]:
 
 
 async def _delete(
-    transport: AsyncTransport, component_id: str, tag: str, *, deadline: float | None
+    transport: AsyncTransport,
+    component_id: str,
+    proof: Mapping[str, str],
+    *,
+    deadline: float | None,
 ) -> None:
     await transport.request(
         "DELETE",
         f"{transport.base_url}/components/{component_id}",
-        headers={"If-Match": tag},
+        headers=dict(proof),
         deadline=deadline,
     )
 

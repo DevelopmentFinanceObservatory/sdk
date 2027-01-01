@@ -640,6 +640,25 @@ for (const lost of [false, true]) {
   });
 }
 
+test("a write token takes down a share without a read", async () => {
+  const sent: Request[] = [];
+  const client = new PageServer().client({
+    fetch: (target, init) => {
+      sent.push(new Request(target, init));
+      return Promise.resolve(
+        offContract("the pinned contract has no 204 here", new Response(null, { status: 204 })),
+      );
+    },
+  });
+  await client.unshare(old, { writeToken: "shw_old" });
+  const [request] = sent;
+  assert.equal(sent.length, 1);
+  assert.equal(request?.method, "DELETE");
+  assert.equal(request.url, `${site}/v2/components/lBm1RKBw`);
+  assert.equal(request.headers.get("x-dfo-write-token"), "shw_old");
+  assert.equal(request.headers.get("if-match"), null);
+});
+
 for (const held of ["first", "last", "snapshot"] as const) {
   test(`unshare withdraws the live copies made for the page (${held} Share)`, async () => {
     const server = new PageServer();
