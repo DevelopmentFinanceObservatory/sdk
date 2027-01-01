@@ -134,6 +134,14 @@ await client.unshare(share);
 
 A URL takes down the page alone. Taking a share down again succeeds, so a retry after a lost reply is safe. After that, `client.history` and `client.fetch` of the share raise `NotFoundError`. [How cards and shares are stored](../README.md#how-cards-and-shares-are-stored) covers the copies.
 
+A share made with release 0.11 or earlier came with a `shw_` write token. Without an account that owns the share, that token takes it down, and can do nothing else:
+
+<!-- docs-check: skip: needs a write token from an earlier release -->
+
+```ts
+await client.unshare("https://developmentfinance.org/s/k3Qx8vTa", { writeToken });
+```
+
 ## Keep or cite a version
 
 `client.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text, permanent URL and sources. It needs an account key. `client.keep(data)` stores the version in an unpublished source card and returns the card:
@@ -202,7 +210,7 @@ Each method returns a `Promise<Card>`.
 ### `client.snapshot`, `client.unshare`, `client.history`, `client.shownFrame`
 
 - `client.snapshot(share)` returns `Promise<Share>`.
-- `client.unshare(share)` returns `Promise<void>`.
+- `client.unshare(share, { writeToken? })` returns `Promise<void>`.
 - `client.history(share)` returns `Promise<readonly Served[]>`.
 - `client.shownFrame(share, { slot?, asOf? })` returns `Promise<ShownFrame>`.
 

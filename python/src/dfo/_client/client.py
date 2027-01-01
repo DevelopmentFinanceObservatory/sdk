@@ -731,7 +731,9 @@ class AsyncClient:
             transport, share, deadline=transport.deadline(transport.timeout)
         )
 
-    async def unshare(self, share: ShareTarget, /) -> None:
+    async def unshare(
+        self, share: ShareTarget, /, *, write_token: str | None = None
+    ) -> None:
         """Take a share's link down. Taking it down again succeeds, so a retry
         after a lost reply is safe.
 
@@ -743,16 +745,23 @@ class AsyncClient:
 
         Args:
             share: The share, or its URL.
+            write_token: The `shw_` token that release 0.11 or earlier returned
+                for the share. It stands in for the key, and takes down a share
+                that no account owns.
 
         Raises:
             InvalidRequestError: `share` is not a Share or a share URL
                 (`invalid_argument`), and no request is sent.
-            PermissionDeniedError: The key does not own the share.
+            PermissionDeniedError: The key does not own the share, or the token
+                is not the share's.
             NotFoundError: No share has that id (`not_found`).
         """
         transport = self._session.transport
         await withdraw_v2(
-            transport, share, deadline=transport.deadline(transport.timeout)
+            transport,
+            share,
+            write_token=write_token,
+            deadline=transport.deadline(transport.timeout),
         )
 
     async def history(self, share: ShareTarget, /) -> tuple[Served, ...]:

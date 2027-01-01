@@ -20,6 +20,7 @@ import {
   withHint,
 } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
+import { checkOptions, declareOptions } from "../core/options.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
 import { trimEnd } from "../core/text.ts";
 import type { JsonResponse, Transport } from "../http/transport.ts";
@@ -704,13 +705,41 @@ export async function snapshotV2(
   });
 }
 
+export type UnshareOptions = {
+  /** The `shw_` token that release 0.11 or earlier returned for the share. It stands in for the
+   *  key, and takes down a share that no account owns. */
+  writeToken?: string;
+};
+
+const UNSHARE = declareOptions<UnshareOptions>("client.unshare", { writeToken: true });
+
+async function remove(
+  transport: Transport,
+  id: string,
+  proof: Record<string, string>,
+  deadline: number,
+): Promise<void> {
+  await transport.requestRaw({
+    url: `${transport.baseUrl.href}/components/${id}`,
+    method: "DELETE",
+    headers: proof,
+    deadline,
+  });
+}
+
 /** Withdraws the page, then the copies `target` says were made for it. A component already
  *  withdrawn counts as done. */
 export async function withdrawV2(
   transport: Transport,
   target: unknown,
   deadline: number,
+  options?: UnshareOptions,
 ): Promise<void> {
+  const { writeToken } = checkOptions(UNSHARE, options);
+  if (writeToken !== undefined) {
+    await remove(transport, targetId(target), { "x-dfo-write-token": writeToken }, deadline);
+    return;
+  }
   await withdrawOnce(
     transport,
     async () => {
@@ -818,12 +847,7 @@ async function withdrawOnce(
 ): Promise<void> {
   try {
     const { id, tag } = await read();
-    await transport.requestRaw({
-      url: `${transport.baseUrl.href}/components/${id}`,
-      method: "DELETE",
-      headers: { "if-match": tag },
-      deadline,
-    });
+    await remove(transport, id, { "if-match": tag }, deadline);
   } catch (error) {
     if (!(error instanceof DfoError) || error.code !== "component_withdrawn") throw error;
   }

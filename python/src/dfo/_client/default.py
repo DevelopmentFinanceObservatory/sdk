@@ -515,20 +515,21 @@ def snapshot(share: ShareTarget, /) -> Share:
     return default_client().snapshot(share)
 
 
-def unshare(share: ShareTarget, /) -> None:
+def unshare(share: ShareTarget, /, *, write_token: str | None = None) -> None:
     """Take a share's link down, with the default client. Taking it down again
     succeeds, so a retry is safe.
 
-    Takes `Client.unshare`'s argument. Only a `Share` withdraws the copies of its
+    Takes `Client.unshare`'s arguments. Only a `Share` withdraws the copies of its
     cards with the page; a URL names the page alone.
 
     Raises:
         InvalidRequestError: `share` is not a Share or a share URL
             (`invalid_argument`).
-        PermissionDeniedError: The key does not own the share.
+        PermissionDeniedError: The key does not own the share, or the token is
+            not the share's.
         NotFoundError: No share has that id (`not_found`).
     """
-    default_client().unshare(share)
+    default_client().unshare(share, write_token=write_token)
 
 
 def history(share: ShareTarget, /) -> tuple[Served, ...]:

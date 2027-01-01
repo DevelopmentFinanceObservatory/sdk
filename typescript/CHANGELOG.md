@@ -60,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Breaking: the fetch option `layout: "long"`, `data.freshness`, and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`.
 - Breaking: `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - Breaking: the types `AssumptionKind`, `DepartureCode`, `NoDataReason` and `DeclinedReason`. `/v2` lists these codes as open strings, so the fields are `string`.
-- Breaking: write tokens: the `writeToken` option of `share`, `snapshot` and `unshare`, and `Share.writeToken`. The key that made a card or share changes it. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
+- Breaking: write tokens: the `writeToken` option of `share` and `snapshot`, and `Share.writeToken`. The key that made a card or share changes it. `unshare` keeps the option, for a share that an earlier release made without an account. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
 - Breaking: `answer.specs`, for which `answer.datasets` gives the ids, `answer.diagnostics`, and `unitConversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the units Search offers.
 - Breaking: `InvalidRequestError.issues` and `alternatives`, and the types `Alternative` and `ProblemIssue` of `@developmentfinance/client/errors`. `error.problem` holds the problem document.
 

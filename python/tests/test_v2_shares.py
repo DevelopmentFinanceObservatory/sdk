@@ -580,6 +580,24 @@ async def test_a_repeated_unshare_succeeds(lost: bool) -> None:
     assert server.pages == []
 
 
+@pytest.mark.off_contract(
+    "the pinned contract has no 204 here", paths=("DELETE /v2/components/*",)
+)
+async def test_a_write_token_takes_down_a_share_without_a_read_or_a_key() -> None:
+    sent: list[httpx2.Request] = []
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        sent.append(request)
+        return httpx2.Response(204)
+
+    async with client(answer, api_key=None) as api:
+        await api.unshare(f"{SITE}/s/k3Qx8vTa", write_token="shw_old")
+    (request,) = sent
+    assert (request.method, request.url.path) == ("DELETE", "/v2/components/k3Qx8vTa")
+    assert request.headers["x-dfo-write-token"] == "shw_old"
+    assert "if-match" not in request.headers
+
+
 @pytest.mark.parametrize("held", ["first", "last", "snapshot", "pickled"])
 async def test_unshare_withdraws_the_live_copies_made_for_the_page(held: str) -> None:
     server = PageServer()

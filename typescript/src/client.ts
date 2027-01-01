@@ -2,7 +2,7 @@
 
 import type { ShownFrame } from "./datasets/publication.ts";
 import { historyV2, shownFrameV2, snapshotV2, withdrawV2 } from "./datasets/components.ts";
-import type { ComponentCitation } from "./datasets/components.ts";
+import type { ComponentCitation, UnshareOptions } from "./datasets/components.ts";
 import { registerClient } from "./search/answer.ts";
 import type { Answer, AnswerContext, SearchOptions } from "./search/answer.ts";
 import type { Dataset, DerivedMember, Member } from "./datasets/dataset.ts";
@@ -451,11 +451,12 @@ export class Client {
    *
    * @throws {InvalidRequestError} `target` is neither a Share nor a share's URL
    *   (`invalid_argument`), and no request is sent.
-   * @throws {PermissionDeniedError} The key does not own the share.
+   * @throws {PermissionDeniedError} The key does not own the share, or the `writeToken` is not the
+   *   share's.
    * @throws {NotFoundError} No share has that id (`not_found`).
    */
-  unshare(target: Share | ShareUrl): Promise<void> {
-    return withdrawV2(this.#transport, target, this.#transport.callDeadline());
+  unshare(target: Share | ShareUrl, options?: UnshareOptions): Promise<void> {
+    return withdrawV2(this.#transport, target, this.#transport.callDeadline(), options);
   }
 
   /**

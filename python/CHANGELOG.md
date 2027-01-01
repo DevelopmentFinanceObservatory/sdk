@@ -61,7 +61,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** the fetch options `layout="long"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`.
 - **Breaking:** `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - **Breaking:** the client option `cache_dir` and `data.from_cache`. `DFO_CACHE_DIR` names the cache directory.
-- **Breaking:** write tokens: the `write_token` argument of `share`, `snapshot` and `unshare`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
+- **Breaking:** write tokens: the `write_token` argument of `share` and `snapshot`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `unshare` keeps the argument, for a share that an earlier release made without an account. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
 - **Breaking:** `answer.specs`, for which `answer.datasets` gives the ids, and `Spec.unit_conversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the currencies.
 - **Breaking:** `InvalidRequestError.issues` and `alternatives`, and `dfo.errors.Alternative` and `ProblemIssue`. `error.problem` holds the problem document.
 - **Breaking:** the types `AssumptionKind`, `DepartureCode`, `NoDataReason`, `DeclinedReason` and `SummedReading`. `/v2` lists the codes of the first four as open strings, so annotate them with `str`.
