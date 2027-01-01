@@ -42,6 +42,13 @@ the class of its status, `fix` raises `InvalidRequestError` and `stop`
 the problem's `code`. A retryable refusal, such as `503 service_unavailable` with cause
 `file_pending`, is sent again after its `Retry-After`, as many times as the
 client's `max_retries` allows.
+
+A client with a cache (`dfo._http.cache`) keeps each version it fetches. Online, a fetch
+still reads an exact version's facts from the server, one small request, and takes the
+file from disk. So a version DFO withdrew or replaced raises, and its copy is removed.
+The copy of the facts serves when the server says nothing against the version: the
+client is offline, the request failed in a way that can clear, or the version only
+expired. The latest version is never read from a kept copy of its facts.
 """
 
 import dataclasses
@@ -57,6 +64,7 @@ from dfo._core.codes import (
     CONTRACT_VIOLATION,
     DIGEST_MISMATCH,
     INVALID_ARGUMENT,
+    OFFLINE,
     UNEXPECTED_RESPONSE,
     VERSION_UNAVAILABLE,
 )
@@ -92,6 +100,7 @@ from dfo._datasets.version_facts import (
     member_from_facts,
 )
 from dfo._generated.error_map import ACTIONS
+from dfo._http.cache import KeptFile
 from dfo._http.hooks import async_each, async_notify, async_offload
 from dfo._http.transport import AsyncTransport
 
@@ -289,7 +298,7 @@ def _note_warnings(
         warn(warning)
 
 
-def _rows_file(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str, str]:
+def _rows_file(facts: Mapping[str, Any], trace_id: str | None) -> tuple[str, str]:
     """The rows URL and SHA-256 hex of the facts' Parquet file (`_parquet_format`).
 
     Raises:
@@ -306,13 +315,24 @@ def _rows_file(facts: Mapping[str, Any], response: httpx2.Response) -> tuple[str
             CONTRACT_VIOLATION,
             "The version's facts list no Parquet file with an href and a sha256 "
             f"at /files/{file_format}",
-            trace_id=trace_id_of(response),
+            trace_id=trace_id,
         )
     return href, sha256
 
 
 def _object_at(value: object) -> Mapping[str, Any]:
     return value if isinstance(value, Mapping) else {}
+
+
+@dataclass(frozen=True, slots=True)
+class _Version:
+    """A version to read: its facts, its own ids, the trace id of the response that
+    carried the facts, and its file when the copy on disk serves the whole version."""
+
+    facts: Mapping[str, Any]
+    served: VersionRefMember
+    trace_id: str | None = None
+    file: KeptFile | None = None
 
 
 # The dataset and version ids a facts route's path names:
@@ -603,19 +623,21 @@ async def fetch_versions(
         latest = None
         if stored and version is None:
             latest = await _stored_latest(transport, dataset_id, deadline)
-        facts, response, served = await _version_facts(
+        found = await _version_facts(
             transport,
             dataset_id if latest is None else latest.dataset,
             version if latest is None else latest.version,
             deadline=deadline,
             on_progress=on_progress,
         )
+        served = found.served
         moves = _moves((dataset_id, version), served)
         answered = parts[index] if parts is not None else ()
         key = (served.dataset, served.version)
         if (held := members.get(key)) is not None:
             shared = dataclasses.replace(held[0], parts=(*held[0].parts, *answered))
             members[key] = (_with_moves(shared, moves), held[1])
+            await _keep_facts(transport, found, moves)
             continue
         for member, requested in members.values():
             if member.spec.spec_id == served.dataset:
@@ -630,8 +652,7 @@ async def fetch_versions(
                 )
         member = await _member(
             transport,
-            facts,
-            response,
+            found,
             moves,
             strict=strict,
             deadline=deadline,
@@ -705,12 +726,12 @@ async def _version_facts(
     *,
     deadline: float | None,
     on_progress: ProgressHandler | None,
-) -> tuple[Mapping[str, Any], httpx2.Response, VersionRefMember]:
-    """The facts of one requested version, the response that carried them, and
-    the version `served_identity` reads from the URL it came from. The facts are
-    read at the exact version or through the version request. An exact version
-    that answers `410 version_expired` is rebuilt once through the request its
-    problem's `next` names, as `_expired_rebuild` reads it."""
+) -> _Version:
+    """One requested version, as `served_identity` reads it from the URL its facts
+    came from. The facts are read at the exact version or through the version
+    request. An exact version that answers `410 version_expired` is rebuilt once
+    through the request its problem's `next` names, as `_expired_rebuild` reads it,
+    unless a copy on disk serves it (`_kept_version`)."""
     base = transport.base_url
     if version is None:
         response = await _version_request(
@@ -721,12 +742,15 @@ async def _version_facts(
             on_progress,
         )
         facts = _object(response)
-        return facts, response, served_identity(response, facts)
+        return _Version(facts, served_identity(response, facts), trace_id_of(response))
     try:
-        return await _stored_facts(
+        facts, response, served = await _stored_facts(
             transport, f"{base}/datasets/{dataset_id}/versions/{version}", deadline
         )
     except DfoError as failure:
+        kept = await _kept_copy(transport, dataset_id, version, failure)
+        if kept is not None:
+            return kept
         rebuild = _expired_rebuild(transport, failure, version)
         if rebuild is None:
             raise
@@ -737,7 +761,61 @@ async def _version_facts(
         if served.version != version:
             requested = VersionRefMember(dataset=dataset_id, version=version)
             raise _rebuilt_elsewhere(failure, requested, served.version) from None
-        return facts, response, served
+    return _Version(facts, served, trace_id_of(response))
+
+
+# The codes of a version DFO took down, whose copy is removed.
+_TAKEN_DOWN = frozenset({"version_withdrawn", "version_replaced"})
+
+
+async def _kept_copy(
+    transport: AsyncTransport, dataset_id: str, version: str, failure: DfoError
+) -> _Version | None:
+    """The copy on disk of a version whose facts could not be read, or None when
+    there is none or `failure` is the server's refusal of the version.
+
+    Raises:
+        NetworkError: The client is offline and the disk holds no whole copy
+            (`offline`).
+    """
+    cache = transport.cache
+    offline = failure.code == OFFLINE.code
+    taken_down = failure.code in _TAKEN_DOWN
+    unanswered = failure.retryable or offline or failure.code == "version_expired"
+    if cache is None or not (taken_down or unanswered):
+        return None
+    facts = await async_offload(cache.facts, dataset_id, version)
+    if facts is not None:
+        _, sha256 = _rows_file(facts, None)
+        if taken_down:
+            await async_offload(cache.forget, dataset_id, version, sha256)
+            return None
+        file = await async_offload(cache.file, sha256)
+        if file is not None:
+            dataset = dataset_id_of(facts)
+            assert isinstance(dataset, str)
+            served = VersionRefMember(dataset=dataset, version=facts["id"])
+            return _Version(facts, served, file=file)
+    if offline:
+        raise client_error(
+            OFFLINE,
+            f"DFO_OFFLINE=1 is set, and {cache.directory} holds no copy of "
+            f"{dataset_id} at {version}. Fetch it once with the network",
+        ) from failure
+    return None
+
+
+async def _keep_facts(
+    transport: AsyncTransport, version: _Version, moves: Sequence[VersionRefMember]
+) -> None:
+    """Keep a version's facts on disk under its own ids and the requested ids DFO
+    moved to it, so a ref of either reads them offline."""
+    if transport.cache is None or version.file is not None:
+        return
+    for ids in (version.served, *moves):
+        await async_offload(
+            transport.cache.keep_facts, ids.dataset, ids.version, version.facts
+        )
 
 
 async def _stored_facts(
@@ -1013,8 +1091,7 @@ def _rebuilt_elsewhere(
 
 async def _member(
     transport: AsyncTransport,
-    facts: Mapping[str, Any],
-    response: httpx2.Response,
+    version: _Version,
     moved_from: tuple[VersionRefMember, ...],
     *,
     strict: bool,
@@ -1023,37 +1100,54 @@ async def _member(
 ) -> FetchedMember:
     """The member of a version's facts and the Parquet file they name,
     recording `moved_from`, the requested exact versions the server moved to
-    this one, when there are any. A file read that answers `410 version_expired`
+    this one, when there are any. A file on disk is read in place of a download, and
+    a download is kept. A file read that answers `410 version_expired`
     rebuilds the version once, as `_version_facts` does, and reads the rebuilt
     file.
 
     Raises:
         ContractError: The facts name no Parquet file (`contract_violation`).
     """
-    href, sha256 = _rows_file(facts, response)
-    _note_warnings(facts, strict=strict, trace_id=trace_id_of(response))
-    try:
-        data = await _rows(transport, transport.origin_url(href), deadline)
-    except DfoError as failure:
-        served = served_identity(response, facts)
-        rebuild = _expired_rebuild(transport, failure, served.version)
-        if rebuild is None:
-            raise
-        url, body = rebuild
-        response = await _version_request(transport, url, body, deadline, on_progress)
-        facts = _object(response)
-        rebuilt = served_identity(response, facts)
-        if rebuilt.version != served.version:
-            raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
-        href, sha256 = _rows_file(facts, response)
-        data = await _rows(transport, transport.origin_url(href), deadline)
-    fetched_at = fetch_time()
-    digest = await async_offload(sha256_digest, data)
-    if digest != f"sha256:{sha256}":
-        raise client_error(
-            DIGEST_MISMATCH,
-            f"The Parquet file hashes to {digest}, not the sha256 its version's "
-            f"facts give, {sha256}",
-        )
-    member = member_from_facts(facts, data, digest=digest, fetched_at=fetched_at)
+    cache, served = transport.cache, version.served
+    href, sha256 = _rows_file(version.facts, version.trace_id)
+    _note_warnings(version.facts, strict=strict, trace_id=version.trace_id)
+    file = version.file
+    if file is None and cache is not None:
+        file = await async_offload(cache.file, sha256)
+    downloaded = file is None
+    if file is None:
+        try:
+            data = await _rows(transport, transport.origin_url(href), deadline)
+        except DfoError as failure:
+            rebuild = _expired_rebuild(transport, failure, served.version)
+            if rebuild is None:
+                raise
+            url, body = rebuild
+            response = await _version_request(
+                transport, url, body, deadline, on_progress
+            )
+            facts = _object(response)
+            rebuilt = served_identity(response, facts)
+            if rebuilt.version != served.version:
+                raise _rebuilt_elsewhere(failure, served, rebuilt.version) from None
+            version = _Version(facts, rebuilt, trace_id_of(response))
+            href, sha256 = _rows_file(facts, version.trace_id)
+            data = await _rows(transport, transport.origin_url(href), deadline)
+        file = KeptFile(data, fetch_time())
+        digest = await async_offload(sha256_digest, data)
+        if digest != f"sha256:{sha256}":
+            raise client_error(
+                DIGEST_MISMATCH,
+                f"The Parquet file hashes to {digest}, not the sha256 its version's "
+                f"facts give, {sha256}",
+            )
+    member = member_from_facts(
+        version.facts,
+        file.data,
+        digest=f"sha256:{sha256}",
+        fetched_at=file.fetched_at,
+    )
+    if cache is not None and downloaded:
+        await async_offload(cache.keep_file, sha256, file.data, file.fetched_at)
+    await _keep_facts(transport, version, moved_from)
     return dataclasses.replace(member, moved_from=moved_from) if moved_from else member

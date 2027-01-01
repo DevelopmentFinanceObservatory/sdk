@@ -232,7 +232,7 @@ if changed:
 
 The server keeps a version's file for a limited time. `data.held_until` gives the earliest date any member can still be fetched without being pinned, and `data.pinned` is True when every member is kept without a limit. A member also carries `retention`, the server's value for its version: `temporary` (held until a date), `kept` (neither pinned nor dated) or `permanent`, which alone counts as pinned. A value the client does not list reads as `temporary` with no date, and a saved file does not keep it. A saved file keeps its rows whatever the server holds.
 
-`dfo.fetch(ref)` rebuilds an expired version once, where DFO can make the same one again. When it cannot, it raises `VersionUnavailableError`. Fetch the newest version and keep that:
+`dfo.fetch(ref)` reads an expired version from [the cache](settings.md#the-cache) when it holds a copy. Without one it rebuilds the version once, where DFO can make the same one again. When it cannot, it raises `VersionUnavailableError`. Fetch the newest version and keep that:
 
 ```python
 import dfo

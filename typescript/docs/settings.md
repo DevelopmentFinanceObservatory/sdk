@@ -114,4 +114,4 @@ console.log(String(client), String(quick));
 
 ## Settings of the Python client
 
-The Python client also reads `DFO_OFFLINE` and `DFO_PROGRESS`, for offline use and its search status line. This client ignores them.
+The Python client also reads `DFO_CACHE_DIR`, `DFO_OFFLINE` and `DFO_PROGRESS`, for the versions it keeps on disk, offline use and its search status line. This client keeps nothing on disk and ignores them.

@@ -1,9 +1,9 @@
-"""Where the credentials file lives, and the cache variables that set nothing.
+"""Where the credentials file and the cache live.
 
-The path follows the contract's rule (`contract/rules/README.md`), so every DFO client
-finds the same file. `credentials_path` takes the platform, the home directory and
-the environment, defaulting to this process's, so the contract's vectors replay on
-any machine. An empty variable counts as unset.
+Both follow the contract's rules (`contract/rules/README.md`), so every DFO client
+finds the same file. Each function takes the platform, the home directory and the
+environment, defaulting to this process's, so the contract's vectors replay on any
+machine. An empty variable counts as unset.
 """
 
 import ntpath
@@ -13,9 +13,6 @@ import sys
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Literal
-
-from dfo._core.codes import NAME_DEPRECATED
-from dfo._core.errors import client_warning, warn_once
 
 type Platform = Literal["linux", "macos", "windows"]
 
@@ -43,21 +40,6 @@ def _set(env: Mapping[str, str], name: str) -> str | None:
     return env.get(name) or None
 
 
-def warn_of_cache_variables(env: Mapping[str, str] | None = None) -> None:
-    """Warn once in a process that sets a directory for the cache of an earlier
-    release, since nothing is stored in it."""
-    for name in ("DFO_CACHE_DIR", "BBLOCKS_CACHE_DIR"):
-        if _set(os.environ if env is None else env, name):
-            warn_once(
-                "cache_variables",
-                client_warning(
-                    NAME_DEPRECATED,
-                    f"{name} has no effect: this client stores no downloads. Keep a "
-                    "dataset with data.save(path) and open it with dfo.load(path)",
-                ),
-            )
-
-
 def credentials_path(
     *,
     env: Mapping[str, str] | None = None,
@@ -73,3 +55,25 @@ def credentials_path(
         return ntpath.join(appdata, "dfo", "credentials.toml")
     config = _set(env, "XDG_CONFIG_HOME") or posixpath.join(home, ".config")
     return posixpath.join(config, "dfo", "credentials.toml")
+
+
+def cache_root(
+    *,
+    env: Mapping[str, str] | None = None,
+    platform: Platform | None = None,
+    home: str | None = None,
+) -> str:
+    """Return the directory the cache sits under: `DFO_CACHE_DIR`, else
+    `BBLOCKS_CACHE_DIR`, else the platform's cache directory for `dfo`. A leading
+    `~` is the home directory."""
+    env, platform, home = _context(env, platform, home)
+    if chosen := _set(env, "DFO_CACHE_DIR") or _set(env, "BBLOCKS_CACHE_DIR"):
+        in_home = chosen == "~" or chosen.startswith(("~/", "~\\"))
+        return home + chosen[1:] if in_home else chosen
+    if platform == "windows":
+        local = _set(env, "LOCALAPPDATA") or ntpath.join(home, "AppData", "Local")
+        return ntpath.join(local, "dfo", "Cache")
+    if platform == "macos":
+        return posixpath.join(home, "Library", "Caches", "dfo")
+    caches = _set(env, "XDG_CACHE_HOME") or posixpath.join(home, ".cache")
+    return posixpath.join(caches, "dfo")
