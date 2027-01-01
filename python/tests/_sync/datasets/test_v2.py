@@ -42,10 +42,21 @@ from dfo._core.refs import (
     member_version,
 )
 from dfo._core.refusals import error_class as error_class_for
-from dfo._core.types import FormatError, Rendering, Spec
+from dfo._core.types import (
+    Citation,
+    CitationSource,
+    FormatError,
+    Rendering,
+    Spec,
+)
 from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import load
-from dfo._datasets.dataset import Dataset, PartyTotalsLeftOut, Provenance
+from dfo._datasets.dataset import (
+    Dataset,
+    PartyTotalsLeftOut,
+    Provenance,
+    _merge_citations,
+)
 from dfo._datasets.progress import BuildProgress
 from dfo._datasets.stored_versions import StoredVersions
 from dfo._datasets.version_facts import facts_manifest
@@ -202,6 +213,10 @@ def assert_version(data: Dataset, *, pinned: bool | None = False) -> None:
     assert [s.label for s in data.citation.sources] == [
         "OECD Creditor Reporting System (CRS)"
     ]
+    # These facts are of a version built before `cite_text` and `ref` were recorded.
+    (source,) = data.citation.sources
+    assert (data.citation.text, source.ref) == ("", "")
+    assert (source.publisher, source.attribution) == (None, None)
     assert [(w.code, w.severity, w.spec_id) for w in data.warnings] == [
         ("coverage_below_scope", "info", DATASET)
     ]
@@ -1124,6 +1139,95 @@ def test_a_v2_ref_read_from_json_fetches_the_same_version() -> None:
     assert again.sentence == data.sentence
     assert again.members[0].digest == data.members[0].digest
     assert again.citation == data.citation
+
+
+CITE_TEXT = "OECD CRS (2026), via the Development Finance Observatory"
+CITED = {
+    "source": "OECD Creditor Reporting System (CRS)",
+    "ref": "dc/OECDCRS",
+    "level": "processed",
+    "publisher": "OECD",
+    "attribution": "OECD (2026), Creditor Reporting System.",
+    "licence": "OECD Terms and Conditions",
+    "licence_url": "https://www.oecd.org/termsandconditions/",
+    "url": "https://data-explorer.oecd.org/",
+}
+
+
+def _cited() -> Dataset:
+    """A version whose facts state its citation in full."""
+    stated = facts() | {"cite_text": CITE_TEXT, "citation": [CITED]}
+    server = Server(json_response(200, stated), redirect(), parquet(FILE))
+    with make(server) as transport:
+        return fetch_version(transport, DATASET)
+
+
+def test_a_version_keeps_and_shows_the_citation_its_facts_state(
+    tmp_path: Path,
+) -> None:
+    data = _cited()
+    source = CitationSource(
+        ref="dc/OECDCRS",
+        label="OECD Creditor Reporting System (CRS)",
+        licence="OECD Terms and Conditions",
+        licence_url="https://www.oecd.org/termsandconditions/",
+        url="https://data-explorer.oecd.org/",
+        publisher="OECD",
+        attribution="OECD (2026), Creditor Reporting System.",
+    )
+    assert data.citation == data.members[0].citation == Citation(CITE_TEXT, (source,))
+    assert f"  Cite: {CITE_TEXT}\n" in repr(data)
+    attrs = data._attrs()
+    assert attrs["citation"] == CITE_TEXT
+    assert attrs["attributions"] == [source.attribution]
+
+    path = tmp_path / "data.parquet"
+    data.save(path)
+    again = load(path)
+    assert again.citation == data.citation
+    assert again.members == data.members
+    assert Provenance.from_json(data.provenance.to_json()) == data.provenance
+    # The closed sources keep the keys an earlier release reads. TypeScript's
+    # `test/v2.test.ts` holds the same key.
+    metadata = data.to_arrow().schema.metadata
+    (stored,) = json.loads(metadata[b"dfo.citation"])["sources"]
+    assert set(stored) == {"ref", "label", "licence", "licence_url", "url"}
+    stated = [{"publisher": source.publisher, "attribution": source.attribution}]
+    assert json.loads(metadata[b"dfo.attributions"]) == {
+        "citation": stated,
+        "member_citations": [stated],
+    }
+
+
+def test_a_citation_names_a_source_once_over_old_and_new_versions() -> None:
+    old, new = _v2_dataset(), _cited()
+    assert b"dfo.attributions" not in old.to_arrow().schema.metadata
+    merged = _merge_citations([old.citation, new.citation])
+    assert merged == new.citation
+
+
+@pytest.mark.parametrize(
+    ("stated", "pointer"),
+    [
+        ({"citation": [], "member_citations": [[{}]]}, "/citation"),
+        ({"citation": [{}], "member_citations": []}, "/member_citations"),
+        (
+            {"citation": [{"publisher": 5}], "member_citations": [[{}]]},
+            "/citation/0/publisher",
+        ),
+    ],
+    ids=["source-count", "member-count", "not-text"],
+)
+def test_damaged_attributions_raise_format_error(
+    tmp_path: Path, stated: dict[str, Any], pointer: str
+) -> None:
+    table = (_cited()).to_arrow()
+    metadata = {**table.schema.metadata, b"dfo.attributions": json.dumps(stated)}
+    path = tmp_path / "damaged.parquet"
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+    with pytest.raises(FormatError) as caught:
+        load(path)
+    assert caught.value.pointer == f"/dfo.attributions{pointer}"
 
 
 def test_latest_fetches_the_dataset_through_the_version_request() -> None:

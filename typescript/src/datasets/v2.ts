@@ -492,20 +492,26 @@ async function signedFile(
   return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
+/** The `citation` of a manifest, from a version's facts. */
+export const citationManifest = (facts: Readonly<Record<string, unknown>>) => ({
+  text: text(facts["cite_text"]) ?? "",
+  sources: list(facts["citation"]).map((entry) => {
+    const { source, ref, licence, licence_url, url, publisher, attribution } = objectAt(entry);
+    return {
+      ref: text(ref) ?? "",
+      label: text(source) ?? "",
+      licence,
+      licence_url,
+      url,
+      publisher,
+      attribution,
+    };
+  }),
+});
+
 /** The manifest `Dataset.create` reads, from a version's facts: `citation`, `warnings`,
  *  `retention`, `coverage.rows` and what `versionStatements` reads. */
 export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const sources = list(facts["citation"]).map((entry) => {
-    const cited = objectAt(entry);
-    const licence = text(cited["licence"]);
-    const url = text(cited["url"]);
-    return {
-      ref: "",
-      label: text(cited["source"]) ?? "",
-      ...(licence === null ? {} : { licence }),
-      ...(url === null ? {} : { url }),
-    };
-  });
   const warnings = list(facts["warnings"]).map((entry) => {
     const warning = objectAt(entry);
     const about = text(objectAt(warning["dataset"])["id"]);
@@ -519,7 +525,7 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
   });
   const retention = facts["retention"];
   return {
-    citation: { text: "", sources },
+    citation: citationManifest(facts),
     warnings,
     coverage: { rows: objectAt(facts["coverage"])["rows"] },
     ...versionStatements(facts),
@@ -545,8 +551,9 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
  * `dcid:` prefix.
  *
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
- * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
- * by its `source`, with its `licence` and `url`, and the citation text is empty. Each warning
+ * none, and its sentence the facts' `sentence`. `cite_text` is the citation text, and each
+ * `citation` entry a source labelled by its `source`, with its other members. A version built
+ * before they were recorded has an empty text, and sources with an empty `ref`. Each warning
  * becomes a notice whose message is its `detail`, whose `params` are its own, and whose `spec_id`
  * is the id of the `dataset` it is about, absent when it names none. `retention` becomes `state`, and with `expires_at` the
  * `pinned` flag (true for `permanent` only) and `heldUntil` (the date a `temporary` version

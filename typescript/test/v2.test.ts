@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
+import { parquetMetadata } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { clientOver } from "../src/client.ts";
@@ -38,7 +39,7 @@ import type { EditOptions } from "../src/datasets/edits.ts";
 import type { BuildProgress } from "../src/datasets/fetch.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { StoredVersions } from "../src/datasets/stored-versions.ts";
-import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
+import { factsManifest, fetchVersion, memberFromFacts } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordingSleep } from "./support.ts";
@@ -256,7 +257,8 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
     [["coverage_below_scope", "info", DATASET]],
   );
   assert.equal(data.complete, true);
-  // The facts carry no citation text, no node or licence page for a source, and no definition.
+  // These facts are of a version built before `cite_text` and `ref` were recorded, and no facts
+  // carry a definition.
   assert.deepEqual(
     [
       data.citation.text,
@@ -1260,6 +1262,81 @@ describe("an expired exact version", () => {
       assert.equal(seen.length, 1);
     });
   }
+});
+
+describe("a citation the facts state", () => {
+  const text = "OECD CRS (2026), via the Development Finance Observatory";
+  const stated = { publisher: "OECD", attribution: "OECD (2026), Creditor Reporting System." };
+  const entry = {
+    source: "OECD Creditor Reporting System (CRS)",
+    ref: "dc/OECDCRS",
+    level: "processed",
+    licence: "OECD Terms and Conditions",
+    licence_url: "https://www.oecd.org/termsandconditions/",
+    url: "https://data-explorer.oecd.org/",
+    ...stated,
+  };
+  const fetched = (body: Record<string, unknown>): Promise<Dataset> => {
+    const { fetch } = mockFetch(json(body), signedRedirect, file());
+    return fetchVersion(transportOf(fetch), DATASET);
+  };
+  const cited = () => fetched({ ...facts(), cite_text: text, citation: [entry] });
+  const metadataOf = async (data: Dataset) =>
+    new Map(
+      (parquetMetadata((await data.toBytes()).slice().buffer).key_value_metadata ?? []).map(
+        ({ key, value }) => [key, value ?? ""],
+      ),
+    );
+
+  test("is kept, shown and saved", async () => {
+    const data = await cited();
+    const source = {
+      ref: "dc/OECDCRS",
+      label: "OECD Creditor Reporting System (CRS)",
+      licence: "OECD Terms and Conditions",
+      licenceUrl: "https://www.oecd.org/termsandconditions/",
+      url: "https://data-explorer.oecd.org/",
+      ...stated,
+    };
+    assert.deepEqual(data.citation, { text, sources: [source] });
+    assert.deepEqual(data.members[0]!.citation, data.citation);
+    assert.ok(String(data).includes(`\n  Cite: ${text}\n`));
+
+    const again = await Dataset.fromBytes(await data.toBytes());
+    assert.deepEqual(again.citation, data.citation);
+    assert.deepEqual(again.members[0]!.citation, data.citation);
+    assert.ok(Provenance.fromJSON(JSON.stringify(data.provenance)).equals(data.provenance));
+    // The closed sources keep the keys an earlier release reads. Python's `test_v2.py` holds
+    // the same key.
+    const metadata = await metadataOf(data);
+    const saved = JSON.parse(metadata.get("dfo.citation")!) as { sources: object[] };
+    assert.deepEqual(Object.keys(saved.sources[0]!), [
+      "ref",
+      "label",
+      "licence",
+      "licence_url",
+      "url",
+    ]);
+    assert.deepEqual(JSON.parse(metadata.get("dfo.attributions")!), {
+      citation: [stated],
+      member_citations: [[stated]],
+    });
+  });
+
+  test("names a source once over a version that states it and one built before", async () => {
+    const old = await fetched(facts());
+    assert.equal((await metadataOf(old)).has("dfo.attributions"), false);
+    const other = `cv_${"9".repeat(32)}`;
+    const members = [
+      memberFromFacts(facts(), FILE, `sha256:${sha256(FILE)}`),
+      memberFromFacts(
+        { ...facts(), id: other, cite_text: text, citation: [entry] },
+        FILE,
+        `sha256:${sha256(FILE)}`,
+      ),
+    ];
+    assert.deepEqual((await Dataset.create(members)).citation, (await cited()).citation);
+  });
 });
 
 describe("a ref of a /v2 version", () => {

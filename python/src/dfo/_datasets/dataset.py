@@ -28,7 +28,7 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from itertools import accumulate
 from os import PathLike
@@ -1119,6 +1119,9 @@ class Dataset:
         lines: list[str] = []
         if self.sources:
             lines.append("Source: " + "; ".join(self.sources))
+        # The text of a bundle's citation is its title, which is its sentence.
+        if self.citation.text not in {"", self.sentence}:
+            lines.append(f"Cite: {self.citation.text}")
         lines.extend(self._derived_summary())
         if totals := _party_totals_line(
             self.party_totals_left_out,
@@ -1205,6 +1208,11 @@ class Dataset:
             "sentence": self.sentence,
             "citation": self.citation.text,
             "sources": list(self.sources),
+            "attributions": _unique(
+                source.attribution
+                for source in self.citation.sources
+                if source.attribution is not None
+            ),
             "licence": self.licence,
             "ref": ref.to_json() if ref is not None else None,
             "complete": self.complete,
@@ -1231,13 +1239,14 @@ class Dataset:
         metadata = {
             "dfo.format_version": str(version),
             "dfo.sentence": record["sentence"],
-            "dfo.citation": _dumps(record["citation"]),
+            "dfo.citation": _dumps(_closed_citation_object(self.citation)),
             "dfo.sources": _dumps(list(self.sources)),
             "dfo.licence": self.licence,
             "dfo.dataset": _dumps(
                 {
                     "member_citations": [
-                        member["citation"] for member in record["members"]
+                        _closed_citation_object(member.citation)
+                        for member in self.members
                     ],
                     "warnings": record["warnings"],
                     "departures": [asdict(item) for item in self.departures],
@@ -1255,6 +1264,13 @@ class Dataset:
                 }
             ),
         }
+        citations = [self.citation, *(member.citation for member in self.members)]
+        if any(s.publisher or s.attribution for c in citations for s in c.sources):
+            # A key of its own, since the sources of a saved citation are closed.
+            first, *rest = map(_attributions_object, citations)
+            metadata["dfo.attributions"] = _dumps(
+                {"citation": first, "member_citations": rest}
+            )
         if record["ref"] is not None:
             metadata["dfo.ref"] = _dumps(record["ref"])
             metadata["dfo.retention"] = _dumps(
@@ -1974,32 +1990,27 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     version_files = _load_version_files(values.get("dfo.version_files"), ref_members)
     version_parts = _load_version_parts(values.get("dfo.version_parts"), ref_members)
     version_facts = _load_version_facts(values.get("dfo.version_facts"), ref_members)
+    citation, member_citations = _load_attributions(
+        values.get("dfo.attributions"),
+        _load_citation(
+            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
+            "/dfo.citation",
+        ),
+        [
+            _load_citation(stored, f"/dfo.dataset/member_citations/{index}")
+            for index, stored in enumerate(citations)
+        ],
+    )
     members = tuple(
-        _saved_member(
-            stored,
-            _load_citation(citation, f"/dfo.dataset/member_citations/{index}"),
-            retention,
-            version_file,
-            parts,
-            facts=facts,
-        )
-        for index, (
-            stored,
-            citation,
-            retention,
-            version_file,
-            parts,
-            facts,
-        ) in enumerate(
-            zip(
-                ref_members,
-                citations,
-                retentions,
-                version_files,
-                version_parts,
-                version_facts,
-                strict=True,
-            )
+        _saved_member(stored, cited, retention, version_file, parts, facts=facts)
+        for stored, cited, retention, version_file, parts, facts in zip(
+            ref_members,
+            member_citations,
+            retentions,
+            version_files,
+            version_parts,
+            version_facts,
+            strict=True,
         )
     )
     check_retention(pinned, held_until, members, "/dfo.dataset")
@@ -2040,10 +2051,7 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     return Dataset(
         sentence=_saved_value(values, "dfo.sentence"),
         members=members,
-        citation=_load_citation(
-            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
-            "/dfo.citation",
-        ),
+        citation=citation,
         warnings=tuple(
             Notice(
                 **_strings(item, pointer, ("code", "severity", "message"), ("spec_id",))
@@ -2614,17 +2622,27 @@ def served_retention(manifest: Mapping[str, Any]) -> _Retention:
 
 
 def _merge_citations(citations: Iterable[Citation]) -> Citation:
-    """One citation of every source, each once by its `ref`. A `/v2` version's
-    sources have no `ref`, and are one source where every field agrees."""
+    """One citation of every source, each once by its `ref`, with an attribution
+    where any version states one. The sources of a version built before `ref` was
+    recorded have none. They are one source where every field agrees, and the
+    source with a `ref` of the same label and URL where there is one."""
     texts: list[str] = []
     sources: dict[str | CitationSource, CitationSource] = {}
     for citation in citations:
         texts.append(citation.text)
         for source in citation.sources:
-            sources.setdefault(source.ref or source, source)
+            key = source.ref or source
+            held = sources.setdefault(key, source)
+            if held.attribution is None and source.attribution is not None:
+                sources[key] = source
+    named = {(source.label, source.url) for source in sources.values() if source.ref}
     return Citation(
         text="; ".join(_unique(text for text in texts if text)),
-        sources=tuple(sources.values()),
+        sources=tuple(
+            source
+            for source in sources.values()
+            if source.ref or (source.label, source.url) not in named
+        ),
     )
 
 
@@ -2648,11 +2666,95 @@ def _dumps(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# The members of a source that a saved citation, whose sources are closed, leaves to
+# `dfo.attributions`.
+_ATTRIBUTION_KEYS = ("publisher", "attribution")
+
+
 def _citation_object(citation: Citation) -> dict[str, Any]:
+    """A citation as the provenance record holds it, each source with its
+    publisher and attribution where it has them."""
+    closed = _closed_citation_object(citation)
+    return closed | {
+        "sources": [
+            source | stated
+            for source, stated in zip(
+                closed["sources"], _attributions_object(citation), strict=True
+            )
+        ]
+    }
+
+
+def _closed_citation_object(citation: Citation) -> dict[str, Any]:
+    """A citation as a saved file holds it, in the keys every reader accepts."""
     return {
         "text": citation.text,
-        "sources": [asdict(source) for source in citation.sources],
+        "sources": [
+            {
+                key: value
+                for key, value in asdict(source).items()
+                if key not in _ATTRIBUTION_KEYS
+            }
+            for source in citation.sources
+        ],
     }
+
+
+def _attributions_object(citation: Citation) -> list[dict[str, str]]:
+    """The publisher and attribution each source of a citation has, in its order."""
+    return [
+        {
+            key: value
+            for key in _ATTRIBUTION_KEYS
+            if (value := getattr(source, key)) is not None
+        }
+        for source in citation.sources
+    ]
+
+
+def _load_attributions(
+    text: str | None, citation: Citation, members: Sequence[Citation]
+) -> tuple[Citation, list[Citation]]:
+    """A saved file's citations, with what its `dfo.attributions` states of their
+    sources. They are unchanged where the file has none."""
+    if text is None:
+        return citation, list(members)
+    at = "/dfo.attributions"
+    obj = object_at(decode_value(text, at), at)
+    _require(obj, at, ("citation", "member_citations"))
+    entries = _entries(obj["member_citations"], f"{at}/member_citations", len(members))
+    return _attributed(citation, obj["citation"], f"{at}/citation"), [
+        _attributed(member, entry, f"{at}/member_citations/{index}")
+        for index, (member, entry) in enumerate(zip(members, entries, strict=True))
+    ]
+
+
+def _attributed(citation: Citation, value: object, pointer: str) -> Citation:
+    entries = _entries(value, pointer, len(citation.sources))
+    return replace(
+        citation,
+        sources=tuple(
+            replace(
+                source,
+                **_strings(
+                    entry, f"{pointer}/{index}", (), _ATTRIBUTION_KEYS, closed=False
+                ),
+            )
+            for index, (source, entry) in enumerate(
+                zip(citation.sources, entries, strict=True)
+            )
+        ),
+    )
+
+
+def _entries(value: object, pointer: str, count: int) -> Sequence[Any]:
+    """A stored array of `count` entries."""
+    entries = _array(value, pointer)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid", pointer, f"holds {len(entries)} entries for {count}"
+        )
+    return entries
 
 
 def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citation:
@@ -2672,7 +2774,12 @@ def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citat
                     source,
                     f"{pointer}/sources/{index}",
                     ("ref", "label"),
-                    ("licence", "licence_url", "url"),
+                    (
+                        "licence",
+                        "licence_url",
+                        "url",
+                        *(() if closed else _ATTRIBUTION_KEYS),
+                    ),
                     closed=closed,
                 )
             )

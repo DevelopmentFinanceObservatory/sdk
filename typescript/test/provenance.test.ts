@@ -65,7 +65,11 @@ async function named(record: unknown): Promise<unknown> {
       const items = schema.items;
       return items === undefined ? value : value.map((item) => walk(item, items));
     }
-    const properties = schema.properties;
+    // The client names two more members of a source than the schema does.
+    const properties =
+      schema.properties !== undefined && "licence_url" in schema.properties
+        ? { ...schema.properties, publisher: {}, attribution: {} }
+        : schema.properties;
     if (value === null || typeof value !== "object" || properties === undefined) return value;
     return Object.fromEntries(
       Object.entries(value)
@@ -319,7 +323,7 @@ describe("Provenance.fromJSON ignores a key the format does not name", () => {
       citation: {
         ...record.citation,
         doi: "10.1787/x",
-        sources: record.citation.sources.map((source) => ({ ...source, publisher: "OECD" })),
+        sources: record.citation.sources.map((source) => ({ ...source, edition: "2026" })),
       },
       warnings: record.warnings.map((warning) => ({ ...warning, url: "u" })),
       members: [{ ...first!, citation: { ...first!.citation, doi: "10.1787/x" } }, second!],

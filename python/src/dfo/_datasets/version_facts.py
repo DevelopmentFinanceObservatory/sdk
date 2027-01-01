@@ -13,8 +13,9 @@ reads:
   empty definition, since the facts carry no definition;
 - `content_version` is the facts' `id`, and `digest` the Parquet's SHA-256;
   the member's ref member is a `VersionRefMember` of the two ids;
-- each `citation` entry becomes a source labelled by its `source`, with its
-  `licence` and `url`, and the citation text is empty;
+- `cite_text` is the citation text, and each `citation` entry a source labelled by
+  its `source`, with its other members. A version built before they were recorded
+  has an empty text, and sources with an empty `ref`;
 - each warning becomes a notice whose message is its `detail` and whose `spec_id`
   is the id of the `dataset` it is about;
 - `retention` becomes `state`, and with `expires_at` the `pinned` flag (true for
@@ -30,7 +31,8 @@ from typing import Any
 
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import client_error
-from dfo._core.types import CONTENT_VERSION, SPEC_ID, Spec
+from dfo._core.parse import parse_citation
+from dfo._core.types import CONTENT_VERSION, SPEC_ID, Citation, Spec
 from dfo._datasets.dataset import FetchedMember, version_statements
 
 
@@ -53,18 +55,33 @@ def _text(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def citation_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """The `citation` of a manifest, from a version's facts."""
+    return {
+        "text": _text(facts.get("cite_text")) or "",
+        "sources": [
+            {
+                "ref": _text(cited.get("ref")) or "",
+                "label": _text(cited.get("source")) or "",
+            }
+            | {
+                key: stated
+                for key in ("licence", "licence_url", "url", "publisher", "attribution")
+                if (stated := _text(cited.get(key))) is not None
+            }
+            for cited in map(_object, _list(facts.get("citation")))
+        ],
+    }
+
+
+def facts_citation(facts: Mapping[str, Any]) -> Citation:
+    """The citation a version's facts state."""
+    return parse_citation(citation_manifest(facts))
+
+
 def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
     """The manifest members `build_dataset` reads, from a version's facts:
     `citation`, `warnings`, `retention` and `coverage.rows`."""
-    sources = []
-    for entry in _list(facts.get("citation")):
-        cited = _object(entry)
-        source: dict[str, Any] = {"ref": "", "label": _text(cited.get("source")) or ""}
-        if (licence := _text(cited.get("licence"))) is not None:
-            source["licence"] = licence
-        if (url := _text(cited.get("url"))) is not None:
-            source["url"] = url
-        sources.append(source)
     warnings = [
         {
             "code": _text(warning.get("code")) or "",
@@ -76,7 +93,7 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
         for warning in map(_object, _list(facts.get("warnings")))
     ]
     manifest: dict[str, Any] = {
-        "citation": {"text": "", "sources": sources},
+        "citation": citation_manifest(facts),
         "warnings": warnings,
         "coverage": {"rows": _object(facts.get("coverage")).get("rows")},
     }
