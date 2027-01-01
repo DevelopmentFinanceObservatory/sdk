@@ -42,7 +42,7 @@ def keep_alive_server() -> Iterator[str]:
 
 def test_an_async_client_serves_one_loop_after_another() -> None:
     with keep_alive_server() as origin:
-        client = AsyncClient(base_url=f"{origin}/api", api_key=False, cache=False)
+        client = AsyncClient(base_url=f"{origin}/dfo", api_key=False)
 
         async def status() -> int:
             return (await client.request("GET", "/datasets/capabilities")).status_code

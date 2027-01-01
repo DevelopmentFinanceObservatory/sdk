@@ -3,7 +3,9 @@
 Every error the client raises ends with its code and the trace id of the response, and its message names the next step:
 
 ```text
-graph does not hold 'country/XYZ' at /dcid [node_not_held trace=33955aa626074d4b8e3805c33f7179b8]
+Search declined the question: it asks for an argument and names no data to show.
+  Next: ask for a figure DFO publishes; dfo.lookup.stat_vars() lists the indicators DFO holds.
+[answer_declined trace=ebc1967a88fb4655a42b421f736a425e]
 ```
 
 The classes live in `dfo.errors` and derive from `DfoError`. Each class stands for one next step: fix the request, check an id, choose a reading, wait, or report. Catch the classes your code can act on and let the rest stop the program, so their message and trace id reach you.
@@ -14,23 +16,25 @@ In a notebook, catch nothing. `print(answer)` shows what Search understood and t
 
 ```text
 Answered 0 of 1 part of your question.
-  missing  "aid": "Congo" matches more than one entity: "Congo [DRC]" and "Congo [Republic]". Be more specific.
-    [0] Congo [DRC]
-    [1] Congo [Republic]
-  Choose: answer.choose("Congo [DRC]").fetch()
+  missing  "GDP": 2 readings
+    [0] Democratic Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+    [1] Republic of the Congo's GDP, 1960 to 2025. Current US dollars · World Development Indicators
+        Note: No years were given, so the answer covers every year with data.
+  Choose: answer.choose(0).fetch()
 ```
 
 ```python
 import dfo
 
-answer = dfo.search("aid to Congo")
+answer = dfo.search("GDP of Congo")
 print(answer)
 ```
 
 Type the line it names:
 
 ```python
-data = answer.choose("Congo [DRC]").fetch()
+data = answer.choose(0).fetch()
 ```
 
 [Answers and choices](answers.md) covers choosing and the other gaps an answer can hold.
@@ -41,7 +45,7 @@ A script that runs a list of questions settles two failures itself, a question w
 
 ```text
 'GDP of Kenya': 66 rows
-'debt service paid by Kenya and the price of tea in Kenya': 55 rows
+'debt service paid by Kenya and the price of tea in Kenya': 56 rows
 skipped 'what is the meaning of life': answer_declined
 ```
 
@@ -66,7 +70,7 @@ for question in questions:
     print(f"{question!r}: {len(data)} rows")
 ```
 
-`fetch(partial=True)` builds the parts that have a reading and lists the others in `data.missing`. It raises `IncompleteAnswerError` again when no part has a reading, as with "aid to Congo", which waits for a choice.
+`fetch(partial=True)` builds the parts that have a reading and lists the others in `data.missing`. It raises `IncompleteAnswerError` again when no part has a reading, as with "GDP of Congo", which waits for a choice.
 
 ## In a service
 
@@ -74,7 +78,7 @@ A web service answers its own caller. A question the caller can rephrase is the 
 
 ```text
 (200, {'rows': 66})
-(422, {'error': 'answer_declined', 'message': 'Search declined the question: it asks for no published statistic about a place, a population or a financial flow.\n  Next: ask for a figure DFO publishes; dfo.lookup.catalogue() lists example questions.\n[answer_declined trace=201b1583fbc045d08668fc45479e9d6b]'})
+(422, {'error': 'answer_declined', 'message': 'Search declined the question: it asks for no published statistic about a place, a population or a financial flow.\n  Next: ask for a figure DFO publishes; dfo.lookup.stat_vars() lists the indicators DFO holds.\n[answer_declined trace=201b1583fbc045d08668fc45479e9d6b]'})
 ```
 
 ```python
@@ -125,7 +129,7 @@ asyncio.run(main())
 
 ## Retrying
 
-The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent daily allowance (`allowance_exhausted`) raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
+The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent allowance (`allowance_exhausted`), of the day or of model spend in the hour, raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
 
 ```python
 import dfo
@@ -160,72 +164,92 @@ A `DfoTimeoutError` is retryable, and the retry joins the build the first attemp
 
 ## Reading the code and the trace id
 
-The bracket at the end of every message holds the code, then `trace=` and the trace id when a response carried one. Its wording can change in any release, so read the attributes. `error.code` holds the code, for code that branches on it, and `error.trace_id` the trace id, to quote when you report a fault. `dfo.lookup.error_code` returns the registry entry for a server code, which prints the code and what it means:
-
-```text
-graph does not hold 'country/XYZ' at /dcid [node_not_held trace=33955aa626074d4b8e3805c33f7179b8]
-node_not_held 404 33955aa626074d4b8e3805c33f7179b8
-node_not_held: This deployment's graph does not hold the requested node.
-```
+The bracket at the end of every message holds the code, then `trace=` and the trace id when a response carried one. Its wording can change in any release, so read the attributes. `error.code` holds the code, for code that branches on it, and `error.trace_id` the trace id, to quote when you report a fault. `error.problem` holds the server's `detail` and what it names as the next step:
 
 ```python
 import dfo
 from dfo.errors import NotFoundError
 
 try:
-    dfo.Client(data_api="v1").lookup.node("country/XYZ")
+    dfo.fetch("spec_00000000000000000000000000000000")
 except NotFoundError as error:
     print(error)
     print(error.code, error.status, error.trace_id)
-    print(dfo.lookup.error_code(error.code))
+    print(error.problem["detail"])
 ```
 
 An error the client raises before any request, such as `invalid_argument`, has a code and no trace id.
+
+`dfo.lookup.error_code` returns the entry of DFO's code registry for a code, which prints the code and what it means. It raises `NotFoundError` with the code `code_not_found` for a code the registry does not hold, such as `dataset_unknown`:
+
+```python
+print(dfo.lookup.error_code("rate_coverage_gap"))
+```
 
 ## What each refusal tells you
 
 | Class                     | Means                                                                                     | What you do                                                              |
 | ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
 | `IncompleteAnswerError`   | A part of the question has no reading, or awaits a choice                                 | `answer.choose(...)`, `answer.fetch(partial=True)`, or reword the part   |
-| `DeclinedError`           | Search declined the question or answered with the catalogue                               | Ask for a published statistic about a place, a population, or a flow     |
-| `InvalidRequestError`     | The arguments break a rule, on the client or the server                                   | Fix the member the message names. `issues` and `alternatives` list fixes |
-| `VersionNotPinnedError`   | A file link is asked for a version that is not pinned (`version_not_pinned`)              | Run `dfo.pin(data)`, then ask again. `held_until` says when DFO drops it |
-| `NotFoundError`           | A spec, version, node, code, or other id is unknown                                       | Check the id                                                             |
-| `VersionUnavailableError` | A stored version can no longer be fetched, or a derived one can no longer be computed     | Call `dfo.fetch(ref, latest=True)`. `newest_version` names the newest    |
+| `DeclinedError`           | Search declined the question                                                              | Ask for a published statistic about a place, a population, or a flow     |
+| `InvalidRequestError`     | The arguments break a rule, on the client or the server                                   | Fix the member the message names. `error.problem` holds the rest         |
+| `NotFoundError`           | A dataset, version, node, code, or share is unknown                                       | Check the id                                                             |
+| `VersionUnavailableError` | A stored version expired and cannot be made again, or was withdrawn or replaced           | Call `dfo.fetch(ref, latest=True)`.                                      |
 | `AuthenticationError`     | A key is missing, unknown, revoked, expired, or malformed, or the credentials file is bad | Run `dfo auth login`, or fix the file the message names                  |
-| `PermissionDeniedError`   | The key lacks a scope the call needs, or a write token is not the share's                 | Ask for the scope, or pass the token `dfo.share` returned                |
+| `PermissionDeniedError`   | The key lacks a scope the call needs, or did not make the card or share                   | Ask for the scope, or use the key that made it                           |
 | `RateLimitError`          | Over the rate limit after the client's retries                                            | Wait `retry_after` seconds                                               |
-| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent (`allowance_exhausted`)            | Wait `retry_after` seconds, until the allowance resets                   |
+| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent, or the hour's or day's model spend for new questions (`allowance_exhausted`) | Wait `retry_after` seconds, until the allowance resets                   |
 | `ServerError`             | The server failed after the client's retries, or a download failed its check              | Report the trace id                                                      |
 | `ContractError`           | A response lacks a member the client acts on, or has a form it does not know              | Upgrade `development-finance`, and report it if the newest release fails |
-| `NetworkError`            | The connection failed, or `DFO_OFFLINE=1` blocks a call that needs the server             | Retry later, or read from the cache                                      |
+| `NetworkError`            | The connection failed, or `DFO_OFFLINE=1` blocks a call that needs the server             | Retry later, fetch the ref of data fetched before, or load a saved file with `dfo.load` |
 | `DfoTimeoutError`         | The call's `timeout` passed                                                               | Call again to join the build, or raise `timeout`                         |
 
 `NetworkError` is also a `ConnectionError`, and `DfoTimeoutError` a `TimeoutError`, so code that catches those keeps working.
 
-An `InvalidRequestError` from the server lists each member at fault in `issues`, and an issue carries what the server offers in its place under `alternatives`:
-
-```text
-one or more facet axes could not be resolved. The server offers USDollar (USDollar). [default_facet_undefined trace=d7c925bb9b19474f88e817b8b5097179]
-/facets/provenance None
-/facets/measurementMethod None
-/facets/unit [{'ref': 'USDollar', 'label': 'USDollar'}]
-```
+The message of a server refusal names the request member at fault, and `error.problem` holds the whole problem document, with its `cause` and `params` where the code has them:
 
 ```python
 import dfo
 from dfo.errors import InvalidRequestError
 
-spec = dfo.search("GDP of Kenya").specs[0]
+(dataset,) = dfo.search("ODA from Germany to Kenya").datasets
 try:
-    dfo.fetch(spec, facets={"unit": None})
+    dfo.fetch(dataset, currency="EUR", price_basis="constant", base_year=1900)
 except InvalidRequestError as error:
     print(error)
-    for issue in error.issues:
-        print(issue["pointer"], issue.get("alternatives"))
+    print(error.problem["cause"])
 ```
 
-The client refuses a role the spec does not declare before any request, as `invalid_argument` with no issues, for example `entities names "origin", a role the spec does not declare; its roles are place. [invalid_argument]`. The wire name `observationAbout` is refused naming the key to type: `entities names "observationAbout", the wire name of "place"; key it as "place". [invalid_argument]`.
+### A calculation DFO cannot run
+
+A `dfo.analysis` recipe with a step its inputs cannot take raises `InvalidRequestError` with the code `derive_step_invalid`. The message names the call at fault, and `error.problem["cause"]` holds the reason:
+
+```python
+from dfo import analysis
+
+(by_donor,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+early = dfo.edit(by_donor, window=(2015, 2017))
+late = dfo.edit(by_donor, window=(2020, 2022))
+try:
+    dfo.fetch(analysis.compare(late, early))
+except InvalidRequestError as error:
+    print(error)
+    print(error.problem["cause"])  # comparison_periods_disjoint
+```
+
+| Cause                                                    | What you do                                                                        |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `share_of_key_unknown`                                   | State `match="keyed"` or `match="pooled"`                                          |
+| `role_ambiguous`                                         | Open the party the step reads, or put an `aggregate` step before it                |
+| `period_ends_before_it_starts`                           | Choose an earlier start or a later end, counted from the years the data has         |
+| `cross_frame_unit_mismatch`                              | Convert both datasets to one unit, with `currency` and `price_basis` of `dfo.edit` |
+| `comparison_periods_disjoint`, `share_of_grain_mismatch` | Use datasets that have years in common                                             |
+| `share_part_outside`                                     | Divide by a `total` that holds every row of `data`                                 |
+| `series_counted_twice`                                   | Add datasets that share no amounts                                                 |
+
+A `period` whose two years are written in the wrong order is refused before the calculation is stored, with the code `request_invalid`, and `error.problem["pointer"]` names the member at fault.
+
+`error.problem["next"]`, when the server sends it, is a request that settles the refusal, such as the edit that opens a party a step reads. [Open a party before grouping by it](compute.md#open-a-party-before-grouping-by-it) shows that edit.
 
 ## Reference
 
@@ -242,15 +266,13 @@ The client refuses a role the spec does not declare before any request, as `inva
 | `problem`     | The parsed problem document, or None                                        |
 | `docs_url`    | The page that documents the code, or None                                   |
 
-Five classes carry more:
+Three classes carry more:
 
-- `InvalidRequestError.issues` holds the problem document's `issues`, each a `dfo.errors.ProblemIssue` naming a request member, and `.alternatives` the problem document's top-level `alternatives`, each a `dfo.errors.Alternative`. An issue's own offers sit in `issue["alternatives"]`. Both tuples are empty when the server sent none.
-- `VersionNotPinnedError.held_until` is the date DFO stops guaranteeing the unpinned version, or None when it names none. `VersionNotPinnedError` is an `InvalidRequestError`, so code that catches that class catches it too.
 - `IncompleteAnswerError.answer` is the answer whose fetch raised it, or None for a server refusal, and `.gaps` lists each part without a reading.
-- `VersionUnavailableError.newest_version` is the newest version the server names, or None. A ref cut with `party_totals` has a version of its own, so compare refs to tell whether data changed. For a derived version DFO can no longer compute from the same readings, it is None, and `dfo.fetch(ref, latest=True)` computes it on the newest data.
+- `VersionUnavailableError.newest_version` is the version a rebuild of an expired one returned in its place, or None. `dfo.fetch(ref, latest=True)` reads the newest version.
 - `ContractError.pointer` is the JSON Pointer of the member at fault, or None.
 
-A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the step's former code. That of `model_unavailable` is `spend_share_spent` or `spend_in_flight`, and that of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
+A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the step's former code. That of `model_unavailable` is `spend_in_flight`. When model spend for new questions is used, `allowance_exhausted` has `model_spend` as `error.problem["params"]["allowance"]`, and its cause is `spend_caller_spent` for your own part or `spend_share_spent` for the part all callers of your tier share. That of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
 
 ### Server codes
 
@@ -274,46 +296,45 @@ A server refusal carries a code from the platform's registry, and the client rai
 
 ### Client codes
 
-The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client raises the same codes.
+The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved`.
 
-| Code                          | Class                     | Retryable | Raised when                                                                                                                                                            |
-| ----------------------------- | ------------------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `answer_declined`             | `DeclinedError`           | no        | Fetching an answer Search declined or answered with the catalogue                                                                                                      |
-| `answer_incomplete`           | `IncompleteAnswerError`   | no        | Fetching an answer with a part that has no reading, when the fetch is not partial or no part has a reading                                                             |
-| `base_url_invalid`            | `InvalidRequestError`     | no        | A base URL is empty, is not an absolute http or https URL, carries userinfo, a query, a fragment, a dot segment or a backslash, or names a port that is not 1 to 65535 |
-| `choice_invalid`              | `InvalidRequestError`     | no        | A choice whose part or option names no gap, several gaps, or no option, or a choice that cannot post back a part                                                       |
-| `contract_violation`          | `ContractError`           | no        | A response lacks a member the client acts on, or holds one that contradicts the request                                                                                |
-| `credentials_file_invalid`    | `AuthenticationError`     | no        | The credentials file breaks the format (the message names the line)                                                                                                    |
-| `credentials_file_unreadable` | `AuthenticationError`     | no        | The credentials file exists but cannot be read                                                                                                                         |
-| `deadline_exceeded`           | `DfoTimeoutError`         | yes       | The call's deadline passed before it finished                                                                                                                          |
-| `definition_spec_id_mismatch` | `FormatError`             | no        | A stored DatasetRef member's definition names a spec_id other than the member's spec                                                                                   |
-| `digest_mismatch`             | `ServerError`             | no        | A downloaded file does not hash to the digest its manifest names, after the files route was asked once more                                                            |
-| `download_failed`             | `ServerError`             | yes       | The signed URL a files route names refused, or its fetch failed, after the route was asked once more                                                                   |
-| `format_invalid`              | `FormatError`             | no        | Stored JSON for a DatasetRef, a saved dataset or a bundle breaks its format, or a bundle's descriptor lists a file outside the bundle                                  |
-| `hash_mismatch`               | `BundleError`             | no        | A bundle's file hashes to another value than its descriptor gives                                                                                                      |
-| `header_invalid`              | `InvalidRequestError`     | no        | A header's name is not an HTTP token, its value holds a character outside visible ASCII, spaces, and tabs, or it frames the message                                    |
-| `insecure_transport`          | `InvalidRequestError`     | no        | A key would travel over plain http to a host that is not loopback                                                                                                      |
-| `invalid_argument`            | `InvalidRequestError`     | no        | A call's arguments break a rule the client checks before any request                                                                                                   |
-| `key_empty`                   | `AuthenticationError`     | no        | The `api_key` argument, or what its callable returns, is an empty string                                                                                               |
-| `key_invalid`                 | `AuthenticationError`     | no        | The key holds a character outside visible ASCII, or `api_key` is neither a string nor an `ApiKey`                                                                      |
-| `match_unresolved`            | `InvalidRequestError`     | no        | A lookup match whose status is not resolved is passed as an entity                                                                                                     |
-| `missing_file`                | `BundleError`             | no        | A bundle lacks a file its descriptor lists                                                                                                                             |
-| `network_error`               | `NetworkError`            | yes       | The connection failed before a response arrived                                                                                                                        |
-| `no_data_resource`            | `BundleError`             | no        | A bundle's descriptor names no data table                                                                                                                              |
-| `no_descriptor`               | `BundleError`             | no        | A bundle holds data with no datapackage.json                                                                                                                           |
-| `not_a_bundle`                | `BundleError`             | no        | A path holds neither a saved dataset nor part of a bundle, or a Parquet file or ZIP too damaged to read                                                                |
-| `offline`                     | `NetworkError`            | no        | `DFO_OFFLINE=1` is set, and the call needs the server                                                                                                                  |
-| `profile_not_found`           | `AuthenticationError`     | no        | `DFO_PROFILE` names a profile the credentials file lacks                                                                                                               |
-| `profile_without_key`         | `AuthenticationError`     | no        | The chosen profile in the credentials file has no key                                                                                                                  |
-| `proxy_invalid`               | `InvalidRequestError`     | no        | A proxy URL read from the environment has a scheme other than http, https, socks5 or socks5h                                                                           |
-| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from a bundle folder, which names no version, is asked for its ref                                                                                      |
-| `refusal_without_code`        | by status                 | by status | A refusal whose body has no problem document, or a problem document without a code                                                                                     |
-| `repeated_spec_id`            | `FormatError`             | no        | A stored DatasetRef holds one spec_id in two members                                                                                                                   |
-| `resource_limit`              | `BundleError`             | no        | A bundle passes a bound its reader sets on its descriptor, entries, resources, bytes or workbooks                                                                      |
-| `response_too_large`          | `ServerError`             | no        | A decoded response body passes its size cap                                                                                                                            |
-| `unexpected_response`         | `ContractError`           | no        | A response the call does not act on, such as a redirect it does not follow, a body that is not JSON, or a status the route does not answer                             |
-| `version_not_pinned`          | `VersionNotPinnedError`   | no        | A file URL is asked for a stored version that is not pinned                                                                                                            |
-| `version_unavailable`         | `VersionUnavailableError` | no        | A stored version can no longer be fetched, and no refusal names why                                                                                                    |
+| Code                          | Class                     | Retryable | Raised when                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `answer_declined`             | `DeclinedError`           | no        | Fetching an answer Search declined                                                                                                                                                                                  |
+| `answer_incomplete`           | `IncompleteAnswerError`   | no        | Fetching an answer with a part that has no reading, when the fetch is not partial or no part has a reading                                                                                                          |
+| `base_url_invalid`            | `InvalidRequestError`     | no        | A base URL is empty, is not an absolute http or https URL, carries userinfo, a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535, or has a path that ends in `/api` or `/api/v1` |
+| `choice_invalid`              | `InvalidRequestError`     | no        | A choice whose part or option names no gap, several gaps, or no option, or a choice that cannot post back a part                                                                                                    |
+| `contract_violation`          | `ContractError`           | no        | A response lacks a member the client acts on, or holds one that contradicts the request                                                                                                                             |
+| `credentials_file_invalid`    | `AuthenticationError`     | no        | The credentials file breaks the format (the message names the line)                                                                                                                                                 |
+| `credentials_file_unreadable` | `AuthenticationError`     | no        | The credentials file exists but cannot be read                                                                                                                                                                      |
+| `deadline_exceeded`           | `DfoTimeoutError`         | yes       | The call's deadline passed before it finished                                                                                                                                                                       |
+| `definition_spec_id_mismatch` | `FormatError`             | no        | A stored DatasetRef member's definition names a spec_id other than the member's spec                                                                                                                                |
+| `digest_mismatch`             | `ServerError`             | no        | A downloaded file does not hash to the digest its version names                                                                                                                                                     |
+| `download_failed`             | `ServerError`             | yes       | The signed URL a files route names refused, or its fetch failed, after the route was asked once more                                                                                                                |
+| `format_invalid`              | `FormatError`             | no        | Stored JSON for a DatasetRef, a saved dataset or a bundle breaks its format, or a bundle's descriptor lists a file outside the bundle                                                                               |
+| `hash_mismatch`               | `BundleError`             | no        | A bundle's file hashes to another value than its descriptor gives                                                                                                                                                   |
+| `header_invalid`              | `InvalidRequestError`     | no        | A header's name is not an HTTP token, its value holds a character outside visible ASCII, spaces, and tabs, or it frames the message                                                                                 |
+| `insecure_transport`          | `InvalidRequestError`     | no        | A key would travel over plain http to a host that is not loopback                                                                                                                                                   |
+| `invalid_argument`            | `InvalidRequestError`     | no        | A call's arguments break a rule the client checks before any request                                                                                                                                                |
+| `key_empty`                   | `AuthenticationError`     | no        | The `api_key` argument, or what its callable returns, is an empty string                                                                                                                                            |
+| `key_invalid`                 | `AuthenticationError`     | no        | The key holds a character outside visible ASCII, or `api_key` is neither a string nor an `ApiKey`                                                                                                                   |
+| `match_unresolved`            | `InvalidRequestError`     | no        | A lookup match whose status is not resolved is passed as an entity                                                                                                                                                  |
+| `missing_file`                | `BundleError`             | no        | A bundle lacks a file its descriptor lists                                                                                                                                                                          |
+| `network_error`               | `NetworkError`            | yes       | The connection failed before a response arrived                                                                                                                                                                     |
+| `no_data_resource`            | `BundleError`             | no        | A bundle's descriptor names no data table                                                                                                                                                                           |
+| `no_descriptor`               | `BundleError`             | no        | A bundle holds data with no datapackage.json                                                                                                                                                                        |
+| `not_a_bundle`                | `BundleError`             | no        | A path holds neither a saved dataset nor part of a bundle, or a Parquet file or ZIP too damaged to read                                                                                                             |
+| `offline`                     | `NetworkError`            | no        | `DFO_OFFLINE=1` is set, and the call needs the server or a version the cache does not hold                                                                                                                                                               |
+| `profile_not_found`           | `AuthenticationError`     | no        | `DFO_PROFILE` names a profile the credentials file lacks                                                                                                                                                            |
+| `profile_without_key`         | `AuthenticationError`     | no        | The chosen profile in the credentials file has no key                                                                                                                                                               |
+| `proxy_invalid`               | `InvalidRequestError`     | no        | A proxy URL read from the environment has a scheme other than http, https, socks5 or socks5h                                                                                                                        |
+| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from the folder of an `/api/v1` bundle, which names no version, is asked for its ref                                                                                                                                   |
+| `refusal_without_code`        | by status                 | by status | A refusal whose body has no problem document, or a problem document without a code                                                                                                                                  |
+| `repeated_spec_id`            | `FormatError`             | no        | A stored DatasetRef holds one spec_id in two members                                                                                                                                                                |
+| `resource_limit`              | `BundleError`             | no        | A bundle passes a bound its reader sets on its descriptor, entries, resources, bytes or workbooks                                                                                                                   |
+| `response_too_large`          | `ServerError`             | no        | A decoded response body passes its size cap                                                                                                                                                                         |
+| `unexpected_response`         | `ContractError`           | no        | A response the call does not act on, such as a redirect it does not follow, a body that is not JSON, or a status the route does not answer                                                                          |
+| `version_unavailable`         | `VersionUnavailableError` | no        | A stored version can no longer be fetched, and no refusal names why                                                                                                                                                 |
 
 ### Errors about your files
 
@@ -333,19 +354,18 @@ except FormatError as error:
 
 ### Warnings
 
-Warnings derive from `dfo.errors.DfoWarning`, a `UserWarning`, and point at the line in your code that caused them. `SearchWarning` says Search's reading differs from the question, and `DataWarning` carries a warning the server attached to the data, with its `code` and `severity`. Both carry the `trace_id` of the response. `SeriesLeftOutWarning` says an operation dropped series for missing data, which `data.left_out` lists. `fetch(strict=True)` raises them as errors, and so does `strict=True` on a `dfo.analysis` call.
+Warnings derive from `dfo.errors.DfoWarning`, a `UserWarning`, and point at the line in your code that caused them. `SearchWarning` says Search's reading differs from the question, and `DataWarning` carries a warning the server attached to the data, with its `code` and `severity`. Both carry the `trace_id` of the response. `fetch(strict=True)` raises them as errors.
 
-The client issues these warnings itself:
+The clients share these warning codes. No call of this release issues `ref_digest_changed`:
 
 | Code                    | Class                   | Issued when                                                                                                                       |
 | ----------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | `key_checksum_mismatch` | `DfoWarning`            | The key's body is empty or its checksum differs (the client sends it anyway)                                                      |
 | `key_not_base62`        | `DfoWarning`            | A character of the key after its prefix is outside base62 (the client sends it anyway)                                            |
 | `key_unknown_prefix`    | `DfoWarning`            | The key starts with neither `dfo_k_` nor `dfo_p_` (the client sends it anyway)                                                    |
-| `name_deprecated`       | `DfoDeprecationWarning` | A call uses a name or a v1 route a later release removes, such as `lookup.code`. The message names the replacement and that release, or says that the method has no v2 form yet             |
+| `name_deprecated`       | `DfoDeprecationWarning` | A call uses a name a later release removes, such as `lookup.code`. The message names the replacement                              |
 | `ref_digest_changed`    | `DfoWarning`            | A ref's version served a file whose digest differs, because the server rendered the same data again (the client returns the data) |
 | `route_deprecated`      | `DfoDeprecationWarning` | A response carries a `Deprecation` or `Sunset` header, once per process for each pair of values                                   |
-| `series_left_out`       | `SeriesLeftOutWarning`  | A derived Dataset left series out for missing data, once per fetch (the client returns the data)                                  |
 | `server_warning`        | `DfoWarning`            | A response carries an `x-dfo-warning` header, once per process per message                                                        |
 
 To turn every DFO warning into an error for a test run:

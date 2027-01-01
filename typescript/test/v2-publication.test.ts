@@ -5,9 +5,7 @@ import { DatasetRef } from "../src/core/ref.ts";
 import { latestYear } from "../src/core/periods.ts";
 import { contractJson } from "./support.ts";
 import { Client } from "../src/client.ts";
-import { forgetEmittedWarnings } from "../src/core/warnings.ts";
-import { ContractError, DfoDeprecationWarning, DfoError } from "../src/errors.ts";
-import type { DfoWarning } from "../src/errors.ts";
+import { ContractError, DfoError } from "../src/errors.ts";
 import { offContract } from "./served.ts";
 import { componentReply, etag, v2Problem } from "./v2-bodies.ts";
 
@@ -38,7 +36,7 @@ function gateway(fetch: (request: Request) => Promise<Response> | Response, opti
   return new Client({
     apiKey: "fixture-key",
     maxRetries: 0,
-    baseUrl: `${base}/api/v1`,
+    baseUrl: base,
     fetch: async (target, init) => fetch(new Request(target, init)),
     ...options,
   });
@@ -48,56 +46,53 @@ for (const validator of [tag, "", 'W/"weak"']) {
   test(`v2 snapshot follows an old alias and requires a strong validator (${validator || "empty"})`, async () => {
     const methods: string[] = [];
     const note = `comp_${"0".repeat(25)}3`;
-    const sdk = gateway(
-      async (request) => {
-        methods.push(request.method);
-        const url = new URL(request.url);
-        if (url.pathname.endsWith("/lBm1RKBw"))
-          return new Response(null, {
-            status: 308,
-            headers: { location: `/v2/components/${page}` },
-          });
-        if (request.method === "POST") {
-          assert.equal(url.pathname, `/v2/components/${page}/fix`);
-          assert.equal(request.headers.get("if-match"), tag);
-          assert.equal(request.headers.get("content-type"), "application/json");
-          assert.deepEqual(await request.json(), { require_snapshot: true });
-          return componentReply({
-            id: page,
-            kind: "page",
-            revision: 2,
-            items: [note, card],
-            live: false,
-          });
-        }
-        assert.equal(url.pathname, `/v2/components/${page}`);
-        if (!url.searchParams.has("expand"))
-          assert.equal(request.headers.get("accept-encoding"), "identity");
-        const read = componentReply(
-          {
-            id: page,
-            kind: "page",
-            revision: url.searchParams.has("expand") ? 2 : 1,
-            live: !url.searchParams.has("expand"),
-            items: url.searchParams.has("expand")
-              ? [
-                  { id: note, kind: "note", revision: 1 },
-                  {
-                    id: card,
-                    kind: "line",
-                    revision: 1,
-                    source: { dataset: { id: dataset }, version: earlier },
-                    drawn_on: { version: latest },
-                  },
-                ]
-              : [note, card],
-          },
-          { tag: validator },
-        );
-        return validator === tag ? read : notStrong(read);
-      },
-      { componentApi: "v2" },
-    );
+    const sdk = gateway(async (request) => {
+      methods.push(request.method);
+      const url = new URL(request.url);
+      if (url.pathname.endsWith("/lBm1RKBw"))
+        return new Response(null, {
+          status: 308,
+          headers: { location: `/v2/components/${page}` },
+        });
+      if (request.method === "POST") {
+        assert.equal(url.pathname, `/v2/components/${page}/fix`);
+        assert.equal(request.headers.get("if-match"), tag);
+        assert.equal(request.headers.get("content-type"), "application/json");
+        assert.deepEqual(await request.json(), { require_snapshot: true });
+        return componentReply({
+          id: page,
+          kind: "page",
+          revision: 2,
+          items: [note, card],
+          live: false,
+        });
+      }
+      assert.equal(url.pathname, `/v2/components/${page}`);
+      if (!url.searchParams.has("expand"))
+        assert.equal(request.headers.get("accept-encoding"), "identity");
+      const read = componentReply(
+        {
+          id: page,
+          kind: "page",
+          revision: url.searchParams.has("expand") ? 2 : 1,
+          live: !url.searchParams.has("expand"),
+          items: url.searchParams.has("expand")
+            ? [
+                { id: note, kind: "note", revision: 1 },
+                {
+                  id: card,
+                  kind: "line",
+                  revision: 1,
+                  source: { dataset: { id: dataset }, version: earlier },
+                  drawn_on: { version: latest },
+                },
+              ]
+            : [note, card],
+        },
+        { tag: validator },
+      );
+      return validator === tag ? read : notStrong(read);
+    });
     if (validator === tag) {
       const share = await sdk.snapshot(old);
       assert.equal(share.url, `${base}/s/${page}`);
@@ -116,48 +111,45 @@ for (const validator of [tag, "", 'W/"weak"']) {
 test("a live CSV link stays with the page slot when the card changes", async () => {
   const replacement = `comp_${"0".repeat(25)}3`;
   const drafted = [card, replacement].values();
-  const sdk = gateway(
-    async (request) => {
-      const path = new URL(request.url).pathname;
-      if (request.method === "POST") {
-        const body = (await request.json()) as { kind: string; items?: string[] };
-        if (body.kind === "page") {
-          assert.deepEqual(body.items, [card]);
-          return componentReply(
-            { id: page, kind: "page", revision: 1, items: [card], live: true },
-            { status: 201 },
-          );
-        }
+  const sdk = gateway(async (request) => {
+    const path = new URL(request.url).pathname;
+    if (request.method === "POST") {
+      const body = (await request.json()) as { kind: string; items?: string[] };
+      if (body.kind === "page") {
+        assert.deepEqual(body.items, [card]);
         return componentReply(
-          { id: drafted.next().value, kind: "line", revision: 1 },
+          { id: page, kind: "page", revision: 1, items: [card], live: true },
           { status: 201 },
         );
       }
-      if (request.method === "PATCH") {
-        assert.equal(request.headers.get("if-match"), tag);
-        assert.deepEqual(await request.json(), { items: [replacement] });
-        return componentReply({
-          id: page,
-          kind: "page",
-          revision: 2,
-          items: [replacement],
-          live: true,
-        });
-      }
-      if (path.endsWith(page))
-        return componentReply(
-          { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { tag },
-        );
+      return componentReply(
+        { id: drafted.next().value, kind: "line", revision: 1 },
+        { status: 201 },
+      );
+    }
+    if (request.method === "PATCH") {
+      assert.equal(request.headers.get("if-match"), tag);
+      assert.deepEqual(await request.json(), { items: [replacement] });
       return componentReply({
-        id: path.split("/").at(-1),
-        kind: "line",
-        revision: 1,
-        source: { dataset: { id: dataset } },
+        id: page,
+        kind: "page",
+        revision: 2,
+        items: [replacement],
+        live: true,
       });
-    },
-    { componentApi: "v2" },
-  );
+    }
+    if (path.endsWith(page))
+      return componentReply(
+        { id: page, kind: "page", revision: 1, items: [card], live: true },
+        { tag },
+      );
+    return componentReply({
+      id: path.split("/").at(-1),
+      kind: "line",
+      revision: 1,
+      source: { dataset: { id: dataset } },
+    });
+  });
   const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
   const live = await sdk.share(await sdk.cards.line(ref), { latest: true });
@@ -194,56 +186,53 @@ for (const phase of [
       revision: 1,
       source: { dataset: { id: dataset }, version: earlier },
     };
-    const sdk = gateway(
-      async (request) => {
-        const url = new URL(request.url);
-        if (request.method === "POST") {
-          const body = (await request.json()) as { kind: string };
-          if (body.kind !== "page")
-            return componentReply({ ...firstItem, id: drafted.next().value }, { status: 201 });
-          calls.push("POST");
-          assert.deepEqual(body, {
-            kind: "page",
-            items: [
-              { from: card, revision: 1, saved: true },
-              { from: second, revision: 1, saved: true },
-            ],
-          });
-          return componentReply(
-            pageBody(1, phase === "reordered" ? [second, card] : [card, second]),
-            { status: 201 },
-          );
-        }
-        assert.equal(request.method, "GET");
-        if (!url.pathname.endsWith(page)) {
-          if (url.pathname.endsWith(second)) return componentReply(secondItem);
-          if (phase === "missing_version")
-            return componentReply({ ...firstItem, source: { dataset: { id: dataset } } });
-          return componentReply({
-            ...firstItem,
-            source: { dataset: { id: dataset }, version: earlier },
-            drawn_on: { version: latest },
-          });
-        }
-        calls.push("GET");
-        assert.equal(url.searchParams.get("expand"), "items");
-        assert.equal(url.searchParams.get("revision"), "1");
+    const sdk = gateway(async (request) => {
+      const url = new URL(request.url);
+      if (request.method === "POST") {
+        const body = (await request.json()) as { kind: string };
+        if (body.kind !== "page")
+          return componentReply({ ...firstItem, id: drafted.next().value }, { status: 201 });
+        calls.push("POST");
+        assert.deepEqual(body, {
+          kind: "page",
+          items: [
+            { from: card, revision: 1, saved: true },
+            { from: second, revision: 1, saved: true },
+          ],
+        });
         return componentReply(
-          pageBody(phase === "page_revision" ? 2 : 1, [
-            {
-              ...firstItem,
-              revision: phase === "item_revision" ? 2 : 1,
-              drawn_on: {
-                version: phase === "version" ? earlier : latest,
-                ...(phase === "unfrozen" ? { since: "2026-01-03T00:00:00Z" } : {}),
-              },
-            },
-            secondItem,
-          ]),
+          pageBody(1, phase === "reordered" ? [second, card] : [card, second]),
+          { status: 201 },
         );
-      },
-      { componentApi: "v2" },
-    );
+      }
+      assert.equal(request.method, "GET");
+      if (!url.pathname.endsWith(page)) {
+        if (url.pathname.endsWith(second)) return componentReply(secondItem);
+        if (phase === "missing_version")
+          return componentReply({ ...firstItem, source: { dataset: { id: dataset } } });
+        return componentReply({
+          ...firstItem,
+          source: { dataset: { id: dataset }, version: earlier },
+          drawn_on: { version: latest },
+        });
+      }
+      calls.push("GET");
+      assert.equal(url.searchParams.get("expand"), "items");
+      assert.equal(url.searchParams.get("revision"), "1");
+      return componentReply(
+        pageBody(phase === "page_revision" ? 2 : 1, [
+          {
+            ...firstItem,
+            revision: phase === "item_revision" ? 2 : 1,
+            drawn_on: {
+              version: phase === "version" ? earlier : latest,
+              ...(phase === "unfrozen" ? { since: "2026-01-03T00:00:00Z" } : {}),
+            },
+          },
+          secondItem,
+        ]),
+      );
+    });
     const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
     const ref = DatasetRef.fromJSON(reading.ref);
     const first = await sdk.cards.line(ref);
@@ -274,59 +263,56 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
   test(`explicit snapshot checks and preserves saved slots (${projection})`, async () => {
     const methods: string[] = [];
     const missing = projection === "malformed" ? "not-a-component" : `comp_${"0".repeat(25)}3`;
-    const sdk = gateway(
-      async (request) => {
-        methods.push(request.method);
-        const url = new URL(request.url);
-        const saved = {
-          id: page,
-          kind: "page",
-          revision: 2,
-          items: [missing, card],
-          live: projection === "live",
-        };
-        const malformed = (response: Response): Response =>
-          projection === "malformed"
-            ? offContract("a page item that is not a component id", response)
-            : response;
-        if (request.method === "POST") {
-          assert.equal(url.pathname, `/v2/components/${page}/fix`);
-          assert.equal(request.headers.get("if-match"), tag);
-          assert.deepEqual(await request.json(), { require_snapshot: true });
-          return malformed(componentReply(saved));
-        }
-        if (url.searchParams.get("expand") === "items") {
-          assert.equal(url.searchParams.get("revision"), "2");
-          return malformed(
-            componentReply({
-              ...saved,
-              items: [
-                projection === "wrong ID" ? `comp_${"0".repeat(25)}4` : missing,
-                {
-                  id: card,
-                  kind: "line",
-                  revision: 1,
-                  drawn_on: {
-                    version: latest,
-                    ...(projection === "live" ? { since: "2026-01-03T00:00:00Z" } : {}),
-                  },
-                },
-              ],
-            }),
-          );
-        }
+    const sdk = gateway(async (request) => {
+      methods.push(request.method);
+      const url = new URL(request.url);
+      const saved = {
+        id: page,
+        kind: "page",
+        revision: 2,
+        items: [missing, card],
+        live: projection === "live",
+      };
+      const malformed = (response: Response): Response =>
+        projection === "malformed"
+          ? offContract("a page item that is not a component id", response)
+          : response;
+      if (request.method === "POST") {
+        assert.equal(url.pathname, `/v2/components/${page}/fix`);
+        assert.equal(request.headers.get("if-match"), tag);
+        assert.deepEqual(await request.json(), { require_snapshot: true });
+        return malformed(componentReply(saved));
+      }
+      if (url.searchParams.get("expand") === "items") {
+        assert.equal(url.searchParams.get("revision"), "2");
         return malformed(
-          componentReply(
-            {
-              ...saved,
-              revision: 1,
-            },
-            { tag },
-          ),
+          componentReply({
+            ...saved,
+            items: [
+              projection === "wrong ID" ? `comp_${"0".repeat(25)}4` : missing,
+              {
+                id: card,
+                kind: "line",
+                revision: 1,
+                drawn_on: {
+                  version: latest,
+                  ...(projection === "live" ? { since: "2026-01-03T00:00:00Z" } : {}),
+                },
+              },
+            ],
+          }),
         );
-      },
-      { componentApi: "v2" },
-    );
+      }
+      return malformed(
+        componentReply(
+          {
+            ...saved,
+            revision: 1,
+          },
+          { tag },
+        ),
+      );
+    });
     const target = `${base}/s/${page}` as const;
     if (projection === "placeholder") {
       const saved = await sdk.snapshot(target);
@@ -342,24 +328,21 @@ for (const projection of ["placeholder", "wrong ID", "malformed", "live"]) {
 
 test("explicit snapshot surfaces a rejected fix without readback", async () => {
   const methods: string[] = [];
-  const sdk = gateway(
-    async (request) => {
-      methods.push(request.method);
-      if (request.method === "GET") {
-        assert.equal(new URL(request.url).search, "");
-        return componentReply(
-          { id: page, kind: "page", revision: 1, items: [card], live: true },
-          { tag },
-        );
-      }
-      assert.equal(request.method, "POST");
-      assert.equal(new URL(request.url).pathname, `/v2/components/${page}/fix`);
-      assert.equal(request.headers.get("if-match"), tag);
-      assert.deepEqual(await request.json(), { require_snapshot: true });
-      return v2Problem("request_invalid");
-    },
-    { componentApi: "v2" },
-  );
+  const sdk = gateway(async (request) => {
+    methods.push(request.method);
+    if (request.method === "GET") {
+      assert.equal(new URL(request.url).search, "");
+      return componentReply(
+        { id: page, kind: "page", revision: 1, items: [card], live: true },
+        { tag },
+      );
+    }
+    assert.equal(request.method, "POST");
+    assert.equal(new URL(request.url).pathname, `/v2/components/${page}/fix`);
+    assert.equal(request.headers.get("if-match"), tag);
+    assert.deepEqual(await request.json(), { require_snapshot: true });
+    return v2Problem("request_invalid");
+  });
   await assert.rejects(
     () => sdk.snapshot(`${base}/s/${page}`),
     (error) => {
@@ -374,21 +357,18 @@ test("explicit snapshot surfaces a rejected fix without readback", async () => {
 
 test("a stale v2 delete supplies the strong validator and surfaces the conflict", async () => {
   const methods: string[] = [];
-  const sdk = gateway(
-    (request) => {
-      methods.push(request.method);
-      if (request.method === "GET") {
-        assert.equal(request.headers.get("accept-encoding"), "identity");
-        return componentReply(
-          { id: page, kind: "page", revision: 1, items: [], live: false },
-          { tag },
-        );
-      }
-      assert.equal(request.headers.get("if-match"), tag);
-      return v2Problem("edit_conflict", {}, { etag: etag("moved on") });
-    },
-    { componentApi: "v2" },
-  );
+  const sdk = gateway((request) => {
+    methods.push(request.method);
+    if (request.method === "GET") {
+      assert.equal(request.headers.get("accept-encoding"), "identity");
+      return componentReply(
+        { id: page, kind: "page", revision: 1, items: [], live: false },
+        { tag },
+      );
+    }
+    assert.equal(request.headers.get("if-match"), tag);
+    return v2Problem("edit_conflict", {}, { etag: etag("moved on") });
+  });
   await assert.rejects(
     () => sdk.unshare(`${base}/s/${page}`),
     (error) => {
@@ -400,75 +380,34 @@ test("a stale v2 delete supplies the strong validator and surfaces the conflict"
   assert.deepEqual(methods, ["GET", "DELETE"]);
 });
 
-for (const legacyMode of [false, true]) {
-  test(`an unmapped old share uses only its selected API (legacy: ${legacyMode})`, async () => {
-    const paths: string[] = [];
-    const warned: string[] = [];
-    forgetEmittedWarnings();
-    const sdk = gateway(
-      (request) => {
-        const path = new URL(request.url).pathname;
-        paths.push(path);
-        if (path.startsWith("/v2/")) return v2Problem("not_found");
-        if (path.endsWith("/history")) return Response.json({ served: [] });
-        if (path.endsWith("/slots/1"))
-          return Response.json({
-            resolved_payload: {
-              provenance: { inputs: [{ spec_id: dataset, content_version: earlier }] },
-            },
-          });
-        return Response.json({ mode: "snapshot", slots: [{}] });
-      },
-      {
-        componentApi: legacyMode ? "v1" : undefined,
-        baseUrl: legacyMode ? `${base}/api/v1` : base,
-        onWarning: (warning: DfoWarning) => {
-          if (warning instanceof DfoDeprecationWarning) warned.push(warning.message);
-        },
-      },
-    );
-
-    const alias = "/v2/components/lBm1RKBw";
-    const legacy = "/api/v1/presentation/shares/lBm1RKBw";
-    if (legacyMode) {
-      assert.deepEqual(await sdk.history(old), []);
-      assert.equal((await sdk.shownFrame(old)).contentVersion, earlier);
-      assert.deepEqual(paths, [`${legacy}/history`, legacy, `${legacy}/slots/1`]);
-    } else {
-      for (const call of [
-        () => sdk.history(old),
-        () => sdk.shownFrame(old),
-        () => sdk.unshare(old),
-      ]) {
-        await assert.rejects(
-          call,
-          (error) => error instanceof DfoError && error.code === "not_found",
-        );
-      }
-      assert.deepEqual(paths, [alias, alias, alias]);
-      assert.deepEqual(warned, []);
-    }
+test("an old share DFO does not hold is not found after one request", async () => {
+  const paths: string[] = [];
+  const sdk = gateway((request) => {
+    paths.push(new URL(request.url).pathname);
+    return v2Problem("not_found");
   });
-}
+  for (const call of [() => sdk.history(old), () => sdk.shownFrame(old), () => sdk.unshare(old)]) {
+    await assert.rejects(call, (error) => error instanceof DfoError && error.code === "not_found");
+  }
+  const alias = "/v2/components/lBm1RKBw";
+  assert.deepEqual(paths, [alias, alias, alias]);
+});
 
 for (const redirected of [false, true]) {
-  test(`legacy reads preserve ${redirected ? "a missing canonical target" : "withdrawal"}`, async () => {
+  test(`reads of an old share preserve ${redirected ? "a missing canonical target" : "withdrawal"}`, async () => {
     const paths: string[] = [];
     const status = redirected ? 404 : 410;
     const code = redirected ? "not_found" : "component_withdrawn";
-    const sdk = gateway(
-      (request) => {
-        const path = new URL(request.url).pathname;
-        paths.push(path);
-        if (redirected && path.endsWith("/lBm1RKBw"))
-          return new Response(null, {
-            status: 308,
-            headers: { location: `/v2/components/${page}` },
-          });
-        return v2Problem(code, { status });
-      },
-      { componentApi: "v2" },
-    );
+    const sdk = gateway((request) => {
+      const path = new URL(request.url).pathname;
+      paths.push(path);
+      if (redirected && path.endsWith("/lBm1RKBw"))
+        return new Response(null, {
+          status: 308,
+          headers: { location: `/v2/components/${page}` },
+        });
+      return v2Problem(code, { status });
+    });
     await assert.rejects(
       () => sdk.history(old),
       (error) => error instanceof DfoError && error.code === code,
@@ -481,33 +420,30 @@ for (const redirected of [false, true]) {
 }
 
 test("shownFrame uses the draw history as of the selected date", async () => {
-  const sdk = gateway(
-    (request) => {
-      assert.equal(new URL(request.url).searchParams.get("expand"), "items");
-      return componentReply({
-        id: page,
-        kind: "page",
-        revision: 1,
-        live: true,
-        revisions: [{ revision: 1, created_at: "2026-01-01T00:00:00Z" }],
-        items: [
-          {
-            id: card,
-            kind: "line",
-            revision: 1,
-            source: { dataset: { id: dataset } },
-            title: "A drawing",
-            drawn_on: { version: latest, since: "2026-03-01T00:00:00Z" },
-            history: [
-              { version: latest, since: "2026-03-01T00:00:00Z", revision: 1 },
-              { version: earlier, since: "2026-01-01T00:00:00Z", revision: 1 },
-            ],
-          },
-        ],
-      });
-    },
-    { componentApi: "v2" },
-  );
+  const sdk = gateway((request) => {
+    assert.equal(new URL(request.url).searchParams.get("expand"), "items");
+    return componentReply({
+      id: page,
+      kind: "page",
+      revision: 1,
+      live: true,
+      revisions: [{ revision: 1, created_at: "2026-01-01T00:00:00Z" }],
+      items: [
+        {
+          id: card,
+          kind: "line",
+          revision: 1,
+          source: { dataset: { id: dataset } },
+          title: "A drawing",
+          drawn_on: { version: latest, since: "2026-03-01T00:00:00Z" },
+          history: [
+            { version: latest, since: "2026-03-01T00:00:00Z", revision: 1 },
+            { version: earlier, since: "2026-01-01T00:00:00Z", revision: 1 },
+          ],
+        },
+      ],
+    });
+  });
   const saved = await sdk.shownFrame(`${base}/s/${page}`, { asOf: "2026-02-01" });
   assert.equal(saved.contentVersion, earlier);
   assert.equal(saved.title, "A drawing");
@@ -518,42 +454,39 @@ test("history uses the source of each saved card revision and reads it only once
   const oldDataset = `spec_${"7".repeat(32)}`;
   const oldest = `cv_${"8".repeat(32)}`;
   const archivedReads: (string | null)[] = [];
-  const sdk = gateway(
-    (request) => {
-      const url = new URL(request.url);
-      if (url.pathname.endsWith(card)) {
-        archivedReads.push(url.searchParams.get("revision"));
-        return componentReply({
+  const sdk = gateway((request) => {
+    const url = new URL(request.url);
+    if (url.pathname.endsWith(card)) {
+      archivedReads.push(url.searchParams.get("revision"));
+      return componentReply({
+        id: card,
+        kind: "line",
+        revision: 1,
+        source: { dataset: { id: oldDataset } },
+      });
+    }
+    assert.equal(url.searchParams.get("expand"), "items");
+    return componentReply({
+      id: page,
+      kind: "page",
+      live: true,
+      revision: 1,
+      created_at: "2026-01-01T00:00:00Z",
+      items: [
+        {
           id: card,
           kind: "line",
-          revision: 1,
-          source: { dataset: { id: oldDataset } },
-        });
-      }
-      assert.equal(url.searchParams.get("expand"), "items");
-      return componentReply({
-        id: page,
-        kind: "page",
-        live: true,
-        revision: 1,
-        created_at: "2026-01-01T00:00:00Z",
-        items: [
-          {
-            id: card,
-            kind: "line",
-            revision: 2,
-            source: { dataset: { id: dataset } },
-            history: [
-              { version: latest, since: "2026-03-01T00:00:00Z", revision: 2 },
-              { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },
-              { version: oldest, since: "2026-01-01T00:00:00Z", revision: 1 },
-            ],
-          },
-        ],
-      });
-    },
-    { componentApi: "v2" },
-  );
+          revision: 2,
+          source: { dataset: { id: dataset } },
+          history: [
+            { version: latest, since: "2026-03-01T00:00:00Z", revision: 2 },
+            { version: earlier, since: "2026-02-01T00:00:00Z", revision: 1 },
+            { version: oldest, since: "2026-01-01T00:00:00Z", revision: 1 },
+          ],
+        },
+      ],
+    });
+  });
   const draws = await sdk.history(`${base}/s/${page}`);
   assert.deepEqual(
     draws.map(({ specId, contentVersion }) => [specId, contentVersion]),
@@ -585,20 +518,17 @@ test("history lists only draws active while the page slot held the card", async 
     { revision: 3, created_at: "2026-03-01T00:00:00Z" },
     { revision: 4, created_at: "2026-04-01T00:00:00Z" },
   ];
-  const sdk = gateway(
-    (request) => {
-      const revision = Number(new URL(request.url).searchParams.get("revision") ?? 4);
-      return componentReply({
-        id: page,
-        kind: "page",
-        live: true,
-        revision,
-        revisions,
-        items: revision === 2 || revision === 3 ? [live] : [],
-      });
-    },
-    { componentApi: "v2" },
-  );
+  const sdk = gateway((request) => {
+    const revision = Number(new URL(request.url).searchParams.get("revision") ?? 4);
+    return componentReply({
+      id: page,
+      kind: "page",
+      live: true,
+      revision,
+      revisions,
+      items: revision === 2 || revision === 3 ? [live] : [],
+    });
+  });
   const draws = await sdk.history(`${base}/s/${page}`);
   assert.deepEqual(
     draws.map(({ contentVersion, firstServed }) => [
@@ -615,25 +545,22 @@ test("history lists only draws active while the page slot held the card", async 
   assert.equal(draws[0].fetchable, false);
 });
 
-test("card windows, filters and comparisons use the baked intent, and the series count is unknown", async () => {
+test("card windows, filters and comparisons use the baked intent", async () => {
   const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
   const sent: Record<string, unknown>[] = [];
-  const sdk = gateway(
-    async (request) => {
-      const body = (await request.json()) as Record<string, unknown>;
-      sent.push(body);
-      return componentReply(
-        {
-          id: card,
-          revision: 1,
-          ...created(body),
-        },
-        { status: 201 },
-      );
-    },
-    { componentApi: "v2" },
-  );
+  const sdk = gateway(async (request) => {
+    const body = (await request.json()) as Record<string, unknown>;
+    sent.push(body);
+    return componentReply(
+      {
+        id: card,
+        revision: 1,
+        ...created(body),
+      },
+      { status: 201 },
+    );
+  });
   const line = await sdk.cards.line(ref, {
     window: [latestYear(-9), latestYear()],
     select: { recipient: ["country/KEN"] },
@@ -644,8 +571,7 @@ test("card windows, filters and comparisons use the baked intent, and the series
     change: "percent",
     select: { stat_var: ["Count_Person", "dcid:Count_Household"] },
   });
-  assert.deepEqual([line.title, line.series, line.seriesCut], [null, undefined, undefined]);
-  assert(!String(line).includes("series"));
+  assert.equal(line.title, null);
   assert.deepEqual(sent[0]?.select, {
     intent: {
       window: { start: { anchor: "latest", offset: -9 }, end: { anchor: "latest", offset: 0 } },
@@ -667,9 +593,7 @@ test("card windows, filters and comparisons use the baked intent, and the series
 test("a card create refused with current says DFO stored it", async () => {
   const reading = await contractJson<{ ref: unknown }>("refs/ref-one-member.json");
   const ref = DatasetRef.fromJSON(reading.ref);
-  const sdk = gateway(() => v2Problem("version_withdrawn", { current: etag("abc") }), {
-    componentApi: "v2",
-  });
+  const sdk = gateway(() => v2Problem("version_withdrawn", { current: etag("abc") }), {});
   await assert.rejects(sdk.cards.line(ref), (error: unknown) => {
     assert(error instanceof DfoError);
     assert(error.message.includes("DFO stored the card"), error.message);

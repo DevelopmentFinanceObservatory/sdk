@@ -7,7 +7,6 @@ import pytest
 
 from dfo._client import cli as _cli
 from dfo._config.credentials import read_profiles
-from dfo._config.paths import cache_directory
 
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 
@@ -85,14 +84,13 @@ def test_status_names_the_source_and_masks_the_key(
 
 
 @pytest.mark.parametrize(
-    ("base_url", "data_api", "expected"),
+    ("base_url", "expected"),
     [
-        (None, None, "https://developmentfinance.org/v2"),
-        (None, "v1", "https://developmentfinance.org/api/v1"),
-        ("https://dev.example.org/api", None, "https://dev.example.org/api"),
-        ("https://dev.example.org/v2", "v1", "https://dev.example.org/api/v1"),
-        ("https://dev.example.org/", "v1", "https://dev.example.org"),
-        ("dev.example.org/api", None, None),
+        (None, "https://developmentfinance.org/v2"),
+        ("https://dev.example.org/", "https://dev.example.org/v2"),
+        ("https://dev.example.org/dfo", "https://dev.example.org/dfo"),
+        ("https://dev.example.org/api/v1", None),
+        ("dev.example.org/v2", None),
     ],
 )
 def test_status_names_where_requests_go(
@@ -101,13 +99,10 @@ def test_status_names_where_requests_go(
     capsys: pytest.CaptureFixture[str],
     *,
     base_url: str | None,
-    data_api: str | None,
     expected: str | None,
 ) -> None:
     if base_url is not None:
         monkeypatch.setenv("DFO_BASE_URL", base_url)
-    if data_api is not None:
-        monkeypatch.setenv("DFO_DATA_API", data_api)
     assert _cli.main(["auth", "status"]) == (0 if expected else 1)
     captured = capsys.readouterr()
     if expected:
@@ -130,40 +125,16 @@ def test_status_reports_a_broken_file(
     assert "line 1" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("linked", [False, True], ids=["directory", "symlink"])
-def test_cache_clear_empties_only_the_client_cache(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    linked: bool,
-) -> None:
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("DFO_CACHE_DIR", "root")
-    directory = tmp_path / cache_directory(env={"DFO_CACHE_DIR": "root"})
-    if linked:
-        target = tmp_path / "elsewhere"
-        target.mkdir()
-        directory.parent.mkdir(parents=True)
-        directory.symlink_to(target)
-    (directory / "files").mkdir(parents=True)
-    (directory / "files" / "blob").write_bytes(b"x")
-    (directory / "manifests").symlink_to(tmp_path / "outside")
-    (tmp_path / "outside").mkdir()
-    (tmp_path / "outside" / "kept").write_text("kept")
-    assert _cli.main(["cache", "clear"]) == 0
-    assert list(directory.iterdir()) == []
-    assert directory.is_symlink() is linked
-    assert (tmp_path / "outside" / "kept").read_text() == "kept"
-    assert f"Cleared the cache at {directory}." in capsys.readouterr().out
-    assert _cli.main(["cache", "clear"]) == 0
-
-
-def test_cache_clear_refuses_a_cache_path_that_is_a_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_cache_status_and_clear_cover_the_copies_of_every_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("DFO_CACHE_DIR", str(tmp_path))
-    directory = Path(cache_directory())
-    directory.parent.mkdir(parents=True)
-    directory.write_text("not a cache")
-    assert _cli.main(["cache", "clear"]) == 1
-    assert directory.read_text() == "not a cache"
+    kept = tmp_path / "v1" / "dfo" / "cache2" / "0" / "files" / "a"
+    for path in (kept, tmp_path / "v1" / "dfo" / "cache1" / "b", tmp_path / "mine"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"0" * 2**20)
+    assert _cli.main(["cache", "status"]) == 0
+    assert "holds 1 files, 1.0 MiB" in capsys.readouterr().out
+    assert _cli.main(["cache", "clear"]) == 0
+    assert _cli.main(["cache", "clear"]) == 0
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == ["mine"]

@@ -1,9 +1,9 @@
-"""A search by publisher series codes: the parsed input it posts and the checks on
-Search's answer.
+"""A search by publisher series codes: the body it posts and the checks on Search's
+answer.
 
-`parsed_input` builds one part per code, so each code answers on its own, and
-`code_gap` tells whether a definite part read from a code is that code's series
-alone.
+`parts_body` builds one part per code, so each code answers on its own, and
+`held_code_gap` tells whether a definite part read from a code is that code's
+series alone.
 """
 
 from collections.abc import Mapping, Sequence
@@ -11,20 +11,16 @@ from typing import Any
 
 from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
 from dfo._core.errors import client_error
-from dfo._core.lookup_results import Entity, Match
 from dfo._core.text import WHITESPACE, cited
-from dfo._core.types import DefinitePart, Gap, Notice, Part, Window
-from dfo._datasets.build import Entities, dcid_entities, listed_entities, scope
+from dfo._core.types import Gap, Notice, Part, Window
+from dfo._datasets.build import V2_ROLES, Entities, listed_entities, scope
 from dfo._generated.role_keys import FLOW_KEYS, ROLE_KEYS
-
-# The `role_text` word each caller key posts. `place` posts none and is undirected.
-_ROLE_TEXT = {"origin": "from", "destination": "to"}
 
 # The warning Search gives a `time_text` it cannot read, which then reads every year.
 _TIME_TEXT_NOT_PARSED = "time_text_not_parsed"
 
 
-def parsed_input(
+def parts_body(
     codes: object,
     *,
     variable: object = None,
@@ -33,13 +29,12 @@ def parsed_input(
     open_roles: object = None,
     source: object = None,
 ) -> dict[str, Any]:
-    """The parsed Search input for a search by series codes: one separate part per
-    code, each carrying the same variable words, entities, years and source.
+    """The body of a search by series codes: one separate part per code, each
+    carrying the same variable words, entities, years and source.
 
     Raises:
-        InvalidRequestError: An argument breaks its rule (`invalid_argument`);
-            or `entities` holds a match that did not resolve
-            (`match_unresolved`). No request is sent.
+        InvalidRequestError: An argument breaks its rule (`invalid_argument`).
+            No request is sent.
     """
     asked = checked_codes(codes)
     words = _text("variable", variable)
@@ -49,21 +44,21 @@ def parsed_input(
     if window is not None:
         time_text = _time_text(window)
         if time_text is not None:
-            shared["time_text"] = time_text
+            shared["time"] = time_text
     if open_roles is not None:
         shared["open_roles"] = _open_roles(open_roles)
     if source is not None:
         shared["sources"] = [{"text": _text("source", source)}]
     parts = [
         {
-            "variable_text": words or code,
-            "source_code": code,
+            "text": words or code,
+            "code": code,
             "separate": True,
             **shared,
         }
         for code in asked
     ]
-    return {"kind": "parsed", "parts": parts}
+    return {"parts": parts}
 
 
 def checked_codes(codes: object) -> list[str]:
@@ -138,41 +133,17 @@ def check_reply(
         )
 
 
-def asked_code(part: Part) -> str | None:
-    """The series code a part was asked by, as Search restates the part. None
-    when it names none."""
-    restatement = part.raw.get("restatement")
-    if not isinstance(restatement, Mapping):
-        return None
-    code = restatement.get("source_code")
-    return code if isinstance(code, str) and code else None
-
-
-def code_gap(index: int, part: Part, code: str | None) -> Gap | None:
-    """The gap a definite part asked by `code` leaves when its reading is not that
-    code's series alone. None when it is, or when no code was asked.
-
-    The entries are the spec's `resolved.stat_vars.source_codes`, checked by
-    `held_code_gap`. A spec that has no `resolved.stat_vars` is not known to be
-    the code's series, so it leaves a gap, in a live reply and in an answer read
-    back from JSON alike.
-    """
-    if code is None or not isinstance(part, DefinitePart):
-        return None
-    return held_code_gap(
-        index,
-        part,
-        code,
-        _source_codes(part),
-        take=f"dfo.fetch(answer.parts[{index}].spec)",
-    )
-
-
 def held_code_gap(
-    index: int, part: Part, code: str, held: Sequence[object], /, *, take: str
+    index: int,
+    part: Part,
+    code: str,
+    held: Sequence[Mapping[str, Any]],
+    /,
+    *,
+    take: str,
 ) -> Gap | None:
-    """The gap a part asked by `code` leaves unless every entry of `held` is an
-    object naming `code`, compared upper-cased as Search compares codes, with
+    """The gap a part asked by `code` leaves unless every entry of `held` names
+    `code`, compared upper-cased as Search compares codes, with
     `exact` true. An empty `held`, or an entry whose `exact` is false or
     missing, leaves a gap: the reading is not known to be the code's series
     alone. `take` is the call that fetches the reading as it is."""
@@ -196,22 +167,8 @@ def held_code_gap(
     return Gap(index, part, "no_data", f"{fact}. {exits}")
 
 
-def _source_codes(part: DefinitePart) -> list[object]:
-    """The spec's `resolved.stat_vars.source_codes` entries, empty when it lists
-    none or has no `resolved.stat_vars`."""
-    spec = part.raw.get("spec")
-    resolved = spec.get("resolved") if isinstance(spec, Mapping) else None
-    stat_vars = resolved.get("stat_vars") if isinstance(resolved, Mapping) else None
-    if not isinstance(stat_vars, Mapping):
-        return []
-    held = stat_vars.get("source_codes")
-    return list(held) if isinstance(held, list) else []
-
-
-def _exact(entry: object, code: str) -> bool:
-    """Whether a held entry is an object naming `code` exactly."""
-    if not isinstance(entry, Mapping):
-        return False
+def _exact(entry: Mapping[str, Any], code: str) -> bool:
+    """Whether a held entry names `code` exactly."""
     held = entry.get("code")
     return (
         isinstance(held, str)
@@ -220,11 +177,8 @@ def _exact(entry: object, code: str) -> bool:
     )
 
 
-def _held_line(entry: object) -> str:
-    """One held entry as a gap names it: its code, marked when it is not exact,
-    or the entry itself when it is not an object."""
-    if not isinstance(entry, Mapping):
-        return f"{cited(entry)} (not a code)"
+def _held_line(entry: Mapping[str, Any]) -> str:
+    """One held entry as a gap names it: its code, marked when it is not exact."""
     shown = cited(entry.get("code"))
     return shown if entry.get("exact") is True else f"{shown} (not exact)"
 
@@ -249,13 +203,12 @@ def _role_key(argument: str, key: object, keys: Sequence[str]) -> str:
 
 
 def _entities(entities: Entities) -> list[dict[str, str]]:
-    """The parsed entities `entities` names, each pinned by its dcid, named by the
-    entity's name where it has one, and directed by its role.
+    """The rows of `entities` as a part names them: each dcid with its role.
 
     Raises:
         InvalidRequestError: `entities` is not a map of role keys to non-empty
-            lists of dcids or what `lookup.resolve` returns, as `fetch` reads it,
-            or binds a role to None or to no entity (`invalid_argument`).
+            lists of dcids, as `fetch` reads it, or binds a role to None or to no
+            entity (`invalid_argument`).
     """
     if not isinstance(entities, Mapping):
         raise client_error(
@@ -263,9 +216,8 @@ def _entities(entities: Entities) -> list[dict[str, str]]:
             f"entities is a map of role keys, such as {{'destination': "
             f"['country/KEN']}}, not {cited(entities)}",
         )
-    # Each role's entities are read twice, for dcids and for names, so a
-    # generator is read once into a list.
     listed = listed_entities(entities) or {}
+    given: dict[str, list[str]] = {}
     for role, bound in listed.items():
         _role_key("entities", role, tuple(ROLE_KEYS))
         if bound is None or bound == []:
@@ -275,31 +227,18 @@ def _entities(entities: Entities) -> list[dict[str, str]]:
                 "names to at least one entity, so leave the role out to leave it "
                 "open",
             )
-    dcids = dcid_entities(listed) or {}
+        given[role] = bound
     # `scope` refuses what `fetch` refuses, so one form of `entities` serves both.
-    checked = scope(
-        entities={role: bound for role, bound in dcids.items() if bound is not None}
-    )
-    parsed = []
-    for role, bound_dcids in (checked or {}).get("entities", {}).items():
-        names = [_name(each) for each in listed[role] or ()]
-        for dcid, name in zip(bound_dcids, names, strict=True):
-            entity = {"text": name or dcid, "dcid": dcid}
-            if role in _ROLE_TEXT:
-                entity["role_text"] = _ROLE_TEXT[role]
-            parsed.append(entity)
-    return parsed
-
-
-def _name(bound: object) -> str | None:
-    """The name of an entity or a resolved match. None for a dcid."""
-    if isinstance(bound, Match):
-        bound = bound.entity
-    return bound.name if isinstance(bound, Entity) else None
+    checked = (scope(entities=given) or {}).get("entities", {})
+    return [
+        {"text": dcid, "node": dcid, "role": V2_ROLES.get(role, role)}
+        for role, dcids in checked.items()
+        for dcid in dcids
+    ]
 
 
 def _time_text(window: Window) -> str | None:
-    """The `time_text` a window posts, read by `fetch`'s window rule. None for
+    """The `time` a window posts, read by `fetch`'s window rule. None for
     `"all"`, which posts none."""
     checked = (scope(window=window) or {})["window"]
     match checked["kind"]:
@@ -317,4 +256,4 @@ def _open_roles(open_roles: object) -> list[str]:
             f"open_roles is a list of role keys, such as ['origin'], not "
             f"{cited(open_roles)}",
         )
-    return [_role_key("open_roles", key, FLOW_KEYS) for key in open_roles]
+    return [V2_ROLES[_role_key("open_roles", key, FLOW_KEYS)] for key in open_roles]

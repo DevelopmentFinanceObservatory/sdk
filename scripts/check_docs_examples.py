@@ -345,7 +345,6 @@ class Run:
         env.update(
             DFO_API_KEY="",
             DFO_CREDENTIALS_FILE=str(self.workdir / "no-credentials.toml"),
-            DFO_CACHE_DIR=str(self.workdir / "cache"),
             DFO_PROGRESS="0",
             DFO_BASE_URL=self.base_url,
         )

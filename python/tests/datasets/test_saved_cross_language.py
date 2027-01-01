@@ -1,7 +1,7 @@
 """Read the saved file TypeScript's `data.toBytes()` wrote, committed with its provenance.
 
-TypeScript's `test/write-saved-fixtures.ts` writes both files, and its `test/saved.test.ts`
-reads the file `tests/datasets/write_saved_fixtures.py` writes here.
+TypeScript's `test/saved.test.ts` reads the file this client wrote,
+`tests/data/saved-python.parquet`. Both files hold two members of DFO's `/api/v1`.
 """
 
 import itertools

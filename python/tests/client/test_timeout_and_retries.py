@@ -6,13 +6,12 @@ import pytest
 
 import dfo
 from dfo._core.errors import InvalidRequestError
-from dfo._core.timeouts import CLIENT_TIMEOUT, FROM_ENVIRONMENT
+from dfo._core.timeouts import CLIENT_TIMEOUT, FROM_ENVIRONMENT, SEARCH_TIMEOUT
 from dfo._http.transport import resolve_max_retries, resolve_timeout
-from dfo._search.answer import SEARCH_TIMEOUT
 from tests.rule_vectors import ids, vectors
 
 RULE = "timeout-and-retries"
-BASE = "https://api.example.org/api/v1"
+BASE = "https://api.example.org/dfo"
 # Each call's own bound when neither it nor the client sets one.
 CALL_DEFAULTS = {"search": SEARCH_TIMEOUT, "fetch": None}
 

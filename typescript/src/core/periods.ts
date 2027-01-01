@@ -2,19 +2,18 @@
  * Years stated relative to the newest year the data holds.
  *
  * `latestYear(offset)` names a year counted back from the newest year at least half the series
- * hold, the rule DFO calls `half1`. DFO settles it each time a recipe runs, so a recipe over
- * `[latestYear(-4), latestYear()]` moves forward when a source publishes a new year. A recipe
- * sends it as `{ anchor: "latest", offset }`, and a derived member's `resolvedPeriods` records
- * the year each offset settled on.
+ * hold. A card's window sends it as `{ anchor: "latest", offset }`, and DFO settles it each time
+ * the card is drawn, so a card over `[latestYear(-4), latestYear()]` moves forward when a source
+ * publishes a new year.
  */
 
 import { clientError } from "./errors.ts";
 import { quoted } from "./text.ts";
 
-/** The furthest back an offset reaches, as DFO's operations accept it. */
+/** The furthest back an offset reaches. */
 const MIN_OFFSET = -9999;
 
-/** The years an operation takes as a calendar year. */
+/** The years a card takes as a calendar year. */
 const FIRST_YEAR = 1000;
 const LAST_YEAR = 9999;
 
@@ -41,10 +40,13 @@ export class LatestYear {
   }
 }
 
+/** A year: a calendar year such as 2020, or `latestYear(offset)`. */
+export type Year = number | LatestYear;
+
 /**
  * A year counted back from the newest year at least half the series hold. DFO settles the year
- * each time the recipe that holds it runs, so `[latestYear(-9), latestYear()]` stays the last
- * ten years as sources publish. It is accepted wherever an operation takes a year.
+ * each time it draws the card that holds it, so `[latestYear(-9), latestYear()]` stays the last
+ * ten years as sources publish. It is accepted wherever a card takes a year.
  *
  * @param offset Years before the newest, 0 or below; 0 by default.
  * @throws {InvalidRequestError} `offset` is not an integer from -9999 to 0
@@ -62,11 +64,11 @@ export function latestYear(offset: number = 0): LatestYear {
   return new LatestYear(offset === 0 ? 0 : offset);
 }
 
-/** A latest year as an operation's argument names it. */
+/** A latest year as a card's window names it. */
 type RollingYear = { readonly anchor: "latest"; readonly offset: number };
 
 /**
- * `year` as an operation's argument: a four-digit year as text, or a latest year as its rolling
+ * `year` as a card's window names it: a four-digit year as text, or a latest year as its rolling
  * reference.
  *
  * @throws {InvalidRequestError} `year` is neither an integer from 1000 to 9999 nor a

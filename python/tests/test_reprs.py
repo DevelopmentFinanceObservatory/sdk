@@ -3,7 +3,7 @@
 import json
 import unicodedata
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 import pytest
 
@@ -13,17 +13,9 @@ from dfo._core.errors import (
     DfoWarning,
     NotFoundError,
     SearchWarning,
-    SeriesLeftOutWarning,
 )
-from dfo._core.lookup_results import (
-    Catalogue,
-    Code,
-    Entity,
-    Match,
-    Node,
-    read_matches,
-)
-from dfo._core.parse import parse_parts
+from dfo._core.lookup_results import Code, Match, Members, Node, NodeMember
+from dfo._core.parse import parse_part
 from dfo._core.periods import latest_year
 from dfo._core.raw_response import RawResponse
 from dfo._core.refs import DatasetRef, Member, RefMember
@@ -38,6 +30,7 @@ from dfo._core.types import (
     NoDataPart,
     Notice,
     Option,
+    Part,
     PartSource,
     Rendering,
     RequestedOperation,
@@ -45,16 +38,15 @@ from dfo._core.types import (
     UnknownPart,
     UnsupportedPart,
 )
-from dfo._datasets.analysis import AsyncAnalysis
+from dfo._datasets.analysis import rank
 from dfo._datasets.bundle import BundleLimits
 from dfo._datasets.cards import AsyncCards
 from dfo._datasets.dataset import Dataset, LeftOutSeries, LeftOutStep, build_dataset
 from dfo._datasets.publication import Card, Served, Share
-from dfo._datasets.recipe import recipe
 from dfo._search.lookups import AsyncLookup
 from dfo._search.stat_vars import StatVars, read_stat_var_table
 from dfo._sync._search.answer import Answer
-from tests._data import load
+from tests._data import DATA, load
 from tests._datasets import recorded_member
 from tests._stat_vars import ROWS as STAT_VAR_ROWS
 from tests._stat_vars import table_bytes
@@ -63,14 +55,18 @@ SPEC_ID = "spec_" + "3f1a" * 8
 LONG = "Kenya's percent of total government expenditure on education, 2015 to 2022"
 
 
+def _parts(name: str) -> list[Part]:
+    return [parse_part(part) for part in load(name)["parts"]]
+
+
 def _definite() -> DefinitePart:
-    (part,) = parse_parts(load("search-1.json"))
+    (part,) = _parts("search-1.json")
     assert isinstance(part, DefinitePart)
     return part
 
 
 def _candidates() -> CandidatesPart:
-    parts = parse_parts(load("search-two-parts-candidates.json"))
+    parts = _parts("search-two-parts-candidates.json")
     (part,) = (part for part in parts if isinstance(part, CandidatesPart))
     return part
 
@@ -91,9 +87,7 @@ def _async_lookup() -> object:
 
 
 def _dataset() -> Dataset:
-    return build_dataset(
-        [recorded_member()], layout="long", complete=True, missing=(), stale=False
-    )
+    return build_dataset([recorded_member()])
 
 
 def _member() -> object:
@@ -104,24 +98,8 @@ def _ref_member() -> object:
     return _dataset().ref.members[0]
 
 
+_KENYA = Node("country/KEN", "place", "Kenya", "base")
 _OPTION = Option("Congo [DRC]", ("Congo",), {})
-_GERMANY = Entity("country/DEU", "Germany", "country")
-_CONGO = Entity("country/COD", "Congo [DRC]", "country")
-
-
-def _match(
-    text: str,
-    status: str,
-    entity: Entity | None = None,
-    candidates: tuple[Entity, ...] = (),
-    near_matches: tuple[Entity, ...] = (),
-) -> Match:
-    return Match(text, status, entity, candidates, near_matches, {})
-
-
-def _catalogue(examples: tuple[str, ...]) -> Catalogue:
-    counts = {"publishers": 7, "variables": 13847, "aid": {}}
-    return Catalogue("v1", counts, examples, {})
 
 
 def _stat_vars(**filters: str) -> StatVars:
@@ -255,109 +233,67 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     (
         "lookup",
         _lookup,
-        "<Lookup: resolve(*names), node(dcid), error_code(code), catalogue(), stat_vars()>",
+        "<Lookup: resolve(*names), node(id), members(id), error_code(code), "
+        "stat_vars()>",
         True,
     ),
     (
         "async-lookup",
         _async_lookup,
-        "<AsyncLookup: resolve(*names), node(dcid), error_code(code), catalogue(), "
+        "<AsyncLookup: resolve(*names), node(id), members(id), error_code(code), "
         "stat_vars()>",
         True,
     ),
+    ("node", lambda: _KENYA, "Node(Kenya  country/KEN  (place))", True),
     (
-        "entity",
-        lambda: Entity("country/KEN", "Kenya", "country"),
-        "Entity(Kenya  country/KEN  (country))",
-        True,
-    ),
-    (
-        "match-resolved",
-        lambda: _match(
-            "Georgia",
-            "resolved",
-            Entity("country/GEO", "Georgia", "country"),
-            near_matches=(Entity("geoId/13", "Georgia", "place_other"),),
-        ),
-        "Match(Georgia -> Georgia  country/GEO  (country)  +1 near match)",
-        True,
-    ),
-    (
-        "match-resolved-near-matches",
-        lambda: _match(
-            "Georgia",
-            "resolved",
-            Entity("country/GEO", "Georgia", "country"),
-            near_matches=(_GERMANY, _CONGO),
-        ),
-        "Match(Georgia -> Georgia  country/GEO  (country)  +2 near matches)",
+        "match-found",
+        lambda: Match("kenya", "found", _KENYA),
+        "Match(kenya -> Kenya  country/KEN  (place))",
         True,
     ),
     (
         "match-ambiguous",
-        lambda: _match("Congo", "ambiguous", candidates=(_CONGO,) * 4),
-        "Match(Congo -> ambiguous: Congo [DRC]  country/COD | Congo [DRC]  "
-        "country/COD | Congo [DRC]  country/COD | +1 more)",
-        True,
-    ),
-    (
-        "match-not-found",
-        lambda: _match("Germny", "not_found", near_matches=(_GERMANY,)),
-        "Match(Germny -> not found; nearest: Germany  country/DEU)",
+        lambda: Match(LONG, "ambiguous", None, (_KENYA,) * 5),
+        "Match(Kenya's percent of total government exp… -> ambiguous: "
+        "Kenya  country/KEN | Kenya  country/KEN | Kenya  country/KEN | +2 more)",
         True,
     ),
     (
         "match-not-held",
-        lambda: read_matches(
-            {
-                "results": [
-                    {
-                        "input": "Atlantis",
-                        "status": "not_held",
-                        "entity": {"ref": "dc/x", "label": "Atlantis", "kind": None},
-                        "candidates": None,
-                        "near_matches": None,
-                    }
-                ]
-            }
-        )[0],
-        "Match(Atlantis -> not held: Atlantis  dc/x)",
+        lambda: Match("Atlantis", "not_held"),
+        "Match(Atlantis -> not held)",
         True,
     ),
     (
-        "entity-unnamed",
-        lambda: Entity("geoId/13", None, None),
-        "Entity(geoId/13)",
+        "match-not-held-with-its-node",
+        lambda: Match("Kenya", "not_held", _KENYA),
+        "Match(Kenya -> not held: Kenya  country/KEN  (place))",
         True,
     ),
+    (
+        "node-member",
+        lambda: NodeMember("Purpose/11220", "Primary education", "11220"),
+        "NodeMember(Primary education  Purpose/11220  code 11220)",
+        True,
+    ),
+    (
+        "members",
+        lambda: Members((NodeMember("a", "A"),), 1200, ("dates_not_held",)),
+        "Members(1 of 1200 members; gaps: dates_not_held)",
+        True,
+    ),
+    (
+        "members-all",
+        lambda: Members((NodeMember("a", "A"),)),
+        "Members(1 member)",
+        True,
+    ),
+    ("recipe", lambda: rank(SPEC_ID), f"rank({SPEC_ID})", True),
     ("code-undefined", lambda: Code("x_y", None, {}), "Code(x_y)", True),
-    (
-        "match-widest",
-        lambda: _match(
-            LONG,
-            "ambiguous",
-            candidates=(Entity("x/" + "y" * 80, LONG, "place_other"),) * 120,
-        ),
-        "Match(Kenya's percent",
-        False,
-    ),
-    (
-        "node",
-        lambda: Node("country/KEN", "Kenya", "country", ("Country",), {}),
-        "Node(Kenya  country/KEN  (country)  types: Country)",
-        True,
-    ),
     (
         "code",
         lambda: Code("spec_not_found", "No definition is registered.", {}),
         "Code(spec_not_found: No definition is registered.)",
-        True,
-    ),
-    (
-        "catalogue",
-        lambda: _catalogue(("ODA to Kenya since 2015",)),
-        'Catalogue(7 publishers, 13,847 variables; 1 example question, such as "ODA '
-        'to Kenya since 2015")',
         True,
     ),
     (
@@ -394,12 +330,6 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     ),
     ("latest-year", lambda: latest_year(-4), "latest_year(-4)", True),
     (
-        "recipe",
-        lambda: recipe(Spec(SPEC_ID, {})).rank(by="origin", limit=10),
-        f"recipe({SPEC_ID}).rank(by='origin', limit=10)",
-        True,
-    ),
-    (
         "left-out-series",
         lambda: LeftOutSeries(
             {"financingRecipient": "country/NGA"},
@@ -413,7 +343,7 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         True,
     ),
     (
-        "left-out-series-named-by-role",
+        "left-out-series-of-a-computed-frame",
         lambda: LeftOutSeries(
             {
                 "stat_var": "dcid:ops_" + "f72f" * 8,
@@ -423,10 +353,9 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
             "data",
             "endpoint_missing",
             1,
-            {"financingRecipient": "destination"},
         ),
-        "LeftOutSeries(destination=country/NGA: growth dropped 1 row from data, "
-        "endpoint_missing)",
+        "LeftOutSeries(financingRecipient=country/NGA: growth dropped 1 row from "
+        "data, endpoint_missing)",
         True,
     ),
     (
@@ -443,41 +372,28 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         True,
     ),
     (
-        "async-analysis",
-        lambda: object.__new__(AsyncAnalysis),
-        "<AsyncAnalysis: filter, aggregate, growth, rank, quotient_of, share_of, "
-        "join, sum_of, compare>",
-        True,
-    ),
-    (
         "card",
         lambda: Card(
-            "cmp_ad956b407b1623ec17cfcd55",
+            "comp_ad956b407b1623ec17cfcd5501",
             1,
             "line",
             _dataset().ref,
             "German ODA, last ten years",
-            "cmw_secret",
-            series=40,
-            series_cut=28,
         ),
-        'Card(line cmp_ad956b407b1623ec17cfcd55, "German ODA, last ten years", 40 '
-        f"series, draws {_dataset().members[0].spec.spec_id} at "
+        'Card(line comp_ad956b407b1623ec17cfcd5501, "German ODA, last ten years", '
+        f"draws {_dataset().members[0].spec.spec_id} at "
         f"{_dataset().members[0].content_version})",
         True,
     ),
     (
         "share",
         lambda: Share(
-            "k3Qx8vTa",
+            "comp_1",
             "https://developmentfinance.org/s/k3Qx8vTa",
             "https://developmentfinance.org/embed/k3Qx8vTa",
-            (
-                "https://developmentfinance.org/api/v1/presentation/shares/k3Qx8vTa/slots/1/data",
-            ),
+            ("https://developmentfinance.org/v2/components/comp_1/slots/1/data",),
             2,
             True,
-            "shw_secret",
         ),
         "Share(live https://developmentfinance.org/s/k3Qx8vTa, 1 slot, revision 2)",
         True,
@@ -486,17 +402,15 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         "served",
         lambda: Served(
             1,
-            "cmp_ad956b407b1623ec17cfcd55",
+            "comp_ad956b407b1623ec17cfcd5501",
             1,
             "ops_" + "a" * 32,
             "ocv_" + "b" * 32,
             datetime(2026, 9, 24, 8, 0, tzinfo=UTC),
-            False,
-            date(2026, 11, 23),
             True,
         ),
-        f"Served(slot 1 cmp_ad956b407b1623ec17cfcd55 from 24 Sep 2026: ops_{'a' * 32} "
-        f"at ocv_{'b' * 32} · fetchable until 23 Nov 2026)",
+        f"Served(slot 1 comp_ad956b407b1623ec17cfcd5501 from 24 Sep 2026: ops_{'a' * 32} "
+        f"at ocv_{'b' * 32} · fetchable)",
         True,
     ),
     (
@@ -509,8 +423,6 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
             None,
             datetime(2026, 9, 24, 8, 0, tzinfo=UTC),
             False,
-            None,
-            False,
         ),
         "Served(slot 2 showed no card from 24 Sep 2026)",
         True,
@@ -519,12 +431,6 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         "async-cards",
         lambda: object.__new__(AsyncCards),
         "<AsyncCards: line, bar, table, stat, source>",
-        True,
-    ),
-    (
-        "series-left-out-warning",
-        lambda: SeriesLeftOutWarning("3 series left out."),
-        "SeriesLeftOutWarning('3 series left out.')",
         True,
     ),
     (
@@ -596,14 +502,13 @@ def _hostile_member() -> Member:
 
 def _hostile_dataset() -> Dataset:
     member = recorded_member(sentence=HOSTILE, content_version=HOSTILE)
-    return build_dataset(
-        [member], layout="long", complete=True, missing=(), stale=False
-    )
+    return build_dataset([member])
 
 
 def _revived_answer() -> Answer:
-    body = {**load("search-1.json"), "rendered_sentence": HOSTILE}
-    text = json.dumps({"format_version": 1, "question": None, "answer": body})
+    body = json.loads((DATA.parent / "data-v2/search-1.json").read_text())
+    saved = {**body, "sentence": HOSTILE, "trace_id": "trace"}
+    text = json.dumps({"format_version": 4, "question": None, "answer": saved})
     with dfo.Client(base_url="https://api.example.org", api_key=False) as client:
         answer = Answer.from_json(text, client=client)
     assert answer.sentence == HOSTILE
@@ -636,20 +541,7 @@ HOSTILE_ROWS: list[tuple[str, Callable[[], str], bool]] = [
     ),
     ("gap-no-options", lambda: repr(Gap(0, _HOSTILE_PART, "choice", HOSTILE)), False),
     ("citation", lambda: repr(Citation(HOSTILE)), False),
-    (
-        "match",
-        lambda: str(
-            _match(
-                HOSTILE,
-                "not_found",
-                near_matches=(Entity(HOSTILE, HOSTILE, HOSTILE),),
-            )
-        ),
-        False,
-    ),
-    ("entity", lambda: repr(Entity(HOSTILE, HOSTILE, HOSTILE)), False),
     ("code", lambda: str(Code(HOSTILE, HOSTILE, {})), False),
-    ("catalogue", lambda: str(_catalogue((HOSTILE,))), False),
     ("stat-vars", lambda: repr(_hostile_stat_vars()), False),
     (
         "citation-source",
@@ -706,9 +598,3 @@ def test_server_text_reaches_a_display_without_control_characters(
     assert controls == set()
     # The server's text shows, its line break a space.
     assert "a[2Jbc d" in text
-
-
-def test_a_match_prints_the_line_its_repr_wraps() -> None:
-    match = _match("Germny", "not_found", near_matches=(_GERMANY,))
-    assert str(match) == "Germny -> not found; nearest: Germany  country/DEU"
-    assert repr(match) == f"Match({match})"

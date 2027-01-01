@@ -1,5 +1,4 @@
-// `StoredVersions`, its saved form, and the spec ids and answers of a check, beyond what the
-// contract's `stored-versions-*` scenarios replay.
+// `StoredVersions`, its saved form, and the ids a check names. `v2.test.ts` covers the requests.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
@@ -7,13 +6,12 @@ import { describe, test } from "node:test";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
-import { ContractError, InvalidRequestError } from "../src/core/errors.ts";
+import { InvalidRequestError } from "../src/core/errors.ts";
 import { DatasetRef, FormatError, memberVersion } from "../src/core/ref.ts";
 import type { Spec } from "../src/core/ref.ts";
 import { Dataset } from "../src/datasets/dataset.ts";
-import { recipe, recipeOverTree } from "../src/datasets/recipe.ts";
-import { readHeads, specIds, StoredVersions } from "../src/datasets/stored-versions.ts";
-import { contractJson, specMember } from "./support.ts";
+import { specIds, StoredVersions } from "../src/datasets/stored-versions.ts";
+import { contractJson } from "./support.ts";
 
 const A = `spec_${"a".repeat(32)}`;
 const B = `spec_${"b".repeat(32)}`;
@@ -25,7 +23,7 @@ const OPS = `ops_${"a".repeat(32)}`;
 /** The text both clients write for `{A: V1, B: null}`, byte for byte; the Python test pins the
  *  same string. */
 const SAVED_TEXT =
-  '{"format_version":1,"heads":[' +
+  '{"format_version":2,"heads":[' +
   '{"spec_id":"spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",' +
   '"content_version":"cv_11111111111111111111111111111111"},' +
   '{"spec_id":"spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_version":null}]}';
@@ -41,7 +39,7 @@ const spec = (specId: string): Spec => ({
 /** A check holding `heads`, as a saved one reads back. */
 const check = (heads: Record<string, string | null>): StoredVersions =>
   StoredVersions.fromJSON({
-    format_version: 1,
+    format_version: 2,
     heads: Object.entries(heads).map(([spec_id, content_version]) => ({
       spec_id,
       content_version,
@@ -94,36 +92,27 @@ describe("changedSince names each spec whose head differs", () => {
   });
 });
 
-test("a v2 check saves its API and compares with no v1 check", () => {
-  const record = {
-    format_version: 2,
-    heads: [
-      { spec_id: OPS, content_version: null },
-      { spec_id: A, content_version: V1 },
-    ],
-  };
-  const found = StoredVersions.fromJSON(record);
-  assert.equal(found.dataApi, "v2");
-  assert.deepEqual(JSON.parse(JSON.stringify(found)), record);
-  assert.deepEqual(found.changedSince(StoredVersions.fromJSON(JSON.stringify(found))), []);
+test("a check names an ops_ id as it names a spec_ one", () => {
+  const found = check({ [OPS]: null, [A]: V1 });
+  assert.deepEqual(StoredVersions.fromJSON(JSON.stringify(found)).heads, {
+    [OPS]: null,
+    [A]: V1,
+  });
+});
 
-  const v1 = check({ [A]: V1 });
-  const v2 = StoredVersions.fromJSON({ ...v1.toJSON(), format_version: 2 });
-  assert.ok(!v1.equals(v2));
-  for (const [now, built] of [
-    [v1, v2],
-    [v2, v1],
-  ] as const) {
-    assert.throws(
-      () => now.changedSince(built),
-      (error) => error instanceof InvalidRequestError && error.code === "invalid_argument",
-    );
-  }
+test("a check of /api/v1 is refused, saying to ask again", () => {
+  const record = { format_version: 1, heads: [{ spec_id: A, content_version: V1 }] };
+  assert.throws(() => StoredVersions.fromJSON(record), {
+    name: "FormatError",
+    code: "format_invalid",
+    pointer: "/format_version",
+    message: /\/api\/v1.*client\.storedVersions/s,
+  });
 });
 
 describe("fromJSON refuses a record that breaks the format", () => {
   const saved = (changes: Record<string, unknown>) => ({
-    format_version: 1,
+    format_version: 2,
     heads: [
       { spec_id: A, content_version: V1 },
       { spec_id: B, content_version: null },
@@ -136,10 +125,7 @@ describe("fromJSON refuses a record that breaks the format", () => {
     [saved({ extra: 1 }), "/extra"],
     [saved({ heads: [{ spec_id: A }] }), "/heads/0/content_version"],
     [saved({ heads: [{ spec_id: A, content_version: V1, x: 1 }] }), "/heads/0/x"],
-    [
-      saved({ heads: [{ spec_id: `ops_${"a".repeat(32)}`, content_version: null }] }),
-      "/heads/0/spec_id",
-    ],
+    [saved({ heads: [{ spec_id: "spec_A", content_version: null }] }), "/heads/0/spec_id"],
     [
       saved({ heads: [{ spec_id: A, content_version: `ocv_${"1".repeat(32)}` }] }),
       "/heads/0/content_version",
@@ -167,20 +153,10 @@ describe("fromJSON refuses a record that breaks the format", () => {
   }
 });
 
-test("specIds reads each spec once, sorted", () => {
-  const chain = recipe(spec(C)).shareOf(spec(A), { by: "origin" });
-  assert.deepEqual(specIds([spec(B), chain, spec(A)]), [A, B, C]);
-});
-
-test("a recipe of several readings reads each member", async () => {
-  const members = [
-    (await exampleRef("ref-one-member")).members[0]!,
-    (await exampleRef("ref-answer-member")).members[0]!,
-  ];
-  const ref = new DatasetRef(members);
-  const asked = specIds([recipe(ref).rank({ by: "origin", limit: 5 })]);
-  assert.deepEqual(asked, members.map((member) => specMember(member).spec.spec_id).sort());
-  assert.equal(asked.length, 2);
+test("specIds reads each spec once, sorted", async () => {
+  const ref = await exampleRef("ref-derived-member");
+  const [computed] = memberVersion(ref.members[0]!);
+  assert.deepEqual(specIds([spec(B), ref, spec(OPS), spec(B)]), [computed, OPS, B].sort());
 });
 
 test("a Dataset names the specs its ref names", async () => {
@@ -213,20 +189,6 @@ test("a Dataset that names no version is refused", async () => {
   );
 });
 
-test("a derived member names its roots", async () => {
-  assert.deepEqual(specIds([await exampleRef("ref-derived-member")]), [
-    "spec_cb5baa4161de718f18583060674dbca6",
-  ]);
-});
-
-test("a v2 check names a computed frame itself", async () => {
-  const ref = await exampleRef("ref-derived-member");
-  assert.deepEqual(
-    specIds([ref, spec(OPS)], "v2"),
-    [memberVersion(ref.members[0]!)[0], OPS].sort(),
-  );
-});
-
 test("a check names 64 specs and refuses 65", () => {
   const specs = Array.from({ length: 65 }, (_, index) => spec(numbered(index)));
   assert.equal(specIds(specs.slice(0, 64)).length, 64);
@@ -239,10 +201,8 @@ test("a check names 64 specs and refuses 65", () => {
 describe("a target that names no spec id is refused", () => {
   const cases: [string, unknown][] = [
     ["spec, bad id", spec("spec_A")],
-    ["spec, ops id", spec(OPS)],
-    ["recipe, bad id", recipe(spec("spec_A")).aggregate()],
-    ["root, null id", recipeOverTree({ spec_id: null })],
-    ["root, no id", recipeOverTree({ rendering: {} })],
+    ["spec, null id", { spec_id: null, definition: {} }],
+    ["spec, undefined id", { spec_id: undefined, definition: {} }],
   ];
   for (const [name, target] of cases) {
     test(name, () => {
@@ -272,54 +232,4 @@ describe("specIds refuses what is not an array of targets", () => {
       );
     });
   }
-});
-
-describe("readHeads refuses an answer it cannot read", () => {
-  const cases: [string, unknown, string][] = [
-    ["not an object", [], ""],
-    ["not a list", { heads: {} }, "/heads"],
-    ["not an entry", { heads: ["x"] }, "/heads/0"],
-    [
-      "spec id not a string",
-      { heads: [{ spec_id: 1, content_version: null }] },
-      "/heads/0/spec_id",
-    ],
-    ["not asked", { heads: [{ spec_id: C, content_version: null }] }, "/heads/0/spec_id"],
-    [
-      "repeated",
-      {
-        heads: [
-          { spec_id: A, content_version: null },
-          { spec_id: A, content_version: null },
-        ],
-      },
-      "/heads/1/spec_id",
-    ],
-    ["no version", { heads: [{ spec_id: A }] }, "/heads/0/content_version"],
-    ["bad version", { heads: [{ spec_id: A, content_version: 1 }] }, "/heads/0/content_version"],
-    ["missing spec", { heads: [{ spec_id: A, content_version: V1 }] }, "/heads"],
-  ];
-  for (const [name, body, pointer] of cases) {
-    test(name, () => {
-      assert.throws(
-        () => readHeads(body, [A, B], "trace"),
-        (error) =>
-          error instanceof ContractError &&
-          error.code === "contract_violation" &&
-          error.pointer === pointer &&
-          error.traceId === "trace",
-      );
-    });
-  }
-});
-
-test("readHeads reads entries in any order and ignores added members", () => {
-  const body = {
-    heads: [
-      { spec_id: B, content_version: null, added: 1 },
-      { spec_id: A, content_version: V1 },
-    ],
-    added: true,
-  };
-  assert.ok(readHeads(body, [A, B], null).equals(check({ [A]: V1, [B]: null })));
 });

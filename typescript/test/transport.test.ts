@@ -24,25 +24,31 @@ import { ownIdentity } from "../src/http/client-identity.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { VERSION } from "../src/version.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
-import { contractJson, json, mockFetch, problem, recordingSleep } from "./support.ts";
+import { json, mockFetch, problem, recordingSleep } from "./support.ts";
 import { offContract } from "./served.ts";
 import { NEVER_RETRIED } from "./v2-bodies.ts";
 
 const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
 
-/** A transport with no environment and no credentials file, so only `apiKey` supplies a key. */
+/** A transport with no environment and no credentials file, so only `apiKey` supplies a key. Its
+ *  base path is outside the contract, so the reply check leaves the invented routes here alone. */
 const transport = (options: TransportOptions): Transport =>
-  new Transport({ env: envFrom({}), readCredentialsFile: () => null, dataApi: "v1", ...options });
+  new Transport({
+    env: envFrom({}),
+    readCredentialsFile: () => null,
+    baseUrl: "https://api.example/service",
+    ...options,
+  });
 
 describe("requests to the API", () => {
   test("go under the base URL's path and carry the key, User-Agent and X-DFO-Client", async () => {
     const { fetch, seen } = mockFetch(json({ ok: true }));
-    const client = transport({ baseUrl: "https://api.example/api/v1", apiKey: KEY, fetch });
+    const client = transport({ baseUrl: "https://api.example/service", apiKey: KEY, fetch });
     const response = await client.request({ path: "/search/resolve", json: { q: 1 } });
     assert.deepEqual(response.body, { ok: true });
     const request = seen[0];
     assert.ok(request);
-    assert.equal(request.url, "https://api.example/api/v1/search/resolve");
+    assert.equal(request.url, "https://api.example/service/search/resolve");
     assert.equal(request.method, "POST");
     assert.equal(request.body, '{"q":1}');
     assert.equal(request.headers.get("authorization"), `Bearer ${KEY}`);
@@ -60,7 +66,7 @@ describe("requests to the API", () => {
     test(`take the caller's User-Agent and, ${name}, the right Authorization`, async () => {
       const { fetch, seen } = mockFetch(json({}));
       const client = transport({
-        baseUrl: "https://api.example/api/v1",
+        baseUrl: "https://api.example/service",
         apiKey,
         fetch,
         defaultHeaders: { "User-Agent": "mine/1", Authorization: "Bearer token" },
@@ -75,7 +81,7 @@ describe("requests to the API", () => {
 
   test("resolve a root-relative URL against the base URL's origin, not its path", async () => {
     const { fetch, seen } = mockFetch(json({}));
-    const client = transport({ baseUrl: "https://api.example/api/v1", fetch });
+    const client = transport({ baseUrl: "https://api.example/service", fetch });
     await client.request({ url: "/api/datasets/operations/op_1" });
     assert.equal(seen[0]?.url, "https://api.example/api/datasets/operations/op_1");
   });
@@ -108,7 +114,7 @@ describe("requests to the API", () => {
     test(`send default and provided headers, given ${shape}, to the API and never the key elsewhere`, async () => {
       const { fetch, seen } = mockFetch(json({}), json({}));
       const client = transport({
-        baseUrl: "https://api.example/api/v1",
+        baseUrl: "https://api.example/service",
         apiKey: KEY,
         fetch,
         defaultHeaders: { "x-first-party": "site" },
@@ -145,7 +151,7 @@ describe("refusals", () => {
     const { fetch } = mockFetch(
       problem({ code: "snapshot_not_found", status: 404, trace_id: "trace-404" }),
     );
-    const client = transport({ baseUrl: "https://api.example/api/v1", fetch });
+    const client = transport({ baseUrl: "https://api.example/service", fetch });
     const error = await client.request({ path: "/datasets/spec_1/cv_1" }).catch((e: unknown) => e);
     assert.ok(error instanceof NotFoundError);
     assert.equal(error.code, "snapshot_not_found");
@@ -323,28 +329,6 @@ describe("refusals", () => {
       assert.equal(error.message, `${error.detail} [refusal_without_code]`);
     });
   }
-
-  test("expose a role_incompatible refusal's issues and alternatives", async () => {
-    const issues = [{ pointer: "/input/parts/0", axis: "recipient", code: "role_incompatible" }];
-    const alternatives = [{ ref: "country/KEN", label: "Kenya" }];
-    const { fetch } = mockFetch(
-      problem({
-        code: "role_incompatible",
-        status: 422,
-        issues: [...issues, 3],
-        alternatives: [...alternatives, { ref: "country/UGA" }],
-      }),
-      problem({ code: "role_incompatible", status: 422 }),
-    );
-    const t = transport({ fetch });
-    const error = await t.request({ path: "/x" }).catch((e: unknown) => e);
-    assert.ok(error instanceof InvalidRequestError);
-    assert.deepEqual(error.issues, issues);
-    assert.deepEqual(error.alternatives, alternatives);
-    const bare = await t.request({ path: "/x" }).catch((e: unknown) => e);
-    assert.ok(bare instanceof InvalidRequestError);
-    assert.deepEqual([bare.issues, bare.alternatives], [[], []]);
-  });
 
   for (const [code, status] of Object.entries(PROXY_CODE_STATUSES)) {
     test(`map the proxy's ${code} problem document by its status ${status}`, async () => {
@@ -821,27 +805,6 @@ const stalledBody = (_request: unknown, init: RequestInit): Response => {
   return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
 };
 
-/** A 200 whose body sends `chunks` one-byte chunks 10 ms apart and then ends. An abort errors
- *  the body, as a real fetch's does. */
-const trickle =
-  (chunks: number) =>
-  (_request: unknown, init: RequestInit): Response => {
-    let sent = 0;
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        init.signal?.addEventListener("abort", () => {
-          controller.error(init.signal?.reason);
-        });
-      },
-      async pull(controller) {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        if (sent >= chunks) controller.close();
-        else controller.enqueue(new Uint8Array([sent++ % 256]));
-      },
-    });
-    return new Response(body, { status: 200 });
-  };
-
 describe("timeouts", () => {
   test("bounds a stalled header provider by the whole-call deadline", async () => {
     const { fetch, seen } = mockFetch(json({ ok: true }));
@@ -851,7 +814,7 @@ describe("timeouts", () => {
       headerProvider: () => new Promise<HeadersInit>(() => undefined),
     });
     const error = await client
-      .request({ path: "/x", deadline: client.deadlineAfter(20) })
+      .request({ path: "/x", deadline: client.callDeadline(20) })
       .catch((value: unknown) => value);
     assert.ok(error instanceof DfoTimeoutError);
     assert.equal(error.code, "deadline_exceeded");
@@ -866,7 +829,7 @@ describe("timeouts", () => {
       apiKey: () => new Promise<string>(() => undefined),
     });
     const error = await client
-      .request({ path: "/x", deadline: client.deadlineAfter(20) })
+      .request({ path: "/x", deadline: client.callDeadline(20) })
       .catch((value: unknown) => value);
     assert.ok(error instanceof DfoTimeoutError);
     assert.equal(error.code, "deadline_exceeded");
@@ -880,20 +843,20 @@ describe("timeouts", () => {
     });
     const { fetch, seen } = mockFetch(() =>
       Object.defineProperty(new Response(new Uint8Array([80, 65, 82, 49])), "url", {
-        value: "https://api.example/api/v1/datasets/files/artifact",
+        value: "https://api.example/service/datasets/files/artifact",
       }),
     );
     const client = transport({
-      baseUrl: "https://api.example/api/v1",
+      baseUrl: "https://api.example/service",
       fetch,
       attemptTimeout: 60_000,
       apiKey: () => key,
     });
-    const url = new URL("https://api.example/api/v1/datasets/files/artifact");
+    const url = new URL("https://api.example/service/datasets/files/artifact");
     const controller = new AbortController();
     const reason = { mine: true };
     const cancelled = client.fetchSigned(url, { follow: true, signal: controller.signal });
-    const deadline = client.fetchSigned(url, { follow: true, deadline: client.deadlineAfter(20) });
+    const deadline = client.fetchSigned(url, { follow: true, deadline: client.callDeadline(20) });
 
     controller.abort(reason);
     await assert.rejects(cancelled, (error: unknown) => error === reason);
@@ -924,7 +887,7 @@ describe("timeouts", () => {
       apiKey: () => (calls++ === 0 ? "dfo_k_old" : refresh),
     });
     const error = await client
-      .request({ path: "/x", deadline: client.deadlineAfter(20) })
+      .request({ path: "/x", deadline: client.callDeadline(20) })
       .catch((value: unknown) => value);
     assert.ok(error instanceof DfoTimeoutError);
     assert.equal(error.code, "deadline_exceeded");
@@ -947,7 +910,7 @@ describe("timeouts", () => {
     const { fetch, seen } = mockFetch(answerAfter(1_000));
     const client = transport({ fetch, attemptTimeout: 60_000 });
     const error = await client
-      .request({ path: "/x", deadline: client.deadlineAfter(20) })
+      .request({ path: "/x", deadline: client.callDeadline(20) })
       .catch((e: unknown) => e);
     assert.ok(error instanceof DfoTimeoutError);
     assert.equal(error.code, "deadline_exceeded");
@@ -958,7 +921,7 @@ describe("timeouts", () => {
     const { fetch } = mockFetch(stalledBody);
     const client = transport({ fetch, attemptTimeout: 60_000 });
     const error = await client
-      .request({ path: "/x", deadline: client.deadlineAfter(20) })
+      .request({ path: "/x", deadline: client.callDeadline(20) })
       .catch((e: unknown) => e);
     assert.ok(error instanceof DfoTimeoutError);
     assert.equal(error.code, "deadline_exceeded");
@@ -999,86 +962,6 @@ describe("timeouts", () => {
       },
     );
     assert.deepEqual(data, new Uint8Array([0, 1, 2, 3, 4, 5]));
-  });
-
-  test("read a files route's 200 body past the attempt timeout while bytes keep arriving", async () => {
-    // Six chunks 10 ms apart: 60 ms in all, past the 30 ms attempt timeout, never 20 ms without
-    // a byte.
-    const { fetch, seen } = mockFetch(trickle(6));
-    const located = await transport({ fetch, attemptTimeout: 30, maxRetries: 0 }).locate({
-      path: "/datasets/s/v/files/d",
-      bodyStall: 20,
-    });
-    assert.deepEqual(located.data, new Uint8Array([0, 1, 2, 3, 4, 5]));
-    assert.equal(seen.length, 1);
-  });
-
-  test("fail a files route's 200 body that sends no byte for its stall bound as a retryable network_error", async () => {
-    const { fetch } = mockFetch(stalledBody);
-    const error = await transport({ fetch, attemptTimeout: 60_000, maxRetries: 0 })
-      .locate({ path: "/datasets/s/v/files/d", bodyStall: 20 })
-      .catch((e: unknown) => e);
-    assert.ok(error instanceof NetworkError);
-    assert.equal(error.code, "network_error");
-    assert.equal(error.retryable, true);
-    assert.match(error.message, /sent no byte for 0\.02 s/);
-  });
-
-  // A hundred chunks take a second, so an unbounded read ends and fails the assertion.
-  test("end a files route's 200 body that keeps trickling at the call's deadline", async () => {
-    const { fetch } = mockFetch(trickle(100));
-    const client = transport({ fetch, attemptTimeout: 60_000, maxRetries: 0 });
-    const error = await client
-      .locate({
-        path: "/datasets/s/v/files/d",
-        bodyStall: 1_000,
-        deadline: client.deadlineAfter(30),
-      })
-      .catch((e: unknown) => e);
-    assert.ok(error instanceof DfoTimeoutError);
-    assert.equal(error.code, "deadline_exceeded");
-  });
-
-  test("end a files route's 200 body that keeps trickling at a call's own attemptTimeout", async () => {
-    // A build read done at its deadline downloads with no deadline, one attempt of this bound.
-    const { fetch } = mockFetch(trickle(100));
-    const error = await transport({ fetch, attemptTimeout: 60_000, maxRetries: 0 })
-      .locate({
-        path: "/datasets/s/v/files/d",
-        bodyStall: 1_000,
-        deadline: Infinity,
-        attemptTimeout: 30,
-        maxRetries: 0,
-      })
-      .catch((e: unknown) => e);
-    assert.ok(error instanceof DfoTimeoutError);
-    assert.equal(error.code, "deadline_exceeded");
-  });
-
-  test("cancel a files route's 200 body that arrives after the call's deadline", async () => {
-    let cancelled = false;
-    // The fetch ignores its signal and answers once the deadline has passed.
-    const late = async (): Promise<Response> => {
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      const body = new ReadableStream<Uint8Array>({
-        cancel() {
-          cancelled = true;
-        },
-      });
-      return new Response(body, { status: 200 });
-    };
-    const { fetch } = mockFetch(late);
-    const client = transport({ fetch, attemptTimeout: 60_000, maxRetries: 0 });
-    const error = await client
-      .locate({
-        path: "/datasets/s/v/files/d",
-        bodyStall: 1_000,
-        deadline: client.deadlineAfter(20),
-      })
-      .catch((e: unknown) => e);
-    assert.ok(error instanceof DfoTimeoutError);
-    assert.equal(error.code, "deadline_exceeded");
-    assert.equal(cancelled, true);
   });
 
   for (const [name, options] of [
@@ -1127,7 +1010,7 @@ describe("timeouts", () => {
       const client = transport({ fetch, attemptTimeout: timeout });
       const response = await client.request({
         path: "/x",
-        deadline: client.deadlineAfter(timeout),
+        deadline: client.callDeadline(timeout),
       });
       assert.deepEqual(response.body, { ok: true });
     });
@@ -1143,49 +1026,26 @@ describe("timeouts", () => {
 });
 
 describe("downloads", () => {
-  type Exchange = {
-    request: { method: string; path?: string; origin_path?: string; url?: string; json?: unknown };
-    response: { status: number; headers?: Record<string, string>; json?: unknown };
-  };
-  type Scenario = { origin: { base_url: string }; exchanges: Exchange[] };
+  const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
 
-  test("replay a recorded build and download: the signed URL is fetched bare", async () => {
-    const scenario = await contractJson<Scenario>("scenarios/fetch-spec-known-sentence.json");
-    const [mint, files, signed] = scenario.exchanges;
-    assert.ok(mint && files && signed);
+  test("ask the files route with the key and fetch the signed URL bare", async () => {
     const bytes = new Uint8Array([80, 65, 82, 49]);
     const { fetch, seen } = mockFetch(
-      json(mint.response.json),
-      () =>
-        new Response(null, {
-          status: files.response.status,
-          headers: files.response.headers ?? {},
-        }),
-      () => new Response(bytes, { status: signed.response.status }),
+      () => new Response(null, { status: 302, headers: { location: SIGNED } }),
+      () => new Response(bytes),
     );
-    const client = transport({ baseUrl: scenario.origin.base_url, apiKey: KEY, fetch });
-
-    const built = await client.request({ path: mint.request.path!, json: mint.request.json });
-    const manifest = built.body as { artifacts: { url: string }[] };
-    assert.equal(manifest.artifacts[0]?.url, files.request.origin_path);
-    const located = await client.locate({ url: manifest.artifacts[0]!.url });
+    const client = transport({ apiKey: KEY, fetch });
+    const located = await client.locate({ url: "/service/datasets/d/versions/v/rows" });
     assert.ok(located.signed);
     assert.deepEqual(await client.fetchSigned(located.signed), bytes);
-
-    const origin = new URL(scenario.origin.base_url).origin;
     assert.deepEqual(
       seen.map((request) => request.url),
-      [
-        `${scenario.origin.base_url}${mint.request.path!}`,
-        `${origin}${files.request.origin_path!}`,
-        signed.request.url,
-      ],
+      ["https://api.example/service/datasets/d/versions/v/rows", SIGNED],
     );
-    assert.equal(seen[1]?.headers.get("authorization"), `Bearer ${KEY}`);
-    assert.deepEqual([...(seen[2]?.headers ?? [])], []);
+    assert.equal(seen[0]?.headers.get("authorization"), `Bearer ${KEY}`);
+    assert.deepEqual([...(seen[1]?.headers ?? [])], []);
   });
 
-  const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
   const redirect = (location: string, url?: string) => () => {
     const response = new Response(null, { status: 302, headers: { location } });
     if (url !== undefined) Object.defineProperty(response, "url", { value: url });
@@ -1228,7 +1088,7 @@ describe("downloads", () => {
   for (const [name, route, signedUrl, code] of rows) {
     test(`read ${name}`, async () => {
       const { fetch } = mockFetch(route);
-      const client = transport({ baseUrl: "https://api.example/api/v1", fetch });
+      const client = transport({ baseUrl: "https://api.example/service", fetch });
       const located = client.locate({ url: "/api/datasets/files/d" });
       if (code === undefined) {
         assert.equal((await located).signed?.href, signedUrl);
@@ -1241,7 +1101,7 @@ describe("downloads", () => {
   test("redact the key a redirect's host quotes, whatever its case", async () => {
     // The URL parser lowercases a host, so the origin quoted holds the key in lower case.
     const { fetch } = mockFetch(redirect(`https://${KEY}.elsewhere.example/object`));
-    const client = transport({ baseUrl: "https://api.example/api/v1", apiKey: KEY, fetch });
+    const client = transport({ baseUrl: "https://api.example/service", apiKey: KEY, fetch });
     await assert.rejects(client.locate({ url: "/api/datasets/files/d" }), (error) => {
       assert.ok(error instanceof Error);
       assert.equal(error.name, "ContractError");
@@ -1295,7 +1155,7 @@ describe("downloads", () => {
       const { fetch } = mockFetch(() =>
         Object.defineProperty(new Response("PAR1", { status: 200 }), "url", { value: ended }),
       );
-      const client = transport({ baseUrl: "https://api.example/api/v1", fetch });
+      const client = transport({ baseUrl: "https://api.example/service", fetch });
       const fetched = client.fetchSigned(new URL("https://api.example/api/datasets/files/d"), {
         follow: true,
       });
@@ -1323,7 +1183,7 @@ describe("downloads", () => {
       );
       const { sleep, waits } = recordingSleep();
       const client = transport({
-        baseUrl: "https://api.example/api/v1",
+        baseUrl: "https://api.example/service",
         apiKey: KEY,
         fetch,
         sleep,
@@ -1387,7 +1247,7 @@ describe("downloads", () => {
         () => new Response("PAR1", { headers: { "x-dfo-warning": `file fetch ${name}` } }),
       );
       const client = transport({
-        baseUrl: "https://api.example/api/v1",
+        baseUrl: "https://api.example/service",
         apiKey: KEY,
         fetch,
         onWarning: (warning) => warnings.push(warning),
@@ -1561,23 +1421,23 @@ describe("base URLs", () => {
     "javascript:alert(1)",
     "data:text/plain,x",
     "file:///etc/passwd",
-    "ftp://api.example/api",
-    "https://alice:s3cret@api.example/api",
-    "https://api.example/api?x=1",
-    "https://api.example/api#top",
-    "https:// spaces/api",
-    "https://api.example/api ",
-    "https://api.example/v1/../api",
-    "https://api.example/v1/..%2fapi",
-    "https://api.example/v1/.%5Capi",
-    "http://127.1/api",
-    "http://0x7f.1:8080/api",
-    "http://2130706433/api",
-    "https://127.1/api",
-    "https://0x7f.1/api",
-    "https://2130706433:8443/api",
-    "https://127.000.0.1/api",
-    "http:\\\\0177.0.0.1\\api",
+    "ftp://api.example/dfo",
+    "https://alice:s3cret@api.example/dfo",
+    "https://api.example/dfo?x=1",
+    "https://api.example/dfo#top",
+    "https:// spaces/dfo",
+    "https://api.example/dfo ",
+    "https://api.example/v1/../dfo",
+    "https://api.example/v1/..%2fdfo",
+    "https://api.example/v1/.%5Cdfo",
+    "http://127.1/dfo",
+    "http://0x7f.1:8080/dfo",
+    "http://2130706433/dfo",
+    "https://127.1/dfo",
+    "https://0x7f.1/dfo",
+    "https://2130706433:8443/dfo",
+    "https://127.000.0.1/dfo",
+    "http:\\\\0177.0.0.1\\dfo",
   ]) {
     test(`refuse ${JSON.stringify(baseUrl)} without quoting it`, () => {
       assert.throws(
@@ -1593,11 +1453,11 @@ describe("base URLs", () => {
   // In a page, a scheme-relative base URL resolves against the page, and its authority is read
   // as written, as an absolute one's is.
   for (const [baseUrl, valid] of [
-    ["//api.example:8443/api", true],
-    ["//api.example:0/api", false],
-    ["//api.example:/api", false],
-    ["//api.example:65536/api", false],
-    ["//127.1/api", false],
+    ["//api.example:8443/dfo", true],
+    ["//api.example:0/dfo", false],
+    ["//api.example:/dfo", false],
+    ["//api.example:65536/dfo", false],
+    ["//127.1/dfo", false],
   ] as const) {
     test(`${valid ? "accept" : "refuse"} ${baseUrl} in a page`, () => {
       const global = globalThis as Record<string, unknown>;
@@ -1695,7 +1555,7 @@ describe("base URLs", () => {
     ["/api/\u001b[2J", null],
   ] as const) {
     test(`name ${JSON.stringify(reference)} as ${String(named)} for a file URL and a docs URL`, async () => {
-      const client = transport({ baseUrl: "https://api.example/api", apiKey: false });
+      const client = transport({ baseUrl: "https://api.example/dfo", apiKey: false });
       if (named === null) {
         assert.throws(() => client.originUrl(reference), {
           name: "ContractError",
@@ -1705,7 +1565,7 @@ describe("base URLs", () => {
         assert.equal(client.originUrl(reference).href, named);
       }
       const { fetch } = mockFetch(problem({ code: "x", status: 400, type: reference }));
-      const error = await transport({ baseUrl: "https://api.example/api", fetch })
+      const error = await transport({ baseUrl: "https://api.example/dfo", fetch })
         .request({ path: "/x" })
         .catch((value: unknown) => value);
       assert.ok(error instanceof DfoError);
@@ -1714,13 +1574,13 @@ describe("base URLs", () => {
   }
 
   test("name a file URL on a loopback IPv6 origin with its port", () => {
-    const client = transport({ baseUrl: "http://[::1]:8080/api", apiKey: false });
+    const client = transport({ baseUrl: "http://[::1]:8080/dfo", apiKey: false });
     assert.equal(client.originUrl("http://[::1]:8080/x").href, "http://[::1]:8080/x");
     assert.throws(() => client.originUrl("http://[::1]/x"), { code: "contract_violation" });
   });
 
   test("compare an IPv6 host by its compressed form", () => {
-    const client = transport({ baseUrl: "http://[::1]:8080/api", apiKey: false });
+    const client = transport({ baseUrl: "http://[::1]:8080/dfo", apiKey: false });
     assert.equal(client.originUrl("http://[0:0::1]:8080/x").href, "http://[::1]:8080/x");
     assert.equal(
       client.originUrl("http://[0000:0:0:0:0:0:0:1]:8080/x").href,
@@ -1732,7 +1592,7 @@ describe("base URLs", () => {
 
   test("compare a host as ASCII lower case, with no Unicode case or IDNA mapping", () => {
     // U+212A KELVIN SIGN lower-cases to ASCII k.
-    const client = transport({ baseUrl: "https://kv.example/api", apiKey: false });
+    const client = transport({ baseUrl: "https://kv.example/dfo", apiKey: false });
     assert.equal(client.originUrl("https://KV.example/x").href, "https://kv.example/x");
     assert.throws(() => client.originUrl("https://\u212Av.example/x"), {
       code: "contract_violation",
@@ -1749,8 +1609,8 @@ describe("base URLs", () => {
 
   test("drop every trailing slash of the base path", async () => {
     const { fetch, seen } = mockFetch(json({}));
-    await transport({ baseUrl: "https://api.example/api//", fetch }).request({ path: "/x" });
-    assert.equal(seen[0]?.url, "https://api.example/api/x");
+    await transport({ baseUrl: "https://api.example/dfo//", fetch }).request({ path: "/x" });
+    assert.equal(seen[0]?.url, "https://api.example/dfo/x");
   });
 
   for (const path of [
@@ -1764,7 +1624,7 @@ describe("base URLs", () => {
     test(`refuse the path ${JSON.stringify(path)}, which leaves the base path or holds a control`, async () => {
       const { fetch, seen } = mockFetch();
       await assert.rejects(
-        transport({ baseUrl: "https://api.example/api", fetch }).request({ path }),
+        transport({ baseUrl: "https://api.example/dfo", fetch }).request({ path }),
         {
           name: "InvalidRequestError",
           code: "invalid_argument",
@@ -1775,14 +1635,14 @@ describe("base URLs", () => {
   }
 
   for (const [baseUrl, allowed] of [
-    ["http://api.example/api", false],
-    ["http://localhost:8080/api", true],
-    ["http://dev.localhost/api", true],
-    ["http://127.0.0.2:9/api", true],
-    ["http://[::1]:9/api", true],
-    ["http://localhost./api", true],
-    ["http://127.0.0.1.:9/api", true],
-    ["http://127.0.0.1.example/api", false],
+    ["http://api.example/dfo", false],
+    ["http://localhost:8080/dfo", true],
+    ["http://dev.localhost/dfo", true],
+    ["http://127.0.0.2:9/dfo", true],
+    ["http://[::1]:9/dfo", true],
+    ["http://localhost./dfo", true],
+    ["http://127.0.0.1.:9/dfo", true],
+    ["http://127.0.0.1.example/dfo", false],
   ] as const) {
     test(`${allowed ? "send" : "refuse"} a key over plain http to ${baseUrl}`, async () => {
       const build = () => transport({ baseUrl, apiKey: KEY });
@@ -2077,27 +1937,27 @@ describe("server text", () => {
   for (const [code, answer, message, detail] of [
     [
       "not_found",
-      problem({ code: "not_found", status: 404, detail: noRoute }),
+      problem({ code: "not_found", status: 404, action: "stop", detail: noRoute }),
       `${noRoute} [not_found trace=trace-1]`,
       noRoute,
     ],
     [
       "spec_not_found",
-      problem({ code: "spec_not_found", status: 404, detail: noRoute }),
+      problem({ code: "spec_not_found", status: 404, action: "stop", detail: noRoute }),
       `${noRoute} [spec_not_found trace=trace-1]`,
       noRoute,
     ],
     [
       "refusal_without_code",
-      () => new Response("Not Found", { status: 404 }),
-      "HTTP 404 with no refusal code. POST https://api.example/search/resolve matched no " +
-        "route; check baseUrl [refusal_without_code]",
-      "HTTP 404 with no refusal code.",
+      problem({ code: undefined, status: 404, action: "stop", detail: noRoute }),
+      `HTTP 404 with no refusal code: ${noRoute} POST https://api.example/service/search/resolve matched no route; ` +
+        "check baseUrl [refusal_without_code trace=trace-1]",
+      `HTTP 404 with no refusal code: ${noRoute}`,
     ],
   ] as const) {
     test(`name the request in the message of a 404 ${code} only when it carries no code`, async () => {
       const { fetch } = mockFetch(answer);
-      const error = await transport({ baseUrl: "https://api.example", fetch })
+      const error = await transport({ fetch })
         .request({ path: "/search/resolve", json: {} })
         .catch((value: unknown) => value);
       assert.ok(error instanceof NotFoundError);
@@ -2107,20 +1967,18 @@ describe("server text", () => {
     });
   }
 
-  for (const [name, answer, namesV1] of [
-    ["text", () => new Response("Not Found", { status: 404 }), true],
-    ["codeless", json({ detail: "Not Found" }, 404), true],
-    ["v1", problem({ code: "not_found", status: 404, detail: noRoute }), true],
-    ["v2", problem({ code: "not_found", status: 404, action: "stop", detail: noRoute }), false],
+  for (const [name, answer] of [
+    ["text", () => new Response("Not Found", { status: 404 })],
+    ["codeless", json({ detail: "Not Found" }, 404)],
+    ["refused", problem({ code: "not_found", status: 404, detail: noRoute })],
   ] as const) {
-    test(`a ${name} 404 under /v2 ${namesV1 ? "names" : "leaves out"} the v1 setting`, async () => {
+    test(`a ${name} 404 from a server with no /v2 says to check baseUrl`, async () => {
       const { fetch } = mockFetch(() => offContract("a server that does not serve /v2", answer()));
-      const sent = transport({ baseUrl: "https://api.example/v2", dataApi: "v2", fetch });
-      const error = await sent
-        .request({ url: `${sent.v2BaseUrl!.href}/datasets/spec_1` })
+      const error = await transport({ baseUrl: "https://api.example/v2", fetch })
+        .request({ path: "/datasets/spec_1" })
         .catch((value: unknown) => value);
       assert.ok(error instanceof NotFoundError);
-      assert.equal(error.message.includes('dataApi: "v1"'), namesV1);
+      assert.ok(error.message.includes("baseUrl"), error.message);
     });
   }
 });

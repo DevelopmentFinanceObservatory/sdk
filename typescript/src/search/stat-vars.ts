@@ -1,30 +1,27 @@
 /**
  * The StatVars DFO Search serves, read from the server's StatVar table.
  *
- * `GET /graph/variables/table` answers a Parquet file with one row per StatVar: `stat_var`,
- * `name`, `origins`, `datasets` and `sources`. Its key-value metadata holds `built_from`, `gaps`,
- * `origins_served`, `complete`, `sources_held` and `datasets_held`. The weak `ETag`
- * `W/"<digest>"` names the lower-case sha256 hex of the file's bytes before any content
- * encoding, and a request whose `If-None-Match` names the current digest answers 304 with no
- * body. The client keeps the newest table it decoded, keyed by digest, so a call the server
- * answers with that digest decodes nothing, and concurrent calls share one request. The
- * `origin`, `source` and `dataset` filters run on the held table, so a filtered list never
- * disagrees with the whole one.
+ * `GET /v2/graph/node?kind=indicator&format=parquet` redirects to a signed Parquet file with one
+ * row per StatVar: `stat_var`, `name`, `origins`, `datasets` and `sources`. Its key-value metadata
+ * holds `built_from`, `gaps`, `origins_served`, `complete`, `sources_held` and `datasets_held`. The
+ * client keeps the newest table it decoded, keyed by the sha256 of the file's bytes, so a download
+ * of the same bytes decodes nothing, and concurrent calls share one download. The `origin`,
+ * `source` and `dataset` filters run on the held table, so a filtered list never disagrees with
+ * the whole one.
  */
 
 import { parquetRead } from "hyparquet";
 
-import { inBrowser } from "../config/keys.ts";
 import { capped, clientError, DfoError, NotFoundError, serverCode } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
-import { inline } from "../core/text.ts";
-import { DIGEST_MISMATCH, DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
-import type { Wait } from "../datasets/operation.ts";
+import { DOWNLOAD_STALL_MS } from "../datasets/fetch.ts";
 import { PARQUET_COMPRESSORS, readParquet } from "../datasets/parquet.ts";
 import type { ColumnType, ParquetFile } from "../datasets/parquet.ts";
+import type { V2Call } from "../datasets/v2.ts";
 import { passedDeadline } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
+import { clippedLine } from "../core/lookup-results.ts";
 import type { StatVarsOptions } from "./lookups.ts";
 
 /** The origin groups a StatVar is served under. */
@@ -37,14 +34,14 @@ export type StatVarFilters = {
   readonly [K in "origin" | "source" | "dataset"]?: StatVarsOptions[K] | undefined;
 };
 
-const TABLE_PATH = "/graph/variables/table";
+/** The route that redirects to the table, under the client's base URL. */
+const TABLE_PATH = "/graph/node?kind=indicator&format=parquet";
 /** The most decoded bytes the table's body may hold. The list of 207,678 StatVars is 5.1 MB. */
 const TABLE_MAX_BYTES = 256 * 2 ** 20;
 
 const ORIGIN_NOT_SERVED = "origin_not_served";
 
 const INSPECT = Symbol.for("nodejs.util.inspect.custom");
-const LINE_MAX = 180;
 
 /** One StatVar DFO Search serves. */
 export class StatVar {
@@ -139,16 +136,6 @@ export class StatVars {
   }
 }
 
-/** `text` on one line of at most `LINE_MAX` characters, counted as code points. */
-function clippedLine(text: string): string {
-  const characters = Array.from(inline(text));
-  if (characters.length <= LINE_MAX) return characters.join("");
-  return `${characters
-    .slice(0, LINE_MAX - 1)
-    .join("")
-    .trimEnd()}…`;
-}
-
 /** A decoded StatVar table: every StatVar it holds and what its metadata says. */
 export type StatVarTable = {
   readonly digest: string;
@@ -186,7 +173,7 @@ export function checkStatVarFilters({
   }
   if (dataset !== undefined && !isRef(dataset)) {
     throw clientError("invalid_argument", {
-      detail: `dataset is ${shown(dataset)}. Pass a Dataset ref that GET /api/graph/sources lists.`,
+      detail: `dataset is ${shown(dataset)}. Pass a Dataset ref such as one of a StatVar's datasets.`,
     });
   }
   return { origin: origin as StatVarOrigin | undefined, source, dataset };
@@ -260,16 +247,13 @@ function checkHeld(
   const near = nearest(ref, held);
   const hint =
     near === undefined
-      ? "GET /api/graph/sources lists the sources and Datasets DFO holds"
+      ? "each StatVar's sources and datasets name the ones DFO holds"
       : `did you mean ${JSON.stringify(near)}?`;
   throw new NotFoundError({
     code: serverCode("node_not_held"),
     detail: `DFO holds no ${filter} ${capped(JSON.stringify(ref))}; ${hint}`,
   });
 }
-
-/** A weak or strong entity tag naming a sha256 hex digest. */
-const DIGEST_TAG = /^(?:W\/)?"([0-9a-f]{64})"$/;
 
 /**
  * Reads the newest StatVar table and holds it, one per client. Calls share one load. A call
@@ -285,21 +269,19 @@ export class StatVarTableReader {
   #loading: Promise<StatVarTable> | undefined;
 
   /**
-   * The newest StatVar table. It is the held one when the server says it is current, and
+   * The newest StatVar table. It is the held one when the download holds the same bytes, and
    * otherwise the table the server sent, decoded.
    *
-   * @throws {ContractError} The route answered other than a 200 or a 304, a 200 with no `ETag`
-   *   naming a sha256 hex digest, or a 304 to a request that named no table (`unexpected_response`).
+   * @throws {ContractError} The route answered no redirect to a signed download
+   *   (`unexpected_response`).
    * @throws {ContractError} The bytes are not a Parquet table of the contract's columns and
    *   metadata (`contract_violation`).
    * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
    *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
-   * @throws {DfoTimeoutError} The load ran past the client's own timeout, so it holds no table
-   *   (`deadline_exceeded`).
-   * @throws {ServerError} The bytes did not hash to their `ETag`'s digest on two downloads
-   *   (`digest_mismatch`).
+   * @throws {DfoTimeoutError} The download ran past the client's own timeout, so the load holds no
+   *   table (`deadline_exceeded`).
    */
-  read(transport: Transport, wait: Wait): Promise<StatVarTable> {
+  read(transport: Transport, wait: V2Call): Promise<StatVarTable> {
     // A call that is already out of time starts and joins no load.
     wait.signal?.throwIfAborted();
     if (wait.deadline <= transport.now()) return Promise.reject(timedOut());
@@ -318,74 +300,11 @@ export class StatVarTableReader {
     return raced(transport, loading, wait);
   }
 
-  /**
-   * The table one load reads, in one request unless the server's answer sends it back. In Node
-   * the request names the held table's digest in `If-None-Match`, so a 304 returns the held
-   * table. A browser revalidates through its own HTTP cache, and a header set by hand would
-   * skip that cache, so a browser request names none. In either runtime, every 200's bytes are
-   * hashed, and a 200 whose bytes hash to the held table's digest returns it undecoded. A 304
-   * that names a table the client no longer holds sends the request once more. Bytes that miss
-   * their digest send it once more past the browser's HTTP cache, which may hold them stale.
-   */
-  async #load(transport: Transport, wait: Wait): Promise<StatVarTable> {
-    const graph = transport.graphBaseUrl;
-    if (graph !== null) {
-      const data = await indicatorBytes(transport, graph, wait);
-      const digest = await sha256Hex(data);
-      return this.#held?.digest === digest ? this.#held : decodeStatVarTable(data, digest);
-    }
-    const held = this.#held;
-    let ask = held !== undefined && !inBrowser() ? held.digest : undefined;
-    let mismatched = 0;
-    for (;;) {
-      const response = await transport.requestRaw({
-        path: TABLE_PATH,
-        ...wait,
-        maxBytes: TABLE_MAX_BYTES,
-        bodyStall: DOWNLOAD_STALL_MS,
-        notModified: true,
-        ...(ask === undefined ? {} : { headers: { "if-none-match": `W/"${ask}"` } }),
-        ...(mismatched === 0 || !inBrowser() ? {} : { cache: "reload" as const }),
-      });
-      const { status, headers } = response;
-      const tagged = DIGEST_TAG.exec(headers.get("etag") ?? "")?.[1];
-      if (status === 304) {
-        if (held !== undefined && ask !== undefined && tagged === held.digest) return held;
-        if (ask === undefined) {
-          throw clientError("unexpected_response", {
-            status,
-            detail: `${TABLE_PATH} answered 304 to a request that names no table the client holds.`,
-          });
-        }
-        // The server matched a table the client no longer holds, so it asks for the bytes.
-        ask = undefined;
-        continue;
-      }
-      if (status !== 200 || tagged === undefined) {
-        throw clientError("unexpected_response", {
-          status,
-          detail:
-            status === 200
-              ? `${TABLE_PATH} answered with no ETag naming the table's sha256 digest.`
-              : `${TABLE_PATH} answered HTTP ${status}, not a 200 or a 304.`,
-        });
-      }
-      const found = await sha256Hex(response.body);
-      // A timer fires only between tasks, so a load past its deadline holds nothing.
-      checkStatVarDeadline(transport, wait.deadline);
-      if (found === tagged) {
-        if (held?.digest === found) return held;
-        const decoded = await decodeStatVarTable(response.body, found);
-        checkStatVarDeadline(transport, wait.deadline);
-        return decoded;
-      }
-      mismatched += 1;
-      if (mismatched > 1) {
-        throw clientError(DIGEST_MISMATCH, {
-          detail: `The StatVar table hashes to ${found}, not the ${tagged} its ETag names.`,
-        });
-      }
-    }
+  /** The table one download holds: the held one, undecoded, when its bytes hash to its digest. */
+  async #load(transport: Transport, call: V2Call): Promise<StatVarTable> {
+    const data = await indicatorBytes(transport, call);
+    const digest = await sha256Hex(data);
+    return this.#held?.digest === digest ? this.#held : decodeStatVarTable(data, digest);
   }
 }
 
@@ -393,10 +312,9 @@ export class StatVarTableReader {
  *  URL, once, within the wait's deadline. */
 async function indicatorBytes(
   transport: Transport,
-  graph: URL,
-  wait: Wait,
+  wait: V2Call,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const url = `${graph.href.replace(/\/$/, "")}/graph/node?kind=indicator&format=parquet`;
+  const url = `${transport.baseUrl.href}${TABLE_PATH}`;
   let failure: DfoError | undefined;
   for (let round = 0; round < 2; round += 1) {
     const file = await transport.locate({ url, ...wait, maxBytes: TABLE_MAX_BYTES });
@@ -407,7 +325,7 @@ async function indicatorBytes(
     try {
       return await transport.fetchSigned(file.signed, {
         ...wait,
-        attemptTimeout: wait.attemptTimeout ?? Infinity,
+        attemptTimeout: Infinity,
         stall: DOWNLOAD_STALL_MS,
         follow: file.follow,
         maxBytes: TABLE_MAX_BYTES,
@@ -425,7 +343,7 @@ async function indicatorBytes(
  * rejects with the signal's reason, and its deadline passing rejects with `deadline_exceeded`.
  * Either leaves `loading` running for the calls that share it.
  */
-async function raced<T>(transport: Transport, loading: Promise<T>, wait: Wait): Promise<T> {
+async function raced<T>(transport: Transport, loading: Promise<T>, wait: V2Call): Promise<T> {
   const { signal, deadline } = wait;
   signal?.throwIfAborted();
   if (signal === undefined && deadline === Infinity) return loading;

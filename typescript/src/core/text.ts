@@ -40,6 +40,10 @@ const LINE_BREAK = /[\n\u2028\u2029]/g;
  *  from the server can neither steer a terminal nor start a line that reads as the client's. */
 export const inline = (text: string): string => printable(text).replace(LINE_BREAK, " ");
 
+/** `1 warning`, `2 warnings`: the count with the noun in its number. */
+export const plural = (count: number, noun: string): string =>
+  `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 /** A pattern that matches `secret` with any run of the characters `printable` strips between
  *  its characters, so text whose every match is replaced holds no `secret` once `printable`
  *  has run on it either. Tab and line feed are visible whitespace that `printable` keeps, so a

@@ -32,14 +32,14 @@ import type { Transport } from "../http/transport.ts";
 const DATASETS_V2_PATH = "/datasets";
 /** The roles a definition can leave open. */
 const PARTIES = ["provider", "recipient"];
-/** The `/v2` facet axis each `/api/v1` axis names. */
+/** The `/v2` facet axis each axis key names. Any other key is sent as given. */
 const V2_FACETS = new Map([["measurementMethod", "measurement_method"]]);
 const V2_ROLES = new Map([
   ["origin", "provider"],
   ["destination", "recipient"],
 ]);
 
-/** The `/v2` role a `/api/v1` role key names. Any other key stays as given. */
+/** The `/v2` role a role key of a search or an edit names. Any other key is sent as given. */
 export const v2Role = (role: string): string => V2_ROLES.get(role) ?? role;
 
 /** What `client.edit` changes in a dataset, and how it is sent. */
@@ -78,7 +78,7 @@ export type Change = {
 
 /**
  * The change a fetch's options ask for, or null when they ask for none. `{}` as `entities` or
- * `facets` asks for none. `entities` holds dcids, as `withEntityDcids` reads them.
+ * `facets` asks for none.
  *
  * @throws {InvalidRequestError} An option breaks its rule, `entities` names one role by two keys,
  *   or `partyTotals` is not a boolean (`invalid_argument`).
@@ -110,7 +110,7 @@ export function changeOf(
       dropped.push(role);
       continue;
     }
-    const dcids = dcidsOf(given);
+    const dcids = dcidsOf(given, `entities.${key}`);
     if (dcids === undefined) {
       throw invalid(
         `entities.${key} is not a list of dcids; bind the role to a list such as ` +
@@ -137,10 +137,10 @@ export function changeOf(
 }
 
 /**
- * The id of each dataset with `change` applied, each id once, in order.
+ * The id of each dataset with `change` applied, in order. Two datasets the change makes one share
+ * an id.
  *
- * @throws {InvalidRequestError} A malformed id, or no v2 base URL (`invalid_argument`); no
- *   request is sent.
+ * @throws {InvalidRequestError} A malformed id (`invalid_argument`); no request is sent.
  * @throws {DfoError} The server refused an edit, or `partyTotals: false` asks for what a dataset
  *   of one variable cannot leave out. The message names the dataset.
  * @throws {ContractError} A response the contract does not give.
@@ -152,28 +152,23 @@ export async function editedDatasets(
   call: V2Call,
 ): Promise<`spec_${string}`[]> {
   for (const dataset of datasets) checkIds(dataset, undefined);
-  const base = transport.v2BaseUrl;
-  if (base === null) {
-    throw invalid('An edit of a dataset needs a client built with dataApi: "v2".');
-  }
-  const edited = new Set<`spec_${string}`>();
+  const edited: `spec_${string}`[] = [];
   for (const dataset of datasets) {
     try {
-      const edit = await editOf(transport, base, dataset, change, call);
-      edited.add(await storedEdit(transport, base, edit, call));
+      const edit = await editOf(transport, dataset, change, call);
+      edited.push(await storedEdit(transport, edit, call));
     } catch (error) {
       throw error instanceof DfoError
         ? withHint(error, `The edit was of ${dataset}.`, { cause: error })
         : error;
     }
   }
-  return [...edited];
+  return edited;
 }
 
 /** The body of `change` as an edit of `dataset`. */
 async function editOf(
   transport: Transport,
-  base: URL,
   dataset: string,
   { members, roles, dropped }: Change,
   call: V2Call,
@@ -185,7 +180,7 @@ async function editOf(
   const withoutTotals = members["party_totals"] === "left_out";
   let opened: string[] | null = null;
   if (parties.length > 0 || withoutTotals) {
-    const sent = await datasetObject(transport, base, dataset, call);
+    const sent = await datasetObject(transport, dataset, call);
     const body = objectOf(sent);
     const definition = body["definition"];
     if (!isRecord(definition)) {
@@ -207,7 +202,7 @@ async function editOf(
         if (parties.includes(role) || (named.includes(role) && !dropped.includes(role))) continue;
         const taken = oneVariable
           ? columns.includes(role)
-          : await takes(transport, base, dataset, role, call);
+          : await takes(transport, dataset, role, call);
         if (taken) parties.push(role);
       }
     }
@@ -243,12 +238,11 @@ function columnsOf(body: Readonly<Record<string, unknown>>): unknown[] {
  *  a build of it with one open is refused. */
 async function takes(
   transport: Transport,
-  base: URL,
   dataset: string,
   role: string,
   call: V2Call,
 ): Promise<boolean> {
-  const url = new URL(`${base.href}${DATASETS_V2_PATH}/${dataset}/options`);
+  const url = new URL(`${transport.baseUrl.href}${DATASETS_V2_PATH}/${dataset}/options`);
   url.search = new URLSearchParams({ axis: role, page_size: "1" }).toString();
   try {
     await send(transport, "GET", url, call);
@@ -268,11 +262,10 @@ async function takes(
  */
 export async function storedEdit(
   transport: Transport,
-  base: URL,
   edit: Readonly<Record<string, unknown>>,
   call: V2Call,
 ): Promise<`spec_${string}`> {
-  const url = new URL(`${base.href}${DATASETS_V2_PATH}`);
+  const url = new URL(`${transport.baseUrl.href}${DATASETS_V2_PATH}`);
   const sent = await send(transport, "POST", url, call, { json: edit });
   if (sent.response.status !== 200 && sent.response.status !== 201) {
     throw unexpected(sent, "POST");

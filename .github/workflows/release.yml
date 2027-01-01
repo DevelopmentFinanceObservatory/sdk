@@ -21,8 +21,8 @@ permissions:
   contents: read
 
 jobs:
-  # Both clients post `party_totals: false` for the default cut. Production must
-  # accept that key before either client publishes.
+  # Both clients call `/v2` in production, so production must serve what this release
+  # calls before either publishes.
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 15

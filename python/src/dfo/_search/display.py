@@ -9,15 +9,18 @@ escaped.
 import html
 import importlib
 import json
+import os
 import sys
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from typing import Any, Protocol
 
 from dfo._core.text import single_line
 from dfo._core.types import (
+    Alternative,
     Candidate,
     DefinitePart,
+    Departure,
     Gap,
     Notice,
     Option,
@@ -25,8 +28,6 @@ from dfo._core.types import (
     PartSource,
     option_line,
 )
-from dfo._datasets.progress import progress_mode
-from dfo._search.structured import asked_code
 
 _DECLINED_REASONS = {
     "out_of_scope": (
@@ -38,17 +39,17 @@ _DECLINED_REASONS = {
         "to show."
     ),
 }
-# The refusal code of a `/v2` answer to a question about the catalogue.
+# The refusal code of a question about the catalogue.
 _CATALOGUE_QUESTION = "catalogue_question"
 _FETCH_LINE = "  Fetch: answer.fetch()"
 _CATALOGUE = (
     "Search answered with the catalogue: the question asks what DFO holds and names "
     "no indicator.\n"
-    "  Next: dfo.lookup.catalogue() lists what DFO holds, with example questions."
+    "  Next: dfo.lookup.stat_vars() lists the indicators DFO holds."
 )
 _DECLINED_NEXT = (
-    "\n  Next: ask for a figure DFO publishes; dfo.lookup.catalogue() lists "
-    "example questions."
+    "\n  Next: ask for a figure DFO publishes; dfo.lookup.stat_vars() lists "
+    "the indicators DFO holds."
 )
 
 
@@ -84,9 +85,9 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     """How the answered parts differ from the question, as `(code, line)` pairs.
 
     Lists each computation Search did not run, each warning above `info`
-    of the answer and its answered parts and, with `departures`, each departure.
-    Search's sentence already closes with the departures, so the display leaves
-    them out. `info` warnings stay hidden.
+    of the answer and its answered parts and each departure. Search's sentence
+    closes with the departures it words, so without `departures` only those it
+    gives no words are listed. `info` warnings stay hidden.
     """
     found: dict[str, str] = {}
     read = answered(answer.parts, answer.gaps)
@@ -98,9 +99,9 @@ def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
                 f"Not done: {operation.verb} ({_quote(operation.phrase)})",
                 operation.verb,
             )
-        if departures:
-            for departure in part.departures:
-                found.setdefault(departure.text, departure.code)
+        for departure in part.departures:
+            if departures or not departure.text:
+                found.setdefault(_departure_line(departure), departure.code)
         _add_notices(found, part.warnings)
     _add_notices(found, answer.warnings)
     return [(code, line) for line, code in found.items()]
@@ -116,7 +117,7 @@ def answer_text(
     are the series codes its parts are checked against, None for a question in
     words."""
     if answer.kind != "resolution":
-        return declined_text(answer.kind, answer.reason)
+        return declined_text(answer.reason)
     if answer.complete:
         lines = [line for _, line in hints(answer, departures=False)]
         return _text_lines(
@@ -142,20 +143,16 @@ def answer_html(
     return f'<div class="dfo-answer"><p>{html.escape(head)}</p>{body}</div>'
 
 
-def declined_text(kind: str, reason: str | None, /) -> str:
-    """Why Search gave a declined or catalogue answer instead of readings, and
-    the call to make next."""
-    if kind == "catalogue" or reason == _CATALOGUE_QUESTION:
+def declined_text(reason: str | None, /) -> str:
+    """Why Search gave a declined answer instead of readings, and the call to make
+    next."""
+    if reason == _CATALOGUE_QUESTION:
         return _CATALOGUE
-    if kind == "declined":
-        why = _DECLINED_REASONS.get(
-            reason or "",
-            single_line(
-                f"Search declined the question ({reason or 'no reason given'})."
-            ),
-        )
-        return why + _DECLINED_NEXT
-    return single_line(f"Search answered with kind {kind!r}, which holds no readings.")
+    why = _DECLINED_REASONS.get(
+        reason or "",
+        single_line(f"Search declined the question ({reason or 'no reason given'})."),
+    )
+    return why + _DECLINED_NEXT
 
 
 def incomplete_message(
@@ -189,10 +186,33 @@ def search_status(question: str, /) -> Generator[None]:
 
 
 def _notebook_display() -> Any:
-    """IPython's `display`, when progress would show in a notebook."""
-    if progress_mode(None, stream=sys.stderr) != "notebook":
+    """IPython's `display` in a notebook, unless `DFO_PROGRESS=0` silences it."""
+    if os.environ.get("DFO_PROGRESS") == "0" or not _in_notebook():
         return None
     return importlib.import_module("IPython.display").display
+
+
+def _in_notebook() -> bool:
+    """Whether this process runs under an IPython kernel, without importing IPython."""
+    ipython = sys.modules.get("IPython")
+    get_ipython = getattr(ipython, "get_ipython", None)
+    shell = get_ipython() if callable(get_ipython) else None
+    return shell is not None and getattr(shell, "kernel", None) is not None
+
+
+def _departure_line(departure: Departure) -> str:
+    """The line that shows a departure: its text, else what the question asked for and
+    what the reading shows where the server names them, with the code."""
+    if departure.text:
+        return departure.text
+    named = []
+    if departure.asked:
+        named.append(f"asked for {_quote(departure.asked)}")
+    if departure.shown:
+        named.append(f"shows {_quote(departure.shown)}")
+    if not named:
+        return f"Differs: {departure.code}"
+    return f"Differs: {', '.join(named)} ({departure.code})"
 
 
 def _add_notices(found: dict[str, str], notices: Sequence[Notice]) -> None:
@@ -252,40 +272,48 @@ def _incomplete(
     return _text_lines(lines)
 
 
-def followable(row: PartSource, /) -> bool:
-    """Whether `follow` can read a part from `row`: offered, not current and
-    carrying a request."""
-    return row.status == "offered" and not row.current and row.request is not None
+def followable(alternative: Alternative, /) -> bool:
+    """Whether an alternative names a dataset, carries an edit, or carries an
+    ask to follow."""
+    raw = alternative.raw
+    return (
+        isinstance(raw.get("edit"), Mapping)
+        or alternative.dataset is not None
+        or isinstance(raw.get("ask"), Mapping)
+    )
 
 
-def followable_parts(parts: Sequence[Part], /) -> list[int]:
-    """The indices of the parts with a row to follow, which `follow` without
-    `part` picks among."""
+def source_rows(part: Part, /) -> list[tuple[PartSource, Alternative]]:
+    """A part's source rows, each with the `scope` alternative it reads."""
+    by_raw = {id(each.raw): each for each in part.alternatives}
+    return [(row, by_raw[id(row.raw)]) for row in part.sources]
+
+
+def other_sources(part: Part, /) -> list[PartSource]:
+    """The sources `follow` can read a part from in place of its own."""
     return [
-        index
-        for index, part in enumerate(parts)
-        if any(followable(row) for row in part.sources)
+        row
+        for row, alternative in source_rows(part)
+        if row.status == "offered" and not row.current and followable(alternative)
     ]
 
 
 def _follow_lines(answer: AnswerView) -> list[str]:
-    """One line per part with a row to follow: the other sources it offers and
-    the call that follows the first, naming the part when several qualify."""
-    listed = followable_parts(answer.parts)
+    """One line per part with another source to read: their names and the call that
+    follows the first, naming the part when several have one."""
+    offered = [
+        (index, rows)
+        for index, part in enumerate(answer.parts)
+        if (rows := other_sources(part))
+    ]
     lines = []
-    for index in listed:
-        rows = [row for row in answer.parts[index].sources if followable(row)]
+    for index, rows in offered:
+        lead, part = "Other sources", ""
+        if len(offered) > 1:
+            lead += f" for {_quote(answer.parts[index].variable_text)}"
+            part = f", part={_named_part(answer, index)}"
         names = ", ".join(row.label or row.key for row in rows)
-        if len(listed) == 1:
-            lines.append(
-                f"  Other sources: {names} · answer.follow({_quote(rows[0].key)})"
-            )
-            continue
-        part = _named_part(answer, index)
-        lines.append(
-            f"  Other sources for {_quote(answer.parts[index].variable_text)}: {names}"
-            f" · answer.follow({_quote(rows[0].key)}, part={part})"
-        )
+        lines.append(f"  {lead}: {names} · answer.follow({_quote(rows[0].key)}{part})")
     return lines
 
 
@@ -298,10 +326,8 @@ def _named_part(answer: AnswerView, index: int) -> str:
 
 def _asked(parts: Sequence[Part], codes: Sequence[str | None] | None) -> str:
     """What the parts ask for: series codes when each part is checked against one,
-    by the codes the answer carries or else by its restatement, else parts of the
-    question."""
-    checks = codes if codes is not None else [asked_code(part) for part in parts]
-    if parts and all(code is not None for code in checks):
+    else parts of the question."""
+    if codes and all(code is not None for code in codes):
         return _plural(len(parts), "series code")
     return f"{_plural(len(parts), 'part')} of your question"
 
@@ -324,34 +350,7 @@ def _choose_call(answer: AnswerView, gap: Gap, *, several: bool) -> str | None:
     if not gap.options:
         return None
     first = gap.options[0]
-    if isinstance(first, Option):
-        option = _quote(option_line(first))
-        part = _option_key(answer, first, gap)
-    else:
-        option = "0"
-        part = _part_key(answer, gap)
+    option = _quote(option_line(first)) if isinstance(first, Option) else "0"
     if not several:
         return f"answer.choose({option})"
-    return f"answer.choose({option}, part={part})"
-
-
-def _part_key(answer: AnswerView, gap: Gap) -> str:
-    """The gap's part's words when they name it alone, else its index."""
-    return _named_part(answer, gap.part_index)
-
-
-def _option_key(answer: AnswerView, option: Option, gap: Gap) -> str:
-    """The word `option` settles when it names the part alone, else the part's
-    key."""
-    mentions = option.mentions
-    if mentions:
-        mention = mentions[0]
-        elsewhere = any(part.variable_text == mention for part in answer.parts) or any(
-            isinstance(other_option, Option) and mention in other_option.mentions
-            for other in answer.gaps
-            if other.part_index != gap.part_index
-            for other_option in other.options
-        )
-        if not elsewhere:
-            return _quote(mention)
-    return _part_key(answer, gap)
+    return f"answer.choose({option}, part={_named_part(answer, gap.part_index)})"

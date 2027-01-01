@@ -7,11 +7,12 @@ fixtures. `scripts/gen_sync.py` derives `tests/_sync/datasets/test_v2.py` from
 this file, so the sync client passes the same tests.
 """
 
-import hashlib
 import io
 import json
-import re
+import pickle
+import warnings
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -22,55 +23,72 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-import dfo._sync._datasets.fetch as fetch_module
-import dfo._sync._datasets.resolve as resolve_module
 from dfo._core.errors import (
+    ContractError,
     DataWarning,
     DfoError,
     DfoTimeoutError,
     InvalidRequestError,
+    NetworkError,
     NotFoundError,
     PermissionDeniedError,
     RateLimitError,
     ServerError,
     VersionUnavailableError,
 )
-from dfo._core.parse import parse_spec
-from dfo._core.refs import DatasetRef, VersionRefMember
+from dfo._core.refs import (
+    DatasetRef,
+    DerivedRefMember,
+    VersionRefMember,
+    member_version,
+)
 from dfo._core.refusals import error_class as error_class_for
-from dfo._core.types import FormatError, Rendering, Spec
+from dfo._core.types import (
+    Citation,
+    CitationSource,
+    FormatError,
+    Rendering,
+    Spec,
+)
+from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import load
-from dfo._datasets.cache import Cache, sha256_digest
-from dfo._datasets.dataset import Dataset, Provenance
+from dfo._datasets.dataset import (
+    Dataset,
+    PartyTotalsLeftOut,
+    Provenance,
+    _merge_citations,
+)
+from dfo._datasets.progress import BuildProgress
 from dfo._datasets.stored_versions import StoredVersions
 from dfo._datasets.version_facts import facts_manifest
 from dfo._sync._client.client import Client
-from dfo._sync._datasets.cards import Cards
-from dfo._sync._datasets.fetch import Session
-from dfo._sync._datasets.resolve import fetch
 from dfo._sync._datasets.v2 import fetch_version
-from dfo._sync._http.transport import Transport
+from dfo._sync._http.transport import Session, Transport
 from tests._data import CONTRACT
+from tests._datasets import v1_ref
 from tests._fetch_support import (
     BASE,
     ORIGIN,
-    POSTED_ID,
     SIGNED,
     Server,
-    fake_build_dataset,
     json_response,
-    manifest,
     parquet,
-    posted_spec,
     redirect,
 )
 from tests._replies import STRICT_CONTRACT
 from tests._v2_bodies import NEVER_RETRIED, problem_body
+from tests._versions import (
+    DATASET,
+    FILE,
+    SENTENCE,
+    VERSION,
+    VersionServer,
+    dataset_body,
+    facts,
+)
 
 V2 = f"{ORIGIN}/v2"
-DATASET = "spec_0c41acf54a7c0d2e74ef665e261f5cfa"
-OLD_ID = POSTED_ID
-VERSION = "cv_e41f0eed4c2657bedc73118f49f188cd"
+OLD_ID = "spec_774d6c001a6250aa67ca676ab067895e"
 JOB = "job_01JF8Z6Q3R4S5T6V7W8X9Y0ZAB"
 REQUEST_VERSION = f"POST /v2/datasets/{DATASET}/versions"
 MALFORMED = pytest.mark.off_contract(
@@ -79,31 +97,7 @@ MALFORMED = pytest.mark.off_contract(
 VERSIONS = f"{V2}/datasets/{DATASET}/versions"
 VERSION_URL = f"{VERSIONS}/{VERSION}"
 ROWS = f"{VERSION_URL}/data"
-SENTENCE = (
-    "Germany's gross ODA disbursements to Nigeria for basic health care, 2020 to "
-    "2023. Current US dollars · OECD Creditor Reporting System (CRS)."
-)
-
-
-def canonical_parquet() -> bytes:
-    """A canonical frame of four rows: one column per axis, node ids, no label."""
-    table = pa.table(
-        {
-            "time_period": ["2020", "2021", "2022", "2023"],
-            "financingProvider": ["country/DEU"] * 4,
-            "financingRecipient": ["country/NGA"] * 4,
-            "value": [12.5, 14.0, 9.25, 11.0],
-            "unit": ["USDollar"] * 4,
-            "provenance": ["provenance/OECDCreditorReportingSystem"] * 4,
-            "stat_var": ["dcid:Amount_FinancialFlow_Gross_Disbursement"] * 4,
-        }
-    )
-    sink = io.BytesIO()
-    pq.write_table(table, sink)
-    return sink.getvalue()
-
-
-FILE = canonical_parquet()
+KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 
 
 def named_parquet() -> bytes:
@@ -139,8 +133,7 @@ class Timeline:
 
 @pytest.fixture(autouse=True)
 def plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DFO_DATA_API", "DFO_V2_BASE_URL", "DFO_OFFLINE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DFO_OFFLINE", raising=False)
 
 
 def make(
@@ -149,63 +142,14 @@ def make(
     **options: Any,
 ) -> Transport:
     timeline = timeline or Timeline()
-    options.setdefault("api_key", "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe")
+    options.setdefault("api_key", KEY)
     options.setdefault("base_url", BASE)
-    options.setdefault("data_api", "v2")
     return Transport(
         http_transport=httpx2.MockTransport(handler),
         sleep=timeline.sleep,
         clock=timeline.clock,
         **options,
     )
-
-
-def facts(
-    data: bytes = FILE,
-    *,
-    dataset: str = DATASET,
-    severity: str = "info",
-) -> dict[str, Any]:
-    """The facts of `VERSION`, as a build and a stored read answer them. Their
-    warning is at `severity`, and only one above `info` is issued."""
-    parquet_file: dict[str, Any] = {
-        "href": f"/v2/datasets/{dataset}/versions/{VERSION}/data?format=parquet",
-        "bytes": len(data),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "state": "stored",
-    }
-    body: dict[str, Any] = {
-        "id": VERSION,
-        "dataset": {"id": dataset, "href": f"/v2/datasets/{dataset}"},
-        "built_at": "2026-12-12T11:30:00Z",
-        "release": "a" * 64,
-        "sentence": SENTENCE,
-        "rows_sha256": "0" * 64,
-        "coverage": {"places": 1, "from": 2020, "to": 2023, "series": 1, "rows": 4},
-        "series": [],
-        "series_total": 1,
-        "citation": [
-            {
-                "source": "OECD Creditor Reporting System (CRS)",
-                "level": "processed",
-                "licence": "OECD Terms and Conditions",
-                "url": "https://data-explorer.oecd.org/",
-            }
-        ],
-        "warnings": [
-            {
-                "code": "coverage_below_scope",
-                "severity": severity,
-                "detail": "The served coverage falls short of the requested scope.",
-                "dataset": {"id": dataset, "href": f"/v2/datasets/{dataset}"},
-            }
-        ],
-        "files": {"parquet": parquet_file},
-        "cite_as": f"https://developmentfinance.org/v/{VERSION}",
-        "retention": "temporary",
-        "expires_at": "2027-01-11T11:30:00Z",
-    }
-    return body
 
 
 def job(status: str, **members: Any) -> dict[str, Any]:
@@ -270,12 +214,15 @@ def assert_version(data: Dataset, *, pinned: bool | None = False) -> None:
     assert [s.label for s in data.citation.sources] == [
         "OECD Creditor Reporting System (CRS)"
     ]
+    # These facts are of a version built before `cite_text` and `ref` were recorded.
+    (source,) = data.citation.sources
+    assert (data.citation.text, source.ref) == ("", "")
+    assert (source.publisher, source.attribution) == (None, None)
     assert [(w.code, w.severity, w.spec_id) for w in data.warnings] == [
         ("coverage_below_scope", "info", DATASET)
     ]
     assert data.complete
     assert not data.stale
-    assert not data.from_cache
     assert data.fetched_at is not None
 
 
@@ -568,6 +515,177 @@ def test_a_pending_file_is_asked_for_again_after_its_retry_after() -> None:
     assert_version(got)
 
 
+def test_a_download_that_breaks_is_tried_again_through_a_new_signed_url() -> None:
+    timeline = Timeline()
+    fresh = SIGNED + "&again=1"
+    server = Server(
+        json_response(200, facts()),
+        redirect(),
+        httpx2.Response(503),
+        redirect(fresh),
+        parquet(FILE),
+    )
+    with make(server, timeline) as transport:
+        got = fetch_version(transport, DATASET)
+    assert calls(server)[1:] == [
+        f"GET {ROWS}?format=parquet",
+        f"GET {SIGNED}",
+        f"GET {ROWS}?format=parquet",
+        f"GET {fresh}",
+    ]
+    assert len(timeline.sleeps) == 1
+    assert_version(got)
+
+
+def test_a_download_is_tried_as_often_as_the_retries_allow() -> None:
+    replies = [reply for _ in range(2) for reply in (redirect(), httpx2.Response(503))]
+    server = Server(json_response(200, facts()), *replies)
+    with make(server, max_retries=1) as transport:
+        with pytest.raises(ServerError) as caught:
+            fetch_version(transport, DATASET)
+    assert caught.value.code == "download_failed"
+    assert calls(server).count(f"GET {SIGNED}") == 2
+
+
+def test_a_download_and_its_link_request_share_the_retries() -> None:
+    busy = problem_response("service_unavailable", {"retry-after": "1"}, retry_after=1)
+    server = Server(
+        json_response(200, facts()), busy, redirect(), httpx2.Response(503), busy
+    )
+    with make(server, max_retries=2) as transport:
+        with pytest.raises(ServerError):
+            fetch_version(transport, DATASET)
+    assert calls(server).count(f"GET {ROWS}?format=parquet") == 3
+
+
+def test_a_coroutine_a_progress_handler_returns_is_awaited() -> None:
+    progress = {"rows_written": 5, "rows_estimated": None}
+    replies = (
+        json_response(
+            202, job("queued", progress=progress), {"location": f"/v2/jobs/{JOB}"}
+        ),
+        json_response(200, job("succeeded", result=job_result())),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    seen: list[int] = []
+
+    def show(progress: BuildProgress) -> None:
+        seen.append(progress.rows_written)
+
+    with v2_client(Server(*replies)) as client:
+        client.fetch(DATASET, on_progress=show)
+    assert seen == [5, 0]
+
+
+def test_a_fetch_reports_the_progress_of_its_build() -> None:
+    def at(written: int, estimated: int | None) -> dict[str, Any]:
+        return {"rows_written": written, "rows_estimated": estimated}
+
+    server = Server(
+        json_response(
+            202, job("queued", progress=at(0, None)), {"location": f"/v2/jobs/{JOB}"}
+        ),
+        json_response(
+            200,
+            job("running", progress=at(500, 900)),
+            {"preference-applied": "wait=5"},
+        ),
+        json_response(
+            200,
+            job("succeeded", progress=at(900, 900), result=job_result()),
+            {"preference-applied": "wait=5"},
+        ),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    seen: list[BuildProgress] = []
+    with v2_client(server) as client:
+        client.fetch(DATASET, on_progress=seen.append)
+    assert seen == [
+        BuildProgress(DATASET, 0, None),
+        BuildProgress(DATASET, 500, 900),
+        BuildProgress(DATASET, 900, 900),
+    ]
+    # A request held for a minute would report nothing for that minute.
+    assert {r.headers.get("prefer") for r in server.requests[:3]} == {"wait=5"}
+
+
+def test_the_stored_latest_is_read_without_a_build_and_says_if_it_is_stale() -> None:
+    body = dataset_body(DATASET, VERSION)
+    body["latest_version"]["stale"] = True
+    server = Server(
+        json_response(200, body), json_response(200, facts()), redirect(), parquet(FILE)
+    )
+    with v2_client(server) as client:
+        data = client.fetch(DATASET, latest="stored")
+    assert calls(server)[:2] == [f"GET {V2}/datasets/{DATASET}", f"GET {VERSION_URL}"]
+    assert data.stale
+    assert "  Stale: " in repr(data)
+    assert load(data.to_bytes()).stale
+
+
+def test_a_dataset_with_no_stored_version_is_built() -> None:
+    server = Server(
+        json_response(200, dataset_body(DATASET, None)),
+        json_response(200, facts()),
+        redirect(),
+        parquet(FILE),
+    )
+    with v2_client(server) as client:
+        data = client.fetch(DATASET, latest="stored")
+    assert calls(server)[1] == f"POST {VERSIONS}"
+    assert_version(data)
+
+
+def test_the_facts_of_a_computed_version_are_kept_through_save_and_load() -> None:
+    inputs = {"in0": "cv_" + "1" * 32}
+    resolved = {
+        "period": "2022",
+        "rule": "half1",
+        "left_out": [{"input": "in0", "label": "Ghana"}],
+        "from": {"step0": "2015"},
+    }
+    totals = [{"id": "World", "label": "World (total)"}]
+    server = Server(
+        json_response(
+            200,
+            facts()
+            | {
+                "inputs": inputs,
+                "resolved_periods": resolved,
+                "party_totals_left_out": totals,
+            },
+        ),
+        redirect(),
+        parquet(FILE),
+    )
+    with v2_client(server) as client:
+        data = client.fetch(DATASET)
+    for each in (data, load(data.to_bytes()), pickle.loads(pickle.dumps(data))):
+        (member,) = each.members
+        assert each.cite_as == member.cite_as == facts()["cite_as"]
+        assert (member.inputs, member.resolved_periods) == (inputs, resolved)
+        assert each.party_totals_left_out == (
+            PartyTotalsLeftOut(
+                spec_id=DATASET,
+                role=None,
+                every_provenance=True,
+                entities=("World",),
+                labels={"World": "World (total)"},
+            ),
+        )
+        assert "  Party totals left out: 1" in repr(each)
+    (recorded,) = json.loads(data.provenance.to_json())["members"]
+    assert (recorded["cite_as"], recorded["inputs"], recorded["resolved_periods"]) == (
+        facts()["cite_as"],
+        inputs,
+        resolved,
+    )
+
+
 def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
     server = Server(
         moved(f"/v2/datasets/{DATASET}/versions", 308),
@@ -586,20 +704,10 @@ def test_a_permanent_redirect_keeps_the_method_and_the_body() -> None:
     assert got.members[0].spec.spec_id == DATASET
 
 
-@pytest.mark.parametrize(
-    "location",
-    [
-        "https://elsewhere.example/object",
-        "/api/v1/files/legacy",
-        "/%61pi/v1/files/legacy",
-    ],
-)
-def test_rows_redirect_to_an_unallowed_route_requests_nothing(
-    location: str,
-) -> None:
+def test_rows_redirect_to_another_host_requests_nothing() -> None:
     server = Server(
         json_response(200, facts()),
-        moved(location, 302),
+        moved("https://elsewhere.example/object", 302),
         parquet(FILE),
     )
     with make(server) as transport:
@@ -654,33 +762,39 @@ def test_a_version_with_no_parquet_written_reads_its_frame() -> None:
     assert_version(data)
 
 
-def test_a_v1_card_of_a_v2_dataset_names_variables_as_its_frame_does() -> None:
-    named = named_parquet()
-    server = Server(
-        json_response(200, facts(named)),
-        redirect(),
-        parquet(named),
-        json_response(400, {"code": "intent_invalid", "detail": "No."}),
-    )
-    with make(server, component_api="v1") as transport:
-        data = fetch_version(transport, DATASET)
-        with pytest.raises(DfoError):
-            Cards(transport).line(data)
-    assert json.loads(server.requests[-1].content)["intent"]["select"] == {
-        "stat_var": "dcid:Amount_FinancialFlow_Gross_Disbursement"
-    }
+@pytest.mark.off_contract(
+    "a redirect status the rows URL does not declare",
+    paths=(f"GET /v2/datasets/{DATASET}/versions/{VERSION}/data",),
+)
+def test_a_rows_url_that_moves_with_another_status_is_unexpected() -> None:
+    server = Server(json_response(200, facts()), moved(SIGNED, 303))
+    with make(server) as transport:
+        with pytest.raises(ContractError) as caught:
+            fetch_version(transport, DATASET)
+    assert (caught.value.code, caught.value.status) == ("unexpected_response", 303)
+    assert len(server.requests) == 2
 
 
-def test_a_v2_mount_under_api_serves_v2_calls() -> None:
-    body = json.loads(json.dumps(facts()).replace("/v2/", "/api/v2/"))
-    server = Server(json_response(200, body), redirect(), parquet(FILE))
-    with make(server, base_url=f"{ORIGIN}/api/v2", data_api=None) as transport:
-        data = fetch_version(transport, DATASET)
-    assert calls(server)[:2] == [
-        url.replace("/v2/", "/api/v2/")
-        for url in (f"POST {VERSIONS}", f"GET {ROWS}?format=parquet")
-    ]
-    assert_version(data)
+@pytest.mark.off_contract(
+    "a file on the API origin, as a local stack serves it",
+    paths=(f"GET /v2/datasets/{DATASET}/versions/{VERSION}/blob",),
+)
+def test_a_relative_rows_location_resolves_against_the_rows_url() -> None:
+    server = Server(json_response(200, facts()), redirect("blob?sig=1"), parquet(FILE))
+    with make(server) as transport:
+        got = fetch_version(transport, DATASET)
+    assert calls(server)[2] == f"GET {VERSION_URL}/blob?sig=1"
+    # The file is on the API's origin, so the fetch carries the key.
+    assert "authorization" in server.requests[2].headers
+    assert_version(got)
+
+
+def test_a_file_that_is_no_parquet_raises() -> None:
+    server = Server(json_response(200, facts(b"PAR1")), redirect(), parquet(b"PAR1"))
+    with make(server) as transport:
+        with pytest.raises(ContractError) as caught:
+            fetch_version(transport, DATASET)
+    assert caught.value.code == "unexpected_response"
 
 
 def test_a_file_that_misses_its_digest_raises() -> None:
@@ -823,14 +937,14 @@ def test_an_expired_version_without_its_rebuild_in_next_raises(
     assert len(server.requests) == 1
 
 
-def test_a_v2_base_url_moves_every_v2_path_under_it() -> None:
+def test_a_base_url_moves_every_path_under_it() -> None:
     base = f"{ORIGIN}/w/T01-run/v2"
     body = facts()
     body["files"]["parquet"]["href"] = (
         f"/w/T01-run/v2/datasets/{DATASET}/versions/{VERSION}/data?format=parquet"
     )
     server = Server(json_response(200, body), redirect(), parquet(FILE))
-    with make(server, v2_base_url=base) as transport:
+    with make(server, base_url=base) as transport:
         fetch_version(transport, DATASET)
     assert calls(server)[:2] == [
         f"POST {base}/datasets/{DATASET}/versions",
@@ -848,95 +962,6 @@ def test_a_facts_warning_names_only_the_dataset_it_is_about() -> None:
     assert [each["spec_id"] for each in warnings] == [DATASET, None, None]
 
 
-def test_one_version_through_v1_and_v2_gives_the_same_dataset() -> None:
-    """The same rows through `/api/v1` with `layout="frame"` and through `/v2`.
-
-    The members differ where the facts carry less than a v1 manifest: the
-    citation has no text, and its sources no node ref and no licence page. A
-    v2 member's spec has no definition; specs compare by id. `fetched_at` is
-    each download's own time.
-    """
-    v1_manifest = manifest(
-        POSTED_ID,
-        VERSION,
-        FILE,
-        layout="frame",
-        party_totals=True,
-        retention={"pinned": False, "held_until": "2027-01-11"},
-        warnings=[
-            {
-                "code": "coverage_below_scope",
-                "severity": "warn",
-                "message": "The served coverage falls short of the requested scope.",
-                "spec_id": POSTED_ID,
-            }
-        ],
-    )
-    v1_manifest["citation"]["sources"][0]["url"] = "https://data-explorer.oecd.org/"
-    v1_server = Server(json_response(200, v1_manifest), redirect(), parquet(FILE))
-    with make(v1_server, data_api=None) as transport:
-        with pytest.warns(DataWarning, match="coverage falls short"):
-            one = fetch(
-                transport,
-                Spec(POSTED_ID, posted_spec()["definition"], SENTENCE),
-                layout="frame",
-                party_totals=True,
-            )
-    v2_server = Server(
-        json_response(200, facts(dataset=POSTED_ID, severity="warn")),
-        redirect(),
-        parquet(FILE),
-    )
-    with make(v2_server) as transport:
-        with pytest.warns(DataWarning, match="coverage falls short"):
-            two = fetch_version(transport, POSTED_ID)
-
-    assert two.to_arrow().equals(one.to_arrow())
-    (v1_member,) = one.members
-    (v2_member,) = two.members
-    for name in (
-        "parts",
-        "spec",
-        "content_version",
-        "sentence",
-        "digest",
-        "rendering",
-        "pinned",
-        "held_until",
-    ):
-        assert getattr(v2_member, name) == getattr(v1_member, name), name
-    for name in (
-        "sentence",
-        "warnings",
-        "departures",
-        "requested_operations",
-        "assumptions",
-        "complete",
-        "missing",
-        "held_until",
-        "pinned",
-        "stale",
-        "from_cache",
-        "question",
-        "freshness",
-        "layout_version",
-        "left_out",
-        "stat_vars_summed",
-        "party_totals_left_out",
-    ):
-        assert getattr(two, name) == getattr(one, name), name
-    (v1_source,) = one.citation.sources
-    (v2_source,) = two.citation.sources
-    assert (v2_source.label, v2_source.licence, v2_source.url) == (
-        v1_source.label,
-        v1_source.licence,
-        v1_source.url,
-    )
-    assert (one.citation.text != "", two.citation.text) == (True, "")
-    assert (v2_source.ref, v2_source.licence_url) == ("", None)
-    assert two.members[0].spec.definition == {}
-
-
 def test_strict_raises_the_facts_first_warning_before_the_download() -> None:
     server = Server(json_response(200, facts(severity="warn")))
     with make(server) as transport:
@@ -946,94 +971,103 @@ def test_strict_raises_the_facts_first_warning_before_the_download() -> None:
     assert len(server.requests) == 1
 
 
-@pytest.mark.parametrize(
-    ("options", "env", "expected"),
-    [
-        ({}, {}, None),
-        ({"data_api": "v1"}, {"DFO_DATA_API": "v2"}, None),
-        ({}, {"DFO_DATA_API": "v2"}, V2),
-        (
-            {"data_api": "v2"},
-            {"DFO_V2_BASE_URL": f"{ORIGIN}/w/x/v2/"},
-            f"{ORIGIN}/w/x/v2",
-        ),
-    ],
-)
-def test_the_data_path_is_v1_unless_chosen(
-    options: dict[str, str],
-    env: dict[str, str],
-    expected: str | None,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    for name, value in env.items():
-        monkeypatch.setenv(name, value)
-    transport = Transport(api_key=False, base_url=BASE, **options)  # type: ignore[arg-type]
-    assert transport.v2_base_url == expected
+def test_a_warning_has_the_clients_key_redacted() -> None:
+    """The body is redacted where it is read, before a warning quotes it."""
+    body = facts(severity="warn")
+    body["warnings"][0]["detail"] = f"echo {KEY[:12]}\u200b{KEY[12:]}"
+    with make(Server(json_response(200, body))) as transport:
+        with pytest.raises(DataWarning) as caught:
+            fetch_version(transport, DATASET, strict=True)
+    assert str(caught.value) == "echo [redacted] [coverage_below_scope]"
+
+
+def test_an_info_warning_stays_quiet() -> None:
+    server = Server(json_response(200, facts()), redirect(), parquet(FILE))
+    with make(server) as transport:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            data = fetch_version(transport, DATASET, strict=True)
+    assert [each.severity for each in data.warnings] == ["info"]
 
 
 @pytest.mark.parametrize(
-    ("options", "code"),
-    [
-        ({"data_api": "v3"}, "invalid_argument"),
-        (
-            {"data_api": "v2", "v2_base_url": "https://elsewhere.example/v2"},
-            "base_url_invalid",
-        ),
-    ],
+    "target",
+    [{"spec_id": DATASET, "definition": {}}, None, "Aid to Kenya", "CJmD6XzG"],
+    ids=["spec-dict", "none", "question", "bare-share-id"],
 )
-def test_a_bad_data_path_option_is_refused(options: dict[str, str], code: str) -> None:
-    with pytest.raises(InvalidRequestError) as caught:
-        Transport(api_key=False, base_url=BASE, **options)  # type: ignore[arg-type]
-    assert caught.value.code == code
-
-
-def _spec() -> Spec:
-    return Spec(
-        parse_spec(posted_spec()).spec_id, posted_spec()["definition"], "A sentence."
-    )
-
-
-@pytest.mark.parametrize("data_api", [None, "v1"])
-def test_a_spec_fetch_still_builds_on_api_v1(
-    data_api: str | None, monkeypatch: pytest.MonkeyPatch
+def test_a_target_that_names_no_data_sends_nothing(
+    target: Any,
 ) -> None:
-    monkeypatch.setattr(fetch_module, "build_dataset", fake_build_dataset)
-    monkeypatch.setattr(resolve_module, "build_dataset", fake_build_dataset)
-    server = Server(json_response(200, manifest(POSTED_ID)), redirect(), parquet())
-    transport = make(server, data_api=data_api)
-    client = Client._over(Session(transport, Cache(None, enabled=False)))
-    with client:
-        client.fetch(_spec())
-    assert calls(server)[0] == f"POST {BASE}/datasets"
-
-
-def test_a_v1_client_refuses_a_dataset_id_without_a_request() -> None:
     server = Server()
-    transport = make(server, data_api=None)
-    client = Client._over(Session(transport, Cache(None, enabled=False)))
-    with client:
+    with v2_client(server) as client:
         with pytest.raises(InvalidRequestError) as caught:
-            client.fetch(DATASET)
+            client.fetch(target)
     assert caught.value.code == "invalid_argument"
     assert server.requests == []
 
 
+SHARE_URL = "https://developmentfinance.org/s/k3Qx8vTa"
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"slot": 0},
+        {"slot": True},
+        {"slot": "2"},
+        {"as_of": "last week"},
+        {"as_of": 20261028},
+        {"window": "latest"},
+        {"entities": {"recipient": ["country/ETH"]}},
+        {"facets": {"unit": None}},
+        {"party_totals": False},
+        {"layout": "long"},
+        {"latest": True},
+        {"strict": "yes"},
+        {"currency": "EUR", "price_basis": "constant", "base_year": 2022},
+    ],
+    ids=str,
+)
+def test_an_option_a_share_does_not_take_is_refused_unsent(
+    options: dict[str, Any],
+) -> None:
+    server = Server()
+    with v2_client(server) as client:
+        with pytest.raises(InvalidRequestError) as caught:
+            client.fetch(SHARE_URL, **options)
+    assert caught.value.code == "invalid_argument"
+    assert server.requests == []
+
+
+@pytest.mark.parametrize("target", ["dataset", "ref", "share", "download"])
+def test_offline_refuses_every_request_before_it_is_sent(
+    target: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("DFO_OFFLINE", "1")
+    server = Server()
+    with v2_client(server) as client:
+        with pytest.raises(NetworkError) as caught:
+            if target == "download":
+                client._session.transport.download(SIGNED)
+            else:
+                version = VersionRefMember(dataset=DATASET, version=VERSION)
+                targets = {"dataset": DATASET, "ref": DatasetRef((version,))}
+                client.fetch(targets.get(target, SHARE_URL))
+    assert caught.value.code == "offline"
+    assert "Signature" not in str(caught.value)
+    assert server.requests == []
+
+
 @pytest.mark.parametrize("as_spec", [False, True])
-def test_a_client_fetches_a_dataset_through_v2_by_default(as_spec: bool) -> None:
+def test_a_client_fetches_a_dataset_by_its_id_or_its_spec(as_spec: bool) -> None:
     server = Server(
         json_response(200, facts()),
         redirect(),
         parquet(FILE),
         json_response(200, facts()),
     )
-    transport = make(server, base_url=ORIGIN, data_api=None)
-    target = (
-        Spec(DATASET, posted_spec()["definition"], "A sentence.")
-        if as_spec
-        else DATASET
-    )
-    client = Client._over(Session(transport, Cache(None, enabled=False)))
-    with client:
+    target = Spec(DATASET, {}, "A sentence.") if as_spec else DATASET
+    with v2_client(server, base_url=ORIGIN) as client:
         got = client.fetch(target)
         assert client.file_url(got.members[0]) == f"{ROWS}?format=parquet"
     assert calls(server) == [
@@ -1047,15 +1081,21 @@ def test_a_client_fetches_a_dataset_through_v2_by_default(as_spec: bool) -> None
 
 @pytest.mark.parametrize(
     "options",
-    [{"layout": "long"}, {"latest": True}, {"progress": False}],
+    [
+        {"layout": "long"},
+        {"latest": True},
+        {"latest": "yes"},
+        {"strict": "yes"},
+        {"slot": 1},
+        {"as_of": "2026-10-28"},
+    ],
+    ids=str,
 )
-def test_a_v2_fetch_of_a_dataset_id_refuses_other_options(
+def test_a_fetch_of_a_dataset_id_refuses_what_it_does_not_take(
     options: dict[str, Any],
 ) -> None:
     server = Server()
-    transport = make(server)
-    client = Client._over(Session(transport, Cache(None, enabled=False)))
-    with client:
+    with v2_client(server) as client:
         with pytest.raises(InvalidRequestError) as caught:
             client.fetch(DATASET, **options)
     assert caught.value.code == "invalid_argument"
@@ -1065,7 +1105,7 @@ def test_a_v2_fetch_of_a_dataset_id_refuses_other_options(
 def v2_client(
     server: Callable[[httpx2.Request], httpx2.Response], **options: Any
 ) -> Client:
-    return Client._over(Session(make(server, **options), Cache(None, enabled=False)))
+    return Client._over(Session(make(server, **options)))
 
 
 def _v2_dataset() -> Dataset:
@@ -1100,6 +1140,156 @@ def test_a_v2_ref_read_from_json_fetches_the_same_version() -> None:
     assert again.sentence == data.sentence
     assert again.members[0].digest == data.members[0].digest
     assert again.citation == data.citation
+
+
+CITE_TEXT = "OECD CRS (2026), via the Development Finance Observatory"
+CITED = {
+    "source": "OECD Creditor Reporting System (CRS)",
+    "ref": "dc/OECDCRS",
+    "level": "processed",
+    "publisher": "OECD",
+    "attribution": "OECD (2026), Creditor Reporting System.",
+    "licence": "OECD Terms and Conditions",
+    "licence_url": "https://www.oecd.org/termsandconditions/",
+    "url": "https://data-explorer.oecd.org/",
+}
+
+
+def _cited() -> Dataset:
+    """A version whose facts state its citation in full."""
+    stated = facts() | {"cite_text": CITE_TEXT, "citation": [CITED]}
+    server = Server(json_response(200, stated), redirect(), parquet(FILE))
+    with make(server) as transport:
+        return fetch_version(transport, DATASET)
+
+
+def test_a_version_keeps_and_shows_the_citation_its_facts_state(
+    tmp_path: Path,
+) -> None:
+    data = _cited()
+    source = CitationSource(
+        ref="dc/OECDCRS",
+        label="OECD Creditor Reporting System (CRS)",
+        licence="OECD Terms and Conditions",
+        licence_url="https://www.oecd.org/termsandconditions/",
+        url="https://data-explorer.oecd.org/",
+        publisher="OECD",
+        attribution="OECD (2026), Creditor Reporting System.",
+    )
+    assert data.citation == data.members[0].citation == Citation(CITE_TEXT, (source,))
+    assert f"  Cite: {CITE_TEXT}\n" in repr(data)
+    attrs = data._attrs()
+    assert attrs["citation"] == CITE_TEXT
+    assert attrs["attributions"] == [source.attribution]
+
+    path = tmp_path / "data.parquet"
+    data.save(path)
+    again = load(path)
+    assert again.citation == data.citation
+    assert again.members == data.members
+    assert Provenance.from_json(data.provenance.to_json()) == data.provenance
+    # The closed sources keep the keys an earlier release reads. TypeScript's
+    # `test/v2.test.ts` holds the same key.
+    metadata = data.to_arrow().schema.metadata
+    (stored,) = json.loads(metadata[b"dfo.citation"])["sources"]
+    assert set(stored) == {"ref", "label", "licence", "licence_url", "url"}
+    stated = [{"publisher": source.publisher, "attribution": source.attribution}]
+    assert json.loads(metadata[b"dfo.attributions"]) == {
+        "citation": stated,
+        "member_citations": [stated],
+    }
+
+
+_BARE = CitationSource("", "CRS", url="u")
+_NEW = CitationSource("dc/CRS", "CRS", url="u", attribution="OECD (2026).")
+
+
+# TypeScript's `test/v2.test.ts` holds the same table.
+@pytest.mark.parametrize(
+    ("first", "second", "merged"),
+    [
+        (
+            Citation("", (replace(_BARE, licence="L"), CitationSource("", "WDI"))),
+            Citation("CRS (2026)", (_NEW,)),
+            Citation(
+                "CRS; WDI; CRS (2026)",
+                (replace(_NEW, licence="L"), CitationSource("", "WDI")),
+            ),
+        ),
+        (
+            Citation("", (_BARE,)),
+            Citation("", (_BARE,)),
+            Citation("", (_BARE,)),
+        ),
+        (
+            Citation("A", (_NEW,)),
+            Citation("B", (replace(_NEW, attribution="OECD (2025)."),)),
+            Citation("A; B", (_NEW, replace(_NEW, attribution="OECD (2025)."))),
+        ),
+        (
+            Citation("", (replace(_BARE, licence="Old"),)),
+            Citation("A", (replace(_NEW, licence="New"),)),
+            Citation(
+                "CRS; A",
+                (replace(_BARE, licence="Old"), replace(_NEW, licence="New")),
+            ),
+        ),
+        (
+            Citation("A", (replace(_NEW, attribution=None, licence="L"),)),
+            Citation("A", (_NEW,)),
+            Citation("A", (replace(_NEW, licence="L"),)),
+        ),
+        (
+            Citation("A", (_NEW,)),
+            Citation("B", (replace(_NEW, ref="dc/CRS2"),)),
+            Citation("A; B", (_NEW, replace(_NEW, ref="dc/CRS2"))),
+        ),
+    ],
+    ids=[
+        "old-and-new",
+        "two-old",
+        "attributions-differ",
+        "licences-differ",
+        "licence-filled",
+        "refs-differ",
+    ],
+)
+def test_a_joined_citation_keeps_what_every_version_states(
+    first: Citation, second: Citation, merged: Citation
+) -> None:
+    assert _merge_citations([first, second]) == merged
+    data = replace(_v2_dataset(), citation=merged)
+    labels = "; ".join(dict.fromkeys(source.label for source in merged.sources))
+    assert f"  Source: {labels}\n" in repr(data)
+
+
+def test_a_version_without_attributions_saves_no_key_for_them() -> None:
+    metadata = (_v2_dataset()).to_arrow().schema.metadata
+    assert b"dfo.attributions" not in metadata
+
+
+@pytest.mark.parametrize(
+    ("stated", "pointer"),
+    [
+        ({"citation": [], "member_citations": [[{}]]}, "/citation"),
+        ({"citation": [{}], "member_citations": []}, "/member_citations"),
+        (
+            {"citation": [{"publisher": 5}], "member_citations": [[{}]]},
+            "/citation/0/publisher",
+        ),
+    ],
+    ids=["source-count", "member-count", "not-text"],
+)
+def test_damaged_attributions_raise_format_error(
+    tmp_path: Path, stated: dict[str, Any], pointer: str
+) -> None:
+    table = (_cited()).to_arrow()
+    metadata = {**table.schema.metadata, b"dfo.attributions": json.dumps(stated)}
+    path = tmp_path / "damaged.parquet"
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+    with pytest.raises(FormatError) as caught:
+        load(path)
+    assert caught.value.pointer == f"/dfo.attributions{pointer}"
 
 
 def test_latest_fetches_the_dataset_through_the_version_request() -> None:
@@ -1202,20 +1392,24 @@ def test_two_refs_that_move_to_one_dataset_at_two_versions_are_refused() -> None
     assert len(server.requests) == 6
 
 
-def test_a_v1_client_refuses_a_v2_ref_naming_data_api() -> None:
-    data = _v2_dataset()
-    server = Server()
-    with v2_client(server, data_api=None) as client:
-        with pytest.raises(InvalidRequestError, match='data_api="v2"') as caught:
-            client.fetch(data.ref)
-    assert caught.value.code == "invalid_argument"
-    assert server.requests == []
-
-
 @pytest.mark.parametrize(
-    "options", [{"layout": "long"}, {"latest": "stored"}, {"progress": False}]
+    "options",
+    [
+        {"layout": "long"},
+        {"latest": "newest"},
+        {"strict": 1},
+        {"slot": 1},
+        {"as_of": "2026-10-28"},
+        {"window": "latest"},
+        {"window": "latest", "latest": True},
+        {"entities": {"recipient": None}},
+        {"facets": {"unit": "USD"}},
+        {"currency": "GBP"},
+        {"party_totals": False},
+    ],
+    ids=str,
 )
-def test_a_v2_ref_refuses_other_options(options: dict[str, Any]) -> None:
+def test_a_ref_refuses_what_it_does_not_take(options: dict[str, Any]) -> None:
     data = _v2_dataset()
     server = Server()
     with v2_client(server) as client:
@@ -1232,57 +1426,6 @@ def test_a_saved_v2_dataset_loads_with_its_ref_and_provenance() -> None:
     assert loaded.members == data.members
     assert loaded.to_arrow().equals(data.to_arrow())
     assert Provenance.from_json(data.provenance.to_json()) == data.provenance
-
-
-def member_parquet(dataset: str) -> bytes:
-    """A canonical frame of two rows whose `stat_var` names `dataset`, so each
-    version's rows differ."""
-    table = pa.table(
-        {
-            "time_period": ["2022", "2023"],
-            "value": [1.5, 2.5],
-            "stat_var": [f"dcid:{dataset}"] * 2,
-        }
-    )
-    sink = io.BytesIO()
-    pq.write_table(table, sink)
-    return sink.getvalue()
-
-
-_VERSION_PATH = re.compile(r"/v2/datasets/(spec_\w+)/versions(?:/(cv_\w+))?(/data)?")
-
-
-class VersionServer:
-    """Serves the facts and canonical Parquet of any version a request names, at
-    its exact id or through the version request, which answers `latest`. Any
-    other request gets a 404 problem."""
-
-    def __init__(self, latest: str = VERSION) -> None:
-        self.latest = latest
-        self.requests: list[httpx2.Request] = []
-
-    def __call__(self, request: httpx2.Request) -> httpx2.Response:
-        self.requests.append(request)
-        url = request.url
-        if url.host == "storage.googleapis.com":
-            dataset = url.path.rsplit("/", 2)[-2]
-            return parquet(member_parquet(dataset))
-        found = _VERSION_PATH.fullmatch(url.path)
-        if found is None:
-            return problem_response("not_found")
-        dataset, version, rows = found.groups()
-        if rows:
-            return redirect(
-                f"https://storage.googleapis.com/bucket/{dataset}/{version}"
-            )
-        body = facts(member_parquet(dataset), dataset=dataset)
-        body["id"] = version or self.latest
-        body["sentence"] = f"The rows of {dataset}."
-        body["citation"][0]["source"] = f"The source of {dataset}"
-        body["files"]["parquet"]["href"] = (
-            f"/v2/datasets/{dataset}/versions/{body['id']}/data?format=parquet"
-        )
-        return json_response(200, body)
 
 
 SECOND = "spec_cb5baa4161de718f18583060674dbca6"
@@ -1352,25 +1495,74 @@ REF_VECTORS = sorted(
 
 @pytest.mark.parametrize("path", REF_VECTORS, ids=lambda path: path.stem)
 def test_every_accepted_ref_vector_is_fetched(path: Path) -> None:
-    """Native refs read exact versions. Legacy refs require the legacy adapter."""
+    """A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept
+    for them, which it does for no computed one."""
     ref = DatasetRef.from_json(json.dumps(json.loads(path.read_text())["ref"]))
-    server = VersionServer()
+    named = [member_version(member) for member in ref.members]
+    old = [
+        member_version(member)
+        for member in ref.members
+        if not isinstance(member, VersionRefMember)
+    ]
+    moves = {
+        pair: (f"spec_{index:032x}", f"cv_{index:032x}")
+        for index, pair in enumerate(old)
+    }
+    server = VersionServer(moved=moves)
     with v2_client(server) as client:
-        if all(isinstance(m, VersionRefMember) for m in ref.members):
-            data = client.fetch(ref)
-        else:
-            with pytest.raises(InvalidRequestError) as caught:
+        if any(isinstance(member, DerivedRefMember) for member in ref.members):
+            with pytest.raises(VersionUnavailableError):
                 client.fetch(ref)
-            assert caught.value.code == "invalid_argument"
-            assert server.requests == []
-            transport = make(server, data_api="v1")
-            with Client._over(Session(transport, None)) as legacy:
-                with pytest.raises(DfoError) as refused:
-                    legacy.fetch(ref)
-            assert server.requests, refused.value
             return
-    assert data.ref == ref
-    assert load(data.to_bytes()).ref == ref
+        data = client.fetch(ref)
+    assert [member_version(member) for member in data.ref.members] == [
+        moves.get(pair, pair) for pair in named
+    ]
+    assert data.ref.same_data(ref)
+    assert ref.same_data(data.ref)
+    assert load(data.to_bytes()).ref == data.ref
+
+
+def test_the_latest_of_a_v1_ref_is_the_latest_of_each_dataset() -> None:
+    ref = v1_ref("ref-one-member")
+    ((dataset, _),) = [member_version(member) for member in ref.members]
+    server = VersionServer(latest=OTHER_VERSION)
+    with v2_client(server) as client:
+        data = client.fetch(ref, latest=True)
+    assert calls(server)[0] == f"POST {V2}/datasets/{dataset}/versions"
+    assert data.members[0].content_version == OTHER_VERSION
+
+
+def test_the_latest_of_a_v1_ref_saved_without_totals_leaves_them_out() -> None:
+    ref = v1_ref("ref-without-party-totals")
+    ref = DatasetRef.from_json(ref.to_json().replace(SECOND, DATASET))
+    roles = {"provider": ["country/DEU"], "recipient": ["country/NGA"]}
+    server = EditServer({"roles": roles}, takes=("provider", "recipient"))
+    with v2_client(server) as client:
+        data = client.fetch(ref, latest=True)
+    assert server.edits == [{"base": DATASET, "set": {"party_totals": "left_out"}}]
+    assert data.members[0].spec.spec_id == FIRST_EDIT
+
+
+def test_a_computed_version_of_v1_names_the_dataset_it_moved_to() -> None:
+    old = ("ops_" + "5" * 32, "ocv_" + "6" * 32)
+    server = VersionServer(moved={old: (DATASET, VERSION)})
+    with make(server) as transport:
+        with pytest.raises(VersionUnavailableError) as caught:
+            fetch_version(transport, old[0], version=old[1])
+    assert caught.value.code == "version_unavailable"
+    for named in (old[1], DATASET, "latest=True"):
+        assert named in str(caught.value)
+    assert not any("/data?" in call for call in calls(server))
+
+
+def test_a_version_dfo_did_not_keep_says_how_to_read_the_latest() -> None:
+    server = Server(problem_response("version_unknown", {}))
+    with make(server) as transport:
+        with pytest.raises(NotFoundError) as caught:
+            fetch_version(transport, DATASET, version=VERSION)
+    assert caught.value.code == "version_unknown"
+    assert "latest=True" in str(caught.value)
 
 
 class Datasets:
@@ -1385,23 +1577,6 @@ class Datasets:
         return self.replies[request.url.path.rsplit("/", 1)[-1]]
 
 
-def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
-    """The dataset `GET /v2/datasets/{id}` answers, at its latest `version`."""
-    href = f"/v2/datasets/{dataset}/versions"
-    latest = version and {
-        "id": version,
-        "built_at": "2026-12-12T11:30:00Z",
-        "retention": "permanent",
-        "href": f"{href}/{version}",
-    }
-    return {
-        "id": dataset,
-        "kind": "base",
-        "latest_version": latest,
-        "links": {"versions": href},
-    }
-
-
 def test_a_check_reads_each_latest_version_on_v2() -> None:
     same, empty = "spec_" + "a" * 32, "spec_" + "b" * 32
     newer = "cv_" + "2" * 32
@@ -1414,12 +1589,11 @@ def test_a_check_reads_each_latest_version_on_v2() -> None:
         }
     )
     ids = [DATASET, same, empty, OLD_ID]
-    with v2_client(server, base_url=ORIGIN, data_api=None) as client:
+    with v2_client(server, base_url=ORIGIN) as client:
         found = client.stored_versions([Spec(name, {}) for name in ids])
-    assert found.data_api == "v2"
     assert found.heads == {DATASET: newer, same: VERSION, empty: None, OLD_ID: newer}
     built = StoredVersions(
-        {DATASET: VERSION, same: VERSION, empty: None, OLD_ID: newer}, "v2"
+        {DATASET: VERSION, same: VERSION, empty: None, OLD_ID: newer}
     )
     assert found.changed_since(built) == [DATASET]
     assert sorted(f"{r.method} {r.url}" for r in server.requests) == sorted(
@@ -1481,16 +1655,6 @@ def test_every_read_of_a_check_shares_one_timeout() -> None:
     with v2_client(slow, timeline=timeline) as client:
         with pytest.raises(DfoTimeoutError):
             client.stored_versions(targets, timeout=5)
-
-
-def test_a_v1_check_sends_one_heads_request() -> None:
-    server = Server(
-        json_response(200, {"heads": [{"spec_id": OLD_ID, "content_version": VERSION}]})
-    )
-    with v2_client(server, data_api="v1") as client:
-        found = client.stored_versions([Spec(OLD_ID, {})])
-    assert calls(server) == [f"GET {BASE}/datasets/heads?spec_id={OLD_ID}"]
-    assert (found.data_api, found.heads) == ("v1", {OLD_ID: VERSION})
 
 
 FIRST_EDIT = "spec_8e410000000000000000000000000001"
@@ -1744,7 +1908,19 @@ def test_a_dataset_of_one_variable_cannot_leave_totals_out() -> None:
         {"entities": {"origin": ["country/FRA"], "provider": ["country/DEU"]}},
         {"entities": {"origin": ["country/FRA"], "provider": None}},
         {"entities": {"origin": "country/FRA"}},
+        # A set or a map's view posts in an order that changes between runs.
+        {"entities": {"origin": {"country/FRA", "country/DEU"}}},
+        {"entities": {"origin": {"country/FRA": "France"}}},
+        {"entities": {"origin": {"country/FRA": "France"}.values()}},
         {"price_basis": "constant"},
+        {"base_year": 2022},
+        {"currency": "eur"},
+        {"currency": 978},
+        {"currency": "EUR", "price_basis": "real"},
+        {"currency": "EUR", "price_basis": "constant"},
+        {"currency": "EUR", "base_year": 2022},
+        {"currency": "EUR", "price_basis": "constant", "base_year": True},
+        {"currency": "EUR", "facets": {"unit": "USD"}},
         {"party_totals": "kept"},
     ],
     ids=str,
@@ -1758,14 +1934,11 @@ def test_a_malformed_edit_sends_nothing(options: dict[str, Any]) -> None:
     assert server.requests == []
 
 
-def test_an_edit_needs_a_dataset_id_and_the_v2_data_api() -> None:
+def test_an_edit_needs_a_dataset_id() -> None:
     server = EditServer()
     with v2_client(server) as client:
         with pytest.raises(InvalidRequestError, match="spec_ or ops_ id"):
             client.edit("Aid to Kenya", window="latest")
-    with v2_client(server, data_api="v1") as legacy:
-        with pytest.raises(InvalidRequestError, match='data_api="v2"'):
-            legacy.edit(DATASET, window="latest")
     assert server.requests == []
 
 

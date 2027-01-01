@@ -74,67 +74,22 @@ export function recordingSleep(): { sleep: (ms: number) => Promise<void>; waits:
   };
 }
 
-/**
- * The first item of `log` from `start` on that `matches`, checked every 100 ms while `call`
- * runs. It rejects with the call's error when the call fails first, with the abort reason when
- * `signal` aborts first, and with an error of its own when the call ends having logged none.
- * The timer stops on every outcome, so a failed call leaves nothing running.
- */
-export function firstLogged<T>(
-  log: readonly T[],
-  start: number,
-  matches: (item: T) => boolean,
-  call: Promise<unknown>,
-  signal: AbortSignal,
-): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setInterval(check, 100);
-    function stop(): void {
-      clearInterval(timer);
-      signal.removeEventListener("abort", onAbort);
-    }
-    function check(): boolean {
-      const item = log.slice(start).find(matches);
-      if (item === undefined) return false;
-      stop();
-      resolve(item);
-      return true;
-    }
-    function fail(error: unknown): void {
-      stop();
-      reject(error);
-    }
-    function onAbort(): void {
-      fail(signal.reason);
-    }
-    if (signal.aborted) {
-      onAbort();
-      return;
-    }
-    signal.addEventListener("abort", onAbort);
-    call.then(() => {
-      if (!check()) fail(new Error("the call ended having logged none"));
-    }, fail);
-    check();
-  });
-}
-
 /** The header that carries `token`, a Google ID token, to a private Cloud Run service, which
  *  reads it in preference to `Authorization`. An unset or empty token sends no header, as on the
  *  E2E workflow's `website` target and in a local run. */
 export const idTokenHeaders = (token = process.env["DFO_E2E_ID_TOKEN"]): Record<string, string> =>
   token ? { "X-Serverless-Authorization": `Bearer ${token}` } : {};
 
-/** A recorded reply the Python client's tests share, under python/tests/data/: the analysis
- *  runner's answers, derived manifests and frames, recorded once for both clients. */
+/** A fixture the Python client's tests share, under python/tests/data/. */
 const recordedUrl = (name: string): URL =>
   new URL(`../../python/tests/data/${name}`, import.meta.url);
 
 export const recordedJson = async <T = Record<string, unknown>>(name: string): Promise<T> =>
   JSON.parse(await readFile(recordedUrl(name), "utf8")) as T;
 
-export const recordedBytes = async (name: string): Promise<Uint8Array<ArrayBuffer>> =>
-  new Uint8Array(await readFile(recordedUrl(name)));
+/** A `/v2` reply the Python client's tests share, under python/tests/data-v2/. */
+export const recordedV2 = async (name: string): Promise<Record<string, unknown>> =>
+  JSON.parse(await readFile(recordedUrl(`../data-v2/${name}`), "utf8")) as Record<string, unknown>;
 
 /** `member`, asserted present and a member with a spec: a dataset or derived member, not a
  *  `/v2` version member. */

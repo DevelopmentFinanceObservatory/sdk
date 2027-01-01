@@ -5,117 +5,35 @@ import { inspect } from "node:util";
 import { Client, clientOver } from "../src/client.ts";
 import type { ClientOptions } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
-import { InvalidRequestError, NotFoundError } from "../src/core/errors.ts";
-import { forgetEmittedWarnings } from "../src/core/warnings.ts";
+import { ContractError, InvalidRequestError, NotFoundError } from "../src/core/errors.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import { Transport } from "../src/http/transport.ts";
-import { json, mockFetch, problem, recordingSleep } from "./support.ts";
+import { contractJson, json, mockFetch, problem, recordingSleep } from "./support.ts";
 
-const BASE = "https://api.example.org/api";
+const BASE = "https://api.example.org/service";
 
-/** The least of each lookup's body its schema requires. */
-const CATALOGUE = { catalogue_version: "c1", counts: {}, examples: [] };
-const NODE = { kind: "country", ref: "country/NGA", types: [] };
+/** The least of a code's entry its schema requires. */
 const ENTRY = { code: "spec_not_found", mappings: [] };
-const KENYA = {
-  input: "Kenya",
-  status: "resolved",
-  entity: { ref: "country/KEN", label: "Kenya", kind: "country" },
-  candidates: null,
-  near_matches: null,
-};
 
 function client(fetch: typeof globalThis.fetch, options: ClientOptions = {}): Client {
   return new Client({ baseUrl: BASE, apiKey: "dfo_k_test", fetch, ...options });
 }
 
 describe("lookups", () => {
-  test("lookup.resolve posts the names and options under the base URL", async () => {
-    const { fetch, seen } = mockFetch(json({ results: [] }));
-    await client(fetch).lookup.resolve(["Nigeria", "Sahel"], {
-      kinds: ["country", "group"],
-      codeSystem: "CRSPurposeCodeEnum",
-      expandMembers: true,
-    });
-    assert.equal(seen[0]!.method, "POST");
-    assert.equal(seen[0]!.url, `${BASE}/graph/resolve`);
-    assert.deepEqual(JSON.parse(seen[0]!.body!), {
-      texts: ["Nigeria", "Sahel"],
-      kinds: ["country", "group"],
-      code_system: "CRSPurposeCodeEnum",
-      expand: ["members"],
-    });
-  });
-
-  test("lookup.resolve gives one match per name, in order, with the result as raw", async () => {
-    const germny = {
-      ...KENYA,
-      input: "Germny",
-      status: "not_found",
-      entity: null,
-      near_matches: [{ ref: "country/DEU", label: "Germany", kind: "country" }],
-    };
-    const { fetch } = mockFetch(json({ results: [KENYA, germny] }));
-    const [kenya, nearest] = await client(fetch).lookup.resolve(["Kenya", "Germny"]);
-    assert.deepEqual(
-      [kenya!.text, kenya!.status, kenya!.entity?.dcid, kenya!.entity?.name, kenya!.entity?.kind],
-      ["Kenya", "resolved", "country/KEN", "Kenya", "country"],
-    );
-    assert.deepEqual([kenya!.candidates, kenya!.nearMatches], [[], []]);
-    assert.equal(nearest!.entity, null);
-    assert.deepEqual(
-      nearest!.nearMatches.map((entity) => entity.dcid),
-      ["country/DEU"],
-    );
-    assert.deepEqual(nearest!.raw, germny);
-    assert.ok(
-      Object.isFrozen(kenya) &&
-        Object.isFrozen(kenya!.entity) &&
-        Object.isFrozen(kenya!.nearMatches),
-    );
-  });
-
-  test("lookup.node, code and catalogue read their fields and keep the body as raw", async () => {
-    const node = { ...NODE, label: "Nigeria", types: ["Country"], country: {} };
-    const entry = { ...ENTRY, definition: "No spec." };
-    const catalogue = { ...CATALOGUE, examples: [{ text: "GDP of Kenya", place: "country/KEN" }] };
-    const { fetch } = mockFetch(json(node), json(entry), json(catalogue));
-    const lookup = client(fetch).lookup;
-    const read = await lookup.node("country/NGA");
-    assert.deepEqual(
-      [read.dcid, read.name, read.kind, read.types],
-      ["country/NGA", "Nigeria", "country", ["Country"]],
-    );
-    assert.deepEqual(read.raw, node);
-    const code = await lookup.errorCode("spec_not_found");
-    assert.deepEqual([code.code, code.definition], ["spec_not_found", "No spec."]);
-    const held = await lookup.catalogue();
-    assert.deepEqual([held.version, held.counts, held.examples], ["c1", {}, ["GDP of Kenya"]]);
-    assert.deepEqual(held.raw, catalogue);
-  });
-
-  test("lookup.node keeps the dcid's slashes and sends as_of only when given", async () => {
-    const { fetch, seen } = mockFetch(json(NODE), json(NODE));
-    const lookup = client(fetch).lookup;
-    await lookup.node("country/NGA");
-    await lookup.node("dc/g/A B", { asOf: "2024-01-01" });
-    assert.equal(seen[0]!.url, `${BASE}/graph/node/country/NGA`);
-    assert.equal(seen[1]!.url, `${BASE}/graph/node/dc/g/A%20B?as_of=2024-01-01`);
-  });
-
   test("lookup.errorCode reads the registry at the origin root, and raises for an unknown code", async () => {
+    const entry = { ...ENTRY, definition: "No spec." };
     const { fetch, seen } = mockFetch(
-      json(ENTRY),
+      json(entry),
       problem({ code: "code_not_found", status: 404 }),
     );
     const lookup = client(fetch).lookup;
-    assert.deepEqual((await lookup.errorCode("spec_not_found")).raw, ENTRY);
+    const read = await lookup.errorCode("spec_not_found");
+    assert.deepEqual([read.code, read.definition, read.raw], ["spec_not_found", "No spec.", entry]);
     assert.equal(seen[0]!.url, "https://api.example.org/codes/spec_not_found");
     await assert.rejects(lookup.errorCode("nothing"), NotFoundError);
   });
 
   test("lookup.code is the deprecated name of lookup.errorCode, and warns once per process", async () => {
-    forgetEmittedWarnings();
     const { fetch } = mockFetch(json(ENTRY), json(ENTRY), json(ENTRY));
     const warnings: DfoWarning[] = [];
     const lookup = client(fetch, { onWarning: (warning) => warnings.push(warning) }).lookup;
@@ -133,28 +51,6 @@ describe("lookups", () => {
     );
   });
 
-  for (const dcid of [
-    "",
-    "../../x",
-    "%2e%2e/x",
-    "..%2fx",
-    "a/.%5Cb",
-    "country/./NGA",
-    "country/..",
-    "a?b=1",
-    "a#b",
-    "a\u0000b",
-  ]) {
-    test(`lookup.node refuses the dcid ${JSON.stringify(dcid)} before any request`, async () => {
-      const { fetch, seen } = mockFetch();
-      await assert.rejects(client(fetch).lookup.node(dcid), {
-        name: "InvalidRequestError",
-        code: "invalid_argument",
-      });
-      assert.equal(seen.length, 0);
-    });
-  }
-
   for (const code of ["..", "../datasets", "Spec_not_found", ""]) {
     test(`lookup.errorCode refuses the code ${JSON.stringify(code)} before any request`, async () => {
       const { fetch, seen } = mockFetch();
@@ -163,148 +59,33 @@ describe("lookups", () => {
     });
   }
 
-  test("lookup.catalogue scopes to a place when given one", async () => {
-    const { fetch, seen } = mockFetch(json(CATALOGUE), json(CATALOGUE));
-    const dfo = client(fetch);
-    await dfo.lookup.catalogue();
-    await dfo.lookup.catalogue({ place: "country/NGA" });
-    assert.equal(seen[0]!.url, `${BASE}/search/catalogue`);
-    assert.equal(seen[1]!.url, `${BASE}/search/catalogue?place=country%2FNGA`);
-  });
-
   const problem200 = { type: "about:blank", code: "internal_error", status: 500, detail: "down" };
-  const unknown200 = { ...problem200, code: "code_from_a_newer_server" };
-  const lookups = [
-    ["lookup.catalogue", (dfo: Client) => dfo.lookup.catalogue()],
-    ["lookup.errorCode", (dfo: Client) => dfo.lookup.errorCode("spec_not_found")],
-    ["lookup.node", (dfo: Client) => dfo.lookup.node("country/NGA")],
-    ["lookup.resolve", (dfo: Client) => dfo.lookup.resolve("Kenya")],
-  ] as const;
-  for (const [name, call] of lookups) {
-    for (const [code, errorName] of [
-      ["internal_error", "ServerError"],
-      ["query_too_long", "InvalidRequestError"],
-      ["rate_limited", "RateLimitError"],
-    ] as const) {
-      test(`${name} raises a 200 problem document with the code ${code} as ${errorName}`, async () => {
-        const body = { ...problem200, code };
-        const { fetch } = mockFetch(json(body, 200, { "x-dfo-trace-id": "trace-200" }));
-        await assert.rejects(call(client(fetch)), {
-          name: errorName,
-          code,
-          status: 200,
-          detail: "down",
-          traceId: "trace-200",
-        });
+  for (const [code, errorName] of [
+    ["internal_error", "ServerError"],
+    ["query_too_long", "InvalidRequestError"],
+    ["rate_limited", "RateLimitError"],
+  ] as const) {
+    test(`lookup.errorCode raises a 200 problem document with the code ${code} as ${errorName}`, async () => {
+      const body = { ...problem200, code };
+      const { fetch } = mockFetch(json(body, 200, { "x-dfo-trace-id": "trace-200" }));
+      await assert.rejects(client(fetch).lookup.errorCode("spec_not_found"), {
+        name: errorName,
+        code,
+        status: 200,
+        detail: "down",
+        traceId: "trace-200",
       });
-    }
+    });
   }
 
-  // The rows after the problem-document ones are those of
-  // `test_a_lookup_refuses_a_body_its_schema_does_not_fit` in Python's test_client.py: each
-  // member the wire schema requires and admits no null for, missing or of another type.
-  for (const [name, call, body, pointer] of [
-    ["lookup.catalogue", (dfo: Client) => dfo.lookup.catalogue(), unknown200, "/code"],
-    ["lookup.errorCode", (dfo: Client) => dfo.lookup.errorCode("spec_not_found"), null, ""],
-    [
-      "lookup.errorCode",
-      (dfo: Client) => dfo.lookup.errorCode("spec_not_found"),
-      unknown200,
-      "/code",
-    ],
-    ["lookup.node", (dfo: Client) => dfo.lookup.node("country/NGA"), { code: "x" }, "/code"],
-    ["lookup.node", (dfo: Client) => dfo.lookup.node("country/NGA"), { ...NODE, kind: 1 }, "/kind"],
-    ["lookup.node", (dfo: Client) => dfo.lookup.node("country/NGA"), { kind: "country" }, "/ref"],
-    [
-      "lookup.node",
-      (dfo: Client) => dfo.lookup.node("country/NGA"),
-      { ...NODE, types: null },
-      "/types",
-    ],
-    [
-      "lookup.errorCode",
-      (dfo: Client) => dfo.lookup.errorCode("spec_not_found"),
-      { mappings: [] },
-      "/code",
-    ],
-    ["lookup.resolve", (dfo: Client) => dfo.lookup.resolve("Kenya"), [], ""],
-    ["lookup.resolve", (dfo: Client) => dfo.lookup.resolve("Kenya"), { results: {} }, "/results"],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ status: "resolved" }] },
-      "/results/0/input",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ input: "Kenya" }] },
-      "/results/0/status",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ ...KENYA, entity: {} }] },
-      "/results/0/entity/ref",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ ...KENYA, entity: { ref: "country/KEN" } }] },
-      "/results/0/entity/label",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ ...KENYA, candidates: [{ label: "Kenya" }] }] },
-      "/results/0/candidates/0/ref",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ ...KENYA, near_matches: [1] }] },
-      "/results/0/near_matches/0",
-    ],
-    [
-      "lookup.resolve",
-      (dfo: Client) => dfo.lookup.resolve("Kenya"),
-      { results: [{ ...KENYA, near_matches: [{ ref: "x" }] }] },
-      "/results/0/near_matches/0/label",
-    ],
-    [
-      "lookup.catalogue",
-      (dfo: Client) => dfo.lookup.catalogue(),
-      { counts: {}, examples: [] },
-      "/catalogue_version",
-    ],
-    [
-      "lookup.catalogue",
-      (dfo: Client) => dfo.lookup.catalogue(),
-      { ...CATALOGUE, counts: [] },
-      "/counts",
-    ],
-    [
-      "lookup.catalogue",
-      (dfo: Client) => dfo.lookup.catalogue(),
-      { ...CATALOGUE, examples: null },
-      "/examples",
-    ],
-    [
-      "lookup.catalogue",
-      (dfo: Client) => dfo.lookup.catalogue(),
-      { ...CATALOGUE, examples: [1] },
-      "/examples/0",
-    ],
-    [
-      "lookup.catalogue",
-      (dfo: Client) => dfo.lookup.catalogue(),
-      { ...CATALOGUE, examples: [{}] },
-      "/examples/0/text",
-    ],
+  for (const [body, pointer] of [
+    [null, ""],
+    [{ ...problem200, code: "code_from_a_newer_server" }, "/code"],
+    [{ mappings: [] }, "/code"],
   ] as const) {
-    test(`${name} refuses a 200 body ${JSON.stringify(body).slice(0, 20)} its schema does not fit`, async () => {
+    test(`lookup.errorCode refuses the 200 body ${JSON.stringify(body)}`, async () => {
       const { fetch } = mockFetch(json(body, 200, { "x-dfo-trace-id": "trace-200" }));
-      await assert.rejects(call(client(fetch)), {
+      await assert.rejects(client(fetch).lookup.errorCode("spec_not_found"), {
         name: "ContractError",
         code: "contract_violation",
         pointer,
@@ -314,65 +95,25 @@ describe("lookups", () => {
   }
 });
 
-describe("lookups read tolerantly", () => {
-  // The same body as `test_a_lookup_reads_a_nullable_member_of_another_type_as_absent` in
-  // Python's test_client.py.
-  test("lookups read a nullable member of another type as absent", async () => {
-    const unclassified = { ref: "country/KEN", label: "Kenya" };
-    const malformed = { entity: "x", candidates: "x", near_matches: {} };
-    const { fetch } = mockFetch(
-      json({
-        results: [
-          { ...KENYA, ...malformed },
-          { ...KENYA, entity: unclassified },
-        ],
-      }),
-      json({ ...NODE, types: ["Country", 1] }),
-    );
-    const dfo = client(fetch);
-    const [malformedMatch, unclassifiedMatch] = await dfo.lookup.resolve("Kenya");
-    const node = await dfo.lookup.node("country/NGA");
-    assert.deepEqual(
-      [malformedMatch!.entity, malformedMatch!.candidates, malformedMatch!.nearMatches],
-      [null, [], []],
-    );
-    assert.equal(String(unclassifiedMatch!.entity), "Kenya  country/KEN");
-    assert.equal(unclassifiedMatch!.entity!.kind, null);
-    assert.deepEqual(node.types, ["Country"]);
-  });
-});
-
 describe("request", () => {
-  for (const [path, legacyPath] of [
-    ["", ""],
-    ["/", ""],
-    ["/v2/", "/api/v1"],
-    ["/proxy/legacy", "/proxy/legacy"],
+  for (const [path, base] of [
+    ["", "/v2"],
+    ["/", "/v2"],
+    ["/v2/", "/v2"],
+    ["/proxy/service", "/proxy/service"],
   ] as const) {
-    test(`explicit v1 uses its legacy base from ${path || "/"}`, async () => {
+    test(`resolves a path under the base URL ${path || "with no path"}`, async () => {
       const origin = "https://api.example.org:8443";
-      const { fetch, seen } = mockFetch(json({ ok: true }));
-      const sdk = client(fetch, { baseUrl: origin + path, dataApi: "v1", maxRetries: 0 });
-      await sdk.request("GET", "/datasets/capabilities");
-      assert.equal(sdk.baseUrl, origin + legacyPath);
+      const { fetch, seen } = mockFetch(
+        () => new Response(null, { status: 308, headers: { location: "https://storage/x" } }),
+      );
+      const sdk = client(fetch, { baseUrl: origin + path, maxRetries: 0 });
+      await sdk.request("GET", "/datasets/spec_1");
+      assert.equal(sdk.baseUrl, origin + base);
       assert.deepEqual(
         seen.map(({ url }) => url),
-        [origin + legacyPath + "/datasets/capabilities"],
+        [`${origin}${base}/datasets/spec_1`],
       );
-    });
-  }
-
-  for (const [baseUrl, v2BaseUrl] of [
-    ["https://api.example.org/proxy/v2", undefined],
-    ["https://api.example.org/proxy/native", "https://api.example.org/proxy/native/"],
-  ] as const) {
-    test(`explicit v1 refuses the custom v2 base ${baseUrl}`, () => {
-      const { fetch, seen } = mockFetch();
-      assert.throws(
-        () => new Transport({ baseUrl, v2BaseUrl, dataApi: "v1", apiKey: false, fetch }),
-        { code: "base_url_invalid" },
-      );
-      assert.deepEqual(seen, []);
     });
   }
 
@@ -498,10 +239,24 @@ describe("request", () => {
     assert.equal(raw.code, "method_not_allowed");
     assert.equal(raw.status, 405);
     assert.equal(raw.traceId, "trace-405");
-    await assert.rejects(dfo.lookup.catalogue(), {
+    await assert.rejects(dfo.lookup.errorCode("spec_not_found"), {
       name: "ContractError",
       code: "method_not_allowed",
     });
+  });
+});
+
+test("a retired route's refusal gives its detail and next", async () => {
+  const { routes } = await contractJson<{
+    routes: { path: string; detail: string; next: unknown[] }[];
+  }>("route-tombstones.json");
+  const { detail, next } = routes.find(({ path }) => path === "/api/graph/resolve")!;
+  const { fetch } = mockFetch(json({ status: 410, code: "route_removed", detail, next }, 410));
+  await assert.rejects(client(fetch).request("GET", "/x"), (error: unknown) => {
+    assert.ok(error instanceof ContractError);
+    assert.ok(error.message.includes(detail), error.message);
+    assert.deepEqual(error.problem?.next, next);
+    return true;
   });
 });
 
@@ -549,12 +304,12 @@ describe("limits", () => {
     try {
       process.env["DFO_TIMEOUT"] = "not seconds";
       assert.ok(client(mockFetch().fetch, { timeout: null }) instanceof Client);
-      // Read, a 1 ms bound would stop the catalogue before its 30 ms answer.
+      // Read, a 1 ms bound would stop the lookup before its 30 ms answer.
       process.env["DFO_TIMEOUT"] = "0.001";
       const slow = (_request: unknown, init: RequestInit): Promise<Response> =>
         new Promise((resolve, reject) => {
           const answer = setTimeout(() => {
-            resolve(json(CATALOGUE)());
+            resolve(json(ENTRY)());
           }, 30);
           init.signal?.addEventListener("abort", () => {
             clearTimeout(answer);
@@ -562,8 +317,8 @@ describe("limits", () => {
           });
         });
       const { fetch } = mockFetch(slow);
-      const catalogue = await client(fetch, { timeout: null }).lookup.catalogue();
-      assert.equal(catalogue.raw.catalogue_version, "c1");
+      const entry = await client(fetch, { timeout: null }).lookup.errorCode("spec_not_found");
+      assert.equal(entry.code, "spec_not_found");
     } finally {
       if (before === undefined) delete process.env["DFO_TIMEOUT"];
       else process.env["DFO_TIMEOUT"] = before;
@@ -685,7 +440,7 @@ describe("withOptions", () => {
     let lookups = 0;
     const { sleep, waits } = recordingSleep();
     const { fetch, seen } = mockFetch(
-      json(CATALOGUE),
+      json(ENTRY),
       problem({ code: "upstream_unavailable", status: 503, retryable: true }),
       problem({ code: "upstream_unavailable", status: 503, retryable: true }),
     );
@@ -702,9 +457,9 @@ describe("withOptions", () => {
       headerProvider: () => ({ "x-token": "t" }),
     });
     const original = clientOver(transport);
-    await original.lookup.catalogue();
+    await original.lookup.errorCode("spec_not_found");
     const copy = original.withOptions({ maxRetries: 1 });
-    await assert.rejects(copy.lookup.catalogue());
+    await assert.rejects(copy.lookup.errorCode("spec_not_found"));
     assert.equal(lookups, 1);
     assert.equal(seen.length, 3);
     assert.equal(waits.length, 1);
@@ -717,15 +472,15 @@ describe("withOptions", () => {
 });
 
 describe("DFO_BASE_URL", () => {
-  const ENV_BASE = "https://env.example.org/api";
+  const ENV_BASE = "https://env.example.org/service";
   const over = (options: ConstructorParameters<typeof Transport>[0]) =>
     clientOver(new Transport({ apiKey: false, ...options }));
 
   test("sets the base URL when baseUrl is left out, and String(client) names it", async () => {
-    const { fetch, seen } = mockFetch(json(CATALOGUE));
+    const { fetch, seen } = mockFetch(json({ ok: true }));
     const dfo = over({ fetch, env: envFrom({ DFO_BASE_URL: ENV_BASE }) });
-    await dfo.lookup.catalogue();
-    assert.equal(seen[0]!.url, `${ENV_BASE}/search/catalogue`);
+    await dfo.request("GET", "/search/capabilities");
+    assert.equal(seen[0]!.url, `${ENV_BASE}/search/capabilities`);
     assert.equal(String(dfo), `<Client ${ENV_BASE} (from DFO_BASE_URL)>`);
     assert.equal(inspect(dfo), String(dfo));
   });
@@ -753,7 +508,21 @@ describe("DFO_BASE_URL", () => {
     }
   });
 
-  for (const value of ["ftp://env.example.org/api", "env.example.org/api", " "]) {
+  test("ending /api is refused, naming the /v2 base on that host", () => {
+    for (const [options, named] of [
+      [
+        { env: envFrom({ DFO_BASE_URL: "https://env.example.org/api" }) },
+        /in DFO_BASE_URL ends in \/api,/,
+      ],
+      [{ baseUrl: "https://env.example.org/api/v1/" }, /^The base URL ends in \/api\/v1,/],
+    ] as const) {
+      const refused = (pattern: RegExp) => ({ code: "base_url_invalid", message: pattern });
+      assert.throws(() => over(options), refused(named));
+      assert.throws(() => over(options), refused(/https:\/\/env\.example\.org\/v2\b/));
+    }
+  });
+
+  for (const value of ["ftp://env.example.org/api", "env.example.org/service", " "]) {
     test(`refuses ${JSON.stringify(value)} with base_url_invalid naming the variable`, () => {
       assert.throws(
         () => over({ env: envFrom({ DFO_BASE_URL: value }) }),
@@ -770,7 +539,7 @@ describe("DFO_BASE_URL", () => {
       () =>
         over({
           apiKey: "dfo_k_test",
-          env: envFrom({ DFO_BASE_URL: "http://env.example.org/api" }),
+          env: envFrom({ DFO_BASE_URL: "http://env.example.org/service" }),
         }),
       { name: "InvalidRequestError", code: "insecure_transport" },
     );
@@ -779,7 +548,7 @@ describe("DFO_BASE_URL", () => {
   test("is read once: a withOptions copy keeps the base URL and where it came from", () => {
     let value = ENV_BASE;
     const dfo = over({ env: (name) => (name === "DFO_BASE_URL" ? value : undefined) });
-    value = "https://other.example.org/api";
+    value = "https://other.example.org/service";
     const copy = dfo.withOptions({ maxRetries: 0 });
     assert.equal(copy.baseUrl, ENV_BASE);
     assert.equal(String(copy), String(dfo));

@@ -3,8 +3,8 @@
 A client's `timeout` bounds each whole call, retries, waits and downloads
 included, unless the call passes its own. A call's own `timeout` overrides it,
 and None there means no bound. A client built with `timeout=None` leaves each
-call its own default: `search` waits `SEARCH_TIMEOUT`, and `fetch` and the
-analysis calls wait as long as the server takes.
+call its own default: `search` waits `SEARCH_TIMEOUT`, and `fetch`
+waits as long as the server takes.
 
 A client's `timeout` and `max_retries` left out read `DFO_TIMEOUT` and
 `DFO_MAX_RETRIES`, and `FROM_ENVIRONMENT` stands for an argument left out.

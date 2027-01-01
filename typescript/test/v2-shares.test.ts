@@ -11,9 +11,7 @@ import { Client, clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
 import { DatasetRef, isDatasetMember } from "../src/core/ref.ts";
 import { Card as StoredCard } from "../src/datasets/publication.ts";
-import { forgetEmittedWarnings } from "../src/core/warnings.ts";
 import {
-  DfoDeprecationWarning,
   DfoError,
   DfoTimeoutError,
   InvalidRequestError,
@@ -21,7 +19,6 @@ import {
   PermissionDeniedError,
   VersionUnavailableError,
 } from "../src/errors.ts";
-import type { DfoWarning } from "../src/errors.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import type { Card, Share } from "../src/types.ts";
@@ -34,7 +31,7 @@ import {
   v2Problem,
   versionFacts,
 } from "./v2-bodies.ts";
-import { contractJson, recordedJson } from "./support.ts";
+import { contractJson } from "./support.ts";
 
 const site = "https://developmentfinance.org";
 const latest = `cv_${"3".repeat(32)}`;
@@ -45,7 +42,7 @@ const stored = DatasetRef.fromJSON(
   (await contractJson<{ ref: unknown }>("refs/ref-one-member.json")).ref,
 );
 const computed = DatasetRef.fromJSON(
-  (await recordedJson<{ ref: unknown }>("analysis-rank-ready.json")).ref,
+  (await contractJson<{ ref: unknown }>("refs/ref-derived-member.json")).ref,
 );
 
 type Body = {
@@ -119,10 +116,9 @@ class PageServer {
   client(options: Partial<TransportOptions> = {}): Client {
     return clientOver(
       new Transport({
-        baseUrl: `${site}/api/v1`,
+        baseUrl: site,
         apiKey: "fixture-key",
         env: envFrom({}),
-        componentApi: "v2",
         maxRetries: 2,
         now: () => this.now,
         sleep: (ms) => {
@@ -190,7 +186,7 @@ class PageServer {
       return unreadable(
         new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
       );
-    return this.coded ? offContract("the pinned contract predates share_code", answer) : answer;
+    return answer;
   }
 
   #create(key: string, sent: Body): Response {
@@ -315,9 +311,8 @@ async function theirCard(server: PageServer, client: Client): Promise<Card> {
   const card = await client.cards.line(stored);
   server.foreign.add(card.id);
   server.bodies.get(card.id)!.revision = 2;
-  const { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken } = card;
-  const fields = { id, kind, ref, title, heldUntil, pinned, series, seriesCut, writeToken };
-  return new StoredCard({ ...fields, revision: 2 });
+  const { id, kind, ref, title } = card;
+  return new StoredCard({ id, kind, ref, title, revision: 2 });
 }
 
 test("a snapshot of another's card saves a copy that unshare withdraws", async () => {
@@ -917,9 +912,9 @@ const files = {
   csv: { href: "c", state: "pending" },
   parquet: { href: "p", state: "pending" },
 };
-test("a default share fetch reads the exact drawn v2 version", async () => {
+test("a share fetch reads the exact drawn v2 version", async () => {
   const server = new PageServer();
-  const client = server.client({ baseUrl: site, componentApi: undefined });
+  const client = server.client();
   const page = await client.share(await client.cards.line(stored), { latest: false });
   const drawn = await client.shownFrame(page);
   const path = `/v2/datasets/${drawn.specId}/versions/${drawn.contentVersion}`;
@@ -961,6 +956,37 @@ for (const { format, layout, listed, linked } of [
     });
   }
 }
+
+for (const linked of ["parquet", "frame"]) {
+  test(`fileUrl links the ${linked} file of a ref's version member`, async () => {
+    const server = new PageServer();
+    const held = linked === "frame" ? { frame: { href: "f", state: "pending" } } : files;
+    const { spec_id: dataset } = member.spec;
+    const reply = () =>
+      Response.json(versionFacts(dataset, member.contentVersion, { files: held }));
+    server.versions.set(
+      memberPath,
+      linked === "frame"
+        ? () => offContract("the pinned contract lists no `frame` file", reply())
+        : reply,
+    );
+    const [named] = new DatasetRef([{ dataset, version: member.contentVersion }]).members;
+    const url = await server.client().fileUrl(named!);
+    assert.equal(url, `${site}${memberPath}/data?format=${linked}`);
+  });
+}
+
+test("fileUrl refuses a version member whose ids are malformed before any request", async () => {
+  const server = new PageServer();
+  for (const ids of [
+    { dataset: member.spec.spec_id, version: "../x" },
+    { dataset: "spec_x/..", version: member.contentVersion },
+    {},
+  ]) {
+    await assert.rejects(server.client().fileUrl(ids as never), refused("invalid_argument"));
+  }
+  assert.deepEqual(server.calls, []);
+});
 
 test("fileUrl refuses a format the version does not hold", async () => {
   const server = new PageServer();
@@ -1010,13 +1036,36 @@ for (const [opening, names, name] of cited)
       [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
       [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
     );
-    assert.equal(citation.url, `${site}${memberPath}`);
+    assert.equal(citation.url, `https://developmentfinance.org/v/${member.contentVersion}`);
     assert.equal(
       citation.text,
       `${name} (${member.contentVersion}). ` +
         `Development Finance Observatory. World Bank. ${citation.url}`,
     );
+    assert.deepEqual(
+      citation.sources.map(({ ref, label }) => [ref, label]),
+      [["", "World Bank"]],
+    );
   });
+
+test("a citation is the one the facts state", async () => {
+  const server = new PageServer();
+  const text = "World Bank WDI (2026), via the Development Finance Observatory";
+  const attribution = "World Bank, World Development Indicators.";
+  server.versions.set(memberPath, () =>
+    Response.json(
+      versionFacts(member.spec.spec_id, member.contentVersion, {
+        cite_text: text,
+        citation: [{ source: "World Bank", ref: "dc/WDI", attribution }],
+      }),
+    ),
+  );
+  const citation = await server.client().cite(stored);
+  assert.equal(citation.text, text);
+  assert.deepEqual(citation.sources, [
+    { ref: "dc/WDI", label: "World Bank", licence: null, licenceUrl: null, url: null, attribution },
+  ]);
+});
 
 const calls: [
   string,
@@ -1059,42 +1108,6 @@ test("computed data is refused before any request", async () => {
   ])
     await assert.rejects(call, refused("invalid_argument"));
   assert.deepEqual(server.calls, []);
-});
-
-test("a write token is refused before any request", async () => {
-  const server = new PageServer();
-  const client = server.client();
-  const card = await client.cards.line(stored);
-  server.calls = [];
-  const writeToken = "shw_iGYq8-qYahz4BaNQ1NC1Dg";
-  for (const call of [
-    () => client.share(card, { latest: true, writeToken }),
-    () => client.snapshot(old, { writeToken }),
-    () => client.unshare(old, { writeToken }),
-  ])
-    await assert.rejects(call, refused("invalid_argument"));
-  assert.deepEqual(server.calls, []);
-});
-
-test("a default client refuses a v2 page before any request", async () => {
-  forgetEmittedWarnings();
-  const server = new PageServer();
-  const warned: DfoWarning[] = [];
-  const client = server.client({
-    componentApi: "v1",
-    onWarning: (warning) => {
-      if (warning instanceof DfoDeprecationWarning) warned.push(warning);
-    },
-  });
-  const url = `${site}/s/comp_${"1".padStart(26, "0")}` as const;
-  for (const call of [
-    () => client.history(url),
-    () => client.shownFrame(url),
-    () => client.fetch(url),
-    () => client.unshare(url),
-  ])
-    await assert.rejects(call, refused("invalid_argument", "componentApi"));
-  assert.deepEqual([server.calls, warned], [[], []]);
 });
 
 for (const fixed of [false, true]) {

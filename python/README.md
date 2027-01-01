@@ -14,22 +14,25 @@ answer = dfo.search("ODA from Germany to Nigeria")
 print(answer)
 data = answer.fetch()
 df = data.to_pandas()
-
-share = dfo.share(dfo.cards.line(data, title="German ODA to Nigeria"), latest=True)
-print(share.url)
 ```
 
 ```text
-Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Nigeria for official development assistance, 1960 to 2025. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
-https://developmentfinance.org/s/k3Qx8vTa
 ```
 
-`dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data.
+`dfo.share` publishes a line chart of the data at a public URL that anyone with the link can open, and follows new data. Publishing on `developmentfinance.org` needs an API key:
 
-The package imports as `dfo` and needs Python 3.12 or later. It works without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
+<!-- docs-check: skip: needs an account key -->
 
-The default API base is `https://developmentfinance.org/v2`. To use the legacy API while it is available, call `dfo.configure(data_api="v1")` or pass a base URL ending in `/api/v1`. Legacy recipe replay and old saved refs require the legacy data API. For v2 refs, fetch the exact versions with `dfo.fetch(data.ref)`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script written for an earlier release has to change.
+```python
+share = dfo.share(dfo.cards.line(data, title="German ODA to Nigeria"), latest=True)
+print(share.url)  # https://developmentfinance.org/s/k3Qx8vTa
+```
+
+The package imports as `dfo` and needs Python 3.12 or later. Search and fetch work without a key, under a per-IP quota. The table arrives as Arrow. The `pandas` extra adds `to_pandas()`, `polars` adds `to_polars()`, and `xlsx` lets `dfo.load` open an XLSX bundle from the website.
+
+The client calls the API at `https://developmentfinance.org/v2`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script written for an earlier release has to change.
 
 ## Ask a question and read the answer
 
@@ -38,17 +41,17 @@ The default API base is `https://developmentfinance.org/v2`. To use the legacy A
 `answer.fetch()` builds the table on the server, downloads it, and checks the file against its digest. Printing the dataset shows what it is, how big, and how to keep it:
 
 ```text
-<Dataset Germany's gross disbursements to Nigeria for official development assistance, 1960 to 2024. Current US dollars · OECD DAC2a.
+<Dataset Net disbursements from Germany to Nigeria for official development assistance
   Source: OECD DAC2A
-  Version: cv_1145ade0abb33920fefaf5daaeb8f3a9 (exact), held until 24 November 2026, not pinned
-  Rows: 65
+  Version: cv_3b64f0b357440755e85ef6d7f3758e1b (exact), held until 29 January 2027, not pinned
+  Rows: 66, time_period as text, such as "2022" or "2021/2022"
   Keep: data.save(path) · newest later: dfo.fetch(data.ref, latest=True)>
-    time_period financingProvider_label financingRecipient_label        value
-60         2020                 Germany                  Nigeria  123608639.0
-61         2021                 Germany                  Nigeria  164254178.0
-62         2022                 Germany                  Nigeria  122707200.0
-63         2023                 Germany                  Nigeria  126863832.0
-64         2024                 Germany                  Nigeria  100707102.0
+   time_period financingProvider_label financingRecipient_label        value
+61        2021                 Germany                  Nigeria  145879461.0
+62        2022                 Germany                  Nigeria  106367247.0
+63        2023                 Germany                  Nigeria  118463280.0
+64        2024                 Germany                  Nigeria   75121452.0
+65        2025                 Germany                  Nigeria   79517192.0
 ```
 
 ```python
@@ -62,7 +65,7 @@ df = data.to_pandas()
 print(df.iloc[:, :4].tail())
 ```
 
-The `_label` columns of names come first, covering the year, the parties, the value, and its unit. The other columns follow, codes included, with those that tell the rows apart before those that hold one value throughout, and `stat_var` last. `time_period` holds text, such as `"2022"`. The years of each series read in order. `len(data)` is the row count, `data.to_polars()` gives a polars frame, and `pyarrow.table(data)` gives an Arrow table. While a build runs on the server, `fetch` shows its progress in a terminal or notebook. [Long builds](docs/long-builds.md) covers waiting, timeouts, and Ctrl-C.
+The `_label` columns of names come first, covering the year, the parties, the value, and its unit. The other columns follow, codes included, with those that tell the rows apart before those that hold one value throughout, and `stat_var` last. `time_period` holds text, such as `"2022"`. The years of each series read in order. `len(data)` is the row count, `data.to_polars()` gives a polars frame, and `pyarrow.table(data)` gives an Arrow table. `fetch` waits while the server builds a table. [Long builds](docs/long-builds.md) covers deadlines and cancelling.
 
 ## Choose a reading
 
@@ -71,28 +74,30 @@ Some questions have more than one reading. "government education spending Kenya"
 ```text
 Answered 0 of 1 part of your question.
   missing  "government education spending": 2 readings
-    [0] Kenya's percent of total government expenditure on education, 1980 to 2025 · World Development Indicators
-    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2024 · World Development Indicators
+    [0] Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators
+    [1] Kenya's percent of nominal GDP spent on education, 1971 to 2025. World Development Indicators
   Choose: answer.choose(0).fetch()
 Kenya's percent of total government expenditure on education, 1980 to 2025. World Development Indicators.
+  Fetch: answer.fetch()
 ```
 
 ```python
 answer = dfo.search("government education spending Kenya")
 print(answer)
 
-data = answer.choose(0).fetch()
-print(data.sentence)
+chosen = answer.choose(0)
+print(chosen)
+data = chosen.fetch()
 ```
 
-`choose` takes the option's index or its full label, and makes one Search request. The new answer and its sentence are Search's. The order of readings can change between searches, so a script that runs again later keeps `data.ref` and fetches that. A place that matches several countries, such as "Congo", is settled the same way, with `answer.choose("Congo [DRC]")`. [Answers and choices](docs/answers.md) covers questions with several parts and answers that leave a part out.
+`choose` takes the option's index or its full line, and makes one Search request. The new answer and its sentence are Search's. The order of readings can change between searches, so a script that runs again later keeps `data.ref` and fetches that. A place that matches several countries, such as "Congo", is settled the same way: the answer lists one reading per country. [Answers and choices](docs/answers.md) covers questions with several parts and answers that leave a part out.
 
 ## Fetch other years or places
 
 The simplest way is to put the years and places in the question:
 
 ```text
-Germany's gross disbursements to Ghana and Kenya for official development assistance, 2015 to 2022. Current US dollars · OECD DAC2a.
+Germany's net disbursements (bilateral flows) to Kenya and Ghana for official development assistance, 2015 to 2022. Current US dollars · OECD DAC2a.
   Fetch: answer.fetch()
 ```
 
@@ -121,35 +126,25 @@ DFO stores the narrowed reading as a dataset of its own. `dfo.edit(dataset, wind
 
 ## Keep group and total rows
 
-A donor column can hold rows for groups and totals, such as "DAC countries" or "official donors (DAC)", and a sum over them counts a donor more than once. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out. On v2 a dataset that names the recipient and says nothing of the donor, as "aid to Ethiopia" can, holds the group rows its source publishes. Pass `party_totals=False` to `dfo.fetch`, `answer.fetch` or `dfo.edit` to leave them out, with a row for each donor, or `party_totals=True` to keep them. With the legacy data API, the default table of ODA to Ethiopia in 2022 has 95 rows, one per donor, and the full one has 110:
+A donor column can hold rows for groups and totals, such as "DAC countries" or "official donors (DAC)", and a sum over them counts a donor more than once. A dataset that splits a flow by donor, as "ODA to Ethiopia by donor" does, leaves them out. A dataset that names the recipient and says nothing of the donor, as "aid to Ethiopia" can, holds the group rows its source publishes. Pass `party_totals=False` to `dfo.fetch`, `answer.fetch` or `dfo.edit` to leave them out, with a row for each donor, or `party_totals=True` to keep them:
 
 ```python
-legacy = dfo.Client(data_api="v1")
-answer = legacy.search("ODA to Ethiopia in 2022 by donor")
-print(
-    answer
-)  # Note: No provider was named, so the answer covers every provider with data.
+answer = dfo.search("ODA to Ethiopia in 2022 by donor")
+print(answer)
 
-spec = answer.specs[0]
-by_donor = legacy.fetch(spec)
-with_totals = legacy.fetch(spec, party_totals=True)
+dataset = answer.datasets[0]
+by_donor = dfo.fetch(dataset)
+with_totals = dfo.fetch(dataset, party_totals=True)
 
-print(len(by_donor), len(with_totals))  # 95 110
-print(with_totals.to_pandas()["financingProvider_kind"].value_counts())
+print(len(by_donor), len(with_totals))
+print(with_totals.to_pandas()["financingProvider_party_kind"].value_counts())
 ```
 
-```text
-financingProvider_kind
-official       72
-private        23
-total          13
-whole total     2
-Name: count, dtype: int64
-```
-
-On v2 the column that tells these rows apart is `financingProvider_party_kind`, with the values `party`, `total` and `residual`. Here `financingProvider_kind` tells the rows apart: `official` and `private` for one donor, `total` for a group, and `whole total` for the source's figure across every donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(spec)` fetches the reading you have already read, and issues no `SearchWarning`.
+`financingProvider_party_kind` tells the rows apart: `party` for one donor, `total` for a group, and `residual` for an amount the source gives to no single donor. The answer's note says no donor was named, so it covers every donor, which is the reading wanted here. `answer.fetch(party_totals=True)` returns the same table and repeats that note as a `SearchWarning`. `dfo.fetch(dataset)` fetches the reading you have already read, and issues no `SearchWarning`.
 
 ## Save the data and load it later
+
+The client keeps each version it fetches on disk, so `dfo.fetch(data.ref)` downloads nothing and works with no connection on the same machine. [The cache](docs/settings.md#the-cache) says where, and how to clear it.
 
 `data.save(path)` writes one Parquet file that carries the table, the citation, and the ref. `dfo.load(path)` reads it back offline:
 
@@ -158,8 +153,8 @@ data = dfo.search("Kenya's external debt service").fetch()
 data.save("kenya-debt.parquet")
 
 saved = dfo.load("kenya-debt.parquet")
-print(saved.ref == data.ref, len(saved))  # True 55
-print(saved.citation.text)
+print(saved.ref == data.ref, len(saved))  # True 56
+print(saved.sources)  # ('World Bank International Debt Statistics (IDS)',)
 ```
 
 The file is the record of what you analysed. The Parquet file reads in any Arrow tool, and its provenance sits in the file's metadata under `dfo.*` keys.
@@ -194,25 +189,38 @@ print(data.sentence)
 
 Answer JSON that comes back from a browser can carry any reading, and its build runs on your key. [Answers and choices](docs/answers.md) says how to keep a web app safe with it.
 
-## Look up a place code
+## Compute a ranking, a share or a growth rate
 
-`lookup.stat_vars` uses v2 Graph by default and sends the SDK key only to the API's origin. Typed name and node lookups require `graph_api="v1"` while legacy Graph is available. The example uses a legacy client for those lookups and catalogue counts.
-
-`dfo.lookup.resolve` turns names into the codes `entities` takes, and `entities` takes its matches too, as in `entities={"destination": dfo.lookup.resolve("Nigeria")}`. A match that did not resolve raises `InvalidRequestError` before any request. It returns one `Match` per name, which prints what the name resolved to. A name that matches several places lists them, and a misspelt name names the nearest:
+`dfo.analysis` describes a calculation, and `dfo.fetch` has DFO run it. The result is a dataset with its own id, citation and ref:
 
 ```python
-legacy = dfo.Client(data_api="v1")
-for match in legacy.lookup.resolve("Nigeria", "Congo", "Germny"):
-    print(match)
+from dfo import analysis
+
+(donors,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+
+print(dfo.fetch(analysis.rank(donors, period=2022, limit=5)))
+print(dfo.fetch(analysis.share_of(donors, by="provider")))  # per cent
 ```
 
-```text
-Nigeria -> Nigeria  country/NGA  (country)
-Congo -> ambiguous: Congo [DRC]  country/COD | Congo [Republic]  country/COG
-Germny -> not found; nearest: Germany  country/DEU
+[Compute a figure](docs/compute.md) covers the nine operations, chained steps, and what a step leaves out.
+
+## Look up a place code
+
+`entities` takes place codes, such as `country/NGA`. `dfo.lookup.resolve` turns up to 25 names into codes in one request, and gives one match per name:
+
+```python
+nigeria, congo, typo = dfo.lookup.resolve("Nigeria", "Congo", "Germny")
+
+print(nigeria.status, nigeria.node.id)
+print(congo.status, [node.id for node in congo.choices])
+print(typo.status)
+
+data = dfo.fetch(dataset, entities={"recipient": [nigeria]})
 ```
 
-`match.entity.dcid` holds the code of a resolved name, `match.candidates` the places an ambiguous one could mean, and `match.near_matches` the nearest spellings. `match.raw` keeps the server's result. `resolve` also takes `kinds`, such as `["country"]`, to limit the node kinds a name may match, `code_system` with `kinds=["code"]` to match one code system's codes, such as `CRSPurposeCodeEnum`, and `expand_members=True` to inline each group's members. `legacy.lookup.node("country/NGA")` returns one place, with the regions it belongs to in `node.raw`, and `as_of=` reads the graph on a past date. `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes from an error, and `legacy.lookup.catalogue()` lists what Search holds data on, with example questions. The result types live in `dfo.types`.
+A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
+
+`dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes. The result types live in `dfo.types`.
 
 ## List every StatVar
 
@@ -232,7 +240,7 @@ print(len(debt))
 179
 ```
 
-The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call sends one request. The client keeps the table in its cache under its digest and names it in the request, so the server answers 304 with no body until a new build replaces the table. With `graph_api="v2"` each call downloads the file, calls made at once share one download, and the client keeps the decoded table in memory while the file is unchanged.
+The columns are `stat_var` (the dcid a spec names), `name`, and the lists `origins` (`dfo`, `data_commons`, `un`), `datasets` and `sources`. `df.explode("datasets")` gives one row per StatVar and dataset, and `to_polars()` and `to_arrow()` convert the table too. `origin=`, `source=` and `dataset=` narrow the list and combine, so `dfo.lookup.stat_vars(origin="dfo")` keeps DFO's own variables. A source or dataset the table does not hold raises `NotFoundError` (`node_not_held`) naming the nearest it holds, and an origin the deployment does not serve gives no rows with `complete` False. Each call downloads the file, calls made at once share one download, and the client keeps the decoded table in memory while the file is unchanged.
 
 ## Settings, keys, and errors
 
@@ -244,7 +252,7 @@ with dfo.Client(timeout=300.0, max_retries=3) as client:
     print(len(data))
 ```
 
-`Client` takes `api_key`, `base_url`, `timeout` (the bound on each whole call that passes none of its own), `attempt_timeout` (one request attempt, 30 seconds by default), `max_retries` (0 to 10, default 2), `cache_dir`, `cache`, `headers`, and `header_provider`. `dfo.configure(...)` takes the same options and replaces the default client. `dfo.AsyncClient` has the same methods as coroutines. `client.lookup` holds the lookups. `client.with_options(timeout=..., attempt_timeout=..., max_retries=...)` returns a copy with other limits that shares the client's connections and cache. [Settings](docs/settings.md) lists every option and environment variable, with its default and which source wins.
+`Client` takes `api_key`, `base_url`, `timeout` (the bound on each whole call that passes none of its own), `attempt_timeout` (one request attempt, 30 seconds by default), `max_retries` (0 to 10, default 2), `headers`, and `header_provider`. `dfo.configure(...)` takes the same options and replaces the default client. `dfo.AsyncClient` has the same methods as coroutines. `client.lookup` holds the lookups. `client.with_options(timeout=..., attempt_timeout=..., max_retries=...)` returns a copy with other limits that shares the client's connections. [Settings](docs/settings.md) lists every option and environment variable, with its default and which source wins.
 
 Run `dfo auth login` to store a key, and `dfo auth status` to see which key the client sends. [Keys and credentials](docs/keys.md) covers the lookup order.
 
@@ -254,18 +262,16 @@ Every error derives from `dfo.errors.DfoError` and carries a `code`. On `FormatE
 
 The Python and TypeScript clients both apply these limits. The constant names are those in the Python source.
 
-| Rule                | Value                                                                                                                                                                                                                                           |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Retry-After` parse | ASCII digits (seconds) or an IMF-fixdate such as `Sun, 06 Nov 1994 08:49:37 GMT`. Any other value is ignored, and the client's own backoff applies. A date in the past means 0                                                                  |
-| `Retry-After` wait  | The client waits when the value is at most 60 s (`RETRY_AFTER_MAX_S`) and fits the time left before the call's deadline. Otherwise it raises the refusal's typed error at once with `retry_after` set                                           |
-| Poll interval       | The server's value, or a refused poll's `Retry-After`, clamped to 1 s (`POLL_INTERVAL_MIN_S`) to 60 s (`POLL_INTERVAL_MAX_S`), then to the time left before the deadline, where the client polls once more                                      |
-| Versions walk       | Pages of 100 versions, at most 20 pages (`VERSIONS_PAGE_BUDGET`). A page cursor seen before raises `contract_violation`. Over the budget, no newest version is reported                                                                         |
-| Body size           | Decoded bytes are counted while the body streams, and the read stops at the limit with `response_too_large`. A file's limit is its manifest's `bytes`, else 2 GiB (`DOWNLOAD_MAX_BYTES`). A JSON body's limit is 16 MiB (`JSON_BODY_MAX_BYTES`) |
-| Keys                | Visible ASCII only, 0x21 to 0x7E. The key-format check (prefix, base62, checksum) only warns                                                                                                                                                    |
-| Header values       | Visible ASCII, space, and tab. A control character, DEL, or a non-ASCII character raises `header_invalid`                                                                                                                                       |
-| `timeout`           | None or a finite number above 0. A call's own `timeout` overrides the client's. With neither, `search` stops after 60 seconds and `fetch` waits as long as the build takes                                                                      |
-| `max_retries`       | An integer from 0 to 10. A bool is refused                                                                                                                                                                                                      |
-| Error messages      | Name the source and the position of the offending character, and leave the key or header value out                                                                                                                                              |
+| Rule                | Value                                                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Retry-After` parse | ASCII digits (seconds) or an IMF-fixdate such as `Sun, 06 Nov 1994 08:49:37 GMT`. Any other value is ignored, and the client's own backoff applies. A date in the past means 0                                     |
+| `Retry-After` wait  | The client waits when the value is at most 60 s (`RETRY_AFTER_MAX_S`) and fits the time left before the call's deadline. Otherwise it raises the refusal's typed error at once with `retry_after` set              |
+| Body size           | Decoded bytes are counted while the body streams, and the read stops at the limit with `response_too_large`. A file's limit is 2 GiB (`DOWNLOAD_MAX_BYTES`). A JSON body's limit is 16 MiB (`JSON_BODY_MAX_BYTES`) |
+| Keys                | Visible ASCII only, 0x21 to 0x7E. The key-format check (prefix, base62, checksum) only warns                                                                                                                       |
+| Header values       | Visible ASCII, space, and tab. A control character, DEL, or a non-ASCII character raises `header_invalid`                                                                                                          |
+| `timeout`           | None or a finite number above 0. A call's own `timeout` overrides the client's. With neither, `search` stops after 60 seconds and `fetch` waits as long as the build takes                                         |
+| `max_retries`       | An integer from 0 to 10. A bool is refused                                                                                                                                                                         |
+| Error messages      | Name the source and the position of the offending character, and leave the key or header value out                                                                                                                 |
 
 A key travels only to an https base URL, or to a loopback one over http: `localhost`, a name under `.localhost`, an address in 127.0.0.0/8 written as four decimal numbers, or `[::1]`. Any other plain-http base URL with a key raises `insecure_transport`. In synchronous code, platform name resolution can run past a deadline, and the asynchronous client can cancel it.
 
@@ -276,15 +282,14 @@ The TypeScript client follows the same contract. It spells "no limit" as `Infini
 ## Documentation
 
 - [Answers and choices](docs/answers.md): parts, readings, `choose`, partial fetches, shared answers, and declined questions.
-- [Datasets and versions](docs/datasets.md): narrowing a fetch, layouts, conversions, refs, retention, `save`, and `load`.
+- [Datasets and versions](docs/datasets.md): narrowing a fetch, columns, conversions, refs, retention, `save`, and `load`.
 - [Use DFO in a data pipeline](docs/pipelines.md): search by series code, pin, refresh, link a reading, record provenance, and test offline.
-- [Long builds](docs/long-builds.md): progress, deadlines, and what Ctrl-C leaves running.
-- [Compute a figure on DFO](docs/compute.md): `dfo.analysis`, recipes, `latest_year`, recomputing on new data, and the series an operation leaves out.
-- [Cards and shares](docs/shares.md): charts, tables and headline numbers, public share links, write tokens, snapshots, and what a share showed on a date.
+- [Long builds](docs/long-builds.md): deadlines, and what a cancelled fetch leaves running.
+- [Compute a figure](docs/compute.md): rankings, shares, growth and ratios with `dfo.analysis`, chained steps, and pandas for the rest.
+- [Cards and shares](docs/shares.md): charts, tables and headline numbers, public share links, snapshots, and what a share showed on a date.
 - [Errors](docs/errors.md): every error class and code, by what you do next.
 - [Keys and credentials](docs/keys.md): the key lookup order, `dfo auth login`, and the credentials file.
-- [The cache](docs/cache.md): where downloads go, `DFO_OFFLINE`, and stale reads.
-- [Settings](docs/settings.md): every option and environment variable, its default, and which source wins.
+- [Settings](docs/settings.md): every option and environment variable, its default, which source wins, the cache, and working offline.
 
 [llms.txt](llms.txt) summarises the package for language models.
 
@@ -300,15 +305,15 @@ uv run ruff format --check
 uv run ty check
 ```
 
-## Publish components through v2
+## How cards and shares are stored
 
-Cards and shares use the v2 component routes by default. Cards and shares use the account API key. Existing page edits use the current strong validator, and stale edits raise the server's conflict. `shown_frame(share, as_of=...)` reads the exact version the selected slot drew. `keep(data)` creates an unpublished source and `cite(data)` returns its citation text and permanent version URL. `cite` needs an account key: a guest's call raises `AuthenticationError`. In this mode `pin` also creates a citation, which makes the version permanent. `file_url` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. `pin` or `cite` makes it last. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
+Cards and shares are components of the `/v2` API, and an edit needs the key or guest token that made them. An edit of a page sends the page's current version, and DFO refuses one that a later change overtook. `shown_frame(share, as_of=...)` reads the exact version a slot drew. `keep(data)` creates an unpublished source card, and `cite(data)` returns the citation text and the version's permanent URL. `cite` needs an account key: a guest's call raises `AuthenticationError`. `pin` creates a citation too, which makes the version permanent. `file_url` links to the version's file and keeps nothing, so the link works for as long as DFO holds the version. Charts accept fixed and rolling windows. Use `select` to bind frame columns to values, and set the comparison period on a stat card to draw a change.
 
-`snapshot(share)` requires a v2 gateway that supports `require_snapshot`. If any item would still have no fixed revision, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
+If an item of the page would still have no fixed revision after `snapshot(share)`, the server returns `request_invalid` before saving a page revision. Every item counts: notes, withdrawn and unpublished items, and the items of an inner page held at a fixed revision.
 
-V1 cards have `cmp_` IDs, and a share's `data_urls` point to JSON. V2 cards and pages have `comp_` IDs, and `data_urls` point to CSV. A page's URLs name it by an eight-character code, and `share.id` is its `comp_` ID. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
+Cards and pages have `comp_` ids, and `data_urls` point to CSV. A page's URLs name it by an eight-character code, and `share.id` is its `comp_` id. A live CSV URL follows its numbered page slot when cards are replaced. An empty slot returns not found, and a withdrawn page stops serving the file. A snapshot CSV URL names the saved drawing. The CSV and the Parquet file hold the same values in the columns they share, and only `stat_var` differs: the Parquet file writes it with `dcid:` in front. The CSV can also have `stat_var_label`, the variable's name, which the Parquet file never has.
 
-Each call works within one `timeout`, which covers all its requests and the waits between retries. A `write_token` argument raises `InvalidRequestError` (`invalid_argument`) before any request, and the token a v1 `Share` carries is left unsent. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. Data DFO computed, whose version starts `ocv_`, raises `invalid_argument` before any request.
+Each call works within one `timeout`, which covers all its requests and the waits between retries. `unshare` succeeds when the page is already withdrawn. `cards`, `keep`, and `cite` take a dataset version. A frame DFO computed for an analysis, as a file saved by an earlier release can hold, raises `invalid_argument` before any request.
 
 `share(cards, latest=True, replace=page)` reads the page first and raises `share_not_replaceable` when it is not live, as a snapshot or an empty page is, before it writes anything. The page itself says whether it is live, so its `Share`, URL and id all work. A snapshot of an unpublished card, such as one `keep` made, raises `invalid_argument` before the page is made. An error after the page is made names the page's id and URL. A `snapshot` whose page is fixed before a later read fails says `DFO fixed the page <id> at <url> as a snapshot before this error.`
 
@@ -322,10 +327,8 @@ Given a URL or an id, `unshare` withdraws the page alone, and its copies stay pu
 1. Call `unshare` with the URL.
 1. For each id you kept, except cards you made yourself and cards another page shows, read `GET /v2/components/{id}` and send `DELETE` to the same URL with its `ETag` in `If-Match`.
 
-When `share` fails after it has made copies, the error names the ids the client knows. If any attempt at a create got no reply, a reply the client could not read, or a server error, DFO may hold a copy or page whose id the client never saw, whatever the last attempt answered. The error then says so. When `replace` or `snapshot` may have changed its page, the error names the page, so read it before you withdraw a copy. A create refused with a problem that carries `current` means DFO stored the component but could not draw it, so the client counts that create as one that may have landed, and a `share` that then fails says DFO may hold a copy whose id the client never saw. A component made with a key or guest token is listed at `GET /v2/components?owner=me` and withdrawn with the same credential, or with the account's key once a guest's components have moved to an account. One made without either has no owner and cannot be withdrawn. When an async `share` is cancelled, the `CancelledError` carries the same text as a note. `asyncio.timeout` raises a `TimeoutError` with that exception as its `__cause__`. Before you withdraw copies, check that no page shows them, since DFO may have published the page before the error.
+When `share` fails after it has made copies, the error names the ids the client knows. If any attempt at a create got no reply, a reply the client could not read, or a server error, DFO may hold a copy or page whose id the client never saw, whatever the last attempt answered. The error then says so. When `replace` or `snapshot` may have changed its page, the error names the page, so read it before you withdraw a copy. A create refused with a problem that carries `current` means DFO stored the component but could not draw it, so the client counts that create as one that may have landed, and a `share` that then fails says DFO may hold a copy whose id the client never saw. A component made with a key or guest token is listed at `GET /v2/components?owner=me` and withdrawn with the same credential, or with the account's key once a guest's components have moved to an account. When an async `share` is cancelled, the `CancelledError` carries the same text as a note. `asyncio.timeout` raises a `TimeoutError` with that exception as its `__cause__`. Before you withdraw copies, check that no page shows them, since DFO may have published the page before the error.
 
 A sign-in changes the caller, and a key sent before it is new after it. When a guest signs in during a call, let the call finish with the guest's token, so its retries repeat the key as the same caller. The code `subject_inactive` (410) says that the guest's components are moving to the account, or that the account was deleted. Read `GET /v2/components?owner=me` with the account's token, and create the component again only once the move has finished and the component is not there.
 
 `data_urls` has no URL for a slot that shows a note, nor for a snapshot's slot whose card is unavailable, so a position in it can differ from the slot's number. To address slot n, use `dfo.fetch(share, slot=n)`, match the `slot` value each URL carries, or on a live page read `<share.url>/data.csv?slot=n`.
-
-A client configured with `component_api="v1"` rejects a `comp_` page before any request. It takes the code in a page's `url` for a v1 share id, and DFO answers not found. Use `component_api="v1"` for an unmapped legacy share while the old service is available.

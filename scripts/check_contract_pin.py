@@ -5,12 +5,19 @@ import subprocess
 import sys
 from pathlib import Path
 
-from sync_contract import REQUIRED, FetchError, apis_path, git, source_rev
+from sync_contract import (
+    REQUIRED,
+    FetchError,
+    apis_path,
+    git,
+    layout_of,
+    source_rev,
+    tracked_files,
+)
 
-# Recordings and examples belong to the pinned revision. The integration
+# Rules and examples belong to the pinned revision. The integration
 # branch must still carry the contract even if it has replaced those fixtures.
 CORE_FILES = (
-    "served/openapi.json",
     "v2/openapi.strict.json",
     "actions.json",
     "client-codes.json",
@@ -34,13 +41,10 @@ def check_pin(checkout: Path, target: str = "HEAD") -> None:
     ).returncode:
         raise FetchError(f"The apis revision {target} does not include {source}")
     for ref, required in ((source, REQUIRED), (target, CORE_FILES)):
-        files = set(
-            git(
-                checkout, "ls-tree", "-r", "--name-only", ref, "--", "contract"
-            ).splitlines()
-        )
+        files = tracked_files(checkout, ref)
+        layout = layout_of(files)
         for name in required:
-            path = apis_path(name).as_posix()
+            path = apis_path(name, layout)
             if path not in files:
                 raise FetchError(f"apis at {ref} lacks {path}")
 

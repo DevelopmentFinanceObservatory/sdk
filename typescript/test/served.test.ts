@@ -45,22 +45,18 @@ const READERS: Readonly<Record<string, string>> = {
   retryAfterMs: "retry-after",
 };
 
-/** Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a `/v2` route each
- *  reads it only at the statuses `SDK_READ_HEADERS` gives it; the operation and analysis polls read
- *  it on a 202 of `/api/v1`, which the check leaves out. A `/v2` read at an exempt status takes the
- *  header off `UNREAD_HEADERS`. */
+/** Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. Each reads it only
+ *  at the statuses `SDK_READ_HEADERS` gives it. A read at an exempt status takes the header off
+ *  `UNREAD_HEADERS`. */
 const READS: Readonly<Record<string, readonly string[]>> = {
   location: [
     "datasets/components.ts:get",
     "datasets/v2.ts:locationOf",
     "datasets/v2.ts:send",
-    "datasets/v2.ts:rows",
+    "datasets/v2.ts:signedFile",
     "http/transport.ts:locate",
   ],
   "retry-after": [
-    "datasets/analysis.ts:pendingWait",
-    "datasets/operation.ts:operationReply",
-    "datasets/operation.ts:buildReply",
     "http/transport.ts:retryAfterMs",
     "http/transport.ts:#refusal",
     "http/transport.ts:#refusal",
@@ -203,11 +199,10 @@ describe("the reply check", () => {
       JSON.stringify(component()),
       ["missing_header"],
     ],
-    ["v1", "GET", "/api/v1/datasets", new Response(null, { status: 200 }), "anything", []],
     [
-      "v1-files-route",
+      "outside-the-contract",
       "GET",
-      "/api/v1/datasets/s/v/files/d",
+      "/elsewhere/datasets",
       new Response(null, { status: 200 }),
       "anything",
       [],
@@ -355,7 +350,7 @@ describe("the reply check", () => {
         }),
       );
     const transport = new Transport({
-      baseUrl: "https://dfo.test/api/v1",
+      baseUrl: "https://dfo.test/v2",
       apiKey: "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe",
       env: envFrom({}),
       readCredentialsFile: () => null,
@@ -401,7 +396,7 @@ describe("the reply check", () => {
   for (const [name, reply, maxBytes, code, expected] of refusedReplies) {
     test(`checks a reply the client refuses to read (${name})`, async () => {
       const transport = new Transport({
-        baseUrl: "https://dfo.test/api/v1",
+        baseUrl: "https://dfo.test/v2",
         apiKey: false,
         env: envFrom({}),
         maxRetries: 0,
@@ -421,7 +416,7 @@ describe("the reply check", () => {
   test("refuses a value that is not a Response on a checked path alone", async () => {
     const fetch = served(() => Promise.resolve({ status: 200 } as Response));
     takeViolations();
-    await fetch("https://dfo.test/api/v1/datasets");
+    await fetch("https://dfo.test/elsewhere/datasets");
     await fetch("https://dfo.test/v2/components");
     assert.deepEqual(
       takeViolations().map((v) => [v.path, v.kind]),

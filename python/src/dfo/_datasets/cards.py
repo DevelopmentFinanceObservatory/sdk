@@ -1,14 +1,9 @@
 """Cards: charts, tables, headline numbers and source notes DFO stores and draws.
 
-Each call posts one intent to `POST /presentation/components` and returns the
-`Card` DFO stored. A card draws the frame of one exact version: the version a
-Dataset holds, a derived frame included, or the one a `DatasetRef` names. It
-draws every series of that version, since its `select` binds `stat_var` to the
-variables the version holds and leaves every other dimension open; narrow the
-rows with `dfo.analysis.filter` first. A Dataset's variables are read from its
-`stat_var` column. A ref's, and those of a Dataset without that column, are
-read from `GET /presentation/frames/{spec_id}/{version}?dimension=stat_var`,
-one request more.
+Each call stores one component through `dfo._datasets.components` and returns its
+`Card`. A card draws the dataset version a Dataset holds or a `DatasetRef` names,
+every series of it unless `select` binds columns to values. Data DFO computed for
+an analysis is refused before any request.
 
 A window is `{start, end}`, each side a year as text or a latest year as
 `{anchor: "latest", offset}`, which DFO settles each time the card is drawn. A
@@ -16,42 +11,27 @@ stat card shows the value of one year, so it sends `year` as both ends of its
 window; with `compare_to` its window runs from `compare_to` to `year`, and its
 `change` names those two years as its basis.
 
-The create carries a `cmw_` write token the client mints, which makes a retry
-of the same create answer the first card instead of storing a second one.
-
-With `component_api="v2"`, `dfo._datasets.components` stores the card, which draws
-a dataset version. A computed frame is refused before any request.
-
 `AsyncCards` holds the `client.cards` calls.
 """
 
-import secrets
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from dfo._core.codes import CONTRACT_VIOLATION, INVALID_ARGUMENT
-from dfo._core.deprecations import warn_v1
+from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import client_error
-from dfo._core.periods import period_object
-from dfo._core.refs import DatasetRef, member_version
-from dfo._core.refusals import describing, trace_id_of
-from dfo._datasets.build import response_json
+from dfo._core.periods import Year, period_object
+from dfo._core.refs import DatasetRef
 from dfo._datasets.components import cite_version, create_card_v2, stored_version
 from dfo._datasets.dataset import Dataset
 from dfo._datasets.publication import (
-    CARD_TYPES,
     Card,
     CardKind,
     CardSelection,
     ComponentCitation,
     Source,
     StatChange,
-    read_card,
 )
-from dfo._datasets.recipe import Year
 from dfo._http.transport import AsyncTransport
-
-CARDS_PATH = "/presentation/components"
 
 # The column every frame names its variable in.
 _STAT_VAR = "stat_var"
@@ -69,42 +49,16 @@ async def create_card(
         InvalidRequestError: `data` is not a Dataset or ref of one version
             with rows (`invalid_argument`), and no request is sent; or DFO
             refused the intent.
-        NotFoundError: The version's frame has aged out (`frame_unavailable`).
         QuotaExceededError: The daily card allowance is spent
             (`allowance_exhausted`); `retry_after` says when it resets.
     """
-    ref = _one_version(data, transport.caller)
-    if transport.component_base_url is not None:
-        return await create_card_v2(
-            transport,
-            kind,
-            ref,
-            intent,
-            deadline=transport.deadline(transport.timeout),
-        )
-    warn_v1(f"cards.{kind}", "component")
-    deadline = transport.deadline(transport.timeout)
-    (member,) = ref.members
-    spec_id, content_version = member_version(member)
-    frame = {"spec_id": spec_id, "content_version": content_version}
-    body: dict[str, Any] = {"type": CARD_TYPES[kind], "frame_ref": frame, **intent}
-    if kind != "source":
-        select = dict(intent.get("select", {}))
-        if _STAT_VAR not in select:
-            select[_STAT_VAR] = await _variables(
-                transport, data, frame, deadline=deadline
-            )
-        body["select"] = select
-    token = "cmw_" + secrets.token_urlsafe(16)
-    response = await transport.request(
-        "POST",
-        CARDS_PATH,
-        json={"intent": body, "write_token": token},
-        deadline=deadline,
+    return await create_card_v2(
+        transport,
+        kind,
+        _one_version(data, transport.caller),
+        intent,
+        deadline=transport.deadline(transport.timeout),
     )
-    reply = response_json(response)
-    with describing(trace_id_of(response, reply)):
-        return read_card(reply, route=f"POST {CARDS_PATH}", kind=kind, ref=ref)
 
 
 def _one_version(data: object, caller: str) -> DatasetRef:
@@ -138,46 +92,8 @@ def _one_version(data: object, caller: str) -> DatasetRef:
 
 def _variable_ref(variable: str) -> str:
     """`variable` as a card's `select` names it, `dcid:` first. The rows of a
-    `/v2` fetch name it without the prefix."""
+    fetch name it without the prefix."""
     return f"dcid:{variable.removeprefix('dcid:')}"
-
-
-async def _variables(
-    transport: AsyncTransport,
-    data: object,
-    frame: Mapping[str, str],
-    *,
-    deadline: float | None,
-) -> str | list[str]:
-    """The variables the version holds, from a Dataset's rows when they name
-    them, else from DFO: one as text, several as a sorted list, so one set of
-    variables always sends one select."""
-    if isinstance(data, Dataset) and _STAT_VAR in data._table.column_names:
-        found = [
-            _variable_ref(value)
-            for value in data._table.column(_STAT_VAR).unique().to_pylist()
-            if isinstance(value, str)
-        ]
-    else:
-        path = f"/presentation/frames/{frame['spec_id']}/{frame['content_version']}"
-        response = await transport.request(
-            "GET", path, params={"dimension": _STAT_VAR}, deadline=deadline
-        )
-        reply = response_json(response)
-        values = reply.get("values") if isinstance(reply, Mapping) else None
-        if not isinstance(values, list):
-            raise client_error(
-                CONTRACT_VIOLATION,
-                f"GET {path} answered no list of the frame's variables",
-                trace_id=trace_id_of(response, reply),
-            )
-        found = [value for value in values if isinstance(value, str)]
-    if not found:
-        raise client_error(
-            INVALID_ARGUMENT, "The version names no variable, so a card draws nothing"
-        )
-    found = sorted(dict.fromkeys(found))
-    return found[0] if len(found) == 1 else found
 
 
 def card_window(window: object) -> dict[str, Any]:
@@ -284,9 +200,8 @@ def stat_intent(
 class AsyncCards:
     """Cards DFO stores and draws, each from one Dataset or ref.
 
-    A card draws every series of the version it is given, so narrow it with
-    `dfo.analysis.filter` first. A card on its own stays in DFO's 30-day tier;
-    the first share that includes it pins its version.
+    A card draws every series of the version it is given, unless `select` names
+    some.
     """
 
     def __init__(self, transport: AsyncTransport) -> None:

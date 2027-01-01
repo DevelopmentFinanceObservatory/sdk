@@ -9,12 +9,14 @@ through `async_offload`, which runs them on a worker thread; their sync twins
 call `sync_offload`, which runs them in place. `async_within` bounds an
 awaited call by a number of seconds; its twin `sync_within` makes the call on
 the caller's thread without a bound. `async_each` awaits one call per item, a
-few at once; its twin `sync_each` makes them one after another. `KeyedLock` serves `async with`
-in an async source and `with` in its sync twin, and `event_loop` names the loop
-an async httpx2 client sends on.
+few at once; its twin `sync_each` makes them one after another. `async_notify` calls a
+handler the caller gave, which may be async; `sync_notify` refuses an async one. `KeyedLock` serves
+`async with` in an async source and `with` in its sync twin, and `event_loop` names the
+loop an async httpx2 client sends on.
 """
 
 import asyncio
+import inspect
 import os
 import threading
 import time
@@ -24,7 +26,7 @@ from typing import Any
 
 import httpx2
 
-from dfo._core.codes import DEADLINE_EXCEEDED
+from dfo._core.codes import DEADLINE_EXCEEDED, INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
 
 type Clock = Callable[[], float]
@@ -50,6 +52,28 @@ def sync_offload[**P, R](
 ) -> R:
     """Run a blocking call on the calling thread, as the sync client does."""
     return function(*args, **kwargs)
+
+
+async def async_notify[T](handler: Callable[[T], object], event: T, /) -> None:
+    """Call `handler(event)`, and await what it returns when that is awaitable."""
+    if inspect.isawaitable(result := handler(event)):
+        await result
+
+
+def sync_notify[T](handler: Callable[[T], object], event: T, /) -> None:
+    """Call `handler(event)`.
+
+    Raises:
+        InvalidRequestError: It returned a coroutine, which only `AsyncClient` awaits
+            (`invalid_argument`).
+    """
+    if inspect.iscoroutine(result := handler(event)):
+        result.close()
+        raise client_error(
+            INVALID_ARGUMENT,
+            "An async handler needs AsyncClient; give Client a plain function",
+            builtin=TypeError,
+        )
 
 
 class OverranError(Exception):

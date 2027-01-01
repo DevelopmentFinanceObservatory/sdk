@@ -40,7 +40,7 @@ def test_type_hints_resolve_without_pyarrow() -> None:
     included, in a fresh interpreter that never loads pyarrow."""
     script = (
         "import inspect, sys, typing, dfo\n"
-        "modules = (dfo, dfo.types, dfo.errors, dfo.analysis, dfo.cards, dfo.lookup, dfo.auth)\n"
+        "modules = (dfo, dfo.types, dfo.errors, dfo.cards, dfo.lookup, dfo.auth)\n"
         "classes = [getattr(m, n) for m in modules for n in m.__all__]\n"
         "classes = [c for c in classes if inspect.isclass(c)]\n"
         "for cls in classes:\n"
@@ -97,9 +97,22 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
     ("module", "names"),
     [
         (
+            dfo.analysis,
+            [
+                "aggregate",
+                "compare",
+                "filter",
+                "growth",
+                "join",
+                "quotient_of",
+                "rank",
+                "share_of",
+                "sum_of",
+            ],
+        ),
+        (
             dfo.errors,
             [
-                "Alternative",
                 "AuthenticationError",
                 "BundleError",
                 "ClientErrorCode",
@@ -117,13 +130,10 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "NetworkError",
                 "NotFoundError",
                 "PermissionDeniedError",
-                "ProblemIssue",
                 "QuotaExceededError",
                 "RateLimitError",
                 "SearchWarning",
-                "SeriesLeftOutWarning",
                 "ServerError",
-                "VersionNotPinnedError",
                 "VersionUnavailableError",
             ],
         ),
@@ -132,11 +142,10 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
             [
                 "CLIENT_TIMEOUT",
                 "FROM_ENVIRONMENT",
-                "Aggregation",
                 "Alternative",
                 "Assumption",
-                "AssumptionKind",
                 "AsyncAnswer",
+                "BuildProgress",
                 "BundleLimits",
                 "CallTimeout",
                 "Candidate",
@@ -144,55 +153,45 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "Card",
                 "CardKind",
                 "CardSelection",
-                "Catalogue",
                 "Citation",
                 "CitationSource",
                 "ClientTimeoutArgument",
                 "Code",
-                "Columns",
                 "ComponentCitation",
-                "ConversionCurrency",
-                "DeclinedReason",
                 "DefinitePart",
                 "Departure",
-                "DepartureCode",
                 "DerivedMember",
                 "DerivedRefMember",
                 "DerivedSpec",
-                "Entity",
-                "Freshness",
                 "Gap",
                 "GapKind",
                 "Groupby",
-                "GrowthChange",
                 "KeptSeries",
                 "LatestYear",
-                "Layout",
                 "LeftOutSeries",
                 "LeftOutStep",
                 "Match",
                 "MaxRetriesArgument",
                 "Member",
+                "Members",
                 "Moment",
                 "NextRequest",
                 "NoDataPart",
-                "NoDataReason",
                 "Node",
+                "NodeMember",
                 "Notice",
                 "Option",
-                "Pairing",
                 "Part",
                 "PartSource",
                 "PartyTotalsLeftOut",
                 "PriceBasis",
-                "Progress",
+                "ProgressHandler",
                 "RawResponse",
                 "Recipe",
                 "RefMember",
                 "Refusal",
                 "Rendering",
                 "RequestedOperation",
-                "ResolveKind",
                 "ResolvedPeriod",
                 "Root",
                 "Served",
@@ -205,12 +204,9 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "SourceKind",
                 "SourceReason",
                 "SourceStatus",
-                "Start",
                 "StatChange",
                 "StatVarOrigin",
                 "StatVars",
-                "SummedReading",
-                "UnitConversion",
                 "UnknownPart",
                 "UnsupportedPart",
                 "VersionRefMember",
@@ -218,29 +214,13 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
                 "Year",
             ],
         ),
-        (
-            dfo.analysis,
-            [
-                "aggregate",
-                "compare",
-                "filter",
-                "growth",
-                "join",
-                "quotient_of",
-                "rank",
-                "recipe",
-                "share_of",
-                "sum_of",
-            ],
-        ),
         (dfo.cards, ["bar", "line", "source", "stat", "table"]),
         (
             dfo.lookup,
             [
-                "ResolveKind",
-                "catalogue",
                 "code",
                 "error_code",
+                "members",
                 "node",
                 "resolve",
                 "stat_vars",
@@ -257,7 +237,7 @@ def test_the_top_level_holds_the_verbs_the_core_types_and_the_task_modules() -> 
             ],
         ),
     ],
-    ids=["errors", "types", "analysis", "cards", "lookup", "auth"],
+    ids=["analysis", "errors", "types", "cards", "lookup", "auth"],
 )
 def test_each_task_module_exports_its_names(
     module: ModuleType, names: list[str]
@@ -275,5 +255,5 @@ def test_every_error_and_warning_class_is_in_dfo_errors() -> None:
         if cls.__module__.startswith("dfo."):
             found.add(cls.__name__)
         pending.extend(cls.__subclasses__())
-    assert len(found) == 22
+    assert len(found) == 20
     assert found <= set(dfo.errors.__all__)

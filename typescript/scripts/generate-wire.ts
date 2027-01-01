@@ -1,15 +1,15 @@
-// Generates src/generated/openapi.ts, the wire types, from contract/served/openapi.json with
+// Generates src/generated/openapi.ts, the wire types, from contract/v2/openapi.strict.json with
 // openapi-typescript.
 //
 //   node scripts/generate-wire.ts           rewrite src/generated/openapi.ts
 //   node scripts/generate-wire.ts --check   exit 1 when the committed file differs
 //
-// Three transforms run during generation. Every string `enum` becomes an open union, so a value
-// added by the server still typechecks. `const` members stay closed, since they discriminate
-// unions, and so does an enum holding any value other than a string or null, such as an integer
-// `format_version`, which reads as its literal union, as the Python client's `Literal` does. The enums in `NAMED_ENUMS` are also declared as closed unions of their own, which the
-// wire fields name and the client's options take. Every array of parts discriminated on `status`
-// gains the hand-written `UnknownPart`, so a part status added by the server narrows to it.
+// The paths under /internal/, which the client does not call, are left out, with every component
+// only they reach. Every string `enum` becomes an open union, so a value added by the server still
+// typechecks. `const` members stay closed, since they discriminate unions, and so does an enum
+// holding any value other than a string or null, as the Python client's `Literal` does. Every union
+// of parts discriminated on `status` gains the hand-written `UnknownPart`, so a part status added
+// by the server narrows to it.
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -18,18 +18,64 @@ import type { OpenAPI3, SchemaObject } from "openapi-typescript";
 import { format, resolveConfig } from "prettier";
 import ts from "typescript";
 
-const DOCUMENT = fileURLToPath(new URL("../../contract/served/openapi.json", import.meta.url));
+const DOCUMENT = fileURLToPath(new URL("../../contract/v2/openapi.strict.json", import.meta.url));
 const OUTPUT = fileURLToPath(new URL("../src/generated/openapi.ts", import.meta.url));
 
-const PART_SCHEMAS = ["DefinitePart", "CandidatesPart", "NoDataPart", "UnsupportedPart"];
+const PART_SCHEMAS = ["PartDefinite", "PartCandidates", "PartNoData", "PartUnsupported"];
 
-/** Component schemas whose public alias takes another name. */
-const RENAMED: Record<string, string> = { Operation: "RequestedOperation" };
-
-const HEADER = `// Generated from contract/served/openapi.json by \`pnpm generate\`. Do not edit by hand.
+const HEADER = `// Generated from contract/v2/openapi.strict.json by \`pnpm generate\`. Do not edit by hand.
 import type { UnknownPart } from "../core/unknown-part.ts";
 
 `;
+
+type Json = Record<string, unknown>;
+const isObject = (value: unknown): value is Json =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** The components, as `kind/name`, that `node` refers to, followed through each one's own
+ *  references into `found`. A reference into a component, such as one of a schema's properties,
+ *  counts as one to the component. */
+function reach(node: unknown, components: Json, found: Set<string>): void {
+  if (Array.isArray(node)) {
+    for (const child of node) reach(child, components, found);
+  } else if (isObject(node)) {
+    for (const child of Object.values(node)) reach(child, components, found);
+    const ref = typeof node["$ref"] === "string" ? node["$ref"] : "";
+    const [, kind, name] = /^#\/components\/([^/]+)\/([^/]+)/.exec(ref) ?? [];
+    if (kind === undefined || name === undefined || found.has(`${kind}/${name}`)) return;
+    found.add(`${kind}/${name}`);
+    const listed = components[kind];
+    reach(isObject(listed) ? listed[name] : undefined, components, found);
+  }
+}
+
+/** The document without the paths under /internal/ and every component only they reach. */
+function withoutInternal(document: Json): Json {
+  const paths = Object.entries(document["paths"] as Json);
+  const components = document["components"] as Record<string, Json>;
+  const isInternal = ([path]: [string, unknown]) => path.startsWith("/internal/");
+  const theirs = new Set<string>();
+  reach(paths.filter(isInternal), components, theirs);
+  const open = paths.filter((entry) => !isInternal(entry));
+  const kept = new Set<string>();
+  reach(open, components, kept);
+  for (const [kind, listed] of Object.entries(components)) {
+    for (const [name, node] of Object.entries(listed)) {
+      if (!theirs.has(`${kind}/${name}`)) reach(node, components, kept);
+    }
+  }
+  const isKept = (id: string) => !theirs.has(id) || kept.has(id);
+  return {
+    ...document,
+    paths: Object.fromEntries(open),
+    components: Object.fromEntries(
+      Object.entries(components).map(([kind, listed]) => [
+        kind,
+        Object.fromEntries(Object.entries(listed).filter(([name]) => isKept(`${kind}/${name}`))),
+      ]),
+    ),
+  };
+}
 
 /** The part schemas a union discriminated on `status` maps to, or undefined for any other
  *  schema. */
@@ -47,113 +93,41 @@ function partMapping(schema: unknown): string[] | undefined {
   return known.every((ref) => targets.includes(ref)) ? targets.map(String) : undefined;
 }
 
-/** An array of parts typed as the known parts or `UnknownPart`, or undefined for any other
+/** A union of parts typed as the known parts or `UnknownPart`, or undefined for any other
  *  schema. */
-function openParts(schema: SchemaObject): ts.TypeNode | undefined {
-  if (!("items" in schema)) return undefined;
-  const mapping = partMapping(schema.items);
+function openPart(schema: SchemaObject): ts.TypeNode | undefined {
+  const mapping = partMapping(schema);
   if (mapping === undefined) return undefined;
-  const members = mapping.map((ref) => oapiRef(ref));
-  return ts.factory.createArrayTypeNode(
-    tsUnion([...members, ts.factory.createTypeReferenceNode("UnknownPart")]),
-  );
+  return tsUnion([
+    ...mapping.map((ref) => oapiRef(ref)),
+    ts.factory.createTypeReferenceNode("UnknownPart"),
+  ]);
 }
-
-/** The enums declared as named closed unions: each one's schema path and the line that documents
- *  it. A wire field reads `Name | (string & {})`; an option the client takes reads `Name`. */
-const NAMED_ENUMS: Record<string, { path: readonly string[]; doc: string }> = {
-  Severity: {
-    path: ["Warning", "properties", "severity"],
-    doc: "How much a Search warning matters.",
-  },
-  AssumptionKind: {
-    path: ["Assumption", "properties", "kind"],
-    doc: "What Search filled in that the question left open.",
-  },
-  DepartureCode: {
-    path: ["Departure", "properties", "code"],
-    doc: "How a reading differs from what the question asked.",
-  },
-  NoDataReason: { path: ["NoData", "properties", "reason"], doc: "Why a part has no data." },
-  DeclinedReason: {
-    path: ["DeclinedAnswer", "properties", "reason"],
-    doc: "Why Search declined a question.",
-  },
-  ResolveKind: {
-    path: ["GraphResolveRequest", "properties", "kinds", "items"],
-    doc: "A kind of graph node a name can resolve to.",
-  },
-};
-
-/** The vendor key on the schema that `openEnums` writes for a named enum's closed union. */
-const ENUM_NAME = "x-dfo-enum-name";
-
-/** Each enum in `NAMED_ENUMS` by its schema object, with its name and values, failing when a path
- *  holds no string enum or a name is a schema's. */
-function nameEnums(
-  schemas: Record<string, unknown>,
-): Map<object, { name: string; values: readonly string[] }> {
-  const named = new Map<object, { name: string; values: readonly string[] }>();
-  for (const [name, { path }] of Object.entries(NAMED_ENUMS)) {
-    if (name in schemas) throw new Error(`the enum name ${name} is a schema's`);
-    const node = path.reduce<unknown>(
-      (at, key) =>
-        at !== null && typeof at === "object" ? (at as Record<string, unknown>)[key] : undefined,
-      schemas,
-    );
-    const values: unknown =
-      node !== null && typeof node === "object" ? (node as { enum?: unknown }).enum : undefined;
-    if (!Array.isArray(values) || !values.every((value) => typeof value === "string")) {
-      throw new Error(`${path.join(".")} holds no string enum for ${name}`);
-    }
-    named.set(node as object, { name, values });
-  }
-  return named;
-}
-
-/** The closed unions `nameEnums` found, one documented type each. */
-const namedUnions = (named: Map<object, { name: string; values: readonly string[] }>): string =>
-  [...named.values()]
-    .map(({ name, values }) => {
-      const { path, doc } = NAMED_ENUMS[name]!;
-      const field = path.filter((key) => key !== "properties").join(".");
-      const union = values.map((value) => JSON.stringify(value)).join(" | ");
-      return `/** ${doc} The values of \`${field}\` in the served document. */\nexport type ${name} = ${union};`;
-    })
-    .join("\n\n");
 
 /** The vendor key on the schema that stands for "any other string". */
 const OTHER_STRING = "x-dfo-other-string";
 
-/** Rewrites every string `enum` in the served document as the union of that enum and any other
+/** Rewrites every string `enum` in the document as the union of that enum and any other
  *  string, in place, and returns how many it rewrote. openapi-typescript replaces the property a
  *  union discriminates on with an `enum` of its own after this runs, so discriminators stay
- *  closed. An enum in `names` becomes its named union and any other string. An enum holding a
+ *  closed. An enum holding a
  *  value other than a string or null is left for openapi-typescript to write as its closed
  *  literal union. */
-function openEnums(node: unknown, names: ReadonlyMap<object, { name: string }>): number {
+function openEnums(node: unknown): number {
   if (Array.isArray(node))
-    return node.reduce((count: number, child) => count + openEnums(child, names), 0);
+    return node.reduce((count: number, child) => count + openEnums(child), 0);
   if (node === null || typeof node !== "object") return 0;
-  let count = Object.values(node).reduce(
-    (total: number, child) => total + openEnums(child, names),
-    0,
-  );
+  let count = Object.values(node).reduce((total: number, child) => total + openEnums(child), 0);
   if ("enum" in node && Array.isArray(node.enum)) {
     const values: unknown[] = node.enum;
     const strings = values.filter((value): value is string => typeof value === "string");
     const nullable = values.includes(null);
     if (strings.length + (nullable ? 1 : 0) !== values.length) return count;
     const schema = node as Record<string, unknown>;
-    const name = names.get(node)?.name;
     delete schema["enum"];
     delete schema["type"];
     schema["anyOf"] = [
-      // openapi-typescript writes an enum before the transform sees it, so a named enum's
-      // member carries only its name.
-      name === undefined
-        ? { type: "string", enum: strings }
-        : { type: "string", [ENUM_NAME]: name },
+      { type: "string", enum: strings },
       { type: "string", [OTHER_STRING]: true },
       ...(nullable ? [{ type: "null" }] : []),
     ];
@@ -171,13 +145,12 @@ const OTHER_STRING_TYPE = ts.factory.createIntersectionTypeNode([
  *  that starts with an underscore, as the Python client's wire types name it, so `_ExportFrame`
  *  is `FieldExportFrame` beside `ExportFrame`. */
 const aliasName = (schema: string): string =>
-  RENAMED[schema] ??
   (schema.startsWith("_") ? "Field" : "") +
-    schema
-      .split(/[^A-Za-z0-9]+/)
-      .filter(Boolean)
-      .map((word) => word[0]!.toUpperCase() + word.slice(1))
-      .join("");
+  schema
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => word[0]!.toUpperCase() + word.slice(1))
+    .join("");
 
 /** The component schemas with no properties of their own that refer to themselves, such as a
  *  JSON-like value. Their `components` entry would refer to itself, which TypeScript refuses, so
@@ -214,12 +187,10 @@ function aliases(schemas: string[], recursive: Map<string, string>): string {
 }
 
 export async function renderWire(text: string): Promise<string> {
-  const openapi = JSON.parse(text) as OpenAPI3;
+  const openapi = withoutInternal(JSON.parse(text) as Json) as unknown as OpenAPI3;
   const schemas = openapi.components?.schemas ?? {};
-  const named = nameEnums(schemas);
-  if (openEnums(openapi, named) === 0) throw new Error("the served document holds no string enum");
+  if (openEnums(openapi) === 0) throw new Error("the document holds no string enum");
   let joined = 0;
-  let referenced = 0;
   const selfReferringSchemas = selfReferring(schemas);
   const recursive = new Map<string, string>();
 
@@ -227,16 +198,12 @@ export async function renderWire(text: string): Promise<string> {
     silent: true,
     defaultNonNullable: false,
     transform(schema) {
-      if ("$ref" in schema) return undefined;
-      const parts = openParts(schema);
-      if (parts !== undefined) {
+      // The document can state a member as the schema `false`, which the type leaves out.
+      if (!isObject(schema) || "$ref" in schema) return undefined;
+      const part = openPart(schema);
+      if (part !== undefined) {
         joined += 1;
-        return parts;
-      }
-      const name: unknown = (schema as Record<string, unknown>)[ENUM_NAME];
-      if (typeof name === "string") {
-        referenced += 1;
-        return ts.factory.createTypeReferenceNode(name);
+        return part;
       }
       return OTHER_STRING in schema ? OTHER_STRING_TYPE : undefined;
     },
@@ -251,12 +218,9 @@ export async function renderWire(text: string): Promise<string> {
   if (recursive.size !== selfReferringSchemas.size) {
     throw new Error("a self-referring schema was not generated as a recursive alias");
   }
-  if (joined === 0) throw new Error("UnknownPart joined no array of parts");
-  if (referenced < named.size) throw new Error("a named enum's field was not generated");
+  if (joined === 0) throw new Error("UnknownPart joined no union of parts");
 
-  const source =
-    `${HEADER}${astToString(ast)}\n${aliases(Object.keys(schemas), recursive)}\n\n` +
-    `${namedUnions(named)}\n`;
+  const source = `${HEADER}${astToString(ast)}\n${aliases(Object.keys(schemas), recursive)}\n`;
   return format(source, { ...(await resolveConfig(OUTPUT)), filepath: OUTPUT });
 }
 

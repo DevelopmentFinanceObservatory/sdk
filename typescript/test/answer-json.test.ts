@@ -1,60 +1,41 @@
-// The answer format: `answer.toJSON()` and `Answer.fromJSON`. The fixture under test/data is
-// the format the Python client reads and writes too.
+// The answer format, which both clients write and read: `answer.toJSON()` and `Answer.fromJSON`.
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import { Answer } from "../src/search/answer.ts";
-import { answerJson } from "../src/search/answer-json.ts";
-import { clientOver } from "../src/client.ts";
+import { Client } from "../src/client.ts";
 import { FormatError } from "../src/core/ref.ts";
 import { isRecord } from "../src/core/json.ts";
 import { IncompleteAnswerError } from "../src/core/errors.ts";
-import { replay, scenario, stepOf } from "./replay.ts";
-import type { Scenario } from "./replay.ts";
+import { json, mockFetch, recordedV2 } from "./support.ts";
 
-const FIXTURE = "answer-choose-candidate-two-parts.json";
-const fixture = await readFile(new URL(`data/${FIXTURE}`, import.meta.url), "utf8");
-const record = await scenario("choose-candidate-two-parts");
+const TRACE = "7f3c0a5be2d94e1c8a6f0b2d4e6a8c10";
+const QUESTION = "Germany's ODA and GNI from 2015 to 2022";
+const body = await recordedV2("search-two-parts-candidates.json");
+const SAVED = JSON.stringify({
+  format_version: 4,
+  question: QUESTION,
+  answer: { ...body, trace_id: TRACE },
+});
 
-/** A client that answers from the scenario's exchanges from `from` on. */
-const clientFrom = (from: number, of: Scenario = record) => {
-  const replayed = replay({ ...of, exchanges: of.exchanges.slice(from) });
-  return { client: clientOver(replayed.transport), remaining: replayed.remaining };
-};
+/** A client that answers `replies` alone. */
+const clientOf = (...replies: Parameters<typeof mockFetch>): Client =>
+  new Client({ apiKey: false, fetch: mockFetch(...replies).fetch });
 
-/** The scenario's answer, read from its recorded Search response. */
-async function searched(): Promise<Answer> {
-  const { client } = clientFrom(0, { ...record, exchanges: record.exchanges.slice(0, 1) });
-  return client.search(stepOf(record, 0, "search").question);
-}
+const searched = (): Promise<Answer> =>
+  clientOf(json(body, 200, { "x-dfo-trace-id": TRACE })).search(QUESTION);
 
 describe("the answer format", () => {
-  test(`the recorded answer writes ${FIXTURE}, and the fixture reads back to itself`, async () => {
-    const answer = await searched();
-    assert.deepEqual(JSON.parse(JSON.stringify(answer)), JSON.parse(fixture));
-    const { client } = clientFrom(1);
-    assert.deepEqual(Answer.fromJSON(fixture, client).toJSON(), JSON.parse(fixture));
-  });
-
-  test("a revived fixture chooses and fetches as the recorded answer does", async () => {
-    const { client, remaining } = clientFrom(1);
-    const revived = Answer.fromJSON(JSON.parse(fixture), client);
-    const step = stepOf(record, 1, "choose");
-    const chosen = await revived.choose(step.option, { part: step.part! });
-    const dataset = await chosen.fetch();
-    assert.deepEqual(remaining(), []);
-    const expected = record.expect[2]!;
-    assert.ok("dataset" in expected);
-    assert.deepEqual(
-      dataset.members.map((member) => member.contentVersion),
-      expected.dataset.members.map((member) => member.content_version),
-    );
+  test("an answer writes its question, body and trace id, and reads back to itself", async () => {
+    assert.deepEqual(JSON.parse(JSON.stringify(await searched())), JSON.parse(SAVED));
+    const revived = Answer.fromJSON(SAVED, clientOf());
+    assert.deepEqual(revived.raw, body);
+    assert.deepEqual(revived.toJSON(), JSON.parse(SAVED));
   });
 
   test("a revived answer keeps its question, sentence, gaps and trace id", async () => {
     const answer = await searched();
-    const revived = Answer.fromJSON(JSON.stringify(answer), clientFrom(1).client);
+    const revived = Answer.fromJSON(JSON.stringify(answer), clientOf());
     assert.equal(revived.question, answer.question);
     assert.equal(revived.sentence, answer.sentence);
     assert.equal(String(revived), String(answer));
@@ -77,56 +58,39 @@ describe("the answer format", () => {
     });
   });
 
-  const parsed = (): Record<string, unknown> => JSON.parse(fixture) as Record<string, unknown>;
-  /** The fixture as an answer to a search by codes, at `version`. */
-  const withCodes = (codes: unknown, version = 2): Record<string, unknown> => ({
-    ...parsed(),
-    format_version: version,
-    codes,
-  });
+  const parsed = (): Record<string, unknown> => JSON.parse(SAVED) as Record<string, unknown>;
+  /** The saved answer as an answer to a search by codes. */
+  const withCodes = (codes: unknown): Record<string, unknown> => ({ ...parsed(), codes });
 
-  /** A name, the format and codes read, the codes read back, and the format they write. */
-  const accepted: [string, number, unknown[], (string | null)[], number][] = [
-    [
-      "trimmed",
-      2,
-      [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"],
-      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-      2,
-    ],
-    [
-      "null for a part checked against none",
-      3,
-      [null, "DT.TDS.BLAT.CD"],
-      [null, "DT.TDS.BLAT.CD"],
-      3,
-    ],
+  for (const [name, codes, read] of [
+    ["trimmed", [" DT.TDS.MLAT.CD\ufeff", "DT.TDS.BLAT.CD"], ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"]],
+    ["null for a part checked against none", [null, "DT.TDS.BLAT.CD"], [null, "DT.TDS.BLAT.CD"]],
     [
       "one code for two parts",
-      3,
       ["DT.TDS.MLAT.CD", " DT.TDS.MLAT.CD"],
       ["DT.TDS.MLAT.CD", "DT.TDS.MLAT.CD"],
-      3,
     ],
-    [
-      "format 3 codes that search takes",
-      3,
-      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-      ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"],
-      2,
-    ],
-  ];
-  for (const [name, version, codes, read, writes] of accepted) {
-    test(`reads codes back one per part in the lowest format, ${name}`, () => {
-      const value = JSON.stringify(withCodes(codes, version));
-      const written = Answer.fromJSON(value, clientFrom(1).client).toJSON();
-      assert.equal(written.format_version, writes);
-      assert.deepEqual("codes" in written ? written.codes : undefined, read);
+  ] as const) {
+    test(`reads codes back one per part, ${name}`, () => {
+      const written = Answer.fromJSON(JSON.stringify(withCodes(codes)), clientOf()).toJSON();
+      assert.deepEqual(written.codes, read);
+    });
+  }
+
+  for (const version of [1, 2, 3]) {
+    test(`refuses format ${version}, an answer from /api/v1, saying to ask again`, () => {
+      const saved = { format_version: version, question: "aid", answer: { kind: "resolution" } };
+      assert.throws(() => Answer.fromJSON(saved, clientOf()), {
+        name: "FormatError",
+        reason: "format_invalid",
+        pointer: "/format_version",
+        message: /\/api\/v1.*ask the question again/,
+      });
     });
   }
 
   test("writes JSON that a change leaves the answer apart from", () => {
-    const revived = Answer.fromJSON(fixture, clientFrom(1).client);
+    const revived = Answer.fromJSON(SAVED, clientOf());
     const before = JSON.stringify(revived.raw);
     const written = revived.toJSON() as unknown as { answer: { parts: Record<string, unknown>[] } };
     for (const part of written.answer.parts) {
@@ -151,20 +115,14 @@ describe("the answer format", () => {
     ["a blank code", () => withCodes(["DT.TDS.MLAT.CD", " "]), "/codes"],
     ["a code only a byte order mark", () => withCodes(["DT.TDS.MLAT.CD", "\ufeff"]), "/codes"],
     ["a code that is not a string", () => withCodes([1, "DT.TDS.MLAT.CD"]), "/codes"],
-    ["a null code in format 2", () => withCodes([null, "DT.TDS.BLAT.CD"]), "/codes"],
-    ["one code twice in format 2", () => withCodes(["DT.TDS.MLAT.CD", "dt.tds.mlat.cd"]), "/codes"],
-    ["a blank code in format 3", () => withCodes(["DT.TDS.MLAT.CD", " "], 3), "/codes"],
-    ["format 3 codes short of the parts", () => withCodes([null], 3), "/codes"],
-    ["codes in format 1", () => withCodes(["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD"], 1), "/codes"],
-    ["format 2 without codes", () => ({ ...parsed(), format_version: 2 }), "/codes"],
-    ["format 3 without codes", () => ({ ...parsed(), format_version: 3 }), "/codes"],
+    ["null codes", () => withCodes(null), "/codes"],
   ];
   for (const [name, value, pointer] of refusals) {
     test(`refuses ${name} as format_invalid`, () => {
       const given = value();
       const json = typeof given === "string" ? given : JSON.stringify(given);
       assert.throws(
-        () => Answer.fromJSON(json, clientFrom(1).client),
+        () => Answer.fromJSON(json, clientOf()),
         (error: unknown) => {
           assert.ok(error instanceof FormatError);
           assert.equal(error.reason, "format_invalid");
@@ -179,7 +137,7 @@ describe("the answer format", () => {
     const value = parsed();
     const body = value["answer"] as { parts: Record<string, unknown>[]; trace_id: string };
     delete body.parts[1]!["status"];
-    assert.throws(() => Answer.fromJSON(value, clientFrom(1).client), {
+    assert.throws(() => Answer.fromJSON(value, clientOf()), {
       name: "ContractError",
       code: "contract_violation",
       pointer: "/parts/1/status",
@@ -190,7 +148,7 @@ describe("the answer format", () => {
   test("reads a trace id that is not an HTTP token as none", async () => {
     const value = parsed();
     (value["answer"] as Record<string, unknown>)["trace_id"] = "x\u001b[31mRED\nINJECTED line";
-    const revived = Answer.fromJSON(value, clientFrom(1).client);
+    const revived = Answer.fromJSON(value, clientOf());
     assert.equal(revived.traceId, null);
     await assert.rejects(revived.fetch(), (error: unknown) => {
       assert.ok(error instanceof IncompleteAnswerError);
@@ -200,18 +158,8 @@ describe("the answer format", () => {
     });
   });
 
-  test("drops members named after Object.prototype's properties", () => {
-    const body = JSON.parse(
-      '{"kind":"resolution","constructor":{"a":1},"toString":"x","hasOwnProperty":2,' +
-        '"__proto__":{"b":1},"secret":1}',
-    ) as Record<string, unknown>;
-    const { answer } = answerJson(null, body, null, null);
-    assert.deepEqual(answer, { kind: "resolution" });
-    assert.equal(Object.getPrototypeOf(answer), Object.prototype);
-  });
-
   test("refuses a client that is not a Client", () => {
-    assert.throws(() => Answer.fromJSON(fixture, {} as never), {
+    assert.throws(() => Answer.fromJSON(SAVED, {} as never), {
       name: "InvalidRequestError",
       code: "invalid_argument",
     });

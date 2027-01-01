@@ -67,7 +67,6 @@ dev = [
     "ty>=0.0.59",
     "ruff>=0.15.0",
     "pre-commit>=4.6.0",
-    "datamodel-code-generator>=0.86.0",
     "pandas>=3.0.6",
     "polars>=2.0.0",
     "duckdb>=1.5.6",

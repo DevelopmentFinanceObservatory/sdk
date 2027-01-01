@@ -5,9 +5,9 @@ import { Client, clientOver } from "../src/client.ts";
 import type { ClientOptions } from "../src/client.ts";
 import { declareOptions } from "../src/core/options.ts";
 import type { FetchOptions } from "../src/datasets/fetch.ts";
-import { answerFromBody } from "../src/search/answer.ts";
-import type { Answer } from "../src/search/answer.ts";
-import { NO_EXCHANGES, replay, scenarios } from "./replay.ts";
+import { Transport } from "../src/http/transport.ts";
+import { answerFromV2Body } from "../src/search/answer-v2.ts";
+import { mockFetch, recordedV2 } from "./support.ts";
 
 // Each options type's key literal is held to the type by the compiler: a key the type has and
 // the literal lacks, or one the literal names and the type lacks, fails the typecheck.
@@ -22,20 +22,20 @@ export const typeChecks = (): unknown[] => [
   declareOptions<Pick<FetchOptions, "window">>("x", { window: true }),
 ];
 
-const records = new Map((await scenarios()).map((scenario) => [scenario.name, scenario]));
-const answerOf = (name: string): Answer =>
-  answerFromBody(
-    structuredClone(records.get(name)!.exchanges[0]!.response.json),
-    { transport: replay(NO_EXCHANGES).transport },
-    null,
-  );
+const transport = new Transport({
+  baseUrl: "https://api.example.org/v2",
+  apiKey: false,
+  fetch: mockFetch().fetch,
+});
+const answerOf = async (name: string) =>
+  answerFromV2Body(await recordedV2(name), { transport }, null);
 
-const spec = { spec_id: "spec_1", definition: { spec_id: "spec_1" } };
+const spec = "spec_00000000000000000000000000000000";
 
-describe("an options key a call does not take", () => {
-  const client = clientOver(replay(NO_EXCHANGES).transport);
-  const definite = answerOf("answer-definite-fetch");
-  const choosing = answerOf("choose-place-one-part");
+describe("an options key a call does not take", async () => {
+  const client = clientOver(transport);
+  const definite = await answerOf("search-1.json");
+  const choosing = await answerOf("search-2.json");
   // Each row calls with one key the call does not take, and the key the refusal suggests.
   const rows: [string, () => unknown, string][] = [
     ["client.fetch", () => client.fetch(spec, { windw: [2020, 2021] } as FetchOptions), "window"],
@@ -51,21 +51,26 @@ describe("an options key a call does not take", () => {
     ["client.withOptions", () => client.withOptions({ max_retries: 1 } as never), "maxRetries"],
     ["client.request", () => client.request("GET", "/x", { param: {} } as never), "params"],
     [
-      "client.lookup.resolve",
-      () => client.lookup.resolve("Kenya", { expand_members: true } as never),
-      "expandMembers",
-    ],
-    [
-      "client.lookup.node",
-      () => client.lookup.node("country/KEN", { as_of: "x" } as never),
-      "asOf",
-    ],
-    [
       "client.lookup.errorCode",
       () => client.lookup.errorCode("not_found", { singal: 1 } as never),
       "signal",
     ],
-    ["client.lookup.catalogue", () => client.lookup.catalogue({ plcae: "x" } as never), "place"],
+    [
+      "client.lookup.resolve",
+      () => client.lookup.resolve(["Kenya"], { tiemout: 5 } as never),
+      "timeout",
+    ],
+    [
+      "client.lookup.node",
+      () => client.lookup.node("country/KEN", { singal: 1 } as never),
+      "signal",
+    ],
+    [
+      "client.lookup.members",
+      () => client.lookup.members("country/KEN", { as_of: "2020-01-01" } as never),
+      "asOf",
+    ],
+    ["client.lookup.statVars", () => client.lookup.statVars({ orgin: "dfo" } as never), "origin"],
   ];
   for (const [call, run, suggested] of rows) {
     test(`is refused by ${call}, naming ${suggested}, with no request`, async () => {

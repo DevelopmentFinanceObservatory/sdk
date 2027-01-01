@@ -1,6 +1,6 @@
 # Keys and credentials
 
-The client works without a key, under a small per-IP quota, and a key raises the quota. Store a key once with `dfo auth login` and every client on the machine finds it, so code written without a key keeps working when you add one.
+Search and fetch work without a key, under a small per-IP quota. A key raises the quota, and publishing cards and shares on `developmentfinance.org` needs one. Store a key once with `dfo auth login` and every client on the machine finds it, so code written without a key keeps working when you add one.
 
 ## Start without a key
 
@@ -63,23 +63,23 @@ Requests go to https://developmentfinance.org/v2, the public API.
 `DFO_BASE_URL` sends every client built without a `base_url` to another deployment, such as a staging API. `dfo auth status` then names it:
 
 ```text
-Requests go to https://staging.example.org/api, from the DFO_BASE_URL environment variable.
+Requests go to https://staging.example.org/v2, from the DFO_BASE_URL environment variable.
 ```
 
 `base_url=` sets it for one client, and the client's repr shows where it sends requests:
 
 ```text
-<Client http://localhost:8000/api>
+<Client http://localhost:8000/v2>
 ```
 
 ```python
 import dfo
 
-with dfo.Client(base_url="http://localhost:8000/api") as client:
+with dfo.Client(base_url="http://localhost:8000/v2") as client:
     print(client)
 ```
 
-A base URL is an absolute http or https URL. A key travels over https, or over plain http to a loopback host only: `localhost`, a name under `.localhost`, an address in 127.0.0.0/8 written as four decimal numbers, or `[::1]`. Any other plain-http base URL with a key raises `InvalidRequestError` with `insecure_transport`.
+A base URL is an absolute http or https URL that ends in the path the API is served under, which [Settings](settings.md#base-url) describes. A key travels over https, or over plain http to a loopback host only: `localhost`, a name under `.localhost`, an address in 127.0.0.0/8 written as four decimal numbers, or `[::1]`. Any other plain-http base URL with a key raises `InvalidRequestError` with `insecure_transport`.
 
 ## Pass a key in code
 
@@ -194,4 +194,4 @@ An unknown, revoked, or expired key raises `AuthenticationError`. A key without 
 ## Next
 
 - [Errors](errors.md) covers what to catch and the fix each error names.
-- [The cache](cache.md) covers where the client keeps downloads.
+- [Settings](settings.md) lists every option and environment variable.

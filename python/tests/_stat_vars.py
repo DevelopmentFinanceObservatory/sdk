@@ -1,17 +1,18 @@
-"""StatVar tables built in the tests, in the shape `GET /graph/variables/table`
-serves, and the 200 and 304 responses that serve them.
+"""StatVar tables built in the tests, in the shape `GET /v2/graph/node` links to,
+and the two responses that serve one.
 
 Nothing here awaits, so the async tests and the sync tests generated from them
 use the same helpers.
 """
 
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
 import httpx2
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from tests._fetch_support import redirect
 
 _STRINGS = pa.list_(pa.field("element", pa.string(), nullable=False))
 
@@ -96,34 +97,10 @@ def table_bytes(
     return sink.getvalue().to_pybytes()
 
 
-def hex_of(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def etag_of(data: bytes) -> str:
-    """The weak `ETag` the route answers for the table `data`."""
-    return f'W/"{hex_of(data)}"'
-
-
-def served(data: bytes, *, etag: str | None = "") -> httpx2.Response:
-    """The 200 `GET /graph/variables/table` answers for the table `data`, with
-    the `ETag` naming its digest, or `etag` when given, or none for None."""
-    headers = {
-        "content-type": "application/vnd.apache.parquet",
-        "cache-control": "public, max-age=60",
-    }
-    if etag is not None:
-        headers["etag"] = etag or etag_of(data)
-    return httpx2.Response(200, headers=headers, content=data)
-
-
-def not_modified(etag: str | None) -> httpx2.Response:
-    """The 304 the route answers when `If-None-Match` names the current table,
-    with the `ETag` `etag`, or none for None."""
-    headers = {"cache-control": "public, max-age=60"}
-    if etag is not None:
-        headers["etag"] = etag
-    return httpx2.Response(304, headers=headers)
+def served(data: bytes) -> tuple[httpx2.Response, httpx2.Response]:
+    """The 302 `GET /v2/graph/node` answers for the StatVar table, and the file
+    `data` at the signed URL it names."""
+    return redirect(), httpx2.Response(200, content=data)
 
 
 # The StatVars the dfo-dev build served, the size the timing tests read.

@@ -17,7 +17,6 @@ import {
 import type { DfoTimeoutError } from "../core/errors.ts";
 import { checkKeyFormat, inBrowser, lookUpApiKey, refuseSecretInBrowser } from "../config/keys.ts";
 import type { ApiKeyOption, ResolvedKey } from "../config/keys.ts";
-import type { LongBuild } from "../datasets/operation.ts";
 import { traceIdFrom, traceIdOf } from "../core/trace.ts";
 import { CLIENT_HEADER, ownIdentity } from "./client-identity.ts";
 import { VERSION } from "../version.ts";
@@ -35,20 +34,9 @@ import {
 } from "../core/text.ts";
 
 /** The public API's base URL. */
-export const DEFAULT_BASE_URL = "https://developmentfinance.org/api/v1";
+export const DEFAULT_BASE_URL = "https://developmentfinance.org/v2";
 /** The environment variable that sets the base URL when the caller passes none. */
 const BASE_URL_VARIABLE = "DFO_BASE_URL";
-/** The variables a client's `dataApi`, `v2BaseUrl` and `searchApi` left out read. */
-const DATA_API_VARIABLE = "DFO_DATA_API";
-const V2_BASE_URL_VARIABLE = "DFO_V2_BASE_URL";
-const SEARCH_API_VARIABLE = "DFO_SEARCH_API";
-
-/** The data path a client fetches a dataset id through. */
-export type DataApi = "v1" | "v2";
-
-/** The Search path a client posts `search` through. */
-export type SearchApi = "v1" | "v2";
-
 /** Where a transport's base URL came from: the `baseUrl` option, `DFO_BASE_URL`, or the public
  *  API's by default. */
 export type BaseUrlSource = "argument" | typeof BASE_URL_VARIABLE | "default";
@@ -78,11 +66,9 @@ const BACKOFF_CAP_MS = 8_000;
 export const RETRY_AFTER_MAX_S = 60;
 /** The decoded bytes a downloaded file may hold when its manifest gives no size. */
 export const DEFAULT_MAX_BYTES = 2 * 2 ** 30;
-/** The decoded bytes an API response's body may hold, 16 MiB. The largest JSON body recorded
- *  is the `/search/schema` body in python/tests/data/search-schema.json, 345,617 bytes, and the
- *  largest response under contract/scenarios is 184,201 bytes as compact JSON, so the limit
- *  leaves over 48 times the largest as headroom while bounding what a faulty server can make
- *  the client hold. The Python client uses the same value. */
+/** The decoded bytes an API response's body may hold, 16 MiB: far above any JSON body DFO serves,
+ *  while bounding what a faulty server can make the client hold. The Python client uses the same
+ *  value. */
 export const JSON_BODY_MAX_BYTES = 16 * 2 ** 20;
 /** The most retries a client takes. */
 const RETRIES_MAX = 10;
@@ -130,8 +116,9 @@ export type HeaderProvider = (request: {
 }) => HeadersInit | Promise<HeadersInit>;
 
 export type TransportOptions = {
-  /** The API's base URL. A relative one, such as `/api/v1`, resolves against the page. Without
-   *  one, `DFO_BASE_URL` from `env`, else the public API's. */
+  /** The URL `/v2` paths resolve under; one with no path gets `/v2`. A relative one, such as
+   *  `/v2`, resolves against the page. Without one, `DFO_BASE_URL` from `env`, else the public
+   *  API's. */
   baseUrl?: string;
   apiKey?: ApiKeyOption;
   /** Sends a secret key from a browser page or worker, where every visitor can read it. */
@@ -162,18 +149,6 @@ export type TransportOptions = {
    *  The default is the process environment, where the platform has one. */
   env?: EnvReader;
   readCredentialsFile?: CredentialsFileReader;
-  /** Observes each long build as its polling starts. The contract replay reads its record. */
-  onLongBuild?: (build: LongBuild) => void;
-  /** The dataset API. Unset, reads `DFO_DATA_API`, then uses v2 unless a legacy base path is configured. */
-  dataApi?: DataApi | undefined;
-  /** The URL `/v2` paths resolve under when `dataApi` is `v2`, on the base URL's origin. Unset,
-   *  `DFO_V2_BASE_URL` from `env`, else the base URL's origin followed by `/v2`. */
-  v2BaseUrl?: string | undefined;
-  /** `v2` posts `search` to `/v2/search/resolve` and requires `dataApi: "v2"`.
-   *  Unset, reads `DFO_SEARCH_API` and follows the client's API version by default. */
-  searchApi?: SearchApi | undefined;
-  componentApi?: DataApi | undefined;
-  graphApi?: DataApi | undefined;
 };
 
 /** A request target: a `path` under the base URL, or a `url` the server returned, which
@@ -284,105 +259,21 @@ function isLoopback(hostname: string): boolean {
  *  match. */
 const AUTHORITY = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/;
 
+/** The ends of a base URL's path that name an API DFO does not serve. */
+const RETIRED_PATH = /\/api(?:\/v1)?$/;
+
 /**
- * The base URL as an absolute http or https URL. A relative one resolves against the page. The
+ * The URL `/v2` paths resolve under, as an absolute http or https URL without a trailing slash,
+ * its path `/v2` when `baseUrl` names none. A relative one resolves against the page. The
  * errors leave the URL out, since it may carry a password, and name `DFO_BASE_URL` when the URL
  * came from it.
  *
  * @throws {InvalidRequestError} The base URL is not a string, is empty, holds a character
  *   outside visible ASCII, does not resolve to an absolute http or https URL, carries userinfo,
- *   a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535, or
- *   writes an IPv4 host other than as four decimal octets (`base_url_invalid`).
+ *   a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535,
+ *   writes an IPv4 host other than as four decimal octets, or has a path that ends in `/api` or
+ *   `/api/v1` (`base_url_invalid`).
  */
-/**
- * The URL `/v2` paths resolve under, or null for the `/api/v1` data path. `dataApi` left out
- * reads `DFO_DATA_API`, else uses `/v2` unless the configured base ends in `/api` or `/api/v1`. Under `v2` the URL is `v2BaseUrl`, else
- * `DFO_V2_BASE_URL`, else the base URL's origin followed by `/v2`. It must be on the base URL's
- * origin, so the key goes only where `baseUrl` sends it.
- *
- * @throws {InvalidRequestError} `dataApi` or `DFO_DATA_API` is neither `v1` nor `v2`
- *   (`invalid_argument`), or the v2 base URL is invalid as a base URL is, or is on another
- *   origin (`base_url_invalid`).
- */
-function resolveV2BaseUrl(
-  { dataApi, v2BaseUrl }: Pick<TransportOptions, "dataApi" | "v2BaseUrl">,
-  baseUrl: URL,
-  env: EnvReader,
-  legacyBase: boolean,
-): URL | null {
-  const chosen: unknown = dataApi ?? (env(DATA_API_VARIABLE) || (legacyBase ? "v1" : "v2"));
-  if (chosen === "v1") return null;
-  if (chosen !== "v2") {
-    const name = dataApi === undefined ? DATA_API_VARIABLE : "dataApi";
-    throw clientError("invalid_argument", {
-      detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
-    });
-  }
-  const url = resolveBaseUrl(
-    v2BaseUrl ??
-      env(V2_BASE_URL_VARIABLE) ??
-      (/\/v2\/*$/.test(baseUrl.pathname) ? baseUrl.href : `${baseUrl.origin}/v2`),
-    "argument",
-  );
-  if (url.origin !== baseUrl.origin) {
-    throw clientError("base_url_invalid", {
-      detail:
-        `The v2 base URL is on ${url.origin}, not on the API at ${baseUrl.origin}; pass a ` +
-        "v2BaseUrl on the base URL's origin.",
-    });
-  }
-  url.pathname = trimTrailingSlashes(url.pathname);
-  return url;
-}
-
-function usesV2(
-  option: DataApi | undefined,
-  surface: "component" | "graph",
-  env: EnvReader,
-  nativeData: boolean,
-): boolean {
-  const variable = `DFO_${surface.toUpperCase()}_API`;
-  const chosen = option ?? env(variable);
-  if (chosen === undefined || chosen === "") return nativeData;
-  if (chosen === "v1") return false;
-  if (chosen === "v2") return true;
-  const name = option === undefined ? variable : `${surface}Api`;
-  throw clientError("invalid_argument", { detail: `${name} is "v1" or "v2".` });
-}
-
-/**
- * Whether `search` posts to `/v2/search/resolve`. `searchApi` left out reads `DFO_SEARCH_API`,
- * else uses the data API version. `v2` needs the `/v2` data path, so `v2BaseUrl` is the one `resolveV2BaseUrl`
- * gave, null when the client's data path is `/api/v1`.
- *
- * @throws {InvalidRequestError} `searchApi` or `DFO_SEARCH_API` is neither `v1` nor `v2`, or is
- *   `v2` on a client whose `dataApi` is not `v2` (`invalid_argument`).
- */
-function resolveSearchApi(
-  searchApi: SearchApi | undefined,
-  v2BaseUrl: URL | null,
-  env: EnvReader,
-  nativeDefault: boolean,
-): boolean {
-  const chosen: unknown = searchApi ?? env(SEARCH_API_VARIABLE);
-  const name = searchApi === undefined ? SEARCH_API_VARIABLE : "searchApi";
-  if (chosen === undefined || chosen === "") return nativeDefault;
-  if (chosen === "v1") return false;
-  if (chosen !== "v2") {
-    throw clientError("invalid_argument", {
-      detail: `${name} is "v1" or "v2", not ${capped(JSON.stringify(chosen))}.`,
-    });
-  }
-  if (v2BaseUrl === null) {
-    throw clientError("invalid_argument", {
-      detail:
-        `${name}: "v2" reads answers whose datasets fetch through /v2, so it needs ` +
-        'dataApi: "v2" as well: build the client with dataApi: "v2", or set DFO_DATA_API=v2.',
-    });
-  }
-  return true;
-}
-
 function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   const fromEnv = source === BASE_URL_VARIABLE;
   const refuse = (problem: string, cause?: unknown) =>
@@ -442,6 +333,16 @@ function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   if (hasDotSegment(baseUrl.replace(/^(?:[a-z][a-z0-9+.-]*:)?\/\/[^/]*/i, ""))) {
     throw refuse("holds a . or .. path segment");
   }
+  const path = trimTrailingSlashes(url.pathname);
+  const retired = RETIRED_PATH.exec(path)?.[0];
+  if (retired !== undefined) {
+    throw clientError("base_url_invalid", {
+      detail:
+        `${fromEnv ? `The base URL in ${BASE_URL_VARIABLE}` : "The base URL"} ends in ` +
+        `${retired}, and DFO no longer serves that API. Use ${url.origin}/v2.`,
+    });
+  }
+  url.pathname = path || "/v2";
   return url;
 }
 
@@ -898,16 +799,15 @@ class Countdown {
   }
 }
 
-/** A timer that aborts its signal once `ms` pass with no `touch`, bounding a stalled read. One
- *  built with `armed` false waits for its first `touch`. */
+/** A timer that aborts its signal once `ms` pass with no `touch`, bounding a stalled read. */
 class StallTimer {
   readonly #controller = new AbortController();
   readonly #ms: number;
   #timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(ms: number, armed = true) {
+  constructor(ms: number) {
     this.#ms = ms;
-    if (armed) this.touch();
+    this.touch();
   }
 
   get signal(): AbortSignal {
@@ -953,7 +853,7 @@ function problemBody(body: Uint8Array): Record<string, unknown> | undefined {
 }
 
 /** The first of a problem document's texts that is a string: its `detail`, else its `title`,
- *  else the legacy `error`. */
+ *  else its `error`. */
 const problemText = (problem: Readonly<Record<string, unknown>> | null): string | undefined =>
   [problem?.["detail"], problem?.["title"], problem?.["error"]].find(
     (text): text is string => typeof text === "string" && text !== "",
@@ -966,16 +866,10 @@ const problemText = (problem: Readonly<Record<string, unknown>> | null): string 
  * bare.
  */
 export class Transport {
+  /** The URL `/v2` paths resolve under, without a trailing slash. */
   readonly baseUrl: URL;
   /** Where `baseUrl` came from. */
   readonly baseUrlSource: BaseUrlSource;
-  /** The URL `/v2` paths resolve under, without a trailing slash, or null when dataset fetches
-   *  take the `/api/v1` path. */
-  readonly v2BaseUrl: URL | null;
-  /** Whether `search` posts to `/v2/search/resolve` under `v2BaseUrl`. */
-  readonly searchV2: boolean;
-  readonly componentBaseUrl: URL | null;
-  readonly graphBaseUrl: URL | null;
   /** The client's default bound on a whole call, in milliseconds; undefined leaves each call
    *  its own default. */
   readonly timeout: number | undefined;
@@ -995,10 +889,6 @@ export class Transport {
     | {
         baseUrl: URL;
         baseUrlSource: BaseUrlSource;
-        v2BaseUrl: URL | null;
-        searchV2: boolean;
-        componentBaseUrl: URL | null;
-        graphBaseUrl: URL | null;
         key: { promise: Promise<ResolvedKey> };
       }
     | undefined;
@@ -1008,7 +898,8 @@ export class Transport {
    *   outside visible ASCII, or the credentials file cannot be read, is invalid or lacks the
    *   profile or the key the lookup chose.
    * @throws {InvalidRequestError} The base URL, from `baseUrl` or else `DFO_BASE_URL`, is not an
-   *   absolute http or https URL or carries userinfo (`base_url_invalid`); a key would go over plain http to a host that is not
+   *   absolute http or https URL, carries userinfo, or has a path that ends in `/api` or
+   *   `/api/v1` (`base_url_invalid`); a key would go over plain http to a host that is not
    *   loopback (`insecure_transport`); a default header holds a control character
    *   (`header_invalid`); the timeout, or `DFO_TIMEOUT` read in its place, is not a number above
    *   0, the attempt timeout not a finite number above 0, or the retry count, or
@@ -1034,56 +925,9 @@ export class Transport {
         options.baseUrl ?? fromEnv ?? DEFAULT_BASE_URL,
         this.baseUrlSource,
       );
-      const environment = options.env ?? readProcessEnv;
-      const legacyBase =
-        this.baseUrlSource !== "default" && /\/api(?:\/v1)?\/*$/.test(this.baseUrl.pathname);
-      this.v2BaseUrl = resolveV2BaseUrl(options, this.baseUrl, environment, legacyBase);
-      const nativeDefault = this.v2BaseUrl !== null && !legacyBase;
-      const useComponents = usesV2(options.componentApi, "component", environment, nativeDefault);
-      const useGraph = usesV2(options.graphApi, "graph", environment, nativeDefault);
-      const surfaceUrl =
-        useComponents || useGraph
-          ? (this.v2BaseUrl ??
-            resolveV2BaseUrl(
-              { dataApi: "v2", v2BaseUrl: options.v2BaseUrl },
-              this.baseUrl,
-              environment,
-              legacyBase,
-            ))
-          : null;
-      this.componentBaseUrl = useComponents ? surfaceUrl : null;
-      this.graphBaseUrl = useGraph ? surfaceUrl : null;
-      this.searchV2 = resolveSearchApi(
-        options.searchApi,
-        this.v2BaseUrl,
-        environment,
-        nativeDefault,
-      );
-      const basePath = trimTrailingSlashes(this.baseUrl.pathname);
-      if (basePath === "/v2" || (basePath === "" && this.v2BaseUrl !== null)) {
-        this.baseUrl = new URL("/api/v1", this.baseUrl.origin);
-      } else if (
-        basePath &&
-        (this.v2BaseUrl === null || !this.searchV2 || !useComponents || !useGraph)
-      ) {
-        const v2Setting = options.v2BaseUrl ?? environment(V2_BASE_URL_VARIABLE);
-        const configuredV2 = v2Setting === undefined ? null : onOrigin(v2Setting, this.baseUrl);
-        if (
-          basePath.endsWith("/v2") ||
-          (configuredV2 instanceof URL && trimTrailingSlashes(configuredV2.pathname) === basePath)
-        ) {
-          throw clientError("base_url_invalid", {
-            detail: "Legacy operations need a legacy baseUrl when the v2 API has a custom mount.",
-          });
-        }
-      }
     } else {
       this.baseUrlSource = sharing.baseUrlSource;
       this.baseUrl = sharing.baseUrl;
-      this.v2BaseUrl = sharing.v2BaseUrl;
-      this.searchV2 = sharing.searchV2;
-      this.componentBaseUrl = sharing.componentBaseUrl;
-      this.graphBaseUrl = sharing.graphBaseUrl;
     }
     setHeaders(new Headers(), Object.entries(options.defaultHeaders ?? {}), "the headers option");
     // A copy `withOptions` builds reads no variable: it passes every limit, undefined for none.
@@ -1108,43 +952,19 @@ export class Transport {
   }
 
   /**
-   * The clock reading `ms` from now; `Infinity` for no deadline.
-   *
-   * @throws {InvalidRequestError} `ms` is not a number above 0 (`invalid_argument`).
-   */
-  deadlineAfter(ms: number): number {
-    return this.#now() + checkedTimeout(ms, "timeout", true);
-  }
-
-  /**
-   * The bound on a whole call, in milliseconds: the call's own `timeout`, else the client's,
-   * else `fallback`, the call's own default; `Infinity` for none.
-   *
-   * @throws {InvalidRequestError} The call's `timeout` is not a number above 0
-   *   (`invalid_argument`).
-   */
-  callTimeout(timeout?: number, fallback = Infinity): number {
-    return checkedTimeout(timeout ?? this.timeout ?? fallback, "timeout", true);
-  }
-
-  /**
-   * The clock reading a whole call must finish by, from `callTimeout(timeout, fallback)`.
+   * The clock reading a whole call must finish by, its `timeout` from now: the call's own, else
+   * the client's, else `fallback`, the call's own default; `Infinity` for none.
    *
    * @throws {InvalidRequestError} The call's `timeout` is not a number above 0
    *   (`invalid_argument`).
    */
   callDeadline(timeout?: number, fallback = Infinity): number {
-    return this.#now() + this.callTimeout(timeout, fallback);
+    return this.#now() + checkedTimeout(timeout ?? this.timeout ?? fallback, "timeout", true);
   }
 
   /** Waits `ms` on the transport's sleep, rejecting with the caller's reason on abort. */
   sleep(ms: number, signal?: AbortSignal): Promise<void> {
     return this.#sleep(ms, signal);
-  }
-
-  /** Passes a long build whose polling starts to the `onLongBuild` observer. */
-  longBuildStarted(build: LongBuild): void {
-    this.#options.onLongBuild?.(build);
   }
 
   /** Passes a warning to the caller's warning handler. */
@@ -1169,10 +989,6 @@ export class Transport {
     Transport.#sharing = {
       baseUrl: this.baseUrl,
       baseUrlSource: this.baseUrlSource,
-      v2BaseUrl: this.v2BaseUrl,
-      searchV2: this.searchV2,
-      componentBaseUrl: this.componentBaseUrl,
-      graphBaseUrl: this.graphBaseUrl,
       key: this.#key,
     };
     try {
@@ -1267,22 +1083,15 @@ export class Transport {
     const url =
       target.path === undefined
         ? new URL(target.url, this.baseUrl.origin)
-        : this.pathUrl(target.path, this.baseUrl);
-    if (target.path !== undefined) this.checkLegacy(target.path);
-    this.checkLegacyUrl(url);
+        : this.#pathUrl(target.path);
     for (const [name, value] of Object.entries(query ?? {})) {
       if (value !== undefined) url.searchParams.set(name, String(value));
     }
     return url;
   }
 
-  /** A caller's raw request resolves under the selected data API. */
-  rawUrl(path: string): URL {
-    return this.pathUrl(path, this.v2BaseUrl ?? this.baseUrl);
-  }
-
-  private pathUrl(path: string, root: URL): URL {
-    const base = trimTrailingSlashes(root.pathname);
+  #pathUrl(path: string): URL {
+    const { origin, pathname: base } = this.baseUrl;
     const fault = controlFault(path);
     if (fault !== null) {
       throw clientError("invalid_argument", { detail: `The path holds ${fault}.` });
@@ -1295,64 +1104,13 @@ export class Transport {
         detail: "The path holds a . or .. segment, which would leave the API's base path.",
       });
     }
-    const url = new URL(`${base}/${path.replace(/^\//, "")}`, root.origin);
-    if (url.origin !== root.origin || !url.pathname.startsWith(`${base}/`)) {
+    const url = new URL(`${base}/${path.replace(/^\//, "")}`, origin);
+    if (url.origin !== origin || !url.pathname.startsWith(`${base}/`)) {
       throw clientError("invalid_argument", {
-        detail: `The path ${JSON.stringify(path)} leaves the API's base path ${base || "/"}.`,
+        detail: `The path ${JSON.stringify(path)} leaves the API's base path ${base}.`,
       });
     }
     return url;
-  }
-
-  private checkLegacy(path: string, fromServer = false): void {
-    const surface = path.split(/[/?#]/).filter(Boolean)[0];
-    const option =
-      surface === "presentation"
-        ? "component"
-        : surface === "search" || surface === "graph"
-          ? surface
-          : "data";
-    const native = {
-      component: this.componentBaseUrl !== null,
-      search: this.searchV2,
-      graph: this.graphBaseUrl !== null,
-      data: this.v2BaseUrl !== null,
-    }[option];
-    if (native) {
-      if (fromServer) {
-        throw clientError("contract_violation", {
-          detail: "The v2 response names a legacy API route.",
-        });
-      }
-      throw clientError("invalid_argument", {
-        detail: `This operation needs the legacy API. Set ${option}Api: "v1" to use it.`,
-      });
-    }
-  }
-
-  /** Whether `path` is under the base path of the `/v2` routes, which can itself be under
-   *  `/api`. */
-  #servesV2(path: string): boolean {
-    return [this.v2BaseUrl, this.componentBaseUrl, this.graphBaseUrl].some((base) => {
-      const mount = trimTrailingSlashes(base?.pathname ?? "");
-      return mount !== "" && path.startsWith(`${mount}/`);
-    });
-  }
-
-  private checkLegacyUrl(url: URL): void {
-    if (url.origin !== this.baseUrl.origin) return;
-    let path: string;
-    try {
-      path = decodeURIComponent(url.pathname);
-    } catch (cause) {
-      throw clientError("contract_violation", {
-        detail: "The API URL has invalid percent encoding.",
-        cause,
-      });
-    }
-    if (this.#servesV2(path)) return;
-    const legacy = /^\/api(?:\/v1)?(?=\/|$)/.exec(path);
-    if (legacy !== null) this.checkLegacy(path.slice(legacy[0].length), true);
   }
 
   /** Sends a request and parses its JSON body, raising a `DfoError` for a refusal and
@@ -1400,23 +1158,14 @@ export class Transport {
   }
 
   /** Sends a request and reads its body as bytes, raising a `DfoError` for a refusal. A
-   *  redirect is returned to the caller, a browser's opaque one included, and so is a 304 with
-   *  `notModified`. With `follow`, the runtime follows a redirect, which must end on the
-   *  request's origin, as a browser follows one whose `Location` it hides. Such a request carries
-   *  the key, `accept`, `content-type` and a `prefer` the call names, and no other header. With `bodyStall`, a 200's body
-   *  reads as `locate` reads one. `cache: "reload"` asks the network and skips the browser's
-   *  HTTP cache, for bytes that cache may have served stale.
+   *  redirect is returned to the caller, a browser's opaque one included. With `follow`, the
+   *  runtime follows a redirect, which must end on the request's origin, as a browser follows one
+   *  whose `Location` it hides. Such a request carries the key, `accept`, `content-type` and a
+   *  `prefer` the call names, and no other header.
    *
    *  @throws {ContractError} With `follow`, the redirect ended off the request's origin
    *    (`contract_violation`). */
-  async requestRaw(
-    options: RequestOptions & {
-      bodyStall?: number;
-      notModified?: boolean;
-      cache?: "reload";
-      follow?: boolean;
-    },
-  ): Promise<RawResponse> {
+  async requestRaw(options: RequestOptions & { follow?: boolean }): Promise<RawResponse> {
     const { response, body } = await this.#send(options);
     return new RawResponse(response.status, response.headers, body, {
       opaqueRedirect: response.type === "opaqueredirect",
@@ -1429,10 +1178,7 @@ export class Transport {
    * origin. It answers the bytes with a 200, or a 302 to a signed storage URL, which resolves
    * against the response's URL; `fetchSigned` fetches it. A browser hides a redirect's
    * `Location`, so there `locate` returns the route with `follow`, and `fetchSigned` asks it
-   * again and lets the browser follow the redirect, as the round's one signed fetch. With
-   * `bodyStall`, a 200's body, the file, reads until the deadline while a byte arrives at least
-   * every `bodyStall` milliseconds, as a signed fetch reads, and the attempt's timeout bounds only
-   * the wait for its headers.
+   * again and lets the browser follow the redirect, as the round's one signed fetch.
    *
    * @throws {ContractError} The route is off the API's origin, or its redirect names a host
    *   other than the API's or the storage host (`contract_violation`); a redirect has no
@@ -1441,7 +1187,7 @@ export class Transport {
    *   IPv6 host or port (`unexpected_response`).
    * @throws {DfoError} The route refused the request.
    */
-  async locate(options: Target & CallOptions & { bodyStall?: number }): Promise<Located> {
+  async locate(options: Target & CallOptions): Promise<Located> {
     const target = options.url === undefined ? this.url(options) : this.originUrl(options.url);
     const { response, body, key } = await this.#send({ ...options, method: "GET" });
     if (response.type === "opaqueredirect") return { signed: target, follow: true };
@@ -1500,7 +1246,6 @@ export class Transport {
           `is neither the API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
-    this.checkLegacyUrl(target);
     return target;
   }
 
@@ -1554,7 +1299,6 @@ export class Transport {
           `API's origin nor ${STORAGE_ORIGIN}.`,
       });
     }
-    this.checkLegacyUrl(ended);
     if (!follow && url.origin === this.baseUrl.origin) {
       this.#warnFromHeaders(response.headers, url, key);
     }
@@ -1568,10 +1312,10 @@ export class Transport {
   }
 
   /**
-   * Sends one request with retries, returning a 2xx response, a redirect, or with `notModified`
-   * a 304, with its body, the key it carried and the URL it went to. A redirect is followed
-   * only with `follow`, and must then end on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further than
-   * `JSON_BODY_MAX_BYTES`.
+   * Sends one request with retries, returning a 2xx response or a redirect with its body, the key
+   * it carried and the URL it went to. A redirect is followed only with `follow`, and must then end
+   * on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further
+   * than `JSON_BODY_MAX_BYTES`.
    *
    * `mayHaveLanded` says of the error thrown whether DFO may have done the request's work: whether
    * any attempt was sent and then got no reply, a reply that could not be read, or a 5xx,
@@ -1584,12 +1328,7 @@ export class Transport {
    * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
    */
   async #send(
-    request: RequestOptions & {
-      bodyStall?: number;
-      notModified?: boolean;
-      cache?: "reload";
-      follow?: boolean;
-    },
+    request: RequestOptions & { follow?: boolean },
   ): Promise<Received & { key: string | undefined; url: URL }> {
     request.signal?.throwIfAborted();
     const options = { ...request, deadline: request.deadline ?? this.callDeadline() };
@@ -1620,7 +1359,6 @@ export class Transport {
           headers,
           redirect: options.follow === true ? "follow" : "manual",
           ...(body === undefined ? {} : { body }),
-          ...(options.cache === undefined ? {} : { cache: options.cache }),
         });
 
         let error: DfoError;
@@ -1638,14 +1376,11 @@ export class Transport {
                 "which is not the origin it was sent to.",
             });
           }
-          this.checkLegacyUrl(ended);
           this.#warnFromHeaders(response.headers, url, key);
           // Only a refusal's body is null, so a 2xx or redirect always has one.
           if (
             body !== null &&
-            ((response.status >= 200 && response.status < 300) ||
-              isRedirect(response) ||
-              (options.notModified === true && response.status === 304))
+            ((response.status >= 200 && response.status < 300) || isRedirect(response))
           ) {
             return { response, body, key, url };
           }
@@ -1887,27 +1622,19 @@ export class Transport {
    * `response_too_large`, which no retry follows either. A refusal whose body passes
    * `JSON_BODY_MAX_BYTES` returns with a null body, so a 401 still resolves the key again.
    * With `stall`, a fetch that goes that long with no byte returns a retryable `network_error`.
-   * With `bodyStall`, the attempt's limit bounds the wait for a 200's headers, and its body then
-   * reads until the deadline, if any, failing the same way once `bodyStall` passes with no byte:
-   * a files route that serves the file is read as a signed download is. A call that sets its own
-   * `attemptTimeout` keeps that bound on the whole attempt, body included.
    *
    * @throws {InvalidRequestError} The `fetch` option returned something that is not a Response
    *   (`invalid_argument`).
    */
   async #attempt(
     url: URL,
-    options: CallOptions & { stall?: number; bodyStall?: number },
+    options: CallOptions & { stall?: number },
     init: RequestInit,
   ): Promise<Attempted | DfoError> {
-    let limit = this.#limit(url, options);
-    // A 200 under `bodyStall` arms the timer again for the deadline, so it needs one.
-    const timer =
-      Number.isFinite(limit.ms) || options.bodyStall !== undefined ? new Countdown() : undefined;
+    const limit = this.#limit(url, options);
+    const timer = Number.isFinite(limit.ms) ? new Countdown() : undefined;
     timer?.arm(limit.ms);
-    const stallMs = options.stall ?? options.bodyStall;
-    const stall =
-      stallMs === undefined ? undefined : new StallTimer(stallMs, options.stall !== undefined);
+    const stall = options.stall === undefined ? undefined : new StallTimer(options.stall);
     const signals = [options.signal, timer?.signal, stall?.signal].filter(
       (signal) => signal !== undefined,
     );
@@ -1922,27 +1649,8 @@ export class Transport {
       const { status } = response;
       const ok = status >= 200 && status < 300;
       const maxBytes = ok ? (options.maxBytes ?? JSON_BODY_MAX_BYTES) : JSON_BODY_MAX_BYTES;
-      if (options.bodyStall !== undefined && options.stall === undefined) {
-        if (status === 200) {
-          // The file's body reads until the deadline while bytes keep arriving. A wait that sets
-          // its own `attemptTimeout` keeps the limit armed at the start, which bounds the whole
-          // attempt, as it bounds a signed fetch.
-          if (options.attemptTimeout === undefined) {
-            const remaining = (options.deadline ?? Infinity) - this.#now();
-            if (remaining <= 0) {
-              await response.body?.cancel().catch(() => undefined);
-              return this.#deadlinePassed(url);
-            }
-            limit = { ms: remaining, byDeadline: true, byOption: false };
-            timer?.arm(remaining);
-          }
-        } else {
-          stall?.stop();
-        }
-      }
-      const touch = options.stall !== undefined || status === 200 ? stall?.touch : undefined;
-      touch?.();
-      const body = await readWithin(response, maxBytes, touch);
+      stall?.touch();
+      const body = await readWithin(response, maxBytes, stall?.touch);
       // A refusal too large to read is still a refusal, which `#refusal` raises by its status.
       if (body !== null || status >= 400) return { response, body };
       return clientError("response_too_large", {
@@ -1961,9 +1669,9 @@ export class Transport {
           cause: error,
         });
       }
-      if (stallMs !== undefined && stall?.signal.aborted) {
+      if (options.stall !== undefined && stall?.signal.aborted) {
         return clientError("network_error", {
-          detail: `The download from ${url.host} sent no byte for ${seconds(stallMs)}.`,
+          detail: `The download from ${url.host} sent no byte for ${seconds(options.stall)}.`,
           cause: error,
         });
       }
@@ -1993,7 +1701,7 @@ export class Transport {
    * `problemError` builds it. The body is read whatever its media type, and the key sent reads
    * as `[redacted]` in it. A 404 with no refusal code matched no route and names the request in
    * the message, since the base URL is the likely fault, and so does a 404 from a server with no
-   * `/v2` routes, with `dataApi: "v1"` as the setting that reads it. A body that passed
+   * `/v2` routes. A body that passed
    * `JSON_BODY_MAX_BYTES`, read as null, raises `refusal_without_code`, of the class and
    * retryable flag its status gives.
    */
@@ -2024,11 +1732,8 @@ export class Transport {
         const route = `${sent.method} ${sent.url.href} matched no route`;
         // Every /v2 problem has an action, so a 404 without one is from a server with no /v2.
         const noV2 = !isRecord(body) || !("action" in body);
-        if (noV2 && this.v2BaseUrl !== null && this.#servesV2(sent.url.pathname)) {
-          return (
-            `${route}, so the server may not serve /v2; set dataApi: "v1" to use /api/v1, ` +
-            "or check baseUrl"
-          );
+        if (noV2 && sent.url.pathname.startsWith(`${this.baseUrl.pathname}/`)) {
+          return `${route}, so the server may not serve /v2; check baseUrl`;
         }
         return code === "refusal_without_code" ? `${route}; check baseUrl` : undefined;
       },
@@ -2038,11 +1743,11 @@ export class Transport {
 
   /**
    * The error a problem document stands for: a refused response's body, or a failed
-   * operation's `error`. The document reaches here as the transport read it, the key sent
+   * job's `problem`. The document reaches here as the transport read it, the key sent
    * already `[redacted]` in every string. A `code` that is not a refusal code is no code. A
    * document with a code raises it, its message the `detail`, else `untold`. One with no code
-   * raises `fallbackCode` when given, else `refusal_without_code`, its text the `detail`, else
-   * the `title`, else the legacy `error`, else the code that is not one. The message quotes at
+   * raises `refusal_without_code`, its text the `detail`, else
+   * the `title`, else the `error`, else the code that is not one. The message quotes at
    * most `MESSAGE_TEXT_MAX` characters of server text and names the `pointer`. The trace id is
    * the document's `trace_id` when it is an HTTP token, else `traceId`; whether to retry is the
    * document's `retryable`, else the status's rule, and never for a code whose action is
@@ -2051,39 +1756,36 @@ export class Transport {
   problemError(
     problem: Readonly<Record<string, unknown>> | null,
     refused: {
-      /** The status the refusal answered, or a failed operation's error gives. */
+      /** The status the refusal answered, or a failed job's problem gives. */
       status: number;
       /** The response's trace id header, for a document with none. */
       traceId: string | null;
       /** What the message says when the document gives no text. */
       untold: string;
-      /** The code of a document that carries none; else `refusal_without_code`. */
-      fallbackCode?: "operation_failed";
       retryAfterMs?: number | null;
       /** What a 404 that matched no route adds to the message, given the error's code. */
       unmatched?: (code: string) => string | undefined;
       cause?: unknown;
     },
   ): DfoError {
-    const { status, fallbackCode, cause } = refused;
+    const { status, cause } = refused;
     const traceId = traceIdFrom(problem?.["trace_id"]) ?? refused.traceId;
     const retryAfter = refused.retryAfterMs ?? null;
     const docsUrl = this.#docsUrl(problem?.["type"]);
     const given = problem?.["code"];
     const code = typeof given === "string" && REFUSAL_CODE.test(given) ? given : null;
-    const raised = code ?? fallbackCode;
     const retryable = isRetryable(status, problem);
     // A codeless document's text falls back to its code that is no refusal code.
     const text =
       problemText(problem) ??
       (code === null && typeof given === "string" ? given || undefined : undefined);
-    const unmatched = refused.unmatched?.(raised ?? "refusal_without_code");
-    if (raised !== undefined) {
-      const ErrorClass = errorClassFor(raised, status);
+    const unmatched = refused.unmatched?.(code ?? "refusal_without_code");
+    if (code !== null) {
+      const ErrorClass = errorClassFor(code, status);
       return new ErrorClass({
-        code: serverCode(raised),
+        code: serverCode(code),
         status,
-        detail: text ?? code ?? refused.untold,
+        detail: text ?? code,
         message: refusalMessage(text ?? refused.untold, faultField(problem), { unmatched }),
         traceId,
         retryable,

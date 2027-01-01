@@ -3,20 +3,20 @@
 
 The answers are the generated fixtures in `tests/data-v2/`. Route 5
 (`POST /v2/datasets`) is served from the contract's own example of a scope
-alternative's edit. With `DFO_V2_OPENAPI` naming the packaged `/v2` contract,
-every request body the client sends and every body the mock answers is
-checked against it.
+alternative's edit. Every request body the client sends and every body the mock
+answers is checked against the strict contract.
 """
 
 import copy
 import json
-import os
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import httpx2
+import jsonschema
+import pyarrow.parquet as pq
 import pytest
 
 from dfo._client.client import AsyncClient
@@ -25,22 +25,19 @@ from dfo._core.errors import (
     InvalidRequestError,
     SearchWarning,
 )
-from dfo._core.types import Alternative, CandidatesPart, DefinitePart, NoDataPart
+from dfo._core.types import (
+    Alternative,
+    CandidatesPart,
+    DefinitePart,
+    FormatError,
+    NoDataPart,
+)
 from dfo._datasets.bundle import load
-from dfo._datasets.cache import Cache
 from dfo._datasets.dataset import Provenance
-from dfo._datasets.fetch import Session
-from dfo._http.transport import AsyncTransport
+from dfo._http.transport import AsyncTransport, Session
 from dfo._search.answer import AsyncAnswer
 from dfo._search.answer_v2 import answer_from_v2_body, replace_part
-from tests._async.datasets.test_v2 import (
-    FILE,
-    FIRST_EDIT,
-    EditServer,
-    VersionServer,
-    facts,
-    v2_client,
-)
+from tests._async.datasets.test_v2 import FIRST_EDIT, EditServer, v2_client
 from tests._data import DATA
 from tests._fetch_support import (
     BASE,
@@ -51,6 +48,8 @@ from tests._fetch_support import (
     parquet,
     redirect,
 )
+from tests._replies import STRICT_CONTRACT
+from tests._versions import FILE, VersionServer, facts
 
 pytestmark = pytest.mark.anyio
 
@@ -59,7 +58,7 @@ V2 = f"{ORIGIN}/v2"
 RESOLVE = f"{V2}/search/resolve"
 DATASETS = f"{V2}/datasets"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
-OPENAPI = os.environ.get("DFO_V2_OPENAPI")
+SCHEMAS = json.loads(STRICT_CONTRACT.read_text())["components"]
 # The dataset an edit stores, as route 5 names it.
 EDITED = "spec_8e410000000000000000000000000001"
 # The request schema of each `/v2` route a test posts to.
@@ -71,8 +70,7 @@ REQUESTS = {
 
 @pytest.fixture(autouse=True)
 def plain_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in ("DFO_DATA_API", "DFO_V2_BASE_URL", "DFO_SEARCH_API", "DFO_OFFLINE"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("DFO_OFFLINE", raising=False)
 
 
 def fixture(name: str) -> dict[str, Any]:
@@ -80,14 +78,9 @@ def fixture(name: str) -> dict[str, Any]:
 
 
 def conforms(value: object, schema: str) -> None:
-    """Check `value` against a schema of the packaged `/v2` contract, when
-    `DFO_V2_OPENAPI` names it."""
-    if OPENAPI is None:
-        return
-    jsonschema = pytest.importorskip("jsonschema")
-    contract = json.loads(Path(OPENAPI).read_text())
+    """Check `value` against a schema of the strict contract."""
     jsonschema.Draft202012Validator(
-        {"$ref": f"#/components/schemas/{schema}", "components": contract["components"]}
+        {"$ref": f"#/components/schemas/{schema}", "components": SCHEMAS}
     ).validate(value)
 
 
@@ -106,14 +99,16 @@ def served(body: Mapping[str, Any]) -> Any:
 
 def described(dataset: str, like: Mapping[str, Any], index: int) -> dict[str, Any]:
     """Route 4's one-part answer for `{"base": dataset}`: part `index` of a
-    generated answer, moved to `dataset` and to index 0."""
+    generated answer, moved to `dataset` and to index 0, its question the
+    dataset's id."""
     part = copy.deepcopy(dict(like["parts"][index]))
     part["index"] = 0
     part["dataset"] = {"id": dataset, "href": f"/v2/datasets/{dataset}"}
+    part["question"] = dataset
     part.pop("alternatives", None)
     body = {
         "release": like["release"],
-        "question": part["sentence"],
+        "question": dataset,
         "status": part["status"],
         "sentence": part["sentence"],
         "parts": [part],
@@ -127,12 +122,10 @@ def client(server: Server) -> AsyncClient:
     transport = AsyncTransport(
         api_key=KEY,
         base_url=BASE,
-        data_api="v2",
-        search_api="v2",
         max_retries=0,
         http_transport=httpx2.MockTransport(server),
     )
-    return AsyncClient._over(Session(transport, Cache(None, enabled=False)))
+    return AsyncClient._over(Session(transport))
 
 
 def read(body: Mapping[str, Any], server: Server) -> AsyncAnswer:
@@ -158,6 +151,8 @@ async def test_choosing_a_candidate_describes_its_dataset_in_place() -> None:
     sent_conform(server)
     assert got.raw["parts"][0] == asked["parts"][0]
     assert [type(part) for part in got.parts] == [DefinitePart, DefinitePart]
+    # The part keeps the words it was asked by.
+    assert got.parts[1].variable_text == answer.parts[1].variable_text
     assert got.datasets == (asked["parts"][0]["dataset"]["id"], candidate)
     assert got.complete
     assert got.status == "definite"
@@ -651,13 +646,12 @@ async def test_fetch_reads_the_one_dataset_through_the_v2_version_path() -> None
     assert got.question == answer.question
 
 
-@pytest.mark.parametrize("options", [{"layout": "long"}, {"progress": False}], ids=str)
-async def test_fetch_refuses_what_v2_does_not_serve(options: dict[str, Any]) -> None:
+async def test_fetch_refuses_another_layout_unsent() -> None:
     server = Server()
     answer = read(fixture("search-oda-deu-ken.json"), server)
 
     with pytest.raises(InvalidRequestError) as caught:
-        await answer.fetch(**options)
+        await answer.fetch(layout="long")  # ty: ignore[invalid-argument-type]
 
     assert caught.value.code == "invalid_argument"
     assert server.requests == []
@@ -678,9 +672,104 @@ async def test_fetch_stacks_every_dataset_of_an_answer() -> None:
     assert tuple(member.spec.spec_id for member in data.members) == answer.datasets
     assert data.sources == tuple(f"The source of {one}" for one in answer.datasets)
     assert data.question == "aid and debt"
+    asked = [(part.variable_text,) for part in answer.parts]
+    assert [member.parts for member in data.members] == asked
     assert data.to_arrow().column("part").to_pylist() == [
-        f"The rows of {dataset}." for dataset in answer.datasets for _ in range(2)
+        words for (words,) in asked for _ in range(2)
     ]
+
+
+async def test_members_that_answer_the_same_words_are_told_apart_by_sentence() -> None:
+    body = fixture("probe-resubmit-candidate-chosen.json")
+    body["parts"] = [{**part, "question": "aid"} for part in body["parts"]]
+    answer = answer_from_v2_body(
+        body, question=None, source=v2_client(VersionServer())._current
+    )
+
+    data = await answer.fetch()
+
+    assert [member.parts for member in data.members] == [("aid",), ("aid",)]
+    labels = list(dict.fromkeys(data.to_arrow().column("part").to_pylist()))
+    assert labels == [member.sentence for member in data.members]
+    assert len(set(labels)) == 2
+
+
+@pytest.mark.parametrize("second", ["education ODA", None])
+async def test_parts_that_share_a_dataset_share_a_member_that_names_them(
+    second: str | None, tmp_path: Path
+) -> None:
+    """In query order, a part without words adding none, and a file and a
+    provenance record keep them."""
+    body = fixture("probe-resubmit-candidate-chosen.json")
+    health, debt = body["parts"]
+    folded = {**health, "index": 2}
+    folded.pop("question", None)
+    if second is not None:
+        folded["question"] = second
+    body["parts"] = [{**health, "question": "health ODA"}, debt, folded]
+    answer = answer_from_v2_body(
+        body, question=None, source=v2_client(VersionServer())._current
+    )
+
+    data = await answer.fetch()
+
+    named = ("health ODA",) if second is None else ("health ODA", second)
+    assert [member.parts for member in data.members] == [named, (debt["question"],)]
+    labels = ["; ".join(named), debt["question"]]
+    assert list(dict.fromkeys(data.to_arrow().column("part").to_pylist())) == labels
+    path = tmp_path / "saved.parquet"
+    data.save(path)
+    loaded = load(path)
+    assert loaded.members == data.members
+    assert loaded.provenance == data.provenance
+    assert Provenance.from_json(data.provenance.to_json()) == data.provenance
+
+
+async def test_datasets_an_edit_makes_one_share_a_member() -> None:
+    class OneEdit(EditServer):
+        def dataset(self, spec_id: str) -> dict[str, Any]:
+            return super().dataset(FIRST_EDIT)
+
+    answer = answer_from_v2_body(
+        fixture("probe-resubmit-candidate-chosen.json"),
+        question=None,
+        source=v2_client(OneEdit())._current,
+    )
+
+    data = await answer.fetch(window=(2015, 2020))
+
+    (member,) = data.members
+    assert member.parts == tuple(part.variable_text for part in answer.parts)
+
+
+@pytest.mark.parametrize(
+    ("damaged", "pointer"),
+    [
+        ([], "/dfo.version_parts"),
+        ([["a"], "b"], "/dfo.version_parts/1"),
+        ([["a"], [""]], "/dfo.version_parts/1/0"),
+    ],
+)
+async def test_a_saved_file_with_damaged_parts_is_refused(
+    damaged: list[Any], pointer: str, tmp_path: Path
+) -> None:
+    answer = answer_from_v2_body(
+        fixture("probe-resubmit-candidate-chosen.json"),
+        question=None,
+        source=v2_client(VersionServer())._current,
+    )
+    path = tmp_path / "saved.parquet"
+    (await answer.fetch()).save(path)
+    table = pq.read_table(path)
+    metadata = {
+        **table.schema.metadata,
+        b"dfo.version_parts": json.dumps(damaged).encode(),
+    }
+    pq.write_table(table.replace_schema_metadata(metadata), path)
+
+    with pytest.raises(FormatError) as caught:
+        load(path)
+    assert (caught.value.reason, caught.value.pointer) == ("format_invalid", pointer)
 
 
 async def test_a_narrowed_fetch_edits_every_dataset_before_it_builds() -> None:

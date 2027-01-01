@@ -1,19 +1,16 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { describe, test } from "node:test";
 
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { parquetMetadata } from "hyparquet";
 
-import { clientOver } from "../src/client.ts";
-import { DatasetRef, FormatError, isDerived } from "../src/core/ref.ts";
+import { FormatError } from "../src/core/ref.ts";
 import { Dataset, pinnedDataset, Provenance } from "../src/datasets/dataset.ts";
-import type { FetchedMember, ProvenanceJson } from "../src/datasets/dataset.ts";
+import type { ProvenanceJson } from "../src/datasets/dataset.ts";
 import type { Gap } from "../src/search/answer.ts";
-import { derivedDataset } from "../src/datasets/derived.ts";
-import { replay, scenario, scenarioBytes, stepOf } from "./replay.ts";
-import { contractJson, recordedBytes, recordedJson } from "./support.ts";
+import { GAP_KINDS } from "../src/generated/actions.ts";
+import { FLOWS, member, oldDataset, savedMetadata } from "./datasets.ts";
+import { contractJson } from "./support.ts";
 
 type ProvenanceRecord = {
   name: string;
@@ -30,18 +27,18 @@ const records = async (): Promise<ProvenanceRecord[]> => {
   return Promise.all(names.map((name) => contractJson<ProvenanceRecord>(`provenance/${name}`)));
 };
 
-/** The provenance schema, with the schemas it refers to by `$id`. */
+/** The provenance schema, with the schemas it refers to by `$id`. Of the scenario schema it takes
+ *  the gap kinds alone, given here as the client's own with `unknown`. */
 async function validator(): Promise<(value: unknown) => boolean> {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
-  for (const name of [
-    "dataset-ref.schema.json",
-    "saved-file.schema.json",
-    "scenario.schema.json",
-    "stored-versions.schema.json",
-  ]) {
-    ajv.addSchema(await contractJson<object>(name));
-  }
-  const validate = ajv.compile(await contractJson<object>("provenance.schema.json"));
+  ajv.addSchema(await contractJson<object>("dataset-ref.schema.json"));
+  const schema = await contractJson<{ $id: string }>("provenance.schema.json");
+  ajv.addSchema(await contractJson<object>("actions.schema.json"));
+  ajv.addSchema({
+    $id: new URL("scenario.schema.json", schema.$id).href,
+    $defs: { gap_kind: { enum: [...GAP_KINDS, "unknown"] } },
+  });
+  const validate = ajv.compile(schema);
   return (value) => {
     const valid = validate(value);
     assert.ok(valid, JSON.stringify(validate.errors));
@@ -68,7 +65,11 @@ async function named(record: unknown): Promise<unknown> {
       const items = schema.items;
       return items === undefined ? value : value.map((item) => walk(item, items));
     }
-    const properties = schema.properties;
+    // The client names two more members of a source than the schema does.
+    const properties =
+      schema.properties !== undefined && "licence_url" in schema.properties
+        ? { ...schema.properties, publisher: {}, attribution: {} }
+        : schema.properties;
     if (value === null || typeof value !== "object" || properties === undefined) return value;
     return Object.fromEntries(
       Object.entries(value)
@@ -101,33 +102,23 @@ describe("the contract's provenance examples", async () => {
   }
 });
 
-const digestOf = (data: Uint8Array): string =>
-  `sha256:${createHash("sha256").update(data).digest("hex")}`;
-
-/** A dataset of two members, one answering a part, with retention and a question, and the
- *  parts a partial fetch left out when `missing` names any. */
-async function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promise<Dataset> {
-  const data = await scenarioBytes("fetch-ref.parquet");
-  const member = (index: number, manifest: Record<string, unknown>): FetchedMember => {
-    const specId = `spec_${String(index).repeat(32)}`;
-    return {
-      parts: index === 1 ? ["aid"] : [],
-      spec: { spec_id: specId, definition: { schema_version: 1, spec_id: specId, identity: {} } },
+/** A dataset of two versions, with retention, warnings and a question, and the parts a partial
+ *  fetch left out when `missing` names any. */
+function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promise<Dataset> {
+  const version = (index: number, manifest: Record<string, unknown>) =>
+    member(FLOWS, {
+      spec: { spec_id: `spec_${String(index).repeat(32)}`, definition: {} },
       sentence: `Sentence ${index}.`,
       contentVersion: `cv_${String(index).repeat(32)}`,
       manifest,
-      digest: digestOf(data),
-      rendering: { format: "parquet", bundle: false, without_party_totals: true },
-      data,
-    };
-  };
+    });
   const citation = (label: string) => ({
     text: `${label} (2026)`,
     sources: [{ ref: `dc:${label}`, label, licence: "CC BY 4.0" }],
   });
   return Dataset.create(
     [
-      member(1, {
+      version(1, {
         citation: citation("WDI"),
         retention: { pinned: false, held_until: "2026-11-27T00:00:00Z" },
         warnings: [
@@ -140,10 +131,9 @@ async function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promi
           },
         ],
       }),
-      member(2, { citation: citation("CRS"), retention: { pinned: true } }),
+      version(2, { citation: citation("CRS"), retention: { pinned: true } }),
     ],
     {
-      layout: "long",
       question: "Aid to Nigeria",
       fetchedAt: new Date("2026-11-13T09:15:42Z"),
       ...(missing === undefined ? {} : { missing }),
@@ -151,51 +141,21 @@ async function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promi
   );
 }
 
-/** `twoMembers` with the gap of a part that awaits a choice of place, whose options name the
- *  ambiguous wording they settle by `entityChoice`. */
-async function placeChoice(): Promise<Dataset> {
-  const record = await scenario("choose-place-one-part");
-  const answer = await clientOver(replay(record).transport).search(
-    stepOf(record, 0, "search").question,
-  );
-  const [gap] = answer.gaps;
-  assert.ok(gap?.options.some((option) => option.kind === "query" && option.entityChoice !== null));
-  assert.equal(answer.gaps.length, 1);
-  return twoMembers({ missing: answer.gaps });
-}
-
-/** The dataset `answer-mixed-fetch-partial` fetches: one member, and one part left out. */
-async function partialAnswer(): Promise<Dataset> {
-  const record = await scenario("answer-mixed-fetch-partial");
-  const answer = await clientOver(replay(record).transport).search(
-    stepOf(record, 0, "search").question,
-  );
-  return answer.fetch({ partial: true });
-}
-
-async function derived(): Promise<Dataset> {
-  const { ref } = await recordedJson<{ ref: unknown }>("analysis-chain-ready.json");
-  const [member] = DatasetRef.fromJSON(ref).members;
-  assert.ok(member && isDerived(member));
-  const manifest = await recordedJson("analysis-chain-manifest.json");
-  const data = await recordedBytes("analysis-chain-frame.parquet");
-  return (await derivedDataset(member, manifest, data)).dataset;
-}
-
-const savedMetadata = async (dataset: Dataset): Promise<Record<string, string>> =>
-  Object.fromEntries(
-    (parquetMetadata((await dataset.toBytes()).slice().buffer).key_value_metadata ?? []).map(
-      ({ key, value }) => [key, value ?? ""],
-    ),
-  );
+/** An old dataset of one member with a part left out, and one whose gap awaits a choice of place,
+ *  whose options name the ambiguous wording they settle by `entityChoice`. */
+const partialAnswer = () => oldDataset("partial-answer");
+const placeChoice = () => oldDataset("place-choice");
 
 /** The facts a saved file holds of a dataset, in the provenance record's shape. */
-function provenanceOfFile(metadata: Record<string, string>): ProvenanceJson {
+function provenanceOfFile(metadata: Record<string, string | undefined>): ProvenanceJson {
   const saved = JSON.parse(metadata["dfo.dataset"]!) as Record<string, unknown>;
-  const ref = JSON.parse(metadata["dfo.ref"]!) as Extract<
-    ProvenanceJson["ref"],
-    { format_version: 1 }
-  >;
+  const ref = JSON.parse(metadata["dfo.ref"]!) as NonNullable<ProvenanceJson["ref"]>;
+  // A version member's digest and sentence stand beside the ref.
+  const files = JSON.parse(metadata["dfo.version_files"] ?? "[]") as {
+    digest: string;
+    sentence: string;
+  }[];
+  const parts = JSON.parse(metadata["dfo.version_parts"] ?? "[]") as string[][];
   const citations = saved["member_citations"] as ProvenanceJson["members"][number]["citation"][];
   const retention = JSON.parse(metadata["dfo.retention"]!) as Pick<
     ProvenanceJson["members"][number],
@@ -217,11 +177,21 @@ function provenanceOfFile(metadata: Record<string, string>): ProvenanceJson {
     complete: saved["complete"] as boolean,
     missing: saved["missing"] as ProvenanceJson["missing"],
     members: ref.members.map((member, index) => ({
-      spec_id: member.spec.spec_id,
-      content_version: member.content_version,
-      digest: member.artifact.digest,
-      parts: member.parts,
-      sentence: member.sentence,
+      ...("dataset" in member
+        ? {
+            spec_id: member.dataset,
+            content_version: member.version,
+            digest: files[index]!.digest,
+            parts: parts[index] ?? [],
+            sentence: files[index]!.sentence,
+          }
+        : {
+            spec_id: member.spec.spec_id,
+            content_version: member.content_version,
+            digest: member.artifact.digest,
+            parts: member.parts,
+            sentence: member.sentence,
+          }),
       citation: citations[index]!,
       ...retention[index]!,
     })),
@@ -232,9 +202,9 @@ describe("a dataset's provenance", async () => {
   const valid = await validator();
   for (const [name, make] of [
     ["two members", twoMembers],
-    ["a derived member", derived],
-    ["a partial answer", partialAnswer],
-    ["a choice of place", placeChoice],
+    ["an old derived member", () => oldDataset("chain")],
+    ["an old partial answer", partialAnswer],
+    ["an old choice of place", placeChoice],
   ] as const) {
     test(`of ${name} meets the schema, reads back, and agrees with the saved file`, async () => {
       const dataset = await make();
@@ -266,10 +236,6 @@ describe("a dataset's provenance", async () => {
       ],
     );
     assert.equal(record.question, "Aid to Nigeria");
-    assert.deepEqual(
-      record.members.map((member) => member.parts),
-      [["aid"], []],
-    );
     // A manifest warning keeps the spec it names, as Python records it.
     assert.deepEqual(
       record.warnings.map((warning) => warning.spec_id),
@@ -357,7 +323,7 @@ describe("Provenance.fromJSON ignores a key the format does not name", () => {
       citation: {
         ...record.citation,
         doi: "10.1787/x",
-        sources: record.citation.sources.map((source) => ({ ...source, publisher: "OECD" })),
+        sources: record.citation.sources.map((source) => ({ ...source, edition: "2026" })),
       },
       warnings: record.warnings.map((warning) => ({ ...warning, url: "u" })),
       members: [{ ...first!, citation: { ...first!.citation, doi: "10.1787/x" } }, second!],
@@ -401,7 +367,12 @@ describe("Provenance.fromJSON refuses", async () => {
     ["a ref with no members", { ...record, ref: { ...record.ref, members: [] } }, "/ref/members"],
     [
       "a member that differs from its ref member",
-      { ...record, members: [{ ...first!, parts: [] }, second] },
+      { ...record, members: [{ ...first!, content_version: `cv_${"9".repeat(32)}` }, second] },
+      "/members/0/content_version",
+    ],
+    [
+      "an old member that differs from its ref member",
+      { ...partial, members: [{ ...partial.members[0]!, parts: [] }] },
       "/members/0/parts",
     ],
     ["a complete flag that is not a boolean", { ...record, complete: "no" }, "/complete"],

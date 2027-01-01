@@ -33,7 +33,7 @@ input or a storage-host fetch and carries none.
 import re
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any, assert_never
+from typing import assert_never
 
 import httpx2
 
@@ -250,7 +250,6 @@ def problem_error(
     origin: str,
     retry_after: float | None = None,
     trace_id: str | None = None,
-    fallback_code: str | None = None,
     route: str | None = None,
     v2: bool = False,
     key: str | None = None,
@@ -266,14 +265,12 @@ def problem_error(
         retry_after: The wait the response's `Retry-After` header asked for.
         trace_id: The response's trace id header, as `trace_header` reads it,
             used when the body carries no trace id.
-        fallback_code: The code of a body that carries none, such as a failed
-            operation's; None takes `refusal_without_code`.
         route: The method and URL refused. A 404 whose body carries no code
             matched no route; the message names it and points at `base_url`,
             the likely fault. A 404 with a code answered from a route.
-        v2: Whether the client chose `/v2` and `route` is under it. Every `/v2`
+        v2: Whether `route` is under the client's `/v2` base URL. Every `/v2`
             problem has an `action`, so a 404 without one came from a server
-            that does not serve `/v2`, and the message names `data_api="v1"`.
+            that does not serve `/v2`.
         key: The client's key, replaced by `[redacted]` wherever the server's
             text quotes it.
 
@@ -284,11 +281,10 @@ def problem_error(
         (as `?name`) is named in the message. The website proxy answers its own refusals
         with problem documents too. The body's text is its string `detail`, else
         `title`, else `error`. A body without a code, or with text that is not a code in
-        the code's place, takes `fallback_code`, else `refusal_without_code`, whose
+        the code's place, takes `refusal_without_code`, whose
         detail reads `HTTP <status> with no refusal code: <text>`, the text falling back
         to what sat in the code's place. The message quotes at most `MESSAGE_TEXT_MAX`
-        characters of the text. An `InvalidRequestError` carries the problem document's
-        `issues` and `alternatives`.
+        characters of the text.
     """
     problem = body if isinstance(body, dict) else None
     if problem is not None and key:
@@ -315,7 +311,6 @@ def problem_error(
             page = same_origin_url(type_, origin)
     if text is not None:
         text = redacted(text, key)
-    code = code or fallback_code
     if code is None:
         lead = f"HTTP {status} with no refusal code"
         detail = f"{lead}: {text}" if text else f"{lead}."
@@ -329,7 +324,7 @@ def problem_error(
         if v2 and (problem is None or "action" not in problem):
             message = (
                 f"{message.rstrip('.')}. {route} matched no route, so the server may "
-                'not serve /v2; set data_api="v1" to use /api/v1, or check base_url'
+                "not serve /v2; check base_url"
             )
         elif code in (None, REFUSAL_WITHOUT_CODE):
             message = f"{message.rstrip('.')}. {route} matched no route; check base_url"
@@ -345,23 +340,7 @@ def problem_error(
         docs_url=page,
         retry_after=retry_after,
     )
-    if isinstance(error, InvalidRequestError) and problem is not None:
-        error.issues = tuple(_objects(problem.get("issues")))
-        error.alternatives = tuple(
-            entry
-            for entry in _objects(problem.get("alternatives"))
-            if isinstance(entry.get("ref"), str) and isinstance(entry.get("label"), str)
-        )
     return error
-
-
-def _objects(value: object) -> list[Any]:
-    """The entries of `value` that are JSON objects, when it is a list."""
-    return (
-        [entry for entry in value if isinstance(entry, dict)]
-        if isinstance(value, list)
-        else []
-    )
 
 
 def caller_refusal(error: DfoError) -> DfoError:

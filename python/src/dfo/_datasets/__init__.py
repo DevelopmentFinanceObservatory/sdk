@@ -1,1 +1,1 @@
-"""Datasets layer: builds, fetches, refs, operations, Dataset and the cache."""
+"""Datasets layer: fetches, edits, refs, cards, shares and Dataset."""

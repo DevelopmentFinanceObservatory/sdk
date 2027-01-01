@@ -12,8 +12,8 @@ each.
 dataset's definition and returns its id, which `dfo.fetch` takes.
 
 `dfo.pin(data)` keeps a Dataset's versions fetchable with no time limit,
-`dfo.file_url(member)` links to a pinned member's file for any HTTP client, and
-`dfo.latest_year(offset)` names a year DFO settles each time an operation runs.
+`dfo.file_url(member)` links to a member's file for any HTTP client, and
+`dfo.latest_year(offset)` names a year DFO settles each time a card is drawn.
 `dfo.share(cards, latest=...)` publishes cards from `dfo.cards` as a link that
 follows new data or stays fixed; `dfo.snapshot`, `dfo.unshare` and
 `dfo.history` fix it, take it down and list what it served.
@@ -21,10 +21,10 @@ follows new data or stays fixed; `dfo.snapshot`, `dfo.unshare` and
 now, a `StoredVersions` whose `changed_since` names the specs whose version
 changed since a build saved an earlier one.
 
-The task modules hold the rest: `dfo.analysis` DFO's operations and recipes,
-`dfo.cards` the charts, tables and numbers DFO draws,
-`dfo.errors` the errors and warnings, `dfo.types` what answers and datasets
-contain, `dfo.lookup` names, nodes and codes, and `dfo.auth` keys and headers.
+The task modules hold the rest: `dfo.analysis` the calculations DFO runs, each a
+recipe `dfo.fetch` takes, `dfo.cards` the charts, tables and numbers DFO draws,
+`dfo.errors` the errors and warnings, `dfo.types` what answers and datasets contain,
+`dfo.lookup` names, codes and StatVars, and `dfo.auth` keys and headers.
 """
 
 from dfo import analysis, auth, cards, errors, lookup, types

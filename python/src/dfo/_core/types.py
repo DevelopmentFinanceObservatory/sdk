@@ -1,10 +1,9 @@
 """The public data classes: specs, answer parts, candidates, gaps and graph nodes.
 
 Every class is a frozen, slotted dataclass. A member holding the server's JSON
-(`Spec.definition`, each `raw`) keeps the decoded value untouched, so posting it back
-sends what the server sent, and stays out of equality and hashing. Each class prints
-one line that names what it is and summarises its children, cutting long text with
-"…" at `REPR_TEXT_MAX` characters.
+(`Spec.definition`, each `raw`) keeps the decoded value untouched and stays out of
+equality and hashing. Each class prints one line that names what it is and summarises
+its children, cutting long text with "…" at `REPR_TEXT_MAX` characters.
 """
 
 import re
@@ -23,39 +22,14 @@ from dfo._core.json_text import jcs_text, loads
 from dfo._core.text import single_line
 from dfo._generated.error_map import GapKind as SearchGapKind
 from dfo._generated.role_keys import FLOW_KEYS, ROLE_KEYS
-from dfo._generated.wire import (
-    AggregateNode,
-    AssumptionKind,
-    CodeNode,
-    CodeSystemNode,
-    ContinentalUnionNode,
-    ContinentNode,
-    CountryNode,
-    DatasetNode,
-    DepartureCode,
-    GroupNode,
-    NoDataReason,
-    OrganisationNode,
-    OtherNode,
-    PlaceOtherNode,
-    ProvenanceNode,
-    Severity,
-    SourceNode,
-    StatVarNode,
-    SubregionNode,
-    UnitNode,
-)
+from dfo._generated.wire import Severity
 
 SPEC_ID = re.compile(r"spec_[0-9a-f]{32}")
 CONTENT_VERSION = re.compile(r"cv_[0-9a-f]{32}")
-OPERATION_ID = re.compile(r"op_[0-9a-f]{64}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 # A decoded JSON object as the server sent it.
 type Wire = Mapping[str, Any]
-
-# The column set a dataset build renders, `long` rows or the pipeline `frame`.
-type Layout = Literal["long", "frame"]
 
 # The periods a fetch asks for: every period, the latest, or (start_year, end_year).
 type Window = Literal["all", "latest"] | tuple[int, int]
@@ -64,10 +38,8 @@ type Window = Literal["all", "latest"] | tuple[int, int]
 # year's (`constant`).
 type PriceBasis = Literal["current", "constant"]
 
-# What a source row stands for: the row back to the part's first answer
-# (`default`), a dataset that publishes the same quantity (`equivalent`), or
-# another publisher of the answer's own series (`same_series`).
-type SourceKind = Literal["default", "equivalent", "same_series"]
+# What a source row stands for: a dataset that publishes the same quantity.
+type SourceKind = Literal["equivalent"]
 
 # Whether a source row can answer the question: `offered` or `greyed`.
 type SourceStatus = Literal["offered", "greyed"]
@@ -159,107 +131,23 @@ class FormatError(DfoError, ValueError):
         self.pointer = pointer
 
 
-def _span(years: tuple[int, int] | None) -> str | None:
-    return None if years is None else f"{years[0]}-{years[1]}"
-
-
-@dataclass(frozen=True, slots=True)
-class ConversionCurrency:
-    """One currency a spec's amounts convert to, with the years each price
-    basis covers.
-
-    The years are those of the spec that carries the offer, so a fetch that
-    narrows or widens its `window` can cover other years.
-
-    Attributes:
-        code: The ISO 4217 code `fetch(currency=...)` takes, such as `EUR`.
-        noun: The currency's name in the plural, such as `euros`.
-        current_years: The first and last year the amounts convert at current
-            prices, or None when no year does.
-        constant_years: The first and last year the amounts convert at
-            constant prices, or None when no year does.
-        base_years: The earliest and latest `base_year` constant prices take,
-            or None when constant prices take none.
-    """
-
-    code: str
-    noun: str
-    current_years: tuple[int, int] | None = None
-    constant_years: tuple[int, int] | None = None
-    base_years: tuple[int, int] | None = None
-
-    @override
-    def __repr__(self) -> str:
-        spans = (
-            ("current", _span(self.current_years)),
-            ("constant", _span(self.constant_years)),
-            ("base", _span(self.base_years)),
-        )
-        return _joined(
-            "ConversionCurrency",
-            f"{self.code} {_quoted(self.noun)}",
-            *(f"{name} {span}" for name, span in spans if span is not None),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class UnitConversion:
-    """The currencies and price bases a spec's amounts convert to.
-
-    `fetch(spec, currency=..., price_basis=..., base_year=...)` asks for one.
-    The server decides whether it converts. The offer describes the years of the
-    spec that carries it.
-
-    Attributes:
-        currencies: The currencies, sorted by code as the server lists them.
-        default_base_year: The base year Search reads constant prices at when a
-            question names none. A fetch at constant prices names its own
-            `base_year`. Pass this one to match Search.
-    """
-
-    currencies: tuple[ConversionCurrency, ...]
-    default_base_year: int
-
-    @override
-    def __repr__(self) -> str:
-        return _joined(
-            "UnitConversion",
-            counted(len(self.currencies), "currency", "currencies"),
-            f"default base year {self.default_base_year}",
-        )
-
-
 @dataclass(frozen=True, slots=True, eq=False, repr=False)
 class Spec:
     """One reading of a question, the unit the server builds a dataset from.
 
-    Equal and hashed on `spec_id`. `definition` is the server's JSON for the spec,
-    decoded and left as received, because the server needs its `identity` back as it
-    sent it.
+    Equal and hashed on `spec_id`.
 
     Attributes:
         spec_id: The server's id for the reading.
-        definition: The server's definition, `{schema_version, spec_id, identity}`.
+        definition: The definition a saved ref holds, `{schema_version, spec_id,
+            identity}`, as the server sent it. Empty for the spec of a `/v2`
+            dataset, which its id alone names.
         sentence: Search's sentence for the reading, when known.
-        entity_groups: How Search resolved each role's group of places, keyed by
-            role, when the spec came from an answer. It is posted back with its
-            identity so Search reads the groups the same way.
-        unit_conversion: The currencies and price bases the amounts convert to;
-            see the property.
     """
 
     spec_id: str
     definition: Mapping[str, Any]
     sentence: str | None = None
-    entity_groups: Mapping[str, Any] | None = None
-    # `resolved.unit_conversion` as the server sent it, read on access so a
-    # malformed offer breaks only the code that reads it.
-    _unit_conversion: object = field(default=None, repr=False)
-    # The offer once read, in a tuple of one; None until a read succeeds, so
-    # each access to a malformed offer raises again.
-    _offer: tuple[UnitConversion | None] | None = field(
-        default=None, init=False, repr=False
-    )
 
     @override
     def __eq__(self, other: object) -> bool:
@@ -276,35 +164,6 @@ class Spec:
         return _joined("Spec", self.spec_id, _quoted(self.sentence))
 
     @property
-    def unit_conversion(self) -> UnitConversion | None:
-        """The currencies and price bases the amounts convert to, which
-        `fetch(spec, currency=...)` asks for.
-
-        None when the spec did not come from a Search answer, as for a dataset
-        member's spec or one written by hand, or when its amounts convert to no
-        currency, as for a debt stock. A fetch with `currency` works on a spec
-        without an offer, and the server decides.
-
-        Raises:
-            ContractError: The server's offer is malformed
-                (`contract_violation`), its pointer under the spec, as
-                `/resolved/unit_conversion/currencies/0/code`. Only this
-                property reads the offer, so Search and fetch work on a spec
-                whose offer is malformed.
-        """
-        if self._offer is not None:
-            return self._offer[0]
-        # The parser builds this module's classes, so it is imported on use.
-        from dfo._core.parse import parse_unit_conversion  # noqa: PLC0415
-
-        offer = parse_unit_conversion(
-            self._unit_conversion, "/resolved/unit_conversion"
-        )
-        # A frozen dataclass sets its own fields through `object.__setattr__`.
-        object.__setattr__(self, "_offer", (offer,))
-        return offer
-
-    @property
     def roles(self) -> dict[str, tuple[str, ...] | None]:
         """The role keys `entities=` takes for this spec, each with the dcids the
         definition binds it to, or None when it binds none.
@@ -313,7 +172,7 @@ class Spec:
         in `open_roles`, each under its caller key: `place` for the place a
         measure is about, `origin` and `destination` for a flow's directions. A
         flow spec, one that names `origin` or `destination`, takes both. Empty
-        when the definition names no role.
+        when the definition names no role, as an empty one does.
         """
         identity = self.definition.get("identity")
         identity = identity if isinstance(identity, Mapping) else {}
@@ -338,8 +197,8 @@ class Notice:
             send others.
         message: The server's message.
         spec_id: The spec the warning concerns, when the server names one.
-        params: The warning's parameters as a `/v2` answer gives them, such as
-            the matched label of `loose_match`; empty for a `/api/v1` answer.
+        params: The warning's parameters, such as the matched label of
+            `loose_match`; empty when the server gives none.
     """
 
     code: str
@@ -362,13 +221,13 @@ class Departure:
     Attributes:
         code: The departure's code, such as `closest_match`. Other values pass
             through.
-        text: The server's sentence describing it.
+        text: The server's sentence describing it, empty when it gives none.
         asked: What the question asked for, when the server names it.
         shown: What the reading shows instead, when the server names it.
         binding_ref: The binding the departure concerns, when there is one.
     """
 
-    code: DepartureCode | str
+    code: str
     text: str
     asked: str | None = None
     shown: str | None = None
@@ -376,7 +235,8 @@ class Departure:
 
     @override
     def __repr__(self) -> str:
-        return single_line(f"Departure({self.code}: {clipped(self.text)})")
+        said = f": {clipped(self.text)}" if self.text else ""
+        return single_line(f"Departure({self.code}{said})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -422,7 +282,7 @@ class Assumption:
         refs: The graph ids the assumption binds, when it binds any.
     """
 
-    kind: AssumptionKind | str
+    kind: str
     binding_ref: str
     text: str
     refs: tuple[str, ...] = ()
@@ -440,13 +300,11 @@ class Option:
 
     Attributes:
         label: The choice as the user reads it, such as "Congo [DRC]".
-        mentions: The question's words the choice settles.
-        data_query: The parsed question with the choice pinned, posted back to
-            Search unchanged.
-        entity_choice: For a choice of place, the index of the ambiguous wording
-            this option settles, shared by that wording's options and its sentence
-            slot. Two wordings can share one text, as "Congo" does in "aid from
-            Congo to Congo", so a menu groups options by this index. None for
+        mentions: The question's words the choice settles, in a gap a file saved
+            from `/api/v1` holds. Empty for any other option.
+        data_query: The request `answer.choose` sends for the option.
+        entity_choice: For a choice of place in a gap a file saved from `/api/v1`
+            holds, the index of the ambiguous wording the option settles. None for
             any other option.
     """
 
@@ -464,25 +322,24 @@ class Option:
 class Candidate:
     """One reading of a part that has several.
 
-    `label`, `unit` and `source` split the sentence. The label is its heading, and
-    the unit and source come from its byline. Choose it with `answer.choose`, or
-    fetch its spec alone with `dfo.fetch(candidate.spec)`.
+    Choose it with `answer.choose`, or fetch its spec alone with
+    `dfo.fetch(candidate.spec)`.
 
     Attributes:
         spec: The reading.
         sentence: Search's sentence for the reading.
-        label: The sentence's heading, which tells the readings apart.
-        source: The provenance the reading draws on.
-        unit: The unit as the byline words it, such as "Current US dollars"; None
-            when the byline names no unit.
-        raw: The server's spec object, decoded and untouched.
-        assumptions: What Search assumed for this reading, from the part's
-            `reading_assumptions`. A pick posts them back to Search.
-        reason: Why a `/v2` answer offers the reading, such as `nominated`;
-            None when it gives no reason, and for a `/api/v1` answer.
-        warnings: The warnings a `/v2` answer states on this reading alone, such
-            as `observations_withdrawn` for one shown without its figures; empty
-            for a `/api/v1` answer.
+        label: What tells the readings apart, which is the sentence. In a gap a
+            file saved from `/api/v1` holds, the sentence's heading.
+        source: The provenance the reading draws on, in a gap a file saved from
+            `/api/v1` holds; None otherwise.
+        unit: The unit, in a gap a file saved from `/api/v1` holds; None
+            otherwise.
+        raw: The server's object for the reading, decoded and untouched.
+        assumptions: What Search assumed for this reading.
+        reason: Why the answer offers the reading, such as `nominated`; None when
+            it gives no reason.
+        warnings: The warnings the answer states on this reading alone, such as
+            `observations_withdrawn` for one shown without its figures.
     """
 
     spec: Spec
@@ -502,39 +359,31 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class PartSource:
-    """One source a part's answer can read from, as Search lists it in the part's
-    `sources`.
+    """One source a part's answer can read from.
 
-    Follow an offered row with `answer.follow`, which posts its `request` to
-    Search and returns the answer from that source. The current row and a greyed
-    row carry no request.
+    Follow an offered row with `answer.follow`, which returns the answer from that
+    source.
 
     Attributes:
-        key: The source's ref, unique within the part's rows, such as
-            "provenance/OECDDAC2A"; "default" for the row back to the part's
-            first answer.
+        key: The source's graph node, such as "provenance/OECDDAC2A", or its label
+            when the server names no node.
         label: The source's name, such as "OECD DAC2a".
-        kind: `default`, `equivalent` (a dataset that publishes the same
-            quantity, whose series can differ) or `same_series` (another
-            publisher of the answer's own series); another string from a newer
-            server.
+        kind: `equivalent`, a source that publishes the same quantity. A file saved
+            from `/api/v1` can hold another value.
         status: `offered` when the row is current or can be followed, or
-            `greyed` when the source cannot answer the question; another
-            string from a newer server.
+            `greyed` when the source cannot answer the question.
         current: Whether the part's answer reads from this source.
         reason: Why a greyed row cannot answer, such as `role_not_published`;
             None on an offered row.
-        measure_label: The measure an answer from this source shows, such as
-            "gross disbursements"; None on a greyed row.
-        measure_differs: Whether that measure differs from the part's first
-            answer's.
-        caveats: Codes for how the source's figures differ from the first
-            answer's beyond the measure, such as `concept_narrower`.
-        request: The Search input `answer.follow` posts, a read-only copy of
-            the one the server sent, its objects mappings and its arrays
-            tuples; None on the current row and on a greyed row.
-        raw: A read-only copy of the server's row object, decoded and
-            untouched, which `answer.follow` matches a key or label against.
+        measure_label: The measure an answer from this source shows, when it
+            differs from the part's; None otherwise.
+        measure_differs: Whether an answer from this source shows another measure
+            than the part's.
+        caveats: Codes for how the source's figures differ, such as
+            `concept_narrower`.
+        request: The Search input that read the source, in a gap a file saved from
+            `/api/v1` holds; None otherwise.
+        raw: The server's row object, decoded and untouched.
     """
 
     key: str
@@ -717,8 +566,8 @@ class Part:
         sources: The sources the part's answer can read from, in Search's
             order; `answer.follow` follows an offered one. Empty when Search
             lists none.
-        alternatives: The other readings a `/v2` answer offers beside the
-            part, in the server's order; empty for a `/api/v1` answer.
+        alternatives: The other readings the answer offers beside the part, in
+            the server's order.
         alternatives_truncated: Whether the server left out alternatives it
             found.
         raw: The server's part object, decoded and untouched.
@@ -786,12 +635,12 @@ class NoDataPart(Part):
     """A part with no reading. Matches as `NoDataPart(reason)`.
 
     `options` lists the choices that settle the part, when it awaits a choice of
-    place or source. It is empty otherwise. `refusal` is the refusal of a
-    `/v2` answer's part, whose code is `reason`; None for a `/api/v1` answer.
+    place or source. It is empty otherwise. `refusal` is the server's refusal of
+    the part, whose code is `reason`; None in a gap a saved file holds.
     """
 
     __match_args__ = ("reason",)
-    reason: NoDataReason | str
+    reason: str
     message: str | None = None
     options: tuple[Option, ...] = ()
     refusal: Refusal | None = None
@@ -809,8 +658,7 @@ class UnsupportedPart(Part):
     """A part understood but not supported. Matches as `UnsupportedPart(reason)`.
 
     `reason` is the refusal code. `message` is the server's explanation.
-    `refusal` is the refusal of a `/v2` answer's part; None for a `/api/v1`
-    answer.
+    `refusal` is the server's refusal of the part; None in a gap a saved file holds.
     """
 
     __match_args__ = ("reason",)
@@ -885,6 +733,9 @@ class CitationSource:
         licence: The licence's name, when the source declares one.
         licence_url: Where the licence is published.
         url: Where the source publishes the data.
+        publisher: Who publishes the source, when the version states it.
+        attribution: The text the publisher asks to be cited by, when the
+            version states one.
     """
 
     ref: str
@@ -892,6 +743,8 @@ class CitationSource:
     licence: str | None = None
     licence_url: str | None = None
     url: str | None = None
+    publisher: str | None = None
+    attribution: str | None = None
 
     @override
     def __repr__(self) -> str:
@@ -918,10 +771,6 @@ CUT_SPELLINGS: Mapping[str, bool] = {
     "without_party_totals": True,
     "party_totals": False,
 }
-
-# The members of a manifest artifact's `rendering` object a ref's selector holds.
-# `Rendering.matches` compares all but the cut's spellings.
-RENDERING_SELECTORS = frozenset({"format", "bundle", "layout", *CUT_SPELLINGS})
 
 
 def party_totals_cut(rendering: Mapping[str, Any], /) -> bool | None:
@@ -965,41 +814,12 @@ class Rendering:
         true, as the server records it, so a plain rendering's JSON has neither.
         Clients older than 0.2.0 read the cut in that spelling alone.
         """
-        obj = self._selector()
-        if self.without_party_totals:
-            obj["without_party_totals"] = True
-        return obj
-
-    def to_options(self) -> dict[str, Any]:
-        """The rendering as a build request's `options` post it.
-
-        The cut posts its request spelling, `party_totals: false`, and a plain
-        rendering posts no cut key.
-        """
-        obj = self._selector()
-        if self.without_party_totals:
-            obj["party_totals"] = False
-        return obj
-
-    def _selector(self) -> dict[str, Any]:
         obj: dict[str, Any] = {"format": self.format, "bundle": self.bundle}
         if self.layout is not None:
             obj["layout"] = self.layout
+        if self.without_party_totals:
+            obj["without_party_totals"] = True
         return obj
-
-    def matches(self, rendering: Mapping[str, Any], /) -> bool:
-        """Whether a manifest artifact's `rendering` object is this rendering.
-
-        The server's object carries more members than the selector, so it matches
-        on format, bundle and whether its layout is the frame. Whether it leaves
-        party totals out plays no part: the build request names that, and a cut
-        that leaves nothing out answers the plain version.
-        """
-        return (
-            rendering.get("format") == self.format
-            and rendering.get("bundle") is self.bundle
-            and (rendering.get("layout") == "frame") == (self.layout == "frame")
-        )
 
 
 def shown_text(text: str, /) -> str:
@@ -1011,8 +831,8 @@ def shown_text(text: str, /) -> str:
 
 def option_line(option: Candidate | Option, /) -> str:
     """A choice as an answer prints it: a candidate's label, its sentence standing
-    in for a missing one, then its source and unit, joined by ` · `; or a place
-    or source option's label. Each piece is on one line, the label in
+    in for a missing one, then the source and unit it has, joined by ` · `; or a
+    place or source option's label. Each piece is on one line, the label in
     `shown_text`'s form."""
     if isinstance(option, Option):
         return shown_text(option.label)
@@ -1133,39 +953,3 @@ def load_definition(value: object, pointer: str) -> Spec:
     if not matches(SPEC_ID, definition["spec_id"]):
         raise FormatError("format_invalid", f"{pointer}/spec_id", "not a spec id")
     return Spec(definition["spec_id"], definition)
-
-
-type GraphNode = (
-    StatVarNode
-    | CodeSystemNode
-    | CodeNode
-    | GroupNode
-    | CountryNode
-    | ContinentNode
-    | SubregionNode
-    | ContinentalUnionNode
-    | PlaceOtherNode
-    | OrganisationNode
-    | AggregateNode
-    | UnitNode
-    | SourceNode
-    | DatasetNode
-    | ProvenanceNode
-    | OtherNode
-)
-"""One graph node as the server sends it, told apart by its `kind`."""
-
-
-# The data path a client fetches a dataset id through.
-type DataApi = Literal["v1", "v2"]
-
-# The Search path a client posts `search` through.
-type SearchApi = Literal["v1", "v2"]
-
-
-type ComponentApi = Literal["v1", "v2"]
-"""Selects the API used by component and sharing operations."""
-
-
-type GraphApi = Literal["v1", "v2"]
-"""Selects the API used by graph lookups."""

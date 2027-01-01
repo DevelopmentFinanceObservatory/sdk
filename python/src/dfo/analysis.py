@@ -1,16 +1,19 @@
-"""DFO's operations: each computed by DFO and returned as a derived Dataset.
+"""Calculations DFO runs on its datasets: growth, rankings, shares, ratios and sums.
 
-`dfo.analysis.rank(data, by="origin", limit=10)` runs one operation on the
-default client, as `client.analysis.rank(...)` does on a client you build. Each
-takes a `Spec`, a `DatasetRef`, a `Dataset` or a `Recipe` holding one reading,
-and returns a `Dataset` whose `left_out` lists every series an operation dropped
-for missing data. `recipe(start)` describes a chain of the same operations
-without running it, so `dfo.fetch(recipe)` runs the whole chain in one request:
-`analysis.rank(data, ...)` returns what `dfo.fetch(analysis.recipe(data).rank(...))`
-returns. A year may be `dfo.latest_year(offset)`, which DFO settles each run.
+Each function describes a calculation and returns a `Recipe`, which does no I/O.
+`dfo.fetch(recipe)` has DFO compute it and returns a `Dataset` with an id, versions
+and a citation of its own. The same functions are methods of a recipe, so
+`dfo.analysis.filter(data, keep=...).growth().rank(limit=5)` chains three steps into
+one calculation.
+
+A calculation reads a dataset id, a `Spec`, a `Dataset` or another recipe at the
+latest version of each dataset, and a `DatasetRef` at the exact version it names. The
+columns are `provider`, `recipient`, `place`, `period`, `value` and the code columns
+of the data, such as `crsPurpose`. A year may be `dfo.latest_year(offset)`, which DFO
+settles each time it computes the result.
 """
 
-from dfo._client.analysis import (
+from dfo._datasets.analysis import (
     aggregate,
     compare,
     filter,
@@ -21,7 +24,6 @@ from dfo._client.analysis import (
     share_of,
     sum_of,
 )
-from dfo._datasets.recipe import recipe
 
 __all__ = [
     "aggregate",
@@ -31,7 +33,6 @@ __all__ = [
     "join",
     "quotient_of",
     "rank",
-    "recipe",
     "share_of",
     "sum_of",
 ]

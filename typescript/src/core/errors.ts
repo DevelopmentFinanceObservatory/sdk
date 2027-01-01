@@ -3,8 +3,7 @@ import { CODE_ACTIONS } from "../generated/actions.ts";
 import type { ACTIONS } from "../generated/actions.ts";
 import { CLIENT_CODE_CLASSES, CLIENT_CODE_RETRYABLE } from "../generated/client-codes.ts";
 import { PROXY_CODE_CLASSES, PROXY_CODE_STATUSES } from "../generated/proxy-codes.ts";
-import type { Alternative, ProblemIssue } from "../wire.ts";
-import { isRecord, objects } from "./json.ts";
+import { isRecord } from "./json.ts";
 import { bracketed, printable, trimEnd, WHITESPACE } from "./text.ts";
 
 /** What the caller does next about a refusal, as `contract/actions.json` assigns it. */
@@ -26,8 +25,7 @@ export type ServerErrorCode = string & { readonly [SERVER_CODE]: true };
 export const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** The most characters of server text a refusal's message quotes; the error's `detail` and
- *  `problem` keep the whole text. The longest server detail recorded under contract/scenarios
- *  has 695 characters. */
+ *  `problem` keep the whole text. */
 export const MESSAGE_TEXT_MAX = 1000;
 
 /** Server text cut to `MESSAGE_TEXT_MAX` characters, with `…` marking the cut. */
@@ -168,35 +166,7 @@ export function isDfoError(value: unknown): value is DfoError {
 }
 
 /** The request is malformed. The caller fixes it. */
-export class InvalidRequestError extends DfoError {
-  /** The problem document's `issues`, each naming a member of the request and what is wrong
-   *  with it, such as the role a `role_incompatible` refusal could not bind. Empty when the
-   *  server sent none. */
-  readonly issues: readonly ProblemIssue[];
-  /** The problem document's `alternatives`, the values the server offers in place of what the
-   *  request named; an item without a string `ref` and `label` is left out. Empty when the
-   *  server sent none. */
-  readonly alternatives: readonly Alternative[];
-
-  constructor(options: DfoErrorOptions) {
-    super(options);
-    this.issues = objects(options.problem?.["issues"]);
-    this.alternatives = objects(options.problem?.["alternatives"]).filter(
-      (item): item is Alternative =>
-        typeof item["ref"] === "string" && typeof item["label"] === "string",
-    );
-  }
-}
-/** A link is asked for a version DFO keeps for a limited time. The caller pins it first. */
-export class VersionNotPinnedError extends InvalidRequestError {
-  /** When DFO stops guaranteeing the unpinned version, or null when it names no time. */
-  readonly heldUntil: Date | null;
-
-  constructor(options: DfoErrorOptions & { heldUntil?: Date | null }) {
-    super(options);
-    this.heldUntil = options.heldUntil ?? null;
-  }
-}
+export class InvalidRequestError extends DfoError {}
 /** A spec, version or operation is unknown. The caller checks the id. */
 export class NotFoundError extends DfoError {}
 /** A part of the question has no reading. The caller chooses one or takes the answered parts. */
@@ -260,7 +230,6 @@ export class DfoTimeoutError extends DfoError {}
 for (const [name, errorClass] of Object.entries({
   DfoError,
   InvalidRequestError,
-  VersionNotPinnedError,
   NotFoundError,
   IncompleteAnswerError,
   DeclinedError,
@@ -449,7 +418,6 @@ const CLIENT_CLASSES = {
   InvalidRequestError,
   NetworkError,
   ServerError,
-  VersionNotPinnedError,
   VersionUnavailableError,
 } satisfies Record<ClientClassName, ErrorClass>;
 

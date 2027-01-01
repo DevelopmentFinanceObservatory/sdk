@@ -131,8 +131,7 @@ _BODIES = {"POST": {"kind": "note", "text": "Read me"}, "PATCH": {}}
             [],
         ),
         ("PATCH", _READ, httpx2.Response(200, json=_component()), ["missing_header"]),
-        ("GET", "/api/v1/datasets", httpx2.Response(200, text="anything"), []),
-        ("GET", "/api/v1/datasets/s/v/files/d", httpx2.Response(200, text="x"), []),
+        ("GET", "/dfo/datasets", httpx2.Response(200, text="anything"), []),
         (
             "GET",
             _READ,
@@ -209,8 +208,7 @@ _BODIES = {"POST": {"kind": "note", "text": "Read me"}, "PATCH": {}}
         "facts-unknown-member",
         "stored",
         "stored-without-etag",
-        "v1",
-        "v1-files-route",
+        "another-base",
         "removed-cite",
         "removed-chart",
         "node",
@@ -235,23 +233,18 @@ def test_a_served_reply_is_checked_against_its_operation(
 # The functions that read one of these headers for their callers.
 READERS = {"_location": "location", "retry_after": "retry-after"}
 # Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a
-# `/v2` route each reads it only at the statuses `SDK_READ_HEADERS` gives it; the
-# operation and analysis polls read it on a 202 of `/api/v1`, which the check leaves
-# out. A `/v2` read at an exempt status takes the header off `UNREAD_HEADERS`.
+# `/v2` route each reads it only at the statuses `SDK_READ_HEADERS` gives it. A read
+# at an exempt status takes the header off `UNREAD_HEADERS`.
 READS = {
     "location": [
         "_datasets/components.py:_get",
-        "_datasets/fetch.py:download",
         "_datasets/v2.py:_location",
         "_datasets/v2.py:_send",
         "_datasets/v2.py:_rows",
         "_http/transport.py:_check_location",
-        "_search/lookups.py:_v2_stat_var_bytes",
+        "_search/lookups.py:_stat_var_bytes",
     ],
     "retry-after": [
-        "_datasets/analysis.py:_pending_wait",
-        "_datasets/operation.py:_operation_reply",
-        "_datasets/operation.py:_poll_reply",
         "_http/transport.py:retry_after",
         "_http/transport.py:request",
     ],
@@ -517,7 +510,6 @@ def test_no_exemption_covers_a_request_body_off_the_contract(
     options: dict[str, Any] = {
         "base_url": "https://dfo.test",
         "api_key": False,
-        "data_api": "v1",
         "http_transport": httpx2.MockTransport(lambda _: httpx2.Response(200)),
     }
     bodies = ({"require_snapshot": True}, {"fix": True}, None)
@@ -525,7 +517,9 @@ def test_no_exemption_covers_a_request_body_off_the_contract(
     async def send_async() -> None:
         async with AsyncTransport(**options) as transport:
             for body in bodies:
-                await transport.request("POST", f"{_READ}/fix", json=body)
+                await transport.request(
+                    "POST", f"/components/{COMPONENT}/fix", json=body
+                )
 
     collector = _replies.COLLECTOR
     saved = list(collector.violations), set(collector.exempt)
@@ -536,7 +530,7 @@ def test_no_exemption_covers_a_request_body_off_the_contract(
         else:
             with Transport(**options) as transport:
                 for body in bodies:
-                    transport.request("POST", f"{_READ}/fix", json=body)
+                    transport.request("POST", f"/components/{COMPONENT}/fix", json=body)
         assert [violation.kind for violation in collector.violations] == [
             "request_schema",
             "request_body_missing",

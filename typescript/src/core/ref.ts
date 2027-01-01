@@ -2,15 +2,14 @@
  * The `DatasetRef` format every DFO client writes and reads, fixed by
  * `contract/dataset-ref.schema.json`, so a ref saved by one language loads in another. Format 1
  * holds dataset members, each a version of a built spec. Format 2 holds derived members, each the
- * frame an analysis recipe computed, which DFO describes in full: the client copies every field
- * from the server's answer and computes none. Format 3 holds version members, each a dataset version
- * fetched through the `/v2` data path and named by its dataset and version ids alone.
+ * frame an analysis recipe computed. Format 3 holds version members, each a dataset version named
+ * by its dataset and version ids alone. A fetch writes format 3. Formats 1 and 2 name versions of
+ * `/api/v1`, which a file saved by an earlier client holds.
  */
 
 import { clientError, DfoError } from "./errors.ts";
 import { isRecord, parseJson } from "./json.ts";
 import { inline } from "./text.ts";
-import { SELECTOR_QUERY_KEYS } from "../generated/file-selector.ts";
 
 /** The layouts a dataset comes in: the labelled long table, or the pipeline frame. */
 export type Layout = "long" | "frame";
@@ -27,12 +26,12 @@ export type Rendering = {
   readonly without_party_totals?: true;
 };
 
-/** One reading of a question, the unit the server builds a dataset from: an answer's spec, a
- *  ref member's, or one read back from JSON. The definition stays as the server sent it, because
- *  the server needs its `identity` back unmodified. `resolved` is Search's reading of the spec,
- *  which gives its sentence and entity groups. A spec from a ref or written by hand has none.
- *  The client does not check the members of `resolved`, so they are `unknown`. The wire schema
- *  is `ResolvedSpec`. */
+/** One reading of a question, the unit the server builds a dataset from: a candidate's spec, a
+ *  dataset member's, or one read back from JSON. A fetch reads its `spec_id` alone. The definition
+ *  is empty on a spec `/v2` served, and holds the identity on one from an old file. `resolved` is
+ *  Search's reading of the spec, which gives its sentence and entity groups. A spec from a ref or
+ *  written by hand has none. The client does not check the members of `resolved`, so they are
+ *  `unknown`. */
 export type Spec = {
   readonly spec_id: string;
   readonly definition: Readonly<Record<string, unknown>>;
@@ -89,8 +88,7 @@ export type ResolvedPeriod = {
   readonly period: string;
 };
 
-/** One derived member of a ref: the frame an analysis recipe computed. DFO computes every field;
- *  a client copies them from the server's answer. */
+/** One derived member of a ref: the frame an analysis recipe computed, as an old file names it. */
 export type DerivedRefMember = {
   /** Empty for a derived member, which no answer part names. */
   readonly parts: readonly string[];
@@ -112,8 +110,7 @@ export type DerivedRefMember = {
 
 /** One member of a ref fetched through the `/v2` data path: a dataset version, named by its ids
  *  alone. `client.fetch(ref)` reads the version again at `GET /v2/datasets/{dataset}/versions/
- *  {version}`, and `client.fetch(ref, { latest: true })` the dataset's latest version, on a
- *  client built with `dataApi: "v2"`. */
+ *  {version}`, and `client.fetch(ref, { latest: true })` the dataset's latest version. */
 export type VersionRefMember = {
   /** The dataset's id, `spec_…`. */
   readonly dataset: string;
@@ -242,7 +239,7 @@ const VERSION_FORMAT = 3;
 /** A dataset spec's id, and the id of a recipe's frame DFO computed. */
 export const SPEC_ID = /^spec_[0-9a-f]{32}$/;
 export const OPS_ID = /^ops_[0-9a-f]{32}$/;
-const DERIVED_VERSION = /^ocv_[0-9a-f]{32}$/;
+export const DERIVED_VERSION = /^ocv_[0-9a-f]{32}$/;
 const OUTPUT_DIGEST = /^out_[0-9a-f]{32}$/;
 const NORMAL_FORM_HASH = /^rnf_[0-9a-f]{32}$/;
 const REPLAY_KEY = /^rpk_[0-9a-f]{32}$/;
@@ -255,8 +252,8 @@ const FORMATS: readonly string[] = ["csv", "xlsx", "parquet"];
 const isFormat = (value: unknown): value is Rendering["format"] =>
   typeof value === "string" && FORMATS.includes(value);
 
-/** Whether a value is a rendering as `selectorPath` reads it: a known format, a boolean
- *  `bundle`, `layout` absent or `"frame"`, and `without_party_totals` absent or true. */
+/** Whether a value is a member's rendering: a known format, a boolean `bundle`, `layout` absent
+ *  or `"frame"`, and `without_party_totals` absent or true. */
 export const isRendering = (value: unknown): value is Rendering =>
   isRecord(value) &&
   isFormat(value["format"]) &&
@@ -264,55 +261,26 @@ export const isRendering = (value: unknown): value is Rendering =>
   (value["layout"] === undefined || value["layout"] === "frame") &&
   (value["without_party_totals"] === undefined || value["without_party_totals"] === true);
 
-/**
- * The bare Parquet rendering both clients build for a layout, cut of party totals or not.
- *
- * @throws {InvalidRequestError} The layout is neither `long` nor `frame` (`invalid_argument`).
- */
-export function renderingFor(layout: Layout, withoutPartyTotals: boolean = false): Rendering {
-  const cut = withoutPartyTotals ? { without_party_totals: true as const } : {};
-  switch (layout) {
-    case "long":
-      return { format: "parquet", bundle: false, ...cut };
-    case "frame":
-      return { format: "parquet", bundle: false, layout: "frame", ...cut };
-    default:
-      throw clientError("invalid_argument", {
-        detail: `layout is "long" or "frame", not ${JSON.stringify(layout satisfies never)}.`,
-      });
-  }
-}
+/** The bare Parquet rendering of a frame, which every `/v2` version is served in. */
+export const FRAME_RENDERING: Rendering = { format: "parquet", bundle: false, layout: "frame" };
 
 /** The layout a rendering holds. */
 export const layoutOf = (rendering: Rendering): Layout =>
   rendering.layout === "frame" ? "frame" : "long";
 
-/** A rendering as a build request's `options` take it: format, bundle, layout, and the
- *  party-totals cut as `party_totals: false`, the request spelling, sent only for the cut. */
-export function mintOptions(rendering: Rendering): Record<string, string | boolean> {
-  const options: Record<string, string | boolean> = {
-    format: rendering.format,
-    bundle: rendering.bundle,
-  };
-  if (rendering.layout !== undefined) options["layout"] = rendering.layout;
-  if (rendering.without_party_totals === true) options["party_totals"] = false;
-  return options;
-}
-
 /** A rendering member that spells the party-totals cut wrongly, and what is wrong with it. */
-export type CutFault = {
+type CutFault = {
   readonly key: "without_party_totals" | "party_totals";
   readonly detail: string;
 };
 
 /**
- * Whether a rendering object, a ref's or one a server serves, spells the party-totals cut.
+ * Whether a stored ref's rendering object spells the party-totals cut.
  * The cut is `without_party_totals: true`, `party_totals: false`, or both, and a plain rendering
  * holds neither key. Either key with any other value is a fault, which also covers a pair that
- * disagrees, since each key has one valid value. The ref loader refuses a fault. A manifest
- * reader, which ignores members it does not know, reads one as no cut.
+ * disagrees, since each key has one valid value. The ref loader refuses a fault.
  */
-export function partyTotalsCut(rendering: Readonly<Record<string, unknown>>): boolean | CutFault {
+function partyTotalsCut(rendering: Readonly<Record<string, unknown>>): boolean | CutFault {
   const old = Object.hasOwn(rendering, "without_party_totals");
   if (old && rendering["without_party_totals"] !== true) {
     return { key: "without_party_totals", detail: "not true" };
@@ -324,47 +292,8 @@ export function partyTotalsCut(rendering: Readonly<Record<string, unknown>>): bo
   return old || renamed;
 }
 
-/** Whether a served rendering object spells the party-totals cut, reading a fault as none. */
-export const servedCut = (rendering: unknown): boolean =>
-  isRecord(rendering) && partyTotalsCut(rendering) === true;
-
-/** The file selector's query for a rendering: its build options among `SELECTOR_QUERY_KEYS`,
- *  layout only when set. The selector serves a stored version, which is already the
- *  party-totals cut or the plain version, and refuses any other key as `request_invalid`. */
-export function selectorQuery(rendering: Rendering): URLSearchParams {
-  const options = mintOptions(rendering);
-  return new URLSearchParams(
-    SELECTOR_QUERY_KEYS.filter((key) => key in options).map((key) => [key, String(options[key])]),
-  );
-}
-
-/** The file selector's path for a member's version, with the query of the rendering it names:
- *  `/datasets/{spec_id}/{content_version}/file?format=…`. */
-export function selectorPath(member: {
-  readonly spec: { readonly spec_id: string };
-  readonly contentVersion: string;
-  readonly rendering: Rendering;
-}): string {
-  const query = selectorQuery(member.rendering).toString();
-  const path = `/datasets/${member.spec.spec_id}/${member.contentVersion}/file`;
-  return query === "" ? path : `${path}?${query}`;
-}
-
-/** Whether a manifest artifact's rendering object is this rendering. The server's object
- *  carries more members, such as the long layout's version, so it matches on format, bundle
- *  and whether its layout is the frame. `without_party_totals` plays no part: the version a
- *  build answers is already the cut or the plain one. */
-export function renderingMatches(rendering: Rendering, served: unknown): boolean {
-  if (!isRecord(served)) return false;
-  return (
-    served["format"] === rendering.format &&
-    served["bundle"] === rendering.bundle &&
-    (served["layout"] === "frame") === (rendering.layout === "frame")
-  );
-}
-
 /** Whether two renderings are the same: format, bundle, layout and the party-totals cut. */
-export const sameRendering = (a: Rendering, b: Rendering): boolean =>
+const sameRendering = (a: Rendering, b: Rendering): boolean =>
   a.format === b.format &&
   a.bundle === b.bundle &&
   layoutOf(a) === layoutOf(b) &&
@@ -440,18 +369,24 @@ function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
   );
 }
 
-/** Whether version member `from` is `to`, or one the server moved to `to`. */
-const movedTo = (from: VersionRefMember, to: VersionRefMember): boolean =>
-  from.version === to.version ||
-  (to.movedFrom ?? []).some(
-    ({ dataset, version }) => dataset === from.dataset && version === from.version,
+/** Whether `from` is version member `to`, or one the server moved to it. */
+function movedTo(from: AnyRefMember, to: AnyRefMember): boolean {
+  if (!isVersionMember(to)) return false;
+  const [fromDataset, fromVersion] = memberVersion(from);
+  return (
+    fromVersion === to.version ||
+    (to.movedFrom ?? []).some(
+      ({ dataset, version }) => dataset === fromDataset && version === fromVersion,
+    )
   );
+}
 
 /** Whether two members hold the same output: derived members with one output digest, dataset
- *  members at one version with the same party-totals cut, or version members of one version. */
+ *  members at one version with the same party-totals cut, or a version member and one that names
+ *  its version or was moved to it. */
 function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
   if (isVersionMember(a) || isVersionMember(b)) {
-    return isVersionMember(a) && isVersionMember(b) && (movedTo(a, b) || movedTo(b, a));
+    return movedTo(a, b) || movedTo(b, a);
   }
   if (isDerived(a) && isDerived(b)) return a.outputDigest === b.outputDigest;
   if (isDerived(a) || isDerived(b)) return false;
@@ -463,14 +398,11 @@ function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
 
 /** The exact versions a dataset holds. `JSON.stringify(ref)` writes the stored format,
  *  `DatasetRef.fromJSON` reads one written by any DFO client, `client.fetch(ref)` fetches those
- *  versions, and `client.fetch(ref, { latest: true })` the newest versions of its specs. A ref
- *  holds dataset members, derived members or version members, one kind per ref. `client.fetch`
- *  reads a ref of one derived member as the exact frame it names. When DFO no longer stores that
- *  frame, it computes the recipe again on the root versions the ref names.
- *  `client.fetch(ref, { latest: true })` computes the recipe on its datasets' newest versions. A
- *  ref of version members names one or more `/v2` dataset versions; a client built with
- *  `dataApi: "v2"` fetches each through the `/v2` data path, into one Dataset of a member each in
- *  the ref's order. */
+ *  versions, and `client.fetch(ref, { latest: true })` the newest versions of its datasets, into
+ *  one Dataset of a member each in the ref's order. A ref holds dataset members, derived members
+ *  or version members, one kind per ref. Dataset and derived members were saved from
+ *  `/api/v1`: `client.fetch` reads each version DFO kept, one that was pinned or cited, and throws
+ *  for any other. */
 export class DatasetRef {
   readonly members: readonly (RefMember | DerivedRefMember | VersionRefMember)[];
 
@@ -501,7 +433,7 @@ export class DatasetRef {
   /**
    * Whether `other` holds the same output: as many members, and at each position derived members
    * with the same output digest, dataset members at the same version with the same party-totals
-   * cut, or version members of the same version, or of a version the server moved to the other,
+   * cut, or a version member and one that names its version, or a version the server moved to it,
    * as `movedFrom` records it. Recipes, roots, execution identities, layouts and file formats are left
    * out, so an engine release or an upstream rebuild that moves no number keeps it true.
    *

@@ -17,13 +17,11 @@ import sys
 import warnings
 from collections.abc import Hashable
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, override
 
 from dfo._core.base_error import DfoError, message_of, with_suffix
 from dfo._core.text import printable
 from dfo._core.types import Gap
-from dfo._generated.wire import Alternative, ProblemIssue
 
 # Every warning skips the frames under the `dfo` package directory, so it names the
 # caller's line.
@@ -31,35 +29,11 @@ _PACKAGE_PREFIX = os.path.dirname(os.path.dirname(__file__)) + os.sep
 
 
 class InvalidRequestError(DfoError):
-    """The request is malformed. The caller fixes it.
-
-    Attributes:
-        issues: The problem document's `issues`, each naming a member of the
-            request and what is wrong with it, such as the role a
-            `role_incompatible` refusal could not bind. Empty when the server
-            sent none.
-        alternatives: The problem document's `alternatives`, the graph nodes the
-            server offers in place of what the request named. Empty when the
-            server sent none.
-    """
-
-    issues: tuple[ProblemIssue, ...] = ()
-    alternatives: tuple[Alternative, ...] = ()
-
-
-class VersionNotPinnedError(InvalidRequestError):
-    """A link to a version DFO keeps for a limited time. The caller pins it first.
-
-    Attributes:
-        held_until: The date DFO stops guaranteeing the unpinned version, or
-            None when DFO named none.
-    """
-
-    held_until: date | None = None
+    """The request is malformed. The caller fixes it."""
 
 
 class NotFoundError(DfoError):
-    """A spec, version, operation or other id is unknown. The caller checks it."""
+    """A spec, version or other id is unknown. The caller checks it."""
 
 
 class IncompleteAnswerError(DfoError):
@@ -77,19 +51,15 @@ class IncompleteAnswerError(DfoError):
 
 
 class DeclinedError(DfoError):
-    """Search declined the question or answered with the catalogue."""
+    """Search declined the question."""
 
 
 class VersionUnavailableError(DfoError):
     """A stored version cannot be rebuilt. The caller takes the newest version.
 
     Attributes:
-        newest_version: The version a fresh build in the ref's rendering
-            answered, or else the newest plain build of the spec the server
-            lists, or None when it names none. A party-totals cut answers a
-            version of its own, so this is not comparable with the
-            `content_version` of a cut ref: two different versions need not
-            mean newer data.
+        newest_version: The version a rebuild of an expired one returned in its
+            place, or None when none did.
     """
 
     newest_version: str | None = None
@@ -187,15 +157,6 @@ class SearchWarning(DfoWarning):
     Attributes:
         code: The warning or departure code, or None when the readings differ
             from the question in several ways.
-    """
-
-
-class SeriesLeftOutWarning(DfoWarning):
-    """An operation behind a Dataset dropped series for missing data.
-
-    Each fetch of a derived Dataset that left series out issues one, and
-    `Dataset.left_out` lists them. `warnings.filterwarnings("error",
-    category=SeriesLeftOutWarning)` turns it into a raise, as `strict=True` does.
     """
 
 
@@ -364,9 +325,8 @@ def recast[E: DfoError](
 def with_hint[E: DfoError](error: E, /, *hints: str) -> E:
     """A copy of `error` whose message ends with `hints`, each a sentence.
 
-    The copy keeps the class and every attribute, such as the code, the trace id,
-    a `ContractError`'s pointer and an `InvalidRequestError`'s issues and
-    alternatives.
+    The copy keeps the class and every attribute, such as the code, the trace id
+    and a `ContractError`'s pointer.
     """
     hinted = copy.copy(error)
     hinted.args = (printable(f"{message_of(error).rstrip('. \n')}. {' '.join(hints)}"),)

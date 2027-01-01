@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import Any
 
 DATA = Path(__file__).parent / "data"
-CONTRACT = Path(__file__).resolve().parents[2] / "contract"
+REPOSITORY = Path(__file__).resolve().parents[2]
+CONTRACT = REPOSITORY / "contract"
 
 
 def load(name: str) -> Any:

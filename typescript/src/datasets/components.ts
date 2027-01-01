@@ -1,5 +1,5 @@
 /**
- * The v2 component and page operations over the existing publication values.
+ * The component routes that store cards, pages and citations.
  *
  * Each operation takes one `deadline`, the clock reading the client's `timeout` sets for the whole
  * call, and passes it to every request, whose retry waits it bounds.
@@ -21,6 +21,7 @@ import {
 } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { DatasetRef, memberVersion } from "../core/ref.ts";
+import { trimEnd } from "../core/text.ts";
 import type { JsonResponse, Transport } from "../http/transport.ts";
 import {
   Card,
@@ -30,11 +31,14 @@ import {
   asOfMoment,
   checkSlot,
   chosenSlot,
-  mintToken,
   shareIdOf,
   today,
 } from "./publication.ts";
 import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
+import { citationOf } from "./dataset.ts";
+import type { CitationSource } from "./dataset.ts";
+import { citationManifest } from "./v2.ts";
+import type { V2Call } from "./v2.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const VERSION = /^cv_[0-9a-f]{32}$/;
@@ -44,20 +48,16 @@ const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
-export type ComponentCitation = { readonly text: string; readonly url: string };
-
-function base(transport: Transport): string {
-  if (transport.componentBaseUrl === null)
-    throw clientError("invalid_argument", {
-      detail: 'Use componentApi: "v2" for this operation.',
-    });
-  return transport.componentBaseUrl.href.replace(/\/$/, "");
-}
+/** The citation text and the permanent URL of the cited version, and its sources, each with the
+ *  `attribution` its publisher asks for. */
+export type ComponentCitation = {
+  readonly text: string;
+  readonly url: string;
+  readonly sources: readonly CitationSource[];
+};
 
 function targetId(target: unknown): string {
-  return typeof target === "string" && ID.test(target)
-    ? target
-    : shareIdOf(target, { components: true });
+  return typeof target === "string" && ID.test(target) ? target : shareIdOf(target);
 }
 
 function invalid(detail: string): never {
@@ -91,16 +91,17 @@ function written(body: unknown): Component {
 async function get(
   transport: Transport,
   id: string,
-  options: { deadline: number; expand?: boolean; revision?: number },
+  options: V2Call & { expand?: boolean; revision?: number },
 ): Promise<{ body: Component; response: JsonResponse }> {
-  const prefix = `${base(transport)}/components/`;
-  const { deadline } = options;
+  const prefix = `${transport.baseUrl.href}/components/`;
+  const { deadline, signal } = options;
   let response = await transport.request({
     url: prefix + id,
     headers: EDITABLE,
     returnRedirect: true,
     query: { expand: options.expand ? "items" : undefined, revision: options.revision },
     deadline,
+    signal,
   });
   if (response.status === 0) {
     response = await transport.request({
@@ -109,6 +110,7 @@ async function get(
       follow: true,
       query: { expand: options.expand ? "items" : undefined, revision: options.revision },
       deadline,
+      signal,
     });
     if (
       !response.url.href.startsWith(prefix) ||
@@ -121,9 +123,17 @@ async function get(
     const moved = transport.originUrl(location);
     if (!moved.href.startsWith(prefix) || !ID.test(moved.pathname.split("/").at(-1) ?? ""))
       return invalid("An old component redirects outside the component route.");
-    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline });
+    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline, signal });
   }
   return { body: component(response.body), response };
+}
+
+/** A fresh `Idempotency-Key`: 16 random bytes in unpadded URL-safe base64, as Python's
+ *  `secrets.token_urlsafe(16)`. */
+function idempotencyKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const base64 = btoa(String.fromCharCode(...bytes));
+  return trimEnd(base64.replace(/\+/g, "-").replace(/\//g, "_"), "=");
 }
 
 /** Creates one component. The transport's retries all repeat the one key made here. */
@@ -132,11 +142,11 @@ export async function makeComponent(
   state: Record<string, unknown>,
   deadline: number,
 ): Promise<Component> {
-  const url = `${base(transport)}/components`;
+  const url = `${transport.baseUrl.href}/components`;
   try {
     const { body } = await transport.request({
       url,
-      headers: { "idempotency-key": mintToken("") },
+      headers: { "idempotency-key": idempotencyKey() },
       json: state,
       deadline,
     });
@@ -157,7 +167,7 @@ export async function makeComponent(
 /**
  * The dataset and version the one member of `ref` names.
  *
- * @throws {InvalidRequestError} The member is data DFO computed, which a v2 component cannot name
+ * @throws {InvalidRequestError} The member is data DFO computed, which a component cannot name
  *   (`invalid_argument`).
  */
 export function storedVersion(ref: DatasetRef): readonly [string, string] {
@@ -165,16 +175,15 @@ export function storedVersion(ref: DatasetRef): readonly [string, string] {
   if (version.startsWith("ocv_")) {
     throw clientError("invalid_argument", {
       detail:
-        `A v2 card or citation names a dataset version, and ${dataset} at ${version} is data DFO ` +
-        'computed. A client with componentApi: "v1" makes cards of computed data, and ' +
-        "data.toBytes() keeps its rows.",
+        `A card or citation names a dataset version, and ${dataset} at ${version} is data DFO ` +
+        "computed for an analysis. data.toBytes() keeps its rows.",
     });
   }
   return [dataset, version];
 }
 
 /**
- * Creates a card on the exact version, with the drawing controls v2 defines.
+ * Creates a card on the exact version, with its drawing controls.
  *
  * @throws {InvalidRequestError} `ref` names data DFO computed, or the title is longer than 120
  *   characters (`invalid_argument`), and no request is sent.
@@ -210,7 +219,7 @@ export async function createCardV2(
       throw withHint(
         error,
         "DFO stored the card but could not draw it, under an id this client does not know. " +
-          `Read ${base(transport)}/components?owner=me before you create it again, since ` +
+          `Read ${transport.baseUrl.href}/components?owner=me before you create it again, since ` +
           "another call makes a second card.",
       );
     }
@@ -222,11 +231,6 @@ export async function createCardV2(
     kind,
     ref,
     title: typeof saved.title === "string" ? saved.title : null,
-    writeToken: "",
-    heldUntil: null,
-    pinned: false,
-    series: undefined,
-    seriesCut: undefined,
   });
 }
 
@@ -321,7 +325,6 @@ function shareValue(
     dataUrls,
     revision: page.revision,
     latest,
-    writeToken: null,
   });
   copiesMade.set(share, copies);
   return share;
@@ -373,7 +376,7 @@ async function change(
   const url = pageUrl(transport, page);
   try {
     const { body } = await transport.request({
-      url: `${base(transport)}/components/${page.id}${fix ? "/fix" : ""}`,
+      url: `${transport.baseUrl.href}/components/${page.id}${fix ? "/fix" : ""}`,
       method: fix ? "POST" : "PATCH",
       headers: {
         ...EDITABLE,
@@ -475,7 +478,7 @@ export async function shareV2(
     if (!latest) {
       const version = drawnVersion(item);
       if (typeof version !== "string" || !VERSION.test(version))
-        return invalid("The card names no exact v2 version to freeze.");
+        return invalid("The card names no exact version to freeze.");
       drawings.push({ revision: item.revision, version, dataset: sourceDataset });
     }
     chosen.push({ item, copied, dataset: sourceDataset });
@@ -580,17 +583,12 @@ function savedIds(page: Component, sent: readonly string[]): unknown[] {
 
 /** The current revision of `card`, which must be the one the caller holds. */
 async function currentCard(transport: Transport, card: Card, deadline: number): Promise<Component> {
-  const canonical = ID.test(card.id);
-  const { body } = await get(transport, card.id, {
-    deadline,
-    ...(canonical ? {} : { revision: card.revision }),
-  });
-  const head = canonical ? body : (await get(transport, body.id, { deadline })).body;
-  if (head.revision !== body.revision || body.revision !== card.revision)
+  const { body } = await get(transport, card.id, { deadline });
+  if (body.revision !== card.revision)
     throw clientError("invalid_argument", {
       detail: "Use the current card revision to add a page item.",
     });
-  return head;
+  return body;
 }
 
 /** Creates one component, and adds to `left` that DFO may hold `what` when the create throws and may
@@ -785,7 +783,7 @@ function leftBehind(
   if (copies.length > 0)
     told.push(`Copies of the page's cards may still be published: ${copies.join(", ")}.`);
   if (told.length === 0) return "";
-  const route = `${base(transport)}/components`;
+  const route = `${transport.baseUrl.href}/components`;
   return (
     `${told.join(" ")} GET ${route}?owner=me lists a component made with a key or guest token, and ` +
     `the same credential withdraws it, once no page shows it, with DELETE ${route}/<id> and its ` +
@@ -821,7 +819,7 @@ async function withdrawOnce(
   try {
     const { id, tag } = await read();
     await transport.requestRaw({
-      url: `${base(transport)}/components/${id}`,
+      url: `${transport.baseUrl.href}/components/${id}`,
       method: "DELETE",
       headers: { "if-match": tag },
       deadline,
@@ -875,8 +873,6 @@ function itemFrames(page: Component): ServedFields[] {
           specId,
           contentVersion: row.version,
           firstServed: timestamp(row.since),
-          pinned: false,
-          heldUntil: null,
           fetchable: true,
         };
       });
@@ -977,8 +973,6 @@ export async function historyV2(
             specId: null,
             contentVersion: null,
             firstServed: start,
-            pinned: false,
-            heldUntil: null,
             fetchable: false,
           }),
         );
@@ -1010,14 +1004,12 @@ export async function shownFrameV2(
   target: unknown,
   slot: unknown,
   asOf: unknown,
-  deadline: number,
+  { deadline, signal }: V2Call,
 ): Promise<ShownFrame> {
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
-  let { body: page } = await get(transport, targetId(target), {
-    expand: true,
-    deadline,
-  });
+  const call = { deadline, signal };
+  let { body: page } = await get(transport, targetId(target), { ...call, expand: true });
   // A live page can draw another frame later, whichever revision `asOf` reads.
   const live = asked !== null && isLive(page);
   if (asked !== null) {
@@ -1035,7 +1027,7 @@ export async function shownFrameV2(
       });
     const revision = Math.max(...eligible);
     if (revision !== page.revision)
-      ({ body: page } = await get(transport, page.id, { expand: true, revision, deadline }));
+      ({ body: page } = await get(transport, page.id, { ...call, expand: true, revision }));
   }
   const slotItems = items(page);
   const number = chosenSlot(slot ?? undefined, slotItems.length, page.id);
@@ -1049,7 +1041,7 @@ export async function shownFrameV2(
   const item = component(slotItems[number - 1]);
   const drawing =
     asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
-      ? (await get(transport, item.id, { revision: drawn.cardRevision, deadline })).body
+      ? (await get(transport, item.id, { ...call, revision: drawn.cardRevision })).body
       : item;
   return {
     shareId: page.id,
@@ -1077,23 +1069,22 @@ export async function citeVersion(
   const cited = isRecord(citation.source) ? citation.source.version : undefined;
   if (specId === undefined || typeof cited !== "string")
     return invalid("The citation reply names no dataset version.");
-  const url = transport.originUrl(
-    `${base(transport)}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
+  const address = transport.originUrl(
+    `${transport.baseUrl.href}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
   ).href;
-  const facts = (await transport.request({ url, deadline })).body;
+  const facts = (await transport.request({ url: address, deadline })).body;
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
+  const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
+  const { text, sources } = citationOf({ citation: citationManifest(facts) });
+  if (text !== "") return Object.freeze({ text, url, sources });
   // A version built before datasets had a title states its sentence alone.
   const stated = facts.title || facts.sentence;
   const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
-  const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
-  const publishers = sources
-    .flatMap((source) =>
-      isRecord(source) && typeof source.source === "string" ? [source.source] : [],
-    )
-    .join("; ");
+  const labels = sources.flatMap(({ label }) => label || []).join("; ");
   return Object.freeze({
-    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
+    text: `${name} (${cited}). Development Finance Observatory. ${labels ? `${labels}. ` : ""}${url}`,
     url,
+    sources,
   });
 }

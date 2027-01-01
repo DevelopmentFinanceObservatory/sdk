@@ -4,18 +4,18 @@
  * one.
  */
 import { isRecord, objects, strings, text } from "./json.ts";
-import { parsedInputOf, partFacts, warningsOf } from "./parse.ts";
+import { partFacts, warningsOf } from "./parse.ts";
 import type { CandidatesPart, DefinitePart, NoDataPart } from "./parts.ts";
 import type { Candidate, Option } from "../search/answer.ts";
-import type { Assumption, Notice } from "../wire.ts";
+import type { Assumption, Notice } from "./facts.ts";
 
 const NO_ASSUMPTIONS: readonly Assumption[] = Object.freeze([]);
 
 /** Each reading of a candidates part, with what Search assumed for it and warns of it. */
 export function candidatesOf(part: CandidatesPart): Candidate[] {
   const { readingAssumptions } = partFacts(part);
-  // Only a part read from a `/v2` answer holds `reasons`, by `spec_id`, and `warnings`, one list
-  // per spec in order.
+  // `reasons` is by `spec_id`, and `warnings` one list per spec in order. A saved gap can lack
+  // both.
   const { reasons, warnings } = part.candidates;
   return part.candidates.specs.map((spec, index) =>
     candidateFrom(
@@ -67,13 +67,13 @@ function candidateFrom(
 }
 
 /** A refusal's choices, from `no_data.options`, read tolerantly. Each option's `data_query` is
- *  the input that settles it. */
+ *  the request that settles it. */
 export function queryOptions(noData: NoDataPart["no_data"]): Option[] {
   return objects(noData.options).map((option) => ({
     kind: "query",
     label: text(option["label"]) ?? "",
     mentions: strings(option["mentions"]),
-    dataQuery: parsedInputOf(option["data_query"]),
+    dataQuery: isRecord(option["data_query"]) ? option["data_query"] : null,
     entityChoice: indexOf(option["entity_choice"]),
   }));
 }

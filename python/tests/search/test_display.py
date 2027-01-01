@@ -7,25 +7,30 @@ from typing import Any
 
 import pytest
 
-from dfo._datasets.fetch import Session
+from dfo._http.transport import Session
 from dfo._search import display as _display
-from dfo._search.answer import AsyncAnswer, answer_from_body
-from tests._data import CONTRACT, load
+from dfo._search.answer import AsyncAnswer
+from dfo._search.answer_v2 import answer_from_v2_body
+from tests._data import DATA
 
 
 def no_session() -> Session:
     raise AssertionError("the display sends no request")
 
 
+def load(name: str) -> dict[str, Any]:
+    return json.loads((DATA.parent / "data-v2" / name).read_text())
+
+
 def read(body: str | dict[str, Any]) -> AsyncAnswer:
     wire = load(body) if isinstance(body, str) else body
-    return answer_from_body(wire, question="q", source=no_session)
+    return answer_from_v2_body(wire, question="q", source=no_session)
 
 
 def test_a_complete_answer_reads_as_its_sentence_and_what_search_did_not_do() -> None:
     wire = load("search-top5.json")
     assert repr(read(wire)).splitlines() == [
-        wire["rendered_sentence"],
+        wire["sentence"],
         '  Not done: rank ("top 5 donors")',
         "  Note: No aid type was named, so the answer covers official development "
         "assistance.",
@@ -39,7 +44,7 @@ def test_info_warnings_stay_hidden() -> None:
     wire = load("search-1.json")
     wire["parts"][0]["warnings"][0]["severity"] = "info"
     assert repr(read(wire)).splitlines() == [
-        wire["rendered_sentence"],
+        wire["sentence"],
         "  Fetch: answer.fetch()",
     ]
 
@@ -51,36 +56,9 @@ def test_an_incomplete_answer_reads_as_what_is_answered_and_missing() -> None:
         "creditors, 1970 to 2024. Current US dollars · World Bank International "
         "Debt Statistics (IDS).",
         '  missing  "price of tea": Could not match "price of tea" to a supported '
-        "indicator. Try a different wording or a related indicator.",
+        "indicator. Try a different wording or a related indicator. No other dataset "
+        "serves this.",
         "  Or take the answered part: answer.fetch(partial=True)",
-    ]
-
-
-def sources_offered(index: int) -> dict[str, Any]:
-    """The Search response at `index` of `search-sources-offered`."""
-    record = json.loads(
-        (CONTRACT / "scenarios/search-sources-offered.json").read_text()
-    )
-    return record["exchanges"][index]["response"]["json"]
-
-
-def test_a_part_with_other_sources_names_them_and_the_call_that_follows() -> None:
-    lines = repr(read(sources_offered(0))).splitlines()
-    assert lines[1:] == [
-        "  Other sources: OECD Creditor Reporting System (CRS), IATI · "
-        'answer.follow("provenance/OECDCreditorReportingSystem")',
-        "  Fetch: answer.fetch()",
-    ]
-
-
-def test_several_parts_with_other_sources_name_each_part() -> None:
-    lines = repr(read(sources_offered(2))).splitlines()
-    assert lines[-3:] == [
-        '  Other sources for "gross ODA": OECD DAC2a, IATI · '
-        'answer.follow("provenance/OECDDAC2A", part="gross ODA")',
-        '  Other sources for "net ODA": OECD Creditor Reporting System (CRS) · '
-        'answer.follow("provenance/OECDCreditorReportingSystem", part="net ODA")',
-        "  Fetch: answer.fetch()",
     ]
 
 
@@ -90,13 +68,18 @@ def test_a_one_part_answer_chooses_a_candidate_by_index_alone() -> None:
     assert lines[-1] == "  Choose: answer.choose(0).fetch()"
 
 
-def test_a_place_choice_names_the_word_it_settles_and_the_first_option() -> None:
-    wire = load("search-3.json")
-    part = wire["parts"][0]["no_data"]
-    part["options"] = [
-        {"mentions": ["Congo"], "label": label, "data_query": {}}
-        for label in ("Congo [DRC]", "Congo [Republic]")
+def with_options(part: dict[str, Any], *labels: str) -> dict[str, Any]:
+    """`part` offering a question to ask under each of `labels`."""
+    part["refusal"]["alternatives"] = [
+        {"relation": "edit", "label": label, "ask": {"question": label}}
+        for label in labels
     ]
+    return part
+
+
+def test_a_no_data_choice_names_the_first_option() -> None:
+    wire = load("probe-resubmit-unit-rate-gap.json")
+    with_options(wire["parts"][0], "Congo [DRC]", "Congo [Republic]")
     assert repr(read(wire)).splitlines()[-3:] == [
         "    [0] Congo [DRC]",
         "    [1] Congo [Republic]",
@@ -104,32 +87,24 @@ def test_a_place_choice_names_the_word_it_settles_and_the_first_option() -> None
     ]
 
 
-def place_options(*mentions: str) -> list[dict[str, Any]]:
-    return [
-        {"mentions": [mention], "label": f"{mention} [{index}]", "data_query": {}}
-        for mention in mentions
-        for index in range(2)
-    ]
-
-
 @pytest.mark.parametrize(
-    ("mentions", "parts"),
+    ("words", "parts"),
     [
-        (("Congo", "Niger"), ('"Congo"', '"Niger"')),
-        (("Congo", "Congo"), ('"GDP"', '"ODA disbursements"')),
+        (("GDP", "ODA disbursements"), ('"GDP"', '"ODA disbursements"')),
+        (("GDP", "GDP"), ("0", "1")),
     ],
-    ids=["a-word-names-the-part", "a-shared-word-falls-back-to-the-variable"],
+    ids=["its-words-name-the-part", "shared-words-fall-back-to-the-index"],
 )
 def test_several_waiting_gaps_name_the_part_by_keyword(
-    mentions: tuple[str, str], parts: tuple[str, str]
+    words: tuple[str, str], parts: tuple[str, str]
 ) -> None:
-    wire = load("search-two-places.json")
-    for part, mention in zip(wire["parts"], mentions, strict=True):
-        part["no_data"]["options"] = place_options(mention)
+    wire = load("probe-resubmit-placeholders.json")
+    for part, question in zip(wire["parts"], words, strict=True):
+        part["question"] = question
+        with_options(part, "Congo [DRC]", "Congo [Republic]")
     choose = [line for line in repr(read(wire)).splitlines() if "Choose:" in line]
     assert choose == [
-        f'  Choose: answer.choose("{mention} [0]", part={part}).fetch()'
-        for mention, part in zip(mentions, parts, strict=True)
+        f'  Choose: answer.choose("Congo [DRC]", part={part}).fetch()' for part in parts
     ]
 
 
@@ -140,13 +115,13 @@ def test_several_waiting_gaps_name_the_part_by_keyword(
             "search-declined.json",
             "Search declined the question: it asks for an argument and names no "
             "data to show.\n  Next: ask for a figure DFO publishes; "
-            "dfo.lookup.catalogue() lists example questions.",
+            "dfo.lookup.stat_vars() lists the indicators DFO holds.",
         ),
         (
             "search-catalogue.json",
             "Search answered with the catalogue: the question asks what DFO holds "
-            "and names no indicator.\n  Next: dfo.lookup.catalogue() lists what DFO "
-            "holds, with example questions.",
+            "and names no indicator.\n  Next: dfo.lookup.stat_vars() lists the "
+            "indicators DFO holds.",
         ),
     ],
 )
@@ -158,8 +133,8 @@ def test_a_declined_answer_reads_as_its_reason_and_next_call(
 
 def test_the_html_escapes_every_server_string() -> None:
     wire = load("search-4.json")
-    wire["parts"][1]["no_data"]["message"] = "<script>alert(1)</script>"
-    wire["parts"][0]["spec"]["resolved"]["rendered_sentence"] = "Debt & <b>more</b>"
+    wire["parts"][1]["refusal"]["detail"] = "<script>alert(1)</script>"
+    wire["parts"][0]["sentence"] = "Debt & <b>more</b>"
     page = read(wire)._repr_html_()
     assert "<script>" not in page
     assert "<b>" not in page

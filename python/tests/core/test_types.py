@@ -9,7 +9,7 @@ import pytest
 
 from dfo._core.errors import InvalidRequestError
 from dfo._core.json_text import JSON_MAX_DEPTH
-from dfo._core.parse import parse_citation, parse_parts
+from dfo._core.parse import parse_part
 from dfo._core.refs import (
     DatasetRef,
     DerivedRefMember,
@@ -18,7 +18,7 @@ from dfo._core.refs import (
     RefMember,
     VersionRefMember,
 )
-from dfo._core.types import DefinitePart, FormatError, Rendering, Spec
+from dfo._core.types import Citation, FormatError, Rendering, Spec
 from tests._data import CONTRACT, load
 from tests.rule_vectors import ids, vectors
 
@@ -334,40 +334,35 @@ def test_a_ref_keeps_the_definition_as_stored(schema_version: float) -> None:
 
 
 def test_a_ref_of_dataset_members_writes_the_stored_format() -> None:
-    # The manifest of the build the contract's ref names, which serves its member.
-    record = example(CONTRACT / "refs" / "ref-answer-member.json")
-    scenario = example(CONTRACT / "scenarios" / f"{record['scenario']}.json")
-    search, build = scenario["exchanges"][:2]
-    manifest = build["response"]["json"]
-    (part,) = parse_parts(search["response"]["json"])
-    assert isinstance(part, DefinitePart)
-    assert part.spec.sentence is not None
+    stored = accepted_ref()
+    (held,) = stored["members"]
     member = Member(
-        parts=("ODA disbursements for basic health care",),
-        spec=part.spec,
-        content_version=manifest["content_version"],
-        sentence=part.spec.sentence,
-        citation=parse_citation(manifest["citation"]),
-        digest=manifest["artifacts"][0]["artifact_digest"],
+        parts=tuple(held["parts"]),
+        spec=Spec(held["spec"]["spec_id"], held["spec"]["definition"]),
+        content_version=held["content_version"],
+        sentence=held["sentence"],
+        citation=Citation("Source: OECD.", ()),
+        digest=held["artifact"]["digest"],
         rendering=Rendering("parquet", bundle=False, without_party_totals=True),
     )
-    ref = DatasetRef.of([member])
-    stored = json.loads(ref.to_json())
-    assert stored["members"][0]["spec"]["definition"] == manifest["definition"]
-    assert stored == accepted_ref()
+    assert json.loads(DatasetRef.of([member]).to_json()) == stored
 
 
 def test_specs_are_equal_and_hashed_on_spec_id() -> None:
-    (part,) = parse_parts(load("search-1.json"))
-    assert isinstance(part, DefinitePart)
-    bare = Spec(part.spec.spec_id, {"spec_id": part.spec.spec_id})
-    assert bare == part.spec
-    assert len({bare, part.spec}) == 1
+    held = accepted_ref()["members"][0]["spec"]
+    spec = Spec(held["spec_id"], held["definition"], "A sentence.")
+    bare = Spec(spec.spec_id, {"spec_id": spec.spec_id})
+    assert bare == spec
+    assert len({bare, spec}) == 1
     assert repr(bare) == f"Spec({bare.spec_id})"
 
 
 def test_answer_parts_hash_and_pickle() -> None:
-    parts = parse_parts(load("search-4.json")) + parse_parts(load("search-2.json"))
+    parts = tuple(
+        parse_part(part)
+        for name in ("search-4.json", "search-2.json")
+        for part in load(name)["parts"]
+    )
     assert len(set(parts)) == len(parts)
     assert pickle.loads(pickle.dumps(parts)) == parts
 
@@ -417,50 +412,6 @@ def test_a_ref_repr_names_each_spec_at_its_version() -> None:
     text = repr(ref)
     assert text.startswith("DatasetRef(1 member: ")
     assert f"{member.spec.spec_id} at {member.content_version}" in text
-
-
-@pytest.mark.parametrize(
-    ("selector", "server", "matches"),
-    [
-        (
-            Rendering("parquet", bundle=False),
-            {"bundle": False, "format": "parquet", "layout": 3},
-            True,
-        ),
-        (Rendering("parquet", bundle=False), {"statistics": "series"}, False),
-        (
-            Rendering("parquet", bundle=False),
-            {"format": "parquet", "bundle": True},
-            False,
-        ),
-        (
-            Rendering("parquet", bundle=False, layout="frame"),
-            {"format": "parquet", "bundle": False, "layout": "frame"},
-            True,
-        ),
-        (
-            Rendering("parquet", bundle=False, layout="frame"),
-            {"format": "parquet", "bundle": False, "layout": 3},
-            False,
-        ),
-        (Rendering("csv", bundle=True), {"format": "csv", "bundle": True}, True),
-        # The party-totals flag plays no part in the match.
-        (
-            Rendering("parquet", bundle=False),
-            {"format": "parquet", "bundle": False, "without_party_totals": True},
-            True,
-        ),
-        (
-            Rendering("parquet", bundle=False, without_party_totals=True),
-            {"format": "parquet", "bundle": False, "layout": 3},
-            True,
-        ),
-    ],
-)
-def test_a_rendering_matches_on_format_bundle_and_frame(
-    selector: Rendering, server: dict[str, Any], matches: bool
-) -> None:
-    assert selector.matches(server) is matches
 
 
 _V2_REF = {

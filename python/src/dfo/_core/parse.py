@@ -1,17 +1,17 @@
-"""Read decoded response bodies into the public data classes.
+"""Read decoded JSON into the public data classes.
 
-The parser reads the plain dicts `json.loads` returns. It checks the members the
-client acts on, as `dfo._generated.strict` lists them, through `require`, which
-raises `ContractError` with the JSON Pointer of a member that is missing, null or
-of another JSON type, and reads everything else tolerantly: an unknown member is
-ignored, a member of another JSON type reads as absent, an unknown enum value
-passes through as a string, and a part with an unknown status becomes
-`UnknownPart`. Server JSON the client posts back, such as a spec's `definition`,
-is kept as decoded.
+`parse_part` reads a part of an answer in the form a saved dataset holds a gap's
+part, and `parse_notices` and `parse_citation` read the warnings and citation of a
+dataset version. The parser reads the plain dicts `json.loads` returns. It checks
+the members the client acts on through `require`, which raises `ContractError` with
+the JSON Pointer of a member that is missing, null or of another JSON type, and
+reads everything else tolerantly: an unknown member is ignored, a member of another
+JSON type reads as absent, an unknown enum value passes through as a string, and a
+part with an unknown status becomes `UnknownPart`.
 """
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from dfo._core.codes import CONTRACT_VIOLATION
 from dfo._core.errors import ContractError, client_error
@@ -22,7 +22,6 @@ from dfo._core.types import (
     CandidatesPart,
     Citation,
     CitationSource,
-    ConversionCurrency,
     DefinitePart,
     Departure,
     NoDataPart,
@@ -32,14 +31,26 @@ from dfo._core.types import (
     PartSource,
     RequestedOperation,
     Spec,
-    UnitConversion,
     UnknownPart,
     UnsupportedPart,
     Wire,
     is_integer,
 )
-from dfo._generated import strict as _strict
-from dfo._generated.strict import REQUIRED, JsonType, StrictSchema
+
+type JsonType = Literal["string", "integer", "array", "object"]
+
+# The members each object of a saved part must hold, with the JSON type of each.
+_REQUIRED: Final[Mapping[str, tuple[tuple[str, JsonType], ...]]] = {
+    "DefinitePart": (("status", "string"), ("spec", "object")),
+    "CandidatesPart": (("status", "string"), ("candidates", "object")),
+    "CandidateSet": (("specs", "array"),),
+    "NoDataPart": (("status", "string"), ("no_data", "object")),
+    "NoData": (("reason", "string"),),
+    "UnsupportedPart": (("status", "string"), ("unsupported", "object")),
+    "Unsupported": (("code", "string"),),
+    "Spec": (("spec_id", "string"), ("definition", "object"), ("resolved", "object")),
+    "SpecDefinition": (("spec_id", "string"), ("identity", "object")),
+}
 
 # Whether a decoded JSON value has each type.
 _IS_TYPE: Final[Mapping[JsonType, Callable[[object], bool]]] = {
@@ -50,14 +61,12 @@ _IS_TYPE: Final[Mapping[JsonType, Callable[[object], bool]]] = {
 }
 
 
-def require(
-    obj: object, schema: StrictSchema, pointer: str = "", /
-) -> Mapping[str, Any]:
+def require(obj: object, schema: str, pointer: str = "", /) -> Mapping[str, Any]:
     """Return `obj` when it is an object carrying `schema`'s required members.
 
     Args:
         obj: A value decoded from a response body.
-        schema: The component schema `obj` is read as.
+        schema: The object `obj` is read as, a name in `_REQUIRED`.
         pointer: The JSON Pointer of `obj` in the response body.
 
     Returns:
@@ -68,7 +77,7 @@ def require(
             null or of another JSON type; the error's `pointer` names `obj` or
             that member.
     """
-    return require_members(obj, schema, REQUIRED[schema], pointer)
+    return require_members(obj, schema, _REQUIRED[schema], pointer)
 
 
 def require_members(
@@ -80,8 +89,8 @@ def require_members(
 ) -> Mapping[str, Any]:
     """Return `obj` when it is an object carrying each of `members` as its JSON type.
 
-    `require` checks a schema that `dfo._generated.strict` lists. A lookup names
-    the members of the schema its response has.
+    `require` checks an object `_REQUIRED` lists. A lookup names the members of
+    the schema its response has.
 
     Raises:
         ContractError: As `require` does.
@@ -106,24 +115,6 @@ def require_members(
                 pointer=f"{pointer}/{member}",
             )
     return obj
-
-
-def parse_parts(resolution: Wire, /) -> tuple[Part, ...]:
-    """The parts of a `resolution` answer, in query order.
-
-    Args:
-        resolution: A decoded Search response whose `kind` is `resolution`.
-
-    Raises:
-        ContractError: A member the client acts on is missing, null or of another
-            JSON type, or the answer has no parts.
-    """
-    parts = require(resolution, "Resolution")["parts"]
-    if not parts:
-        raise violation("Resolution.parts is empty in the response", pointer="/parts")
-    return tuple(
-        parse_part(part, f"/parts/{index}") for index, part in enumerate(parts)
-    )
 
 
 def parse_part(part: object, pointer: str = "", /) -> Part:
@@ -154,14 +145,12 @@ def parse_part(part: object, pointer: str = "", /) -> Part:
 
 
 def parse_spec(spec: object, pointer: str = "", /) -> Spec:
-    """A spec, with Search's sentence and conversion offer for it when the
-    response carries them.
+    """A spec, with Search's sentence for it when the response carries one.
 
     Raises:
         ContractError: `spec_id`, `definition`, `resolved` or `definition.identity`
             is missing, null or of another JSON type, or `definition.spec_id` is
-            not the spec's `spec_id`. `resolved.unit_conversion` is kept as
-            sent and read by `Spec.unit_conversion`.
+            not the spec's `spec_id`.
     """
     spec = require(spec, "Spec", pointer)
     definition = require(spec["definition"], "SpecDefinition", f"{pointer}/definition")
@@ -171,109 +160,8 @@ def parse_spec(spec: object, pointer: str = "", /) -> Spec:
             f"not the spec's {spec['spec_id']}",
             pointer=f"{pointer}/definition/spec_id",
         )
-    resolved = spec["resolved"]
-    groups = resolved.get("entity_groups")
-    return Spec(
-        spec["spec_id"],
-        definition,
-        _optional_text(resolved.get("rendered_sentence")),
-        groups if isinstance(groups, Mapping) and groups else None,
-        resolved.get("unit_conversion"),
-    )
-
-
-def parse_unit_conversion(offer: object, pointer: str = "", /) -> UnitConversion | None:
-    """A resolved spec's conversion offer, or None when it carries none.
-
-    Raises:
-        ContractError: The offer is not an object; its `currencies` is not a
-            list or its `default_base_year` not an integer; a currency lacks a
-            string `code` or `noun`, or its `code` is empty; a year span is not
-            null or an object of two integers, or ends before it starts; or one
-            of `base_year_min` and `base_year_max` is null and the other is
-            not, or the latest is before the earliest.
-    """
-    if offer is None:
-        return None
-    offer = require_members(
-        offer,
-        "UnitConversion",
-        (("currencies", "array"), ("default_base_year", "integer")),
-        pointer,
-    )
-    return UnitConversion(
-        tuple(
-            _conversion_currency(currency, f"{pointer}/currencies/{index}")
-            for index, currency in enumerate(offer["currencies"])
-        ),
-        int(offer["default_base_year"]),
-    )
-
-
-def _conversion_currency(currency: object, pointer: str) -> ConversionCurrency:
-    currency = require_members(
-        currency,
-        "ConversionCurrency",
-        (("code", "string"), ("noun", "string")),
-        pointer,
-    )
-    if not currency["code"]:
-        raise violation(
-            f"ConversionCurrency.code is empty at {pointer}/code in the response",
-            pointer=f"{pointer}/code",
-        )
-    low, high = currency.get("base_year_min"), currency.get("base_year_max")
-    if (low is None) != (high is None):
-        raise violation(
-            "ConversionCurrency.base_year_min and base_year_max are not both "
-            f"integers or both null at {pointer} in the response",
-            pointer=pointer,
-        )
-    base_years = None
-    if low is not None:
-        bounds = require_members(
-            currency,
-            "ConversionCurrency",
-            (("base_year_min", "integer"), ("base_year_max", "integer")),
-            pointer,
-        )
-        base_years = (int(bounds["base_year_min"]), int(bounds["base_year_max"]))
-        if base_years[1] < base_years[0]:
-            raise violation(
-                f"ConversionCurrency.base_year_max is before base_year_min at "
-                f"{pointer} in the response",
-                pointer=f"{pointer}/base_year_max",
-            )
-    return ConversionCurrency(
-        code=currency["code"],
-        noun=currency["noun"],
-        current_years=_year_span(
-            currency.get("current_years"), f"{pointer}/current_years"
-        ),
-        constant_years=_year_span(
-            currency.get("constant_years"), f"{pointer}/constant_years"
-        ),
-        base_years=base_years,
-    )
-
-
-def _year_span(window: object, pointer: str) -> tuple[int, int] | None:
-    """A `TimeWindow` as its first and last year, or None for null."""
-    if window is None:
-        return None
-    window = require_members(
-        window,
-        "TimeWindow",
-        (("start_year", "integer"), ("end_year", "integer")),
-        pointer,
-    )
-    start, end = int(window["start_year"]), int(window["end_year"])
-    if end < start:
-        raise violation(
-            f"TimeWindow.end_year is before start_year at {pointer} in the response",
-            pointer=f"{pointer}/end_year",
-        )
-    return start, end
+    sentence = _optional_text(spec["resolved"].get("rendered_sentence"))
+    return Spec(spec["spec_id"], definition, sentence)
 
 
 def parse_candidate(
@@ -290,7 +178,7 @@ def parse_candidate(
     slot, so a label, unit and source read together say what the sentence says.
     `reading_assumptions` is the part's map of each reading's assumptions by
     `spec_id`, and `warnings` the list of its own warnings, which only a gap
-    saved from a `/v2` answer holds.
+    of a `/v2` answer holds.
 
     Raises:
         ContractError: `spec_id`, `definition`, `resolved` or `definition.identity`
@@ -340,6 +228,7 @@ def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
             severity=_text(warning.get("severity")),
             message=_text(warning.get("message")),
             spec_id=_optional_text(warning.get("spec_id")),
+            params=_object(warning.get("params")),
         )
         for warning in _objects(warnings)
     )
@@ -423,7 +312,7 @@ def read_assumption(item: object, /) -> dict[str, Any] | None:
 
     The item reads when it is an object whose `kind`, `binding_ref` and `text` are
     strings. The read form holds those members, and `refs` as its string items when
-    the item holds `refs` as a list. A resubmit posts this form back.
+    the item holds `refs` as a list.
     """
     if (
         not isinstance(item, Mapping)
@@ -442,7 +331,7 @@ def read_requested_operation(item: object, /) -> dict[str, Any] | None:
     read form holds those members, `over` when the item holds it as a string or
     null, and `target_year` when the item holds it as null or as a number other
     than a boolean with no fractional part, read as that integer, so `2020.0`
-    reads as `2020`. A resubmit posts this form back.
+    reads as `2020`.
     """
     if (
         not isinstance(item, Mapping)
@@ -466,16 +355,8 @@ def read_items(
     return [found for item in _list(value) if (found := read(item)) is not None]
 
 
-def _preferred_text(
-    obj: Mapping[str, Any], preferred: str, deprecated: str, /
-) -> str | None:
-    """The text of the `preferred` member, or of the `deprecated` spelling a server
-    from before the rename serves when `preferred` is absent."""
-    return _optional_text(obj[preferred] if preferred in obj else obj.get(deprecated))
-
-
 def parse_citation(citation: object, /) -> Citation:
-    """A manifest's citation, with each source's licence."""
+    """A manifest's citation, with each source's licence and attribution."""
     obj = _object(citation)
     return Citation(
         text=_text(obj.get("text")),
@@ -483,41 +364,15 @@ def parse_citation(citation: object, /) -> Citation:
             CitationSource(
                 ref=_text(source.get("ref")),
                 label=_text(source.get("label")),
-                licence=_preferred_text(source, "licence", "license"),
-                licence_url=_preferred_text(source, "licence_url", "license_url"),
+                licence=_optional_text(source.get("licence")),
+                licence_url=_optional_text(source.get("licence_url")),
                 url=_optional_text(source.get("url")),
+                publisher=_optional_text(source.get("publisher")),
+                attribution=_optional_text(source.get("attribution")),
             )
             for source in _objects(obj.get("sources"))
         ),
     )
-
-
-def check_manifest(manifest: object, pointer: str = "", /) -> None:
-    """Check the members of a manifest that a fetch acts on.
-
-    Args:
-        manifest: The decoded manifest.
-        pointer: The manifest's JSON Pointer in the response body.
-
-    Raises:
-        ContractError: The definition, its `spec_id`, its `identity`, the
-            `content_version`, the artifact list, or an artifact's digest,
-            rendering or URL is missing, null or of another JSON type.
-    """
-    manifest = require(manifest, "Manifest", pointer)
-    require(manifest["definition"], "DefinitionModel", f"{pointer}/definition")
-    for index, artifact in enumerate(manifest["artifacts"]):
-        require(artifact, "ArtifactEntryModel", f"{pointer}/artifacts/{index}")
-
-
-def check_operation(resource: object, /) -> None:
-    """Check the members of an operation resource that polling acts on.
-
-    Raises:
-        ContractError: The operation, its id or its status is missing or null.
-    """
-    resource = require(resource, "OperationResource")
-    require(resource["operation"], "OperationEnvelope", "/operation")
 
 
 def violation(message: str, /, *, pointer: str | None = None) -> ContractError:
@@ -529,7 +384,7 @@ def violation(message: str, /, *, pointer: str | None = None) -> ContractError:
 
 def _definite(part: Wire, pointer: str) -> DefinitePart:
     spec = parse_spec(require(part, "DefinitePart", pointer)["spec"], f"{pointer}/spec")
-    fields = _part_fields(part, _strict.DEFINITE_PART_STATUS)
+    fields = _part_fields(part, "definite")
     fields["sentence"] = spec.sentence
     return DefinitePart(spec=spec, **fields)
 
@@ -556,7 +411,7 @@ def _candidates(part: Wire, pointer: str) -> CandidatesPart:
             for index, spec in enumerate(specs)
         ),
         truncated=candidate_set.get("truncated") is True,
-        **_part_fields(part, _strict.CANDIDATES_PART_STATUS),
+        **_part_fields(part, "candidates"),
     )
 
 
@@ -568,7 +423,7 @@ def _no_data(part: Wire, pointer: str) -> NoDataPart:
         reason=_text(no_data["reason"]),
         message=_optional_text(no_data.get("message")),
         options=tuple(_option(option) for option in _objects(no_data.get("options"))),
-        **_part_fields(part, _strict.NO_DATA_PART_STATUS),
+        **_part_fields(part, "no_data"),
     )
 
 
@@ -581,15 +436,15 @@ def _unsupported(part: Wire, pointer: str) -> UnsupportedPart:
     return UnsupportedPart(
         reason=_text(unsupported["code"]),
         message=_optional_text(unsupported.get("detail")),
-        **_part_fields(part, _strict.UNSUPPORTED_PART_STATUS),
+        **_part_fields(part, "unsupported"),
     )
 
 
 _PART_READERS: Mapping[str, Callable[[Wire, str], Part]] = {
-    _strict.DEFINITE_PART_STATUS: _definite,
-    _strict.CANDIDATES_PART_STATUS: _candidates,
-    _strict.NO_DATA_PART_STATUS: _no_data,
-    _strict.UNSUPPORTED_PART_STATUS: _unsupported,
+    "definite": _definite,
+    "candidates": _candidates,
+    "no_data": _no_data,
+    "unsupported": _unsupported,
 }
 
 

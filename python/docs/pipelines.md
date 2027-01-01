@@ -4,7 +4,7 @@ A pipeline asks for the same readings on every run, keeps what it got, checks fo
 
 Shares are for display. A pipeline reads data through the calls on this page, and [Cards and shares](shares.md) covers publishing it.
 
-The blocks on this page run in order, as cells of one notebook. They use the legacy API, whose refs hold specs. On v2, `answer.fetch()` stacks the readings of an answer in one table too, and `dfo.pin` needs an account key.
+The blocks on this page run in order, as cells of one notebook. `dfo.pin` needs an account key, and every other call works without one.
 
 ## Find the readings by series code
 
@@ -18,7 +18,6 @@ Kenya's external debt service owed to multilateral creditors, external debt serv
 ```python
 import dfo
 
-dfo.configure(data_api="v1")
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "DT.TDS.PBND.CD"]
 
 answer = dfo.search(
@@ -58,7 +57,7 @@ print(ref)
 
 ## Keep the readings
 
-A ref names the exact versions a dataset holds. Commit it as JSON, and every later run fetches the same rows. The unpinned versions DFO builds are kept for 30 days, so pin them to keep them fetchable with no time limit:
+A ref names the exact versions a dataset holds. Commit it as JSON, and every later run fetches the same rows. DFO keeps an unpinned version for a limited time, which `data.held_until` gives, so pin the versions to keep them fetchable with no time limit:
 
 ```python
 from pathlib import Path
@@ -66,11 +65,13 @@ from pathlib import Path
 Path("debt-service.ref.json").write_text(ref.to_json())
 ```
 
+<!-- docs-check: skip: needs an account key -->
+
 ```python
 data = dfo.pin(dfo.fetch(ref))
 ```
 
-`dfo.pin` returns the dataset with its versions pinned. Any caller may pin, with or without a key on the legacy API. It cannot be undone, sends one request per member, and each new pin counts against a daily allowance. A repeat pin of a version already pinned costs nothing. `ref.to_json()` writes a format the TypeScript client reads with `DatasetRef.fromJSON`.
+`dfo.pin` returns the dataset with its versions pinned. It creates a citation of each version, needs an account key, cannot be undone, and each new pin counts against a daily allowance. `ref.to_json()` writes a format the TypeScript client reads with `DatasetRef.fromJSON`.
 
 ## Refresh
 
@@ -90,33 +91,30 @@ for notice in newest.warnings:
     print(notice.code, notice.severity, notice.message)
 ```
 
-`same_data` compares the versions and the party-totals cut. `ref == other` also compares renderings, so a rebuild that moves no number can differ by `==` and agree by `same_data`.
+`same_data` compares the versions, and follows a version DFO moved to another id. `ref == other` compares the ids as written, so it can differ where `same_data` agrees.
 
 `data.warnings` holds the notices DFO attached to the data, each with a `code`, `severity`, `message`, and the `spec_id` it concerns. Read them from the dataset and log or fail on them. `strict=True` raises them as `DataWarning` instead.
 
-A step that reads the newest data without waiting on DFO's check, such as a dashboard's, fetches the ref with `latest="stored"` instead, as [Read the newest stored version](datasets.md#read-the-newest-stored-version) shows.
+`latest=True` waits for a build when there is new data. A job that only asks whether there is any compares versions first, as [Check for newer data](datasets.md#check-for-newer-data) shows.
 
 A ref keeps its window, so `latest=True` rebuilds the same years on newer versions. To widen the window, search again with the new `window` and commit the new ref.
 
 ## Link a reading
 
-A pipeline that reads data with its own HTTP client takes a link to each reading. `dfo.file_url(member)` gives the link to a pinned member's file, and the link reads with no key:
+A pipeline that reads data with its own HTTP client takes a link to each reading. `dfo.file_url(member)` gives the link to a member's file, and the link reads with no key:
 
 ```python
-data = dfo.pin(dfo.fetch(ref))
-for member in data.members:
+for member in newest.members:
     print(dfo.file_url(member))
 ```
 
 ```text
-https://developmentfinance.org/api/v1/datasets/spec_5e5170d48b8a22e7f5d2e85919397ff3/cv_701c2cb05afe3b8947bd0c17c64d3cb3/file?format=parquet&bundle=false
+https://developmentfinance.org/v2/datasets/spec_5e5170d48b8a22e7f5d2e85919397ff3/versions/cv_701c2cb05afe3b8947bd0c17c64d3cb3/data?format=parquet
 ```
 
-The link serves the member's version as Parquet, in the rendering the member was built in. It answers with a redirect to a storage address that is signed for five minutes, so read it with a client that follows redirects, and commit the API link, not the address it redirects to. A browser cannot read the link, since the storage address answers no page's origin. A web page reads a pinned ref with the TypeScript client's `client.fetch(ref)`, as [Put data on a page](../../typescript/docs/web-apps.md#put-data-on-a-page) shows. `data.ref.members` holds members too, and `dfo.file_url` takes them.
+The link serves the member's version as Parquet. It answers with a redirect to a signed storage address that expires, so read it with a client that follows redirects, and commit the API link, not the address it redirects to. A browser cannot read the link, since the storage address answers no page's origin. A web page reads a pinned ref with the TypeScript client's `client.fetch(ref)`, as [Put data on a page](../../typescript/docs/web-apps.md#put-data-on-a-page) shows. `data.ref.members` holds members too, and `dfo.file_url` takes them.
 
-`file_url` reads the version's manifest once. An unpinned version raises `VersionNotPinnedError`, an `InvalidRequestError` with the code `version_not_pinned`, because DFO keeps it for 30 days and a committed link to it would break after that. `error.held_until` is the date DFO stops guaranteeing it. Run `dfo.pin(data)`, then ask again. A member of a derived dataset from `dfo.analysis` raises `invalid_argument`.
-
-With the v2 data API, the link is `/v2/datasets/<id>/versions/<cv>/data?format=parquet`. `file_url` reads the version once, keeps nothing, and gives the link whether or not the version is permanent. The Parquet file has one column per axis and no label columns. The link works for as long as DFO holds the version and answers 410 after that, so run `dfo.pin(data)` or `dfo.cite(data)` before you commit it. Either makes the version permanent and requires an account key. An expired version raises `VersionUnavailableError`.
+`file_url` reads the version once and keeps nothing. The link works for as long as DFO holds the version and answers 410 after that, so run `dfo.pin(data)` or `dfo.cite(data)` before you commit it. Either makes the version permanent and needs an account key. An expired version raises `VersionUnavailableError`.
 
 The link serves a plain Parquet file, which pyarrow reads. `dfo.load` reads the files `data.save` writes and refuses this one with `not_a_bundle`. `dfo.fetch(ref)` gives the same version as a Dataset with its provenance.
 
@@ -153,7 +151,7 @@ assert data.ref.same_data(newest.ref)
 print(table.num_rows)
 ```
 
-`data.to_bytes()` writes the same file as bytes, and `dfo.load` reads bytes too. TypeScript reads the file with `load(path)` on Node and `Dataset.fromBytes(bytes)` anywhere.
+On a machine that fetched the ref before, `dfo.fetch(ref)` works offline too, from [the cache](settings.md#the-cache). `data.to_bytes()` writes the same file as bytes, and `dfo.load` reads bytes too. TypeScript reads the file with `load(path)` on Node and `Dataset.fromBytes(bytes)` anywhere.
 
 ## Next
 

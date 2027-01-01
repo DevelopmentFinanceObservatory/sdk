@@ -47,7 +47,7 @@ def test_the_header_vectors(vector: dict[str, Any]) -> None:
 
     def call() -> None:
         with Transport(
-            base_url="https://api.example.org/api/v1",
+            base_url="https://api.example.org/dfo",
             api_key=False,
             http_transport=httpx2.MockTransport(handler),
             **options,
