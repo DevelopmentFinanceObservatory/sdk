@@ -56,7 +56,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Removed
 
 - Breaking: `client.analysis`, whose methods returned a `Dataset`, `recipe(start)`, and `data.statVarsSummed`. `data.leftOut` holds series only for a file an earlier release saved. `client.fetch(analysis.rank(dataset))` runs a calculation, and the options have other names. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists them. A derived dataset saved by an earlier release loads.
-- Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node` and `choices`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`. DFO suggests no near matches.
+- Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node`, `choices` and `nearMatches`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`.
 - Breaking: the fetch option `layout: "long"`, `data.freshness`, and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`.
 - Breaking: `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - Breaking: the types `AssumptionKind`, `DepartureCode`, `NoDataReason` and `DeclinedReason`. `/v2` lists these codes as open strings, so the fields are `string`.

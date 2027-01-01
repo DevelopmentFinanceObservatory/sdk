@@ -57,7 +57,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Removed
 
 - **Breaking:** `client.analysis`, `dfo.analysis.recipe`, `Recipe.tree`, `data.stat_vars_summed`, and the `by` of `rank` and `growth`, which `aggregate` before them replaces. A derived dataset saved by an earlier release loads.
-- **Breaking:** `lookup.catalogue`, the options `kinds`, `code_system` and `expand_members` of `lookup.resolve`, the option `as_of` of `lookup.node`, `Match.near_matches`, `Node.types`, and the types `Catalogue`, `Entity` and `ResolveKind`. `lookup.stat_vars` lists every indicator, and `lookup.members` the members of a group.
+- **Breaking:** `lookup.catalogue`, the options `kinds`, `code_system` and `expand_members` of `lookup.resolve`, the option `as_of` of `lookup.node`, `Node.types`, and the types `Catalogue`, `Entity` and `ResolveKind`. `lookup.stat_vars` lists every indicator, and `lookup.members` the members of a group.
 - **Breaking:** the fetch options `layout="long"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`.
 - **Breaking:** `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - **Breaking:** the client option `cache_dir` and `data.from_cache`. `DFO_CACHE_DIR` names the cache directory.

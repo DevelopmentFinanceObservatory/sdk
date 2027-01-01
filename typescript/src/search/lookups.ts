@@ -143,10 +143,11 @@ function matchesFault(body: Readonly<Record<string, unknown>>, count: number): F
     if (!isRecord(item) || typeof item["name"] !== "string" || typeof item["status"] !== "string") {
       return { detail: `The result at ${pointer} names no name and status.`, pointer };
     }
-    const { node, choices } = item;
+    const { node, choices, near_matches: near } = item;
     const fault =
       (node == null ? null : nodeFault(node, `${pointer}/node`)) ??
-      (choices === undefined ? null : nodesFault(list(choices), `${pointer}/choices`));
+      (choices === undefined ? null : nodesFault(list(choices), `${pointer}/choices`)) ??
+      (near === undefined ? null : nodesFault(list(near), `${pointer}/near_matches`));
     if (fault !== null) return fault;
   }
   return null;

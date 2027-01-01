@@ -265,6 +265,13 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         True,
     ),
     (
+        "match-not-held-with-near-matches",
+        lambda: Match("Kenyaa", "not_held", near_matches=(_KENYA,) * 4),
+        "Match(Kenyaa -> not held; nearest: "
+        "Kenya  country/KEN | Kenya  country/KEN | Kenya  country/KEN | +1 more)",
+        True,
+    ),
+    (
         "match-not-held-with-its-node",
         lambda: Match("Kenya", "not_held", _KENYA),
         "Match(Kenya -> not held: Kenya  country/KEN  (place))",

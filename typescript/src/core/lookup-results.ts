@@ -109,6 +109,8 @@ export class Match {
   readonly node: Node | null;
   /** The nodes an `ambiguous` name can mean, in the server's order; empty for any other. */
   readonly choices: readonly Node[];
+  /** The nodes whose name is close to a `not_held` name, nearest first; empty for any other. */
+  readonly nearMatches: readonly Node[];
   /** The server's result for the name, untouched. */
   readonly raw: NameLookup["items"][number];
 
@@ -118,17 +120,23 @@ export class Match {
     const {
       node,
       choices,
-    }: { readonly node?: WireNode | null; readonly choices?: readonly WireNode[] } = item;
+      near_matches,
+    }: {
+      readonly node?: WireNode | null;
+      readonly choices?: readonly WireNode[];
+      readonly near_matches?: readonly WireNode[];
+    } = item;
     this.name = item.name;
     this.status = item.status;
     this.node = node == null ? null : new Node(node);
     this.choices = Object.freeze((choices ?? []).map((choice) => new Node(choice)));
+    this.nearMatches = Object.freeze((near_matches ?? []).map((near) => new Node(near)));
     this.raw = item;
     Object.freeze(this);
   }
 
   /** The name and what it resolved to: `Kenya -> Kenya  country/KEN  (place)`,
-   *  `Congo -> ambiguous: ` and the choices, or `Germny -> not held`. */
+   *  `Congo -> ambiguous: ` and the choices, or `Germny -> not held; nearest: ` and the near matches. */
   toString(): string {
     const name = clipped(this.name, TEXT_MAX);
     if (this.status === "found" && this.node !== null) {
@@ -137,7 +145,8 @@ export class Match {
     const status = this.status.replaceAll("_", " ");
     if (this.node !== null) return clippedLine(`${name} -> ${status}: ${this.node.toString()}`);
     const choices = this.choices.length > 0 ? `: ${listed(this.choices)}` : "";
-    return clippedLine(`${name} -> ${status}${choices}`);
+    const near = this.nearMatches.length > 0 ? `; nearest: ${listed(this.nearMatches)}` : "";
+    return clippedLine(`${name} -> ${status}${choices}${near}`);
   }
 
   /** Node's `console.log` and `util.inspect` show the match as `String(match)` does. */

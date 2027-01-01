@@ -27,6 +27,7 @@ NAMES = {
         {"name": "Kenya", "status": "found", "node": KENYA},
         {"name": "Congo", "status": "ambiguous", "choices": [DRC, CONGO]},
         {"name": "Atlantis", "status": "not_held"},
+        {"name": "Kenyaa", "status": "not_held", "near_matches": [KENYA]},
     ],
 }
 
@@ -40,26 +41,28 @@ def client(server: Callable[[httpx2.Request], httpx2.Response]) -> Client:
 
 def resolved() -> list[Match]:
     with client(Server(json_response(200, NAMES))) as api:
-        return api.lookup.resolve("Kenya", "Congo", "Atlantis")
+        return api.lookup.resolve("Kenya", "Congo", "Atlantis", "Kenyaa")
 
 
 def test_each_name_has_a_match_in_order() -> None:
     server = Server(json_response(200, NAMES))
     with client(server) as api:
-        matches = api.lookup.resolve("Kenya", "Congo", "Atlantis")
+        matches = api.lookup.resolve("Kenya", "Congo", "Atlantis", "Kenyaa")
     (request,) = server.requests
     assert request.url.path == "/v2/graph/node"
     assert request.url.params.multi_items() == [
         ("name", "Kenya"),
         ("name", "Congo"),
         ("name", "Atlantis"),
+        ("name", "Kenyaa"),
     ]
     assert [(match.name, match.status) for match in matches] == [
         ("Kenya", "found"),
         ("Congo", "ambiguous"),
         ("Atlantis", "not_held"),
+        ("Kenyaa", "not_held"),
     ]
-    found, ambiguous, missing = matches
+    found, ambiguous, missing, misspelt = matches
     assert found.node is not None and found.choices == ()
     assert (found.node.id, found.node.kind) == ("country/KEN", "place")
     assert (found.node.label, found.node.origin) == ("Kenya", "base")
@@ -67,6 +70,8 @@ def test_each_name_has_a_match_in_order() -> None:
     assert ambiguous.node is None
     assert [node.id for node in ambiguous.choices] == ["country/COD", "country/COG"]
     assert missing.node is None and missing.raw == NAMES["items"][2]
+    assert missing.near_matches == () and misspelt.node is None
+    assert [node.id for node in misspelt.near_matches] == ["country/KEN"]
 
 
 @pytest.mark.parametrize(
@@ -84,7 +89,7 @@ def test_names_past_the_bounds_are_refused_unsent(names: tuple[Any, ...]) -> Non
 
 
 def test_a_match_binds_a_role_only_when_it_was_found() -> None:
-    found, ambiguous, missing = resolved()
+    found, ambiguous, missing, _ = resolved()
     edited: list[Any] = []
 
     def store(request: httpx2.Request) -> httpx2.Response:
@@ -198,6 +203,10 @@ def test_a_null_node_reads_as_none() -> None:
         (
             {"items": [{"name": "K", "status": "ambiguous", "choices": [KENYA, {}]}]},
             "/items/0/choices/1/id",
+        ),
+        (
+            {"items": [{"name": "K", "status": "not_held", "near_matches": [{}]}]},
+            "/items/0/near_matches/0/id",
         ),
         ({"items": [{"name": "K", "status": "found", "node": 7}]}, "/items/0/node"),
         ({"items": []}, "/items"),
