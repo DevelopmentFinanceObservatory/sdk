@@ -33,6 +33,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The text of a citation from `dfo.cite(data)` opens with the dataset's short `title`. It opened with the whole sentence, which a version without a title still gets.
 - **Breaking:** the functions of `dfo.analysis` return a `Recipe`, and `dfo.fetch(recipe)` runs it. DFO stores the calculation as a dataset with a `spec_` id, which follows new data, and which cards, shares, `pin` and `cite` take. `operation` replaces `how` and `change`, `period` replaces `window`, `partition_by` replaces `per`, `by` replaces `on`, and `allow_sparse` replaces `allow_sparse_breakdowns`. `strict` and `timeout` go on `dfo.fetch`. `rank` keeps 10 lines by default, and `limit="all"` keeps them all. [Compute a figure](docs/compute.md) covers the operations.
 - **Breaking:** a `Match` of `lookup.resolve` has `name`, `node` and `choices` in place of `text`, `entity` and `candidates`, and its `status` is `found`, `ambiguous` or `not_held`. A `Node` has `id`, `label`, `kind`, `origin` and `description`. A `Node`, a `NodeMember` or a found `Match` goes into `entities`.
 - `Share.url`, `embed_url` and `data_urls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.

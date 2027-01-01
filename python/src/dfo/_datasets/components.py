@@ -1176,8 +1176,9 @@ async def cite_version(
         raise client_error(
             CONTRACT_VIOLATION, "The citation's facts named another version"
         )
-    sentence = facts.get("sentence")
-    name = sentence.removesuffix(".") if isinstance(sentence, str) else dataset
+    # A version built before datasets had a title states its sentence alone.
+    stated = facts.get("title") or facts.get("sentence")
+    name = stated.removesuffix(".") if isinstance(stated, str) else dataset
     sources = "; ".join(
         source["source"]
         for source in facts.get("citation", [])

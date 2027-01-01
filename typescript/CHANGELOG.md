@@ -36,6 +36,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The text of a citation from `client.cite(data)` opens with the dataset's short `title`. It opened with the whole sentence, which a version without a title still gets.
 - `Share.url`, `embedUrl` and `dataUrls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.toJSON()` writes format 2, which clients before this release refuse. `fromJSON` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - Breaking: the client calls `/v2` alone, because DFO does not serve `/api/v1`. `baseUrl` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `baseUrl` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` throws `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `baseUrl`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
