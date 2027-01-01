@@ -340,7 +340,7 @@ const [nigeria, congo, germny] = await client.lookup.resolve(["Nigeria", "Congo"
 console.log(`${nigeria}\n${congo}\n${germny}`);
 ```
 
-A name that fits one node is `found`, and `match.node` holds its `id`, `kind` and `label`. A name that fits several is `ambiguous` and lists them in `match.choices`. One DFO does not know is `not_held`. A name can mean a place, an organisation, a group or a code of a code list, so check `node.kind` when the name is a common word.
+A name that fits one node is `found`, and `match.node` holds its `id`, `kind` and `label`. A name that fits several is `ambiguous` and lists them in `match.choices`. One DFO does not know is `not_held`, with the nodes of a similar name in `match.nearMatches`. A name can mean a place, an organisation, a group or a code of a code list, so check `node.kind` when the name is a common word.
 
 `entities` and the `keep` of a filter step take a found `Match` in place of its id, and refuse any other before any request:
 

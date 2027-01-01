@@ -91,8 +91,8 @@ class Match:
         node: The node the name means, set for `found`. A `not_held` name can
             carry the node DFO knows and holds no data on.
         choices: The nodes an `ambiguous` name could mean, in the server's order.
-        near_matches: The nodes whose name is close to a `not_held` name, nearest
-            first. A fetch takes none of them by itself.
+        near_matches: The nodes with a name similar to a `not_held` one, in the
+            server's order.
         raw: The server's result for the name, as decoded.
     """
 

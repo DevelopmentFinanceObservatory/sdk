@@ -109,7 +109,8 @@ export class Match {
   readonly node: Node | null;
   /** The nodes an `ambiguous` name can mean, in the server's order; empty for any other. */
   readonly choices: readonly Node[];
-  /** The nodes whose name is close to a `not_held` name, nearest first; empty for any other. */
+  /** The nodes with a name similar to a `not_held` one, in the server's order; empty for any
+   *  other. */
   readonly nearMatches: readonly Node[];
   /** The server's result for the name, untouched. */
   readonly raw: NameLookup["items"][number];

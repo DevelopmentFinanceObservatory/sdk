@@ -218,7 +218,7 @@ print(typo.status)
 data = dfo.fetch(dataset, entities={"recipient": [nigeria]})
 ```
 
-A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
+A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`, with the nodes of a similar name in `near_matches`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
 
 `dfo.lookup.error_code("spec_not_found")` explains one of DFO's own error or warning codes. The result types live in `dfo.types`.
 

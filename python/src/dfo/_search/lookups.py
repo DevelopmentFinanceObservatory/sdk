@@ -315,8 +315,9 @@ class AsyncLookup:
 
         A name can mean a place, an organisation, a group or a code of any code
         list. Read each match by its `status`: `found` has its `node`, `ambiguous`
-        its `choices`, and `not_held` neither. A found match goes into `entities=`
-        and `dfo.analysis.filter(keep=...)` as it is.
+        its `choices`, and `not_held` the `near_matches` of a similar name, if any.
+        A found match goes into `entities=` and `dfo.analysis.filter(keep=...)` as
+        it is.
 
         Args:
             names: 1 to 25 names, each of 1 to 200 characters.
