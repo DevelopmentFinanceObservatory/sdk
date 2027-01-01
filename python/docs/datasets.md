@@ -179,7 +179,7 @@ table = pa.table(data)  # any library that reads the Arrow C stream
 print(len(data), table.num_rows)
 ```
 
-`to_pandas()` puts the provenance in `frame.attrs`: `sentence`, `citation`, `sources`, `licence`, `ref` as JSON, `complete`, and `missing`. A merge or a concat drops `attrs`, and the dataset keeps them. `to_arrow()` returns a `pyarrow.Table` with the provenance in its schema metadata. `pa.table(data)`, `polars.from_arrow(data)`, and DuckDB read the dataset through `__arrow_c_stream__`. `len(data)` is the row count. Iterating over `data` or indexing it, as in `for row in data` and `data["value"]`, raises a `TypeError` that names the conversions.
+`to_pandas()` puts the provenance in `frame.attrs`: `sentence`, `citation`, `sources`, `attributions`, `licence`, `ref` as JSON, `complete`, and `missing`. A merge or a concat drops `attrs`, and the dataset keeps them. `to_arrow()` returns a `pyarrow.Table` with the provenance in its schema metadata. `pa.table(data)`, `polars.from_arrow(data)`, and DuckDB read the dataset through `__arrow_c_stream__`. `len(data)` is the row count. Iterating over `data` or indexing it, as in `for row in data` and `data["value"]`, raises a `TypeError` that names the conversions.
 
 ## Keep it, and check later for new data
 
@@ -232,7 +232,7 @@ if changed:
 
 The server keeps a version's file for a limited time. `data.held_until` gives the earliest date any member can still be fetched without being pinned, and `data.pinned` is True when every member is kept without a limit. A member also carries `retention`, the server's value for its version: `temporary` (held until a date), `kept` (neither pinned nor dated) or `permanent`, which alone counts as pinned. A value the client does not list reads as `temporary` with no date, and a saved file does not keep it. A saved file keeps its rows whatever the server holds.
 
-`dfo.fetch(ref)` rebuilds an expired version once, where DFO can make the same one again. When it cannot, it raises `VersionUnavailableError`. Fetch the newest version and keep that:
+`dfo.fetch(ref)` reads an expired version from [the cache](settings.md#the-cache) when it holds a copy. Without one it rebuilds the version once, where DFO can make the same one again. When it cannot, it raises `VersionUnavailableError`. Fetch the newest version and keep that:
 
 ```python
 import dfo
@@ -253,7 +253,7 @@ print(len(data))
 - `members`: one per dataset, each with its `spec`, `content_version`, `cite_as`, `citation` and `parts`, the words of the question it answers. A computed member also has `inputs`, the version each input was read at, and `resolved_periods`, the periods its relative ones settled on.
 - `ref`: the exact versions, to fetch the same rows again.
 - `cite_as`: the permanent link to cite the version by, or None for a dataset of several members.
-- `citation`, `sources` and `licence`: the sources to cite and their terms. `citation.sources` holds each source's label, licence and URL, and `citation.text` is empty for a version fetched from `/v2`. `dfo.cite` returns a citation text with a permanent URL.
+- `citation`, `sources` and `licence`: the sources to cite and their terms. `citation.text` cites the data in one line, and `citation.sources` holds each source's label, licence, URL and publisher, and its `attribution`, the text the publisher asks to be cited by. A version built before DFO recorded them has an empty text and no attribution. `dfo.cite` returns the same citation with a permanent URL.
 - `warnings`, `departures`, `requested_operations`, and `assumptions`: how the data differs from the question and what Search assumed. The last three come from the parts `answer.fetch()` fetched, and are empty for any other fetch.
 - `complete` and `missing`: whether every part of the question has a member, and the parts a partial fetch left out.
 - `held_until` and `pinned`: how long the server keeps the versions.
@@ -275,7 +275,8 @@ The saved file keeps the provenance in the Parquet key-value metadata, under the
 - `dfo.fetched_at`: optional, when the data left the server, as a JSON string `YYYY-MM-DDTHH:MM:SSZ`. Added in 0.2.0.
 - `dfo.retention`: written with `dfo.ref`, each member's retention, as a JSON array of `{"pinned", "held_until"}`, one per member in order. A file without it reads every member as pinned when `pinned` is true, and with both None otherwise. Added in 0.3.0.
 - `dfo.version_parts`: optional, the words of the question each member answers, as a JSON array of one array of strings per member, in order. A file without it reads every member's `parts` as empty.
-- `dfo.version_facts`: optional, what DFO states of each member's version, as a JSON array of one object per member with `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` where they apply. A client before this release ignores it.
+- `dfo.version_facts`: optional, what DFO states of each member's version, as a JSON array of one object per member with `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` where they apply.
+- `dfo.attributions`: optional, the `publisher` and `attribution` of each source, as a JSON object of `citation`, one object per source, and `member_citations`, one such array per member.
 - `dfo.left_out`: a derived dataset only, the series its steps left out, as a JSON object of `series` and `complete`.
 - `dfo.steps`: a derived dataset only, its steps, as a JSON array of `verb`, `by` and `limit`. A step of a ranking split by `per` also holds `per`, a list of columns, and only a format 3 file may hold it.
 - `dfo.party_totals_left_out`: a file of `/api/v1` data only, the party totals the fetch left out, as a JSON array of entries with `spec_id`, `role`, `entities`, and `provenance` and `kept_in` where they apply. A derived dataset's entries name its readings' spec ids, in the order of its readings. Added in 0.2.0.

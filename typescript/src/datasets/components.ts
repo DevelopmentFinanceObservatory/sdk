@@ -36,6 +36,9 @@ import {
   today,
 } from "./publication.ts";
 import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
+import { citationOf } from "./dataset.ts";
+import type { CitationSource } from "./dataset.ts";
+import { citationManifest } from "./v2.ts";
 import type { V2Call } from "./v2.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -46,7 +49,13 @@ const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
-export type ComponentCitation = { readonly text: string; readonly url: string };
+/** The citation text and the permanent URL of the cited version, and its sources, each with the
+ *  `attribution` its publisher asks for. */
+export type ComponentCitation = {
+  readonly text: string;
+  readonly url: string;
+  readonly sources: readonly CitationSource[];
+};
 
 function targetId(target: unknown): string {
   return typeof target === "string" && ID.test(target) ? target : shareIdOf(target);
@@ -1091,17 +1100,15 @@ export async function citeVersion(
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
   const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
+  const { text, sources } = citationOf({ citation: citationManifest(facts) });
+  if (text !== "") return Object.freeze({ text, url, sources });
   // A version built before datasets had a title states its sentence alone.
   const stated = facts.title || facts.sentence;
   const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
-  const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
-  const publishers = sources
-    .flatMap((source) =>
-      isRecord(source) && typeof source.source === "string" ? [source.source] : [],
-    )
-    .join("; ");
+  const labels = sources.flatMap(({ label }) => label || []).join("; ");
   return Object.freeze({
-    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
+    text: `${name} (${cited}). Development Finance Observatory. ${labels ? `${labels}. ` : ""}${url}`,
     url,
+    sources,
   });
 }

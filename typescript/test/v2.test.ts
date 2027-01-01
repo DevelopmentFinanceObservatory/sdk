@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
 
+import { parquetMetadata } from "hyparquet";
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 import { clientOver } from "../src/client.ts";
@@ -33,12 +34,13 @@ import {
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
-import { Dataset, Provenance } from "../src/datasets/dataset.ts";
+import { Dataset, mergeCitations, Provenance } from "../src/datasets/dataset.ts";
+import type { CitationSource } from "../src/datasets/dataset.ts";
 import type { EditOptions } from "../src/datasets/edits.ts";
 import type { BuildProgress } from "../src/datasets/fetch.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
 import { StoredVersions } from "../src/datasets/stored-versions.ts";
-import { factsManifest, fetchVersion } from "../src/datasets/v2.ts";
+import { factsManifest, fetchVersion, memberFromFacts } from "../src/datasets/v2.ts";
 import { Transport } from "../src/http/transport.ts";
 import type { TransportOptions } from "../src/http/transport.ts";
 import { contractJson, json, mockFetch, recordingSleep } from "./support.ts";
@@ -256,7 +258,8 @@ async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boole
     [["coverage_below_scope", "info", DATASET]],
   );
   assert.equal(data.complete, true);
-  // The facts carry no citation text, no node or licence page for a source, and no definition.
+  // These facts are of a version built before `cite_text` and `ref` were recorded, and no facts
+  // carry a definition.
   assert.deepEqual(
     [
       data.citation.text,
@@ -1260,6 +1263,144 @@ describe("an expired exact version", () => {
       assert.equal(seen.length, 1);
     });
   }
+});
+
+describe("a citation the facts state", () => {
+  const text = "OECD CRS (2026), via the Development Finance Observatory";
+  const stated = { publisher: "OECD", attribution: "OECD (2026), Creditor Reporting System." };
+  const entry = {
+    source: "OECD Creditor Reporting System (CRS)",
+    ref: "dc/OECDCRS",
+    level: "processed",
+    licence: "OECD Terms and Conditions",
+    licence_url: "https://www.oecd.org/termsandconditions/",
+    url: "https://data-explorer.oecd.org/",
+    ...stated,
+  };
+  const fetched = (body: Record<string, unknown>): Promise<Dataset> => {
+    const { fetch } = mockFetch(json(body), signedRedirect, file());
+    return fetchVersion(transportOf(fetch), DATASET);
+  };
+  const cited = () => fetched({ ...facts(), cite_text: text, citation: [entry] });
+  const metadataOf = async (data: Dataset) =>
+    new Map(
+      (parquetMetadata((await data.toBytes()).slice().buffer).key_value_metadata ?? []).map(
+        ({ key, value }) => [key, value ?? ""],
+      ),
+    );
+
+  test("is kept, shown and saved", async () => {
+    const data = await cited();
+    const source = {
+      ref: "dc/OECDCRS",
+      label: "OECD Creditor Reporting System (CRS)",
+      licence: "OECD Terms and Conditions",
+      licenceUrl: "https://www.oecd.org/termsandconditions/",
+      url: "https://data-explorer.oecd.org/",
+      ...stated,
+    };
+    assert.deepEqual(data.citation, { text, sources: [source] });
+    assert.deepEqual(data.members[0]!.citation, data.citation);
+    assert.ok(String(data).includes(`\n  Cite: ${text}\n`));
+
+    const again = await Dataset.fromBytes(await data.toBytes());
+    assert.deepEqual(again.citation, data.citation);
+    assert.deepEqual(again.members[0]!.citation, data.citation);
+    assert.ok(Provenance.fromJSON(JSON.stringify(data.provenance)).equals(data.provenance));
+    // The closed sources keep the keys an earlier release reads. Python's `test_v2.py` holds
+    // the same key.
+    const metadata = await metadataOf(data);
+    const saved = JSON.parse(metadata.get("dfo.citation")!) as { sources: object[] };
+    assert.deepEqual(Object.keys(saved.sources[0]!), [
+      "ref",
+      "label",
+      "licence",
+      "licence_url",
+      "url",
+    ]);
+    assert.deepEqual(JSON.parse(metadata.get("dfo.attributions")!), {
+      citation: [stated],
+      member_citations: [[stated]],
+    });
+  });
+
+  test("is no saved key for a version that states no attribution", async () => {
+    assert.equal((await metadataOf(await fetched(facts()))).has("dfo.attributions"), false);
+  });
+});
+
+describe("a joined citation keeps what every version states", () => {
+  const source = (members: Partial<CitationSource>): CitationSource => ({
+    ref: "",
+    label: "CRS",
+    licence: null,
+    licenceUrl: null,
+    url: "u",
+    ...members,
+  });
+  const recent = { ref: "dc/CRS", attribution: "OECD (2026)." };
+  const wdi = source({ label: "WDI", url: null });
+  // Python's `test_v2.py` holds the same table.
+  const cases: [
+    string,
+    [string, CitationSource[]],
+    [string, CitationSource[]],
+    string,
+    CitationSource[],
+  ][] = [
+    [
+      "old and new",
+      ["", [source({ licence: "L" }), wdi]],
+      ["CRS (2026)", [source(recent)]],
+      "CRS; WDI; CRS (2026)",
+      [source({ ...recent, licence: "L" }), wdi],
+    ],
+    ["two old", ["", [source({})]], ["", [source({})]], "", [source({})]],
+    [
+      "attributions differ",
+      ["A", [source(recent)]],
+      ["B", [source({ ...recent, attribution: "OECD (2025)." })]],
+      "A; B",
+      [source(recent), source({ ...recent, attribution: "OECD (2025)." })],
+    ],
+    [
+      "licences differ",
+      ["", [source({ licence: "Old" })]],
+      ["A", [source({ ...recent, licence: "New" })]],
+      "CRS; A",
+      [source({ licence: "Old" }), source({ ...recent, licence: "New" })],
+    ],
+    [
+      "licence filled",
+      ["A", [source({ ref: "dc/CRS", licence: "L" })]],
+      ["A", [source(recent)]],
+      "A",
+      [source({ ...recent, licence: "L" })],
+    ],
+    [
+      "refs differ",
+      ["A", [source(recent)]],
+      ["B", [source({ ...recent, ref: "dc/CRS2" })]],
+      "A; B",
+      [source(recent), source({ ...recent, ref: "dc/CRS2" })],
+    ],
+  ];
+  for (const [name, first, second, text, sources] of cases)
+    test(name, async () => {
+      const merged = mergeCitations([first, second].map(([text, sources]) => ({ text, sources })));
+      assert.deepEqual(merged, { text, sources });
+      const manifest = {
+        citation: {
+          text,
+          sources: sources.map(({ licenceUrl, ...rest }) => ({ ...rest, licence_url: licenceUrl })),
+        },
+      };
+      const data = await Dataset.create([
+        { ...memberFromFacts(facts(), FILE, `sha256:${sha256(FILE)}`), manifest },
+      ]);
+      const labels = [...new Set(sources.map(({ label }) => label))].join("; ");
+      assert.ok(String(data).includes(`\n  Source: ${labels}\n`));
+    });
 });
 
 describe("a ref of a /v2 version", () => {

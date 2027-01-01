@@ -1,13 +1,10 @@
-"""Replay the contract's credentials-path vectors."""
+"""Replay the contract's credentials-path and cache-dir vectors."""
 
 from typing import Any
 
 import pytest
 
-import dfo
-from dfo._config.paths import credentials_path
-from dfo._core import errors as _errors
-from dfo._core.errors import DfoWarning
+from dfo._config.paths import cache_root, credentials_path
 from tests.rule_vectors import ids, vectors
 
 
@@ -21,17 +18,11 @@ def test_credentials_path(vector: dict[str, Any]) -> None:
     assert path == vector["path"]
 
 
-@pytest.mark.parametrize("name", ["DFO_CACHE_DIR", "BBLOCKS_CACHE_DIR"])
-def test_a_cache_directory_that_holds_nothing_is_named_once(
-    name: str, monkeypatch: pytest.MonkeyPatch, recwarn: pytest.WarningsRecorder
-) -> None:
-    monkeypatch.setattr(_errors, "_warned", set())
-    monkeypatch.setenv(name, "")
-    dfo.Client(api_key=False).close()
-    assert list(recwarn) == []
-    monkeypatch.setenv(name, "/data/cache")
-    dfo.Client(api_key=False).close()
-    dfo.Client(api_key=False).close()
-    (warned,) = recwarn
-    assert issubclass(warned.category, DfoWarning)
-    assert name in str(warned.message)
+@pytest.mark.parametrize("vector", vectors("cache-dir"), ids=ids("cache-dir"))
+def test_cache_root(vector: dict[str, Any]) -> None:
+    if "cache_dir" in vector:
+        pytest.skip("the client takes no cache_dir argument")
+    root = cache_root(
+        env=vector["env"], platform=vector["platform"], home=vector["home"]
+    )
+    assert root == vector["root"]

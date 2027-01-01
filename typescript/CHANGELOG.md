@@ -42,7 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The text of a citation from `client.cite(data)` opens with the dataset's short `title`. It opened with the whole sentence, which a version without a title still gets.
+- The text of a citation from `client.cite(data)` is the one DFO states for the version, and `sources` lists the sources. For a version that states none, the text opens with the dataset's short `title`, or with its sentence where it has no title.
 - `Share.url`, `embedUrl` and `dataUrls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.toJSON()` writes format 2, which clients before this release refuse. `fromJSON` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - Breaking: the client calls `/v2` alone, because DFO does not serve `/api/v1`. `baseUrl` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `baseUrl` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` throws `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `baseUrl`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
@@ -107,7 +107,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A card create refused with a problem that carries `current` says that DFO stored the card, and tells you to read your components before you create it again.
 - A `snapshot` whose page is fixed and whose read after it fails names the page: `DFO fixed the page <id> at <url> as a snapshot before this error.`
 - A refusal's `deadline_exceeded` throws `DfoTimeoutError`. A problem's `parameter` appears in the message as `?name`, when the problem has no `pointer`.
-- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_share_spent` or `spend_in_flight`) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
+- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_in_flight`), `allowance_exhausted` (`spend_caller_spent` or `spend_share_spent`, with `model_spend` as `error.problem.params.allowance`, when the hour's or day's model spend for new questions is used) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
 
 #### Changes for users of the unreleased `v2` branch
 

@@ -7,7 +7,7 @@ the server returns resolves against the base URL's origin. The key travels only
 to that origin. A file a files route redirects to is fetched by `download`, with
 the client's headers and key on the API's origin and with a bare request on the
 storage host. Under `DFO_OFFLINE=1` every request raises `offline` before it is
-sent.
+sent, and a fetch of an exact version reads the copy `dfo._http.cache` keeps.
 
 The base URL is an absolute http or https URL with no userinfo, query, fragment,
 dot segment or backslash, whose port, when it names one, is 1 to 65535, and
@@ -122,6 +122,7 @@ from dfo._core.timeouts import (
     MaxRetriesArgument,
     passed,
 )
+from dfo._http.cache import VersionCache, cache_directory
 from dfo._http.hooks import (
     Clock,
     HeaderProvider,
@@ -236,14 +237,6 @@ _inherited: list[object] = []
 def offline() -> bool:
     """Whether `DFO_OFFLINE=1` refuses every request."""
     return os.environ.get("DFO_OFFLINE") == "1"
-
-
-def _refuse_offline(request: str) -> None:
-    """Raise `offline` before `request` when `DFO_OFFLINE=1` forbids the network."""
-    if offline():
-        raise client_error(
-            OFFLINE, f"DFO_OFFLINE=1 is set, and {request} needs the network"
-        )
 
 
 type BaseUrlSource = Literal["argument", "environment", "default"]
@@ -985,6 +978,7 @@ class Transport:
         sleep: Sleep = sync_sleep,
         clock: Clock = monotonic,
         caller: str = "client",
+        cache: bool = False,
     ) -> None:
         """Build the transport and resolve its key.
 
@@ -1010,6 +1004,7 @@ class Transport:
             caller: What a hint names the owner of a call it suggests: `client`
                 for a client the user builds, as in `client.fetch(spec)`, and
                 `dfo` for the default client behind `dfo.fetch`.
+            cache: Whether fetches keep and read copies of exact versions on disk.
 
         Raises:
             InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
@@ -1018,13 +1013,19 @@ class Transport:
                 would travel over plain http to a host that is not loopback
                 (`insecure_transport`), `timeout` or `DFO_TIMEOUT` is not None or a
                 finite number above 0, `attempt_timeout` not a finite number above 0, or
-                the retry count or `DFO_MAX_RETRIES` not an integer from 0 to 10
-                (`invalid_argument`).
+                the retry count or `DFO_MAX_RETRIES` not an integer from 0 to 10, or
+                `cache` not a bool (`invalid_argument`).
             AuthenticationError: The key lookup failed.
         """
         call_timeout, _ = resolve_timeout(timeout)
         attempt_timeout = _checked_timeout(attempt_timeout, "attempt_timeout")
         retries, _ = resolve_max_retries(max_retries)
+        if not isinstance(cache, bool):
+            raise client_error(
+                INVALID_ARGUMENT,
+                f"cache is True or False, not {cache!r}. DFO_CACHE_DIR names the "
+                "directory",
+            )
         resolved = resolve_base_url(base_url)
         self._base_url, self._origin = resolved.url, resolved.origin
         self._base_url_source = resolved.source
@@ -1041,6 +1042,10 @@ class Transport:
         self._pool = _Pool(http_transport)
         self._owner = True
         self._caller = caller
+        directory = cache_directory() if cache else None
+        self._cache = (
+            None if directory is None else VersionCache(self._base_url, directory)
+        )
 
     @property
     def base_url(self) -> str:
@@ -1057,6 +1062,22 @@ class Transport:
     def caller(self) -> str:
         """What a hint names the owner of a call it suggests, `client` or `dfo`."""
         return self._caller
+
+    @property
+    def cache(self) -> VersionCache | None:
+        """The copies of exact versions on disk, or None when it keeps none."""
+        return self._cache
+
+    def _refuse_offline(self, request: str) -> None:
+        """Raise `offline` before `request` when `DFO_OFFLINE=1` forbids the network."""
+        if not offline():
+            return
+        saved = f"{self._caller}.fetch(data.ref) of data fetched before, or "
+        raise client_error(
+            OFFLINE,
+            f"DFO_OFFLINE=1 is set, and {request} needs the network. Offline, use "
+            f"{'' if self._cache is None else saved}dfo.load(path) of a saved file",
+        )
 
     @property
     def origin(self) -> str:
@@ -1581,7 +1602,7 @@ class Transport:
             )
         url = self._url(target)
         content = _json_content(json, method)
-        _refuse_offline(f"{method} {url}")
+        self._refuse_offline(f"{method} {url}")
         if deadline is CLIENT_TIMEOUT:
             deadline = self.deadline(self.timeout)
         retries = self._max_retries if max_retries is None else max_retries
@@ -1697,7 +1718,7 @@ class Transport:
                 "is on neither the API "
                 f"at {self._origin} nor the storage host {STORAGE_ORIGIN}",
             )
-        _refuse_offline("the signed download")
+        self._refuse_offline("the signed download")
         on_api = origin == self._origin
         limit, attempt_end, bound = self._attempt_bounds(math.inf, deadline)
         stall = DOWNLOAD_STALL_S if limit is None else min(limit, DOWNLOAD_STALL_S)

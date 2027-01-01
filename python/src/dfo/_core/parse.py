@@ -356,7 +356,7 @@ def read_items(
 
 
 def parse_citation(citation: object, /) -> Citation:
-    """A manifest's citation, with each source's licence."""
+    """A manifest's citation, with each source's licence and attribution."""
     obj = _object(citation)
     return Citation(
         text=_text(obj.get("text")),
@@ -367,6 +367,8 @@ def parse_citation(citation: object, /) -> Citation:
                 licence=_optional_text(source.get("licence")),
                 licence_url=_optional_text(source.get("licence_url")),
                 url=_optional_text(source.get("url")),
+                publisher=_optional_text(source.get("publisher")),
+                attribution=_optional_text(source.get("attribution")),
             )
             for source in _objects(obj.get("sources"))
         ),

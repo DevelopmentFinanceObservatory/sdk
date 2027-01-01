@@ -75,7 +75,7 @@ console.log(data.citation.sources.map((source) => source.label).join("; "));
 console.log(`${rows.length} rows, ${data.pinned ? "pinned" : "held"}`);
 ```
 
-`client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.sources`, each with its `label`, `licence` and `url`. `data.citation.text` is empty for a version fetched from `/v2`.
+`client.fetch(ref)` reads the named version and checks its Parquet file against the digest from the API. It makes no Search call. `data.sentence`, `data.citation`, and `data.provenance` describe the data, so the page's source line comes from `data.citation.sources`, each with its `label`, `licence` and `url`, and its `attribution` where the publisher asks for a text. `data.citation.text` cites the data in one line, and is empty for a version built before DFO recorded it.
 
 With a bundler that splits dynamic imports, a page that fetches a ref and calls `toRows` loads about 87 KB gzip of the client, and the Parquet writer's 19 KB gzip only when it calls `toBytes`. Those figures are for `esbuild --bundle --splitting --format=esm --minify --platform=browser`.
 

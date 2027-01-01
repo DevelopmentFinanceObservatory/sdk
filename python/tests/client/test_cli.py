@@ -123,3 +123,18 @@ def test_status_reports_a_broken_file(
     credentials.write_text("key = 'x'\n")
     assert _cli.main(["auth", "status"]) == 1
     assert "line 1" in capsys.readouterr().err
+
+
+def test_cache_status_and_clear_cover_the_copies_of_every_release(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("DFO_CACHE_DIR", str(tmp_path))
+    kept = tmp_path / "v1" / "dfo" / "cache2" / "0" / "files" / "a"
+    for path in (kept, tmp_path / "v1" / "dfo" / "cache1" / "b", tmp_path / "mine"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"0" * 2**20)
+    assert _cli.main(["cache", "status"]) == 0
+    assert "holds 1 files, 1.0 MiB" in capsys.readouterr().out
+    assert _cli.main(["cache", "clear"]) == 0
+    assert _cli.main(["cache", "clear"]) == 0
+    assert [path.name for path in tmp_path.rglob("*") if path.is_file()] == ["mine"]

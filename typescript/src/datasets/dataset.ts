@@ -47,6 +47,7 @@ import {
   checkComplete,
   checkRetention,
   datasetRetention,
+  attributionOf,
   loadCitation,
   loadDay,
   loadGap,
@@ -82,6 +83,10 @@ export type CitationSource = {
   readonly licenceUrl: string | null;
   /** Where the source publishes the data, or null when the source names no page. */
   readonly url: string | null;
+  /** Who publishes the source. Absent when the version states no publisher. */
+  readonly publisher?: string;
+  /** The text the publisher asks to be cited by. Absent when the version states none. */
+  readonly attribution?: string;
 };
 
 /** How to cite the data: the citation text and the cited sources. */
@@ -279,7 +284,8 @@ const isServedSource = (
 ): value is Record<string, unknown> & { ref: string; label: string } =>
   isRecord(value) && typeof value["ref"] === "string" && typeof value["label"] === "string";
 
-function citationOf(manifest: Readonly<Record<string, unknown>>): Citation {
+/** The citation of a version's manifest. */
+export function citationOf(manifest: Readonly<Record<string, unknown>>): Citation {
   const citation = manifest["citation"];
   if (!isRecord(citation)) return { text: "", sources: [] };
   return {
@@ -293,6 +299,7 @@ function citationOf(manifest: Readonly<Record<string, unknown>>): Citation {
           licence: text(source["licence"]),
           licenceUrl: text(source["licence_url"]),
           url: text(source["url"]),
+          ...attributionOf(source),
         }),
       ),
   };
@@ -306,20 +313,37 @@ const unique = <T>(items: readonly T[]): T[] => [
 const warningsOf = (manifests: readonly Readonly<Record<string, unknown>>[]): Notice[] =>
   unique(manifests.flatMap((manifest) => manifestWarningsOf(manifest["warnings"])));
 
-/** One citation of every source, each once by its `ref`. A `/v2` version's sources have no `ref`,
- *  and are one source where every field agrees. */
-function mergeCitations(citations: readonly Citation[]): Citation {
-  const texts = new Set<string>();
-  const sources = new Map<string, CitationSource>();
-  for (const citation of citations) {
-    if (citation.text !== "") texts.add(citation.text);
-    for (const source of citation.sources) {
-      const key = source.ref || JSON.stringify(source);
-      if (!sources.has(key)) sources.set(key, source);
-    }
+/** One citation of every source and every text. Two sources are one when they share a `ref`, or a
+ *  label where either has no `ref`, and no other member both state differs. The one kept has every
+ *  member either states. */
+export function mergeCitations(citations: readonly Citation[]): Citation {
+  const sources: CitationSource[] = [];
+  for (const source of citations.flatMap((citation) => citation.sources)) {
+    const index = sources.findIndex((held) => isOneSource(held, source));
+    if (index === -1) sources.push(source);
+    else sources[index] = filledSource(sources[index]!, source);
   }
-  return { text: [...texts].join("; "), sources: [...sources.values()] };
+  // A version built before `cite_text` was recorded is cited by its sources' labels.
+  const texts = citations.map((each) => each.text || labelsOf(each.sources).join("; "));
+  const stated = citations.some((each) => each.text !== "");
+  return { text: stated ? unique(texts.filter(Boolean)).join("; ") : "", sources };
 }
+
+const SOURCE_KEYS = ["ref", "licence", "licenceUrl", "url", "publisher", "attribution"] as const;
+
+const isOneSource = (held: CitationSource, source: CitationSource): boolean =>
+  ((held.ref !== "" && source.ref !== "") || held.label === source.label) &&
+  SOURCE_KEYS.every((key) => !held[key] || !source[key] || held[key] === source[key]);
+
+const filledSource = (held: CitationSource, source: CitationSource): CitationSource =>
+  Object.freeze({
+    ...source,
+    ...Object.fromEntries(Object.entries(held).filter(([, value]) => Boolean(value))),
+  });
+
+/** The sources' labels, each once. */
+const labelsOf = (sources: readonly CitationSource[]): string[] =>
+  unique(sources.map(({ label }) => label).filter(Boolean));
 
 /** The forms `heldUntilOf` reads: a date, `2026-11-18`, or a date-time with seconds, an optional
  *  fraction and an optional `Z` or `±HH:MM` offset, `2026-11-18T23:30:00.5-05:00`. */
@@ -786,8 +810,12 @@ export class Dataset {
    */
   toString(): string {
     const lines = [this.sentence];
-    const sources = this.citation.sources.map((source) => source.label);
+    const sources = labelsOf(this.citation.sources);
     if (sources.length > 0) lines.push(`Source: ${sources.join("; ")}`);
+    // The text of a bundle's citation is its title, which is its sentence.
+    if (!["", this.sentence].includes(this.citation.text)) {
+      lines.push(`Cite: ${this.citation.text}`);
+    }
     lines.push(...this.#derivedSummary());
     const totals = partyTotalsLine(this.partyTotalsLeftOut, this.members.some(isDerived));
     if (totals !== undefined) lines.push(totals);
@@ -955,11 +983,11 @@ export class Dataset {
               : SAVED_DERIVED_FORMAT_VERSION,
       ),
       "dfo.sentence": record.sentence,
-      "dfo.citation": JSON.stringify(record.citation),
-      "dfo.sources": JSON.stringify(sources.map((source) => source.label)),
+      "dfo.citation": JSON.stringify(closedCitation(this.citation)),
+      "dfo.sources": JSON.stringify(labelsOf(sources)),
       "dfo.licence": this.licence,
       "dfo.dataset": JSON.stringify({
-        member_citations: record.members.map((member) => member.citation),
+        member_citations: this.members.map((member) => closedCitation(member.citation)),
         warnings: record.warnings,
         departures: this.departures.map(({ code, text, asked, shown, binding_ref }) => ({
           code,
@@ -985,6 +1013,10 @@ export class Dataset {
         layout_version: this.layoutVersion,
         member_rows: this.#memberRows,
       }),
+      ...attributionsKey(
+        this.citation,
+        this.members.map((member) => member.citation),
+      ),
       ...(record.ref === null
         ? {}
         : {
@@ -1413,8 +1445,34 @@ export function datasetTable(dataset: Dataset): Table {
   return readTable(dataset);
 }
 
-/** A citation as Python's `Dataset.save` writes it, its sources' licence spelled `licence`. */
-const savedCitation = ({ text, sources }: Citation) => ({
+/** A citation as the provenance record holds it, each source with its publisher and attribution
+ *  where it has them. */
+const savedCitation = (citation: Citation) => ({
+  text: citation.text,
+  sources: closedCitation(citation).sources.map((source, index) => ({
+    ...source,
+    ...attributionOf(citation.sources[index]!),
+  })),
+});
+
+/** The key a saved file states publishers and attributions under, when any source has one. It is
+ *  a key of its own, since the sources of a saved citation are closed. */
+function attributionsKey(citation: Citation, members: readonly Citation[]): Record<string, string> {
+  const stated = ({ sources }: Citation) => sources.map(attributionOf);
+  return [citation, ...members].some((each) =>
+    stated(each).some((source) => Object.keys(source).length > 0),
+  )
+    ? {
+        "dfo.attributions": JSON.stringify({
+          citation: stated(citation),
+          member_citations: members.map(stated),
+        }),
+      }
+    : {};
+}
+
+/** A citation as Python's `Dataset.save` writes it, in the keys every reader accepts. */
+const closedCitation = ({ text, sources }: Citation) => ({
   text,
   sources: sources.map((source) => ({
     ref: source.ref,

@@ -733,6 +733,9 @@ class CitationSource:
         licence: The licence's name, when the source declares one.
         licence_url: Where the licence is published.
         url: Where the source publishes the data.
+        publisher: Who publishes the source, when the version states it.
+        attribution: The text the publisher asks to be cited by, when the
+            version states one.
     """
 
     ref: str
@@ -740,6 +743,8 @@ class CitationSource:
     licence: str | None = None
     licence_url: str | None = None
     url: str | None = None
+    publisher: str | None = None
+    attribution: str | None = None
 
     @override
     def __repr__(self) -> str:

@@ -14,7 +14,6 @@ from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, Literal, Self, overload
 
 from dfo._config.keys import ApiKeyArgument
-from dfo._config.paths import warn_of_cache_variables
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
 from dfo._core.raw_response import RawResponse
@@ -95,6 +94,7 @@ class AsyncClient:
         max_retries: MaxRetriesArgument = FROM_ENVIRONMENT,
         headers: Mapping[str, str] | None = None,
         header_provider: AsyncHeaderProvider | None = None,
+        cache: bool = True,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -124,6 +124,10 @@ class AsyncClient:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
+            cache: Keep a copy on disk of each version fetched, so a fetch of its
+                ref downloads nothing and works offline. `DFO_CACHE_DIR` names the
+                directory, else the platform's cache directory. False reads and
+                writes none.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -134,7 +138,7 @@ class AsyncClient:
                 host that is not loopback (`insecure_transport`), `timeout` is
                 not None or a finite number above 0, `attempt_timeout` not a
                 finite number above 0, the retry count not an integer from 0 to
-                10, or `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an argument
+                10, `cache` not a bool, or `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an argument
                 left out, not seconds above 0 such as `300` or `2.5` or a count
                 from 0 to 10 in digits (`invalid_argument`).
             AuthenticationError: The key lookup failed.
@@ -148,8 +152,8 @@ class AsyncClient:
             headers=headers,
             header_provider=header_provider,
             caller=self._caller,
+            cache=cache,
         )
-        warn_of_cache_variables()
         self._attach(Session(transport))
 
     @classmethod

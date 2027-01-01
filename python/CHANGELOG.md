@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `on_progress` on every fetch takes a function that receives a `BuildProgress` with the rows written and estimated. `AsyncClient` awaits an async one.
 - `data.cite_as` is the permanent link to cite a version by. A computed member has `inputs` and `resolved_periods`. `data.save` and `data.provenance` keep all three.
 - `dfo.load` opens a bundle downloaded from `/v2`, and its ref fetches the same version.
-- A client warns once, with `name_deprecated`, when `DFO_CACHE_DIR` or `BBLOCKS_CACHE_DIR` is set, since it keeps no downloads.
+- `dfo cache status` prints where the versions kept on disk are and the space they take.
 
 ### Fixed
 
@@ -41,7 +41,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The text of a citation from `dfo.cite(data)` opens with the dataset's short `title`. It opened with the whole sentence, which a version without a title still gets.
+- **Breaking:** the disk cache holds exact versions alone, and serves only a fetch that names them. Online, `dfo.fetch(ref)` reads the version's facts from DFO and its rows from disk, so a version DFO withdrew raises `VersionUnavailableError` and its copy is removed. With no connection the copy serves. A dataset id under `DFO_OFFLINE=1` raises `NetworkError` (`offline`) where it read the newest copy. [The cache](docs/settings.md#the-cache) has the rules.
+- The text of a citation from `dfo.cite(data)` is the one DFO states for the version, and `sources` lists the sources. For a version that states none, the text opens with the dataset's short `title`, or with its sentence where it has no title.
 - **Breaking:** the functions of `dfo.analysis` return a `Recipe`, and `dfo.fetch(recipe)` runs it. DFO stores the calculation as a dataset with a `spec_` id, which follows new data, and which cards, shares, `pin` and `cite` take. `operation` replaces `how` and `change`, `period` replaces `window`, `partition_by` replaces `per`, `by` replaces `on`, and `allow_sparse` replaces `allow_sparse_breakdowns`. `strict` and `timeout` go on `dfo.fetch`. `rank` keeps 10 lines by default, and `limit="all"` keeps them all. [Compute a figure](docs/compute.md) covers the operations.
 - **Breaking:** a `Match` of `lookup.resolve` has `name`, `node` and `choices` in place of `text`, `entity` and `candidates`, and its `status` is `found`, `ambiguous` or `not_held`. A `Node` has `id`, `label`, `kind`, `origin` and `description`. A `Node`, a `NodeMember` or a found `Match` goes into `entities`.
 - `Share.url`, `embed_url` and `data_urls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
@@ -59,7 +60,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Breaking:** `lookup.catalogue`, the options `kinds`, `code_system` and `expand_members` of `lookup.resolve`, the option `as_of` of `lookup.node`, `Match.near_matches`, `Node.types`, and the types `Catalogue`, `Entity` and `ResolveKind`. `lookup.stat_vars` lists every indicator, and `lookup.members` the members of a group.
 - **Breaking:** the fetch options `layout="long"` and `progress`, with the progress bar, `data.freshness`, and the types `Layout`, `Freshness` and `Progress`.
 - **Breaking:** `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
-- **Breaking:** the disk cache, with the client options `cache_dir` and `cache`, the variables `DFO_CACHE_DIR` and `BBLOCKS_CACHE_DIR`, `data.from_cache`, and the command `dfo cache clear`. `data.save(path)` and `dfo.load(path)` keep a dataset on disk.
+- **Breaking:** the client option `cache_dir` and `data.from_cache`. `DFO_CACHE_DIR` names the cache directory.
 - **Breaking:** write tokens: the `write_token` argument of `share` and `snapshot`, and `Card.write_token` and `Share.write_token`. The key that made a card or share changes it. `unshare` keeps the argument, for a share that an earlier release made without an account. `Card.pinned`, `held_until`, `series` and `series_cut`, and `Served.pinned` and `held_until`, are gone too.
 - **Breaking:** `answer.specs`, for which `answer.datasets` gives the ids, and `Spec.unit_conversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the currencies.
 - **Breaking:** `InvalidRequestError.issues` and `alternatives`, and `dfo.errors.Alternative` and `ProblemIssue`. `error.problem` holds the problem document.
@@ -104,7 +105,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A card create refused with a problem that carries `current` says that DFO stored the card, and tells you to read your components before you create it again.
 - A `snapshot` whose page is fixed and whose read after it fails names the page: `DFO fixed the page <id> at <url> as a snapshot before this error.`
 - A refusal's `deadline_exceeded` raises `DfoTimeoutError`. A problem's `parameter` appears in the message as `?name`, when the problem has no `pointer`.
-- `error.problem["cause"]` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_share_spent` or `spend_in_flight`) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`). The error classes gain no attribute for them.
+- `error.problem["cause"]` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_in_flight`), `allowance_exhausted` (`spend_caller_spent` or `spend_share_spent`, with `model_spend` as `error.problem["params"]["allowance"]`, when the hour's or day's model spend for new questions is used) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`). The error classes gain no attribute for them.
 
 #### Changes for users of the unreleased `v2` branch
 

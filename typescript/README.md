@@ -445,7 +445,7 @@ Branch on the class, or on `error.code` for one case. The bracket's text may cha
 | `AuthenticationError`     | The key is malformed, unknown, revoked, or expired, or the credentials file is broken                          |
 | `PermissionDeniedError`   | The key lacks a scope, or did not make the card or share                                                       |
 | `RateLimitError`          | Too many requests. `retryAfterMs` says how long to wait                                                        |
-| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent (`allowance_exhausted`). `retryAfterMs` names the reset |
+| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent, or the hour's or day's model spend for new questions (`allowance_exhausted`). `retryAfterMs` names the reset |
 | `DfoTimeoutError`         | A `timeout` passed (`deadline_exceeded`)                                                                       |
 | `NetworkError`            | The connection failed                                                                                          |
 | `ServerError`             | The server failed or a download did not verify. A retryable failure is retried before you see it               |

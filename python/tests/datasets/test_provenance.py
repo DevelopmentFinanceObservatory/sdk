@@ -58,6 +58,9 @@ def _named(value: object, schema: dict[str, Any] = _SCHEMA) -> object:
         schema = _SCHEMA["$defs"][ref.removeprefix("#/$defs/")]
     if isinstance(value, dict) and "properties" in schema:
         properties = schema["properties"]
+        if "licence_url" in properties:
+            # The client names two more members of a source than the schema does.
+            properties = properties | {"publisher": {}, "attribution": {}}
         return {
             key: _named(item, properties[key])
             for key, item in value.items()
@@ -91,7 +94,7 @@ def test_a_key_the_format_does_not_name_is_ignored() -> None:
     record["release"] = "2026-11"
     record["members"][0]["release"] = {"name": "2026-11"}
     record["citation"]["doi"] = "10.1787/x"
-    record["citation"]["sources"][0]["publisher"] = "OECD"
+    record["citation"]["sources"][0]["edition"] = "2026"
     record["members"][1]["citation"]["doi"] = "10.1787/x"
     record["missing"][1]["source"] = "OECD"
     record["warnings"] = [

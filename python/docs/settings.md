@@ -15,10 +15,12 @@ The client arguments go to `dfo.Client`, `dfo.AsyncClient`, and `dfo.configure`,
 | Call timeout     | `timeout=` on the client, and on each call | `DFO_TIMEOUT`, in seconds | None, so `search` waits 60 s and every other call as long as the server takes    |
 | Attempt timeout  | `attempt_timeout=`                         | none                      | 30 s                                                                             |
 | Retries          | `max_retries=`                             | `DFO_MAX_RETRIES`         | 2                                                                                |
+| Cache            | `cache=`                                   | none                      | True                                                                             |
+| Cache directory  | none                                       | `DFO_CACHE_DIR`, then `BBLOCKS_CACHE_DIR` | The platform's cache directory                                   |
 | Offline          | none                                       | `DFO_OFFLINE=1`           | Off                                                                              |
 | Search status    | none                                       | `DFO_PROGRESS=0`          | One line in a notebook while Search runs, and nothing anywhere else              |
 
-The client reads `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE_URL`, `DFO_TIMEOUT`, and `DFO_MAX_RETRIES` when it is built, and `DFO_OFFLINE` and `DFO_PROGRESS` on each call. A client reads a variable only for an argument left out, so `dfo.Client(timeout=60)` leaves `DFO_TIMEOUT` unread, and an invalid value in a variable it reads raises when it is built. `dfo.configure` builds a client at once, and the client behind `dfo.search` and `dfo.fetch` is built at the first call, so `import dfo` reads no variable. `with_options` reads none.
+The client reads `DFO_API_KEY`, `DFO_CREDENTIALS_FILE`, `DFO_PROFILE`, `DFO_BASE_URL`, `DFO_TIMEOUT`, `DFO_MAX_RETRIES`, and the cache directory when it is built, and `DFO_OFFLINE` and `DFO_PROGRESS` on each call. A client reads a variable only for an argument left out, so `dfo.Client(timeout=60)` leaves `DFO_TIMEOUT` unread, and an invalid value in a variable it reads raises when it is built. `dfo.configure` builds a client at once, and the client behind `dfo.search` and `dfo.fetch` is built at the first call, so `import dfo` reads no variable. `with_options` reads none.
 
 ## Base URL
 
@@ -46,7 +48,8 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | `layout="long"`                                                                                                | Drop the option. A table has one layout, with names in `_label` columns.                                                                                                              |
 | `progress=`, or the progress bar of a build | Pass a function as `on_progress=`. The client draws no bar. [Report the progress](long-builds.md#report-the-progress) shows how. |
 | `data.freshness` | Read `data.stale` after a fetch with `latest="stored"`. |
-| `cache_dir`, `cache`, `DFO_CACHE_DIR`, `BBLOCKS_CACHE_DIR`, `data.from_cache` or `dfo cache clear` | Save what you want to keep with `data.save(path)` and read it with `dfo.load(path)`. The client stores no downloads, and warns once when either variable is set. Delete the old cache directory, such as `~/.cache/dfo`, by hand. |
+| `cache_dir` | Set `DFO_CACHE_DIR`. `cache=False` turns the cache off. |
+| `data.from_cache`, or an offline fetch of a spec | Fetch `data.ref`. The cache holds exact versions, and serves no other fetch. [The cache](#the-cache) has the rules. Entries 0.11 wrote are not read, and `dfo cache clear` removes them. |
 | `dfo.analysis.rank(...)` and the other operations as calls that return a Dataset, or `client.analysis`         | Pass the call to fetch, as in `dfo.fetch(dfo.analysis.rank(...))`, with `strict` and `timeout` on `dfo.fetch`. [Compute a figure](compute.md) lists the operations.                   |
 | `dfo.analysis.recipe(start)` or `Recipe.tree()`                                                                | Start from the dataset, as in `dfo.analysis.filter(dataset, ...).rank(...)`. `recipe.derive()` gives the request the client sends.                                                    |
 | `by` on `rank` or `growth`                                                                                     | Sum first, as in `dfo.analysis.aggregate(data, by="provider").rank()`. Both read the lines their input has.                                                                           |
@@ -136,15 +139,34 @@ The file lives at the first of:
 - on Linux and macOS, `$XDG_CONFIG_HOME/dfo/credentials.toml`, else `~/.config/dfo/credentials.toml`
 - on Windows, `%APPDATA%\dfo\credentials.toml`, else `<home>\AppData\Roaming\dfo\credentials.toml`. Windows ignores `XDG_CONFIG_HOME`.
 
+## The cache
+
+A stored version never changes, so the client keeps each version it fetches on disk: its facts and its Parquet file. A later fetch of the same version reads the file from there.
+
+- Online, `dfo.fetch(ref)` asks DFO for the version's facts, one small request, and downloads nothing. When DFO has withdrawn or replaced the version, the fetch raises `VersionUnavailableError` and removes the copy.
+- With no connection, or when DFO does not answer, `dfo.fetch(ref)` reads the copy. It tries to reach DFO once, for at most 5 seconds, and then reads the copies of the whole ref. It also reads the copy of a version that expired at DFO.
+- A search, a dataset id, a recipe, a share and `latest=` always ask DFO, and raise when they cannot. The version they fetch is kept, so `dfo.fetch(data.ref)` reads it later.
+
+The cache sits in `$DFO_CACHE_DIR`, else `$BBLOCKS_CACHE_DIR`, else `~/.cache/dfo` on Linux (or `$XDG_CACHE_HOME/dfo`), `~/Library/Caches/dfo` on macOS, and `%LOCALAPPDATA%\dfo\Cache` on Windows. It is readable by your user alone, holds no key, and keeps the copies of each base URL apart. It keeps up to 2 GiB and removes the least recently used first. A copy that fails its checksum is downloaded again, and a disk that is full or read-only leaves the fetch to download.
+
+A copy kept while a source's licence allowed it stays usable if the licence later changes, as a saved file does.
+
+```bash
+dfo cache status
+dfo cache clear
+```
+
+`dfo.Client(cache=False)` and `dfo.configure(cache=False)` read and write no copies.
+
 ## Work offline
 
-`DFO_OFFLINE=1` refuses every request. A call that needs the API raises `NetworkError` with the code `offline` before anything is sent, so a test or a job that must not touch the network fails at the call at fault. The client reads the variable on each call.
+`DFO_OFFLINE=1` refuses every request. `dfo.fetch(ref)` reads the versions in the cache. Any other call that needs the API raises `NetworkError` with the code `offline` before anything is sent, and the message says what works in its place. The client reads the variable on each call.
 
-`dfo.load`, `DatasetRef.from_json`, `Answer.from_json` and `Provenance.from_json` send no request, so save a dataset while you have the network and load it without:
+To run a notebook again offline, keep the ref of what it fetched, as `data.ref.to_json()` or in a saved file, and fetch the ref. `dfo.load`, `DatasetRef.from_json`, `Answer.from_json` and `Provenance.from_json` send no request:
 
 ```text
 True
-DFO_OFFLINE=1 is set, and POST https://developmentfinance.org/v2/search/resolve needs the network [offline]
+DFO_OFFLINE=1 is set, and POST https://developmentfinance.org/v2/search/resolve needs the network. Offline, use dfo.fetch(data.ref) of data fetched before, or dfo.load(path) of a saved file [offline]
 ```
 
 ```python
@@ -158,7 +180,8 @@ data.save("kenya.parquet")
 
 os.environ["DFO_OFFLINE"] = "1"
 try:
-    print(dfo.load("kenya.parquet").ref == data.ref)
+    saved = dfo.load("kenya.parquet")
+    print(dfo.fetch(saved.ref).ref == data.ref)
     dfo.search("GDP of Nigeria")
 except NetworkError as error:
     print(error)

@@ -119,6 +119,7 @@ def configure(
     max_retries: MaxRetriesArgument = FROM_ENVIRONMENT,
     headers: Mapping[str, str] | None = None,
     header_provider: HeaderProvider | None = None,
+    cache: bool = True,
 ) -> None:
     """Replace the client `dfo.search` and `dfo.fetch` use.
 
@@ -126,6 +127,7 @@ def configure(
     no `timeout` of its own, and `attempt_timeout` each request attempt.
     `timeout` and `max_retries` left out read `DFO_TIMEOUT` and
     `DFO_MAX_RETRIES`, and `timeout=None` leaves each call its own default.
+    `cache=False` keeps no versions on disk.
     Answers already returned by `dfo.search` use the new client for their next
     request.
 
@@ -150,6 +152,7 @@ def configure(
         max_retries=max_retries,
         headers=headers,
         header_provider=header_provider,
+        cache=cache,
     )
     with _lock:
         _install(client)

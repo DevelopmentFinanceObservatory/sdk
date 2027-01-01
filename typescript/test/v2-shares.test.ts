@@ -1061,7 +1061,30 @@ for (const [opening, names, name] of cited)
       `${name} (${member.contentVersion}). ` +
         `Development Finance Observatory. World Bank. ${citation.url}`,
     );
+    assert.deepEqual(
+      citation.sources.map(({ ref, label }) => [ref, label]),
+      [["", "World Bank"]],
+    );
   });
+
+test("a citation is the one the facts state", async () => {
+  const server = new PageServer();
+  const text = "World Bank WDI (2026), via the Development Finance Observatory";
+  const attribution = "World Bank, World Development Indicators.";
+  server.versions.set(memberPath, () =>
+    Response.json(
+      versionFacts(member.spec.spec_id, member.contentVersion, {
+        cite_text: text,
+        citation: [{ source: "World Bank", ref: "dc/WDI", attribution }],
+      }),
+    ),
+  );
+  const citation = await server.client().cite(stored);
+  assert.equal(citation.text, text);
+  assert.deepEqual(citation.sources, [
+    { ref: "dc/WDI", label: "World Bank", licence: null, licenceUrl: null, url: null, attribution },
+  ]);
+});
 
 const calls: [
   string,

@@ -23,10 +23,11 @@ Main calls:
 - `dfo.share(cards, *, latest, replace=None) -> Share` publishes cards at a public URL (`share.url`, `share.embed_url`, `share.data_urls`) anyone with the link can open, and needs an API key. The key that made a share changes it: `replace=`, `dfo.snapshot(share)` and `dfo.unshare(share)`. `dfo.history(share)` lists what each slot served, and `dfo.fetch(share, slot=1, as_of=date)` returns what a slot showed then
 - `dfo.lookup.resolve(*names) -> list[Match]` (`status` is `found` with `node`, `ambiguous` with `choices`, or `not_held`); a found match, a `Node` or a `NodeMember` goes into `entities=` and `analysis.filter(keep=)`. `dfo.lookup.node(id) -> Node`. `dfo.lookup.members(id, *, relation="includes", as_of=None, projection=None) -> Members` (`items`, `count`, `gaps`): the members of a group, or the codes of a code list with `relation="code"`
 - `dfo.lookup.error_code(code) -> Code` (`definition`). `dfo.lookup.stat_vars(*, origin=None, source=None, dataset=None) -> StatVars`: every StatVar Search serves, one row per StatVar (`stat_var`, `name`, list columns `origins`, `datasets`, `sources`), with `to_pandas()`, `to_polars()`, `to_arrow()`, `len()`, `complete`, `gaps`, `total`, `built_from`; `origin` is `dfo`, `data_commons` or `un`; an unknown source or dataset raises `NotFoundError` (`node_not_held`); filtered locally. `client.lookup` on a client
-- `dfo.Client(*, api_key=None, base_url=None, timeout=None, attempt_timeout=30.0, max_retries=2, headers=None, header_provider=None)`, a context manager with `search`, `fetch` and `lookup`; `timeout` bounds each whole call that passes none, `attempt_timeout` one request attempt; `client.with_options(timeout=, attempt_timeout=, max_retries=)` returns a copy that shares its connections. `client.request(method, path, params=, json=)` sends any `/v2` request. `dfo.AsyncClient` mirrors it, and `dfo.configure(...)` replaces the default client
+- `dfo.Client(*, api_key=None, base_url=None, timeout=None, attempt_timeout=30.0, max_retries=2, headers=None, header_provider=None, cache=True)`, a context manager with `search`, `fetch` and `lookup`; `timeout` bounds each whole call that passes none, `attempt_timeout` one request attempt; `client.with_options(timeout=, attempt_timeout=, max_retries=)` returns a copy that shares its connections. `client.request(method, path, params=, json=)` sends any `/v2` request. `dfo.AsyncClient` mirrors it, and `dfo.configure(...)` replaces the default client
 - Modules: `dfo.analysis`, `dfo.cards`, `dfo.errors` (errors and warnings), `dfo.types` (parts, candidates, gaps, members, lookup results, `LatestYear`, `Card`, `Share`, `Served`), `dfo.lookup`, `dfo.auth`
-- CLI: `dfo auth login [--with-token]`, `dfo auth status`
-- Environment: `DFO_BASE_URL`, `DFO_API_KEY`, `DFO_PROFILE`, `DFO_CREDENTIALS_FILE`, `DFO_TIMEOUT`, `DFO_MAX_RETRIES`, `DFO_OFFLINE=1`, `DFO_PROGRESS=0`
+- Cache: each version fetched is kept on disk. `dfo.fetch(ref)` reads it with no download, and with no connection. A search, a dataset id and `latest=` always ask DFO. `cache=False` turns it off
+- CLI: `dfo auth login [--with-token]`, `dfo auth status`, `dfo cache status`, `dfo cache clear`
+- Environment: `DFO_BASE_URL`, `DFO_API_KEY`, `DFO_PROFILE`, `DFO_CREDENTIALS_FILE`, `DFO_TIMEOUT`, `DFO_MAX_RETRIES`, `DFO_CACHE_DIR`, `DFO_OFFLINE=1`, `DFO_PROGRESS=0`
 
 ## Docs
 
@@ -39,7 +40,7 @@ Main calls:
 - [Cards and shares](docs/shares.md): cards, public shares, replace, snapshot, unshare, history, `as_of`
 - [Errors](docs/errors.md): every error class and code, and warnings
 - [Keys and credentials](docs/keys.md): key lookup order, `dfo auth login`, the credentials file
-- [Settings](docs/settings.md): every option and environment variable, its default and precedence, and working offline
+- [Settings](docs/settings.md): every option and environment variable, its default and precedence, the cache, and working offline
 
 ## Optional
 

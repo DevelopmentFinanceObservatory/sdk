@@ -18,7 +18,7 @@ Both packages group their modules into the same seven layers. A module imports a
 | client           | `dfo/_client/`    | `src/client.ts`  | the client, the module functions and the CLI                                                          |
 | search           | `dfo/_search/`    | `src/search/`    | Search, answers, choices, answer text, and graph and code lookups                                     |
 | datasets         | `dfo/_datasets/`  | `src/datasets/`  | fetch, ref resolution, edits, datasets, Parquet and Arrow, bundles, cards and shares                  |
-| http             | `dfo/_http/`      | `src/http/`      | the transport and its hooks                                                                           |
+| http             | `dfo/_http/`      | `src/http/`      | the transport, its hooks, and the versions Python keeps on disk                                          |
 | config           | `dfo/_config/`    | `src/config/`    | the API key, the credentials file, paths and the environment                                          |
 | core             | `dfo/_core/`      | `src/core/`      | errors and warnings, refusal mapping, the public data classes, wire parsing and the DatasetRef format |
 | generated        | `dfo/_generated/` | `src/generated/` | literals and types the generators write from the contract                                             |
