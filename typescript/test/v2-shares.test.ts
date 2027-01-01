@@ -270,7 +270,8 @@ class PageServer {
 
   /** A card as an expanded page shows it: an unpublished one is its id alone. */
   #drawn(id: string, page: string): unknown {
-    if (this.bodies.get(id)!.published === false || this.oversized.has(id)) return id;
+    if (this.oversized.has(id) || this.withdrawn.has(id)) return id;
+    if (this.bodies.get(id)!.published === false) return id;
     const drawn = this.fixed.has(page) ? {} : { since };
     return { ...this.#plain(id), drawn_on: { version: latest, ...drawn } };
   }
@@ -925,6 +926,19 @@ test("a share fetch reads the exact drawn v2 version", async () => {
   assert.deepEqual(server.calls, ["GET expand", "GET version"]);
 });
 
+for (const live of [false, true])
+  test(`a fetch of a ${live ? "live page" : "snapshot"} whose card was withdrawn says so`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const page = await client.share(await client.cards.line(stored), { latest: live });
+    for (const item of server.bodies.get(page.id)!.items!) server.withdrawn.add(item);
+    server.calls = [];
+    const refusal = await failure(client.fetch(page));
+    assert(refusal instanceof NotFoundError);
+    assert.equal(refusal.code, "component_withdrawn");
+    assert.deepEqual(server.calls, ["GET expand", "GET card"]);
+  });
+
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 
@@ -1036,7 +1050,7 @@ for (const [opening, names, name] of cited)
       [...server.bodies.values()].map(({ kind, source, published }) => [kind, source, published]),
       [["citation", { dataset: member.spec.spec_id, version: member.contentVersion }, undefined]],
     );
-    assert.equal(citation.url, `${site}${memberPath}`);
+    assert.equal(citation.url, `${site}/v/${member.contentVersion}`);
     assert.equal(
       citation.text,
       `${name} (${member.contentVersion}). ` +

@@ -300,7 +300,9 @@ class PageServer:
 
     def _drawn(self, name: str, *, fixed: bool) -> object:
         """A card as an expanded page shows it: an unpublished one is its id alone."""
-        if self.bodies[name].get("published") is False or name in self.oversized:
+        if name in self.oversized | self.withdrawn:
+            return name
+        if self.bodies[name].get("published") is False:
             return name
         drawn = {"version": LATEST} if fixed else {"version": LATEST, "since": SINCE}
         return {**self._plain(name), "drawn_on": drawn}
@@ -1060,6 +1062,19 @@ async def test_a_default_share_fetch_reads_the_exact_drawn_v2_version() -> None:
             await api.fetch(page)
         assert refused.value.code == "version_withdrawn"
         assert server.calls == ["GET expand", "GET version"]
+
+
+@pytest.mark.parametrize("latest", [False, True])
+async def test_a_fetch_of_a_page_whose_card_was_withdrawn_says_so(latest: bool) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        page = await api.share(await api.cards.line(dataset()), latest=latest)
+        server.withdrawn.update(server.bodies[page.id]["items"])
+        server.calls.clear()
+        with pytest.raises(NotFoundError) as refused:
+            await api.fetch(page)
+    assert refused.value.code == "component_withdrawn"
+    assert server.calls == ["GET expand", "GET card"]
 
 
 async def test_file_url_links_the_file_a_refs_member_names() -> None:

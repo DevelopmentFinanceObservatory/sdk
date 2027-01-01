@@ -1022,10 +1022,14 @@ export async function shownFrameV2(
   const drawn = itemFrames(page).find(
     (row) => row.slot === number && (asked === null || row.firstServed <= asked.moment),
   );
-  if (drawn === undefined || drawn.specId === null || drawn.contentVersion === null)
+  if (drawn === undefined || drawn.specId === null || drawn.contentVersion === null) {
+    const hidden = slotItems[number - 1];
+    // The page shows an item it cannot draw as its id. The item's own read says why.
+    if (typeof hidden === "string") await get(transport, hidden, { deadline });
     throw clientError("invalid_argument", {
       detail: "The selected slot has no drawn version at that date.",
     });
+  }
   const item = component(slotItems[number - 1]);
   const drawing =
     asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
@@ -1063,6 +1067,8 @@ export async function citeVersion(
   const facts = (await transport.request({ url, deadline })).body;
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
+  if (typeof facts.cite_as !== "string")
+    return invalid("The citation's facts state no link to cite the version by.");
   // A version built before datasets had a title states its sentence alone.
   const stated = facts.title || facts.sentence;
   const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
@@ -1073,7 +1079,7 @@ export async function citeVersion(
     )
     .join("; ");
   return Object.freeze({
-    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
-    url,
+    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${facts.cite_as}`,
+    url: facts.cite_as,
   });
 }

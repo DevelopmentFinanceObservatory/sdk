@@ -579,7 +579,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents(
         private = await api.keep(data)
         citation = await api.cite(data)
     assert private.id == CARD
-    assert citation.url == f"https://developmentfinance.org{path}"
+    assert citation.url == f"https://developmentfinance.org/v/{version.content_version}"
     assert citation.text == (
         f"{name} ({version.content_version}). "
         f"Development Finance Observatory. World Bank. {citation.url}"

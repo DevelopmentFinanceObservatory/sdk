@@ -35,6 +35,7 @@ from dfo._core.refs import Member
 from dfo._core.types import (
     CONTENT_VERSION,
     DIGEST,
+    SPEC_ID,
     Citation,
     CitationSource,
     FormatError,
@@ -812,7 +813,7 @@ def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
     dfo = object_at(package["dfo"], "/dfo")
     if "spec" not in dfo:
         return None
-    spec = load_definition(dfo["spec"], "/dfo/spec")
+    spec = _named_spec(dfo["spec"])
     content_version = dfo.get("content_version")
     if not isinstance(content_version, str) or not matches(
         CONTENT_VERSION, content_version
@@ -821,6 +822,18 @@ def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
             "format_invalid", "/dfo/content_version", "not a content version"
         )
     return spec, content_version
+
+
+def _named_spec(value: object) -> Spec:
+    """The spec of a bundle, which a `/v2` bundle names by its id alone and a version 1
+    bundle states with its definition."""
+    stated = object_at(value, "/dfo/spec")
+    if "identity" in stated or "schema_version" in stated:
+        return load_definition(stated, "/dfo/spec")
+    spec_id = stated.get("spec_id")
+    if not isinstance(spec_id, str) or not matches(SPEC_ID, spec_id):
+        raise FormatError("format_invalid", "/dfo/spec/spec_id", "not a spec id")
+    return Spec(spec_id, {})
 
 
 def _bundle_dataset(
@@ -845,6 +858,7 @@ def _bundle_dataset(
                 citation=citation,
                 digest=digest,
                 rendering=Rendering(str(data.get("format", "csv")), True),
+                _v2=not definition.definition,
             ),
         )
     return Dataset(

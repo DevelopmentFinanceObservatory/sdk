@@ -29,6 +29,8 @@ from tests._data import DATA
 # long Parquet file at layout 3, whose columns the bundles type like.
 CSV_BUNDLE = DATA / "bundle-csv.zip"
 XLSX_BUNDLE = DATA / "bundle-xlsx.zip"
+# A bundle as `/v2` writes it, which names its spec by id alone.
+V2_BUNDLE = DATA / "bundle-v2.zip"
 PARQUET = DATA / "bundle-bare.parquet"
 
 
@@ -136,6 +138,32 @@ def test_a_zip_bundle_names_its_exact_version() -> None:
     assert member.rendering == Rendering("csv", True)
     assert data.ref is not None
     assert DatasetRef.from_json(data.ref.to_json()) == data.ref
+
+
+def test_a_v2_bundle_opens_and_saves_with_its_exact_version(tmp_path: Path) -> None:
+    with zipfile.ZipFile(V2_BUNDLE) as archive:
+        request = json.loads(archive.read("request.json"))
+    dataset = load(V2_BUNDLE)
+    dataset.save(tmp_path / "saved.parquet")
+    for data in (dataset, load(tmp_path / "saved.parquet")):
+        (member,) = data.members
+        assert request["href"] == f"/v2/datasets/{member.spec.spec_id}/versions"
+        assert request["body"] == {"rebuild": member.content_version}
+        assert data.ref is not None
+        assert DatasetRef.from_json(data.ref.to_json()) == data.ref
+        assert data.to_arrow()["recipient_label"].to_pylist() == ["Kenya", "Kenya"]
+
+
+@pytest.mark.parametrize("spec", [{}, {"spec_id": "spec_1"}])
+def test_a_bundle_whose_spec_has_no_id_is_refused(
+    tmp_path: Path, spec: dict[str, Any]
+) -> None:
+    folder, _ = edited(
+        tmp_path, package_edit(lambda package: package["dfo"].update(spec=spec))
+    )
+    with pytest.raises(FormatError) as refused:
+        load(folder)
+    assert refused.value.pointer == "/dfo/spec/spec_id"
 
 
 def test_a_bundle_carries_its_sources_and_licence() -> None:

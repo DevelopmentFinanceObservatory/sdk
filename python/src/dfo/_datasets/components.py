@@ -1118,6 +1118,10 @@ async def shown_frame_v2(
         None,
     )
     if selected is None or selected.spec_id is None or selected.content_version is None:
+        hidden = items[number - 1]
+        if isinstance(hidden, str):
+            # The page shows an item it cannot draw as its id. The item's own read says why.
+            await _get(transport, hidden, deadline=deadline)
         raise client_error(
             INVALID_ARGUMENT, "The selected slot has no drawn version at that date"
         )
@@ -1170,7 +1174,7 @@ async def cite_version(
     facts = require_members(
         response_json(await transport.request("GET", url, deadline=deadline)),
         "VersionFacts",
-        (("id", "string"),),
+        (("id", "string"), ("cite_as", "string")),
     )
     if facts["id"] != source["version"]:
         raise client_error(
@@ -1185,6 +1189,6 @@ async def cite_version(
         if isinstance(source, Mapping) and isinstance(source.get("source"), str)
     )
     return ComponentCitation(
-        f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{url}",
-        url,
+        f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{facts['cite_as']}",
+        facts["cite_as"],
     )
