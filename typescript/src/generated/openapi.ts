@@ -9,10 +9,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /**
-     * Service document
-     * @description Any view= answers 400 request_invalid naming the parameter.
-     */
+    /** Service document */
     get: operations["getService"];
     put?: never;
     post?: never;
@@ -70,7 +67,7 @@ export interface paths {
     put?: never;
     /**
      * Store a definition, apply an edit, or derive
-     * @description An edit whose set shape has another measure than the base's answers 422 edit_changes_shape at /set/shape. An edit of a base stored without a family, as a restore may store one, whose edited definition the taxonomy has families for answers 422 edit_changes_shape at /base, naming the families, since an edit sets no family; post the edited definition with one. A definition of a measure observed at places that names no role holds every place its data covers, and a derive over it has the column place. Where the full list of places is too large or cannot be read, its version holds the countries with data alone and says so in a coverage_below_scope warning. A definition of a flow that names its provider or its recipient and says nothing of the other holds the rows of every one, published group totals such as DAC countries among them, unless it names a variable and states party_totals left_out. A derive reads those rows without the group totals, as from a definition that opens the party with party_totals left_out, and no step can name the party. That holds where the definition opens the other party with party_totals kept too, since party_totals speaks of the parties in open_roles alone. A step that does answers 422 derive_step_invalid, with a next that stores the input with the party opened, unless its definition names a variable, which opens no party. open_roles takes provider and recipient. Any other role there, place included, a misspelt role in roles, and a null provenance facet answer 422 requested_option_unavailable at the member, since no version of the definition could build; leave place out, and give a code column, such as crsPurpose, a line for each code by an aggregate step over the dataset, or by binding it to a set of codes. A derive over a stored definition with either answers the same at the input. A graph's name for a side of a measured flow, such as creditor, answers 422 requested_option_unavailable at the role too; name provider or recipient. A derive step its input's lines rule out answers 422 derive_step_invalid at its member, with the reason as cause. A rank's period is one year (latest, the default, {"latest":-2} or 2020), {"last":3}, a span such as {"from":2015,"to":"latest"}, whose two bounds are both stated, or all. Over several years it ranks each line by one value, which operation makes of them, sum by default, mean, max or min. operation goes with a period of several years alone, and beside a period of one year, which latest is and a rank with no period reads, it answers 400 request_invalid at operation. With per_period true it ranks each of the years apart and takes no operation. Its limit is 1 to 1000 or all, and 10 by default. Its values are the amounts, and with output position, which takes per_period true and limit all, each line's position in its year. A rank with those two and no output answers 400 request_invalid at limit. partition_by names the columns to rank within, one or a list, and leaves out a key column of the input to rank. An aggregate gives one row for each year, and with period all one row for all years, a sum or a mean labelled with the years it covers and a max or a min with the year it comes from. Its by may then be an empty list, for one figure. An aggregate whose input is a definition may name in by, plain or at a level, a code column the definition leaves out, when every variable of its datasets has a code in that column and the codes do not overlap, as crsPurpose does. It may name a column bound to one code too, whose lines are then that code and the codes below it. A level above a bound code answers 422 rollup_not_summable, unless the definition binds the code at that level as well. Its lines add up to the total without the column, and a code nobody listed has a line of its own. Any other step that names such a column answers 422 derive_step_invalid, with the edit in its detail; it reads that aggregate instead. A line for a code is what was reported under that code alone, so 112 leaves out what stands under 11220. The latest year of the steps over such an aggregate is counted over its totals, without the column, since a code with no figure in a year has no amount, and so is that of the steps over a stored calculation that holds the aggregate. The steps over any other stored calculation, such as a filter or a rank, count their latest year over its own rows, so it can be another year than the same steps give in one derive. A quotient, share, difference or sum of two amounts of money needs one currency, the same prices, one base year and one deflator on both sides, and its build answers 422 derive_step_invalid with cause cross_frame_unit_mismatch where they differ or are not known, unless both sides are the same series in the same unit, or series that one publisher keeps in one currency at one base year, such as exports and GDP in the World Development Indicators. Amounts in local currency also need one place on both sides, so pair them by place, and no step puts those of several places into one figure or ranks them together, which answers cause unit_heterogeneous. A stored calculation is served as it was built, and these rules and the prices in unit_label apply from its next build. A definition with several statistical variables is read as their sum by every step but a filter, and one whose variables are of two measures, such as gross and net, answers 422 derive_step_invalid at the build, naming both. A filter on value keeps them apart, so a step over it that takes one variable refuses it. A step reads one code of a column whose codes overlap, such as dac2aAidType, from each dataset. A rank or an aggregate that makes one value of several years is served whatever the share of years its members have, and the version's date_coverage_partial warning states how many years it asks for and names the members with fewer. To aggregate some of the years, add a filter step on period before it. An aggregate that adds rows together and has a value in under half of the combinations of its members, and of its years where it keeps them apart, answers 422 derive_step_invalid with cause coverage_insufficient. Codes are not counted, since a member with nothing under a code is no gap. An aggregate adds rows together unless its input has one member of each column its by leaves out, and one year where it keeps no years. With allow_sparse true it is served at any share. An aggregate whose operation is sum takes leave_out, a list of up to 8 entries, each a column of its input and up to 100 values, and adds up without the members they name. A member goes with every member the data place inside it, so a party goes with its bodies, a code with the codes below it, and a group with its members as each version is built. The definition keeps the names, and a rebuild leaves out what its version did. A column the input lacks answers 422 derive_step_invalid at leave_out, and so does a code whose id the column's code list lacks, with cause left_out_member_absent. A build answers it with cause left_out_member_absent where a name has no row of its own in what the step adds up, left_out_group_without_members where it is a group whose members are not known, left_out_member_held where a row that stays may include its amounts, and stat_var_unresolved where no row is left. A rank is served at any share with or without allow_sparse. A combinations_missing warning states how many of the combinations have a value where such an aggregate, or a rank with per_period true, has under half. A filter compares period with a year, latest or {"latest":-4}, counted from the one latest period of the derive, which resolved_periods states. Members of a step that contradict one another answer 400 request_invalid at the member. The output of a growth, and of a rank or an aggregate that makes one value of several years, has one value a line for all of them, through any filter. A rank over it takes only period latest; any other answers 422 derive_step_invalid with cause derived_input_unusable at the rank's period, and a growth over it answers it at the growth's input. Positions are no amounts, so a rank, a share, a relative growth, or an aggregate or compare whose operation is sum over them answers 422 derive_step_invalid with cause derived_input_ordinal at the side that has them, and a growth by difference is allowed. The by of a share, compare or join is the columns it matches its two sides on, at most 8, stated as a column, a list of columns both sides call by the same name, or a map from each column of input to the column of of with the same members, such as {"recipient":"place"}. The rows name each column as input does, and every step also matches on period, which by does not name. A by that repeats a column of either side or names period answers 400 request_invalid at by. A column a side lacks answers 422 derive_step_invalid at by, with cause share_of_key_unknown for a share, whose of answers it at of unless by is a map, and role_ambiguous for a compare or a join. A compare matches every key column of both sides. It needs no by where both have the same key columns, and a by that says the same is stored as none; one that leaves a key column out answers 422 derive_step_invalid with cause role_ambiguous. Members of one side with no match on the other are left out of the rows, and the version's members_left_out warning of kind unmatched names and counts them. Members both sides have, in no common period, are left out too, under kind period_unmatched, and members a quotient would divide by zero in every period under kind zero_denominator. Whatever else a step leaves out unasked the same warning names, under the kinds of x-warning-codes, such as single periods one side lacks, members of a growth with no value in its first or last year or no change to state, and members of a rank with no value in its period. A period that runs backwards once the latest period is known fails the build with derive_step_invalid and cause period_ends_before_it_starts. A share by columns has a match, which the stored step states. keyed divides each line by the line of the total, the input or step of names, with the same members of those columns, and pooled divides every line by the sum of the total's lines. A total that sums places of several levels, such as countries beside regions, fails the build with derive_step_invalid and cause place_levels_mixed; a filter step on place that keeps members of one level settles it. Places of a level the graph does not state count as mixed. A step whose figures surely count the same amounts twice fails the build with derive_step_invalid too. The cause is series_counted_twice where it adds two series of which one includes some of the other, such as total and long-term debt; stock_added_over_years where it adds the years of an amount of money at one date, such as a debt; and share_part_outside where it divides a part by a total that has none of it, or that lies inside it. pointer names the step, and params the inputs and the series. Where it is not certain, the version is stored with an amounts_overlap warning, and so is a rebuild that gives a stored version again. A share by a map is keyed, and match pooled beside one answers 400 request_invalid at match. A share by a column or a list posted with no match is keyed where each column is a key column of the total. It is pooled where every column of the total is a column of the share's input outside by, or where the total is a single line and the input has one member of each column of by. Any other total leaves two readings, such as a total with some of the columns, one member of a column or the same column under another name, and answers 422 derive_step_invalid with cause share_of_key_unknown at the share's of until the share states its match. A share posted with match keyed over a total that lacks the column answers the same. A share whose total has the amounts of its input, as the same input or a sum of it that keeps the columns of by, divides each amount by itself. Unless it states match pooled, it answers 422 derive_step_invalid with cause share_of_itself at of, with a next that sends match pooled for the share of the total. A compare of an amount with itself answers 400 request_invalid at of. A fixed input whose version is withdrawn answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, at the input's version, /derive/inputs/{name}/version or /inputs/{name}/version.
+     * @description An edit whose set shape has another measure than the base's answers 422 edit_changes_shape at /set/shape. An edit of a base stored without a family, as a restore may store one, whose edited definition the taxonomy has families for answers 422 edit_changes_shape at /base, naming the families, since an edit sets no family; post the edited definition with one. A definition of a measure observed at places that names no role holds every place its data covers, and a derive over it has the column place. Where the full list of places is too large or cannot be read, its version holds the countries with data alone and says so in a coverage_below_scope warning. A definition of a flow that names its provider or its recipient and says nothing of the other holds the rows of every one, published group totals such as DAC countries among them, unless it names a variable and states party_totals left_out. A derive reads those rows without the group totals, as from a definition that opens the party with party_totals left_out, and no step can name the party. That holds where the definition opens the other party with party_totals kept too, since party_totals speaks of the parties in open_roles alone. A step that does answers 422 derive_step_invalid, with a next that stores the input with the party opened, unless its definition names a variable, which opens no party. open_roles takes provider and recipient. Any other role there, place included, a misspelt role in roles, and a null provenance facet answer 422 requested_option_unavailable at the member, since no version of the definition could build; leave place out, and give a code column, such as crsPurpose, a line for each code by an aggregate step over the dataset, or by binding it to a set of codes. A derive over a stored definition with either answers the same at the input. A graph's name for a side of a measured flow, such as creditor, answers 422 requested_option_unavailable at the role too; name provider or recipient. A derive step its input's lines rule out answers 422 derive_step_invalid at its member, with the reason as cause. A rank's period is one year (latest, the default, {"latest":-2} or 2020), {"last":3}, a span such as {"from":2015,"to":"latest"}, whose two bounds are both stated, or all. Over several years it ranks each line by one value, which operation makes of them, sum by default, mean, max or min. operation goes with a period of several years alone, and beside a period of one year, which latest is and a rank with no period reads, it answers 400 request_invalid at operation. With per_period true it ranks each of the years apart and takes no operation. Its limit is 1 to 1000 or all, and 10 by default. Its values are the amounts, and with output position, which takes per_period true and limit all, each line's position in its year. A rank with those two and no output answers 400 request_invalid at limit. partition_by names the columns to rank within, one or a list, and leaves out a key column of the input to rank. An aggregate gives one row for each year, and with period all one row for all years, a sum or a mean labelled with the years it covers and a max or a min with the year it comes from. Its by may then be an empty list, for one figure. An aggregate whose input is a definition may name in by, plain or at a level, a code column the definition leaves out, when every variable of its datasets has a code in that column and the codes do not overlap, as crsPurpose does. It may name a column bound to one code too, whose lines are then that code and the codes below it. A level above a bound code answers 422 rollup_not_summable, unless the definition binds the code at that level as well. Its lines add up to the total without the column, and a code nobody listed has a line of its own. Any other step that names such a column answers 422 derive_step_invalid, with the edit in its detail; it reads that aggregate instead. The by of an aggregate and the column of a filter with in may also be provider_party_class or recipient_party_class, the class of each party, or provider_type, recipient_type or place_type, the types of each party or place, where the input has that provider, recipient or place as a column. They hold what the files have as <role>_party_class and <role>_type, and a step may use the name from the file, such as financingProvider_party_class, which is stored as provider_party_class. A class is official, private or residual, which is unallocated amounts, and a filter that names any other answers 422 derive_step_invalid at where/in with cause filter_predicate_type_mismatch. A type is the cell of the file, such as Country, or AdministrativeArea1,Country for a place with both. A filter on a type keeps each row whose cell lists it, so Country keeps both of these. A filter that names a class or type no row has, alone or beside others, fails the build with the same cause, naming those there are. A filter leaves out the members whose class or type is not known, unless it names the type untyped, and a members_left_out warning of kind class_unknown names them. It leaves out each group total that the parties beside it may be part of too, as an aggregate by the class or type does, and a warning of kind total names them, so a sum over the filter equals the line of that aggregate. An aggregate by one gives them a line of their own, untyped. Its lines leave out each group total that the parties beside it may be part of. A rank, share, compare or join names such a column where its input has it as a key, as after an aggregate by [provider, provider_party_class]. A line for a code is what was reported under that code alone, so 112 leaves out what stands under 11220. The latest year of the steps over such an aggregate is counted over its totals, without the column, since a code with no figure in a year has no amount, and so is that of the steps over a stored calculation that holds the aggregate. The steps over any other stored calculation, such as a filter or a rank, count their latest year over its own rows, so it can be another year than the same steps give in one derive. A quotient, share, difference or sum of two amounts of money needs one currency, the same prices, one base year and one deflator on both sides, and its build answers 422 derive_step_invalid with cause cross_frame_unit_mismatch where they differ or are not known, unless both sides are the same series in the same unit, or series that one publisher keeps in one currency at one base year, such as exports and GDP in the World Development Indicators. Amounts in local currency also need one place on both sides, so pair them by place, and no step puts those of several places into one figure or ranks them together, which answers cause unit_heterogeneous. A stored calculation is served as it was built, and these rules and the prices in unit_label apply from its next build. A definition with several statistical variables is read as their sum by every step but a filter, and one whose variables are of two measures, such as gross and net, answers 422 derive_step_invalid at the build, naming both. A filter on value keeps them apart, so a step over it that takes one variable refuses it. A step reads one code of a column whose codes overlap, such as dac2aAidType, from each dataset. A rank or an aggregate that makes one value of several years is served whatever the share of years its members have, and the version's date_coverage_partial warning states how many years it asks for and names the members with fewer. To aggregate some of the years, add a filter step on period before it. An aggregate that adds rows together and has a value in under half of the combinations of its members, and of its years where it keeps them apart, answers 422 derive_step_invalid with cause coverage_insufficient. Codes are not counted, since a member with nothing under a code is no gap. An aggregate adds rows together unless its input has one member of each column its by leaves out, and one year where it keeps no years. With allow_sparse true it is served at any share. An aggregate whose operation is sum takes leave_out, a list of up to 8 entries, each a column of its input and up to 100 values, and adds up without the members they name. A member goes with every member the data place inside it, so a party goes with its bodies, a code with the codes below it, and a group with its members as each version is built. The definition keeps the names, and a rebuild leaves out what its version did. A column the input lacks answers 422 derive_step_invalid at leave_out, and so does a code whose id the column's code list lacks, with cause left_out_member_absent. A build answers it with cause left_out_member_absent where a name has no row of its own in what the step adds up, left_out_group_without_members where it is a group whose members are not known, left_out_member_held where a row that stays may include its amounts, and stat_var_unresolved where no row is left. A rank is served at any share with or without allow_sparse. A combinations_missing warning states how many of the combinations have a value where such an aggregate, or a rank with per_period true, has under half. A filter compares period with a year, latest or {"latest":-4}, counted from the one latest period of the derive, which resolved_periods states. Members of a step that contradict one another answer 400 request_invalid at the member. The output of a growth, and of a rank or an aggregate that makes one value of several years, has one value a line for all of them, through any filter. A rank over it takes only period latest; any other answers 422 derive_step_invalid with cause derived_input_unusable at the rank's period, and a growth over it answers it at the growth's input. Positions are no amounts, so a rank, a share, a relative growth, or an aggregate or compare whose operation is sum over them answers 422 derive_step_invalid with cause derived_input_ordinal at the side that has them, and a growth by difference is allowed. The by of a share, compare or join is the columns it matches its two sides on, at most 8, stated as a column, a list of columns both sides call by the same name, or a map from each column of input to the column of of with the same members, such as {"recipient":"place"}. The rows name each column as input does, and every step also matches on period, which by does not name. A by that repeats a column of either side or names period answers 400 request_invalid at by. A column a side lacks answers 422 derive_step_invalid at by, with cause share_of_key_unknown for a share, whose of answers it at of unless by is a map, and role_ambiguous for a compare or a join. A compare matches every key column of both sides. It needs no by where both have the same key columns, and a by that says the same is stored as none; one that leaves a key column out answers 422 derive_step_invalid with cause role_ambiguous. Members of one side with no match on the other are left out of the rows, and the version's members_left_out warning of kind unmatched names and counts them. Members both sides have, in no common period, are left out too, under kind period_unmatched, and members a quotient would divide by zero in every period under kind zero_denominator. Whatever else a step leaves out unasked the same warning names, under the kinds of x-warning-codes, such as single periods one side lacks, members of a growth with no value in its first or last year or no change to state, and members of a rank with no value in its period. A period that runs backwards once the latest period is known fails the build with derive_step_invalid and cause period_ends_before_it_starts. A share by columns has a match, which the stored step states. keyed divides each line by the line of the total, the input or step of names, with the same members of those columns, and pooled divides every line by the sum of the total's lines. A total that sums places of several levels, such as countries beside regions, fails the build with derive_step_invalid and cause place_levels_mixed; a filter step on place that keeps members of one level settles it. Places of a level the graph does not state count as mixed. A step whose figures surely count the same amounts twice fails the build with derive_step_invalid too. The cause is series_counted_twice where it adds two series of which one includes some of the other, such as total and long-term debt; stock_added_over_years where it adds the years of an amount of money at one date, such as a debt; and share_part_outside where it divides a part by a total that has none of it, or that lies inside it. pointer names the step, and params the inputs and the series. Where it is not certain, the version is stored with an amounts_overlap warning, and so is a rebuild that gives a stored version again. A share by a map is keyed, and match pooled beside one answers 400 request_invalid at match. A share by a column or a list posted with no match is keyed where each column is a key column of the total. It is pooled where every column of the total is a column of the share's input outside by, or where the total is a single line and the input has one member of each column of by. Any other total leaves two readings, such as a total with some of the columns, one member of a column or the same column under another name, and answers 422 derive_step_invalid with cause share_of_key_unknown at the share's of until the share states its match. A share posted with match keyed over a total that lacks the column answers the same. A share whose total has the amounts of its input, as the same input or a sum of it that keeps the columns of by, divides each amount by itself. Unless it states match pooled, it answers 422 derive_step_invalid with cause share_of_itself at of, with a next that sends match pooled for the share of the total. A compare of an amount with itself answers 400 request_invalid at of. A fixed input whose version is withdrawn answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, at the input's version, /derive/inputs/{name}/version or /inputs/{name}/version.
      */
     post: operations["postDataset"];
     delete?: never;
@@ -125,7 +122,7 @@ export interface paths {
     };
     /**
      * Versions newest first
-     * @description Every item has retention, and a temporary item has expires_at, as fresh as the short class makes them. since= lists later versions. One version's facts are at GET /v2/datasets/{id}/versions/{cv}, and version= answers 400 request_invalid with parameter version.
+     * @description Every item has retention, and a temporary item has expires_at, as fresh as the short class makes them. since= lists later versions. One version's facts are at GET /v2/datasets/{id}/versions/{cv}.
      */
     get: operations["listVersions"];
     put?: never;
@@ -146,7 +143,7 @@ export interface paths {
     };
     /**
      * Version facts
-     * @description The version's facts, the same schema a version request answers with. files links each format the version can make. A version with no codebook lists no bundle, and no route lists the codebook. trace and inputs are rendered at read from the version's recorded manifest and inputs. Any view= answers 400 request_invalid naming the parameter. A withdrawn version answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, and an expired one 410 version_expired with next its rebuild.
+     * @description The version's facts, the same schema a version request answers with. files links each format the version can make. A version with no codebook lists no bundle, and no route lists the codebook. trace and inputs are rendered at read from the version's recorded manifest and inputs. A withdrawn version answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, and an expired one 410 version_expired with next its rebuild.
      */
     get: operations["getVersion"];
     put?: never;
@@ -166,7 +163,7 @@ export interface paths {
     };
     /**
      * Files by format, or a paged JSON preview
-     * @description A format the version cannot make answers 404 not_found, with a detail naming the formats it can. parquet, csv, xlsx and json have the same rows, columns and names, which are read from the graph when the version is built. An xlsx has them on its first sheet, data, and on a second, sources, the source, publisher, attribution, licence, licence_url and url of each source the version cites. They are read again only when a repair writes the files of a version that lacks its parquet, or when a build replaces the files of a version after storage loses one of them. stat_var is the variable's id without the `dcid:` prefix and stat_var_label its name. Each role has its name, its code and that code's system in <role>_code_system. unit_label, measurementMethod_label and provenance_label name the unit, the method and the source. Each property that the variables are broken down by, such as crsPurpose or dac2aAidType, is a column with its code, beside <property>_label. currency, price_basis and base_year are the parts of the unit of an amount of money. A version whose files were written before they had these columns keeps its files. A cell with no value is null in parquet and json and empty in csv and xlsx, which put an apostrophe before a text a spreadsheet would run as a formula. frame is the canonical frame, for one use, checking a version id. Its rows are the ones the id is computed from, its stat_var has the `dcid:` prefix, a derived version's column of codes has the prefix stat_var_, and it has no names or added columns, so read parquet for anything else. The xlsx is written from the parquet, and the bundle from the csv and the codebook written with them, so a version with no codebook makes no bundle. A version whose parquet is not written yet answers parquet, json and xlsx, one prepared before included, with 503 service_unavailable, cause file_pending and Retry-After. A version kept from a pinned frame has its frame and its csv, whose names are empty until its parquet is written, and no bundle, since it has no codebook. Only a repair, or a build after storage loses one of its files, writes the codebook. An xlsx of a version with too many rows for a sheet answers 422 too_many_rows with next naming GET /v2/datasets/{id}/versions/{cv}/data?format=parquet. A withdrawn version answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, and an expired one 410 version_expired with next its rebuild. An anonymous caller past the day's file redirects answers a file with 429 allowance_exhausted, with Retry-After and the X-RateLimit headers of the daily count, and still reads format=json.
+     * @description A format the version cannot make answers 404 not_found, with a detail naming the formats it can. parquet, csv, xlsx and json have the same rows, columns and names, which are read from the graph when the version is built. An xlsx has them on its first sheet, data, and on a second, sources, the source, publisher, attribution, licence, licence_url and url of each source the version cites. Its time_period is a number where every period is a year. The names are read again only when a repair writes the files of a version that lacks its parquet, or when a build replaces the files of a version after storage loses one of them. stat_var is the variable's id without the `dcid:` prefix and stat_var_label its name. Each role has its name, its code and that code's system in <role>_code_system. unit_label, measurementMethod_label and provenance_label name the unit, the method and the source. Each property that the variables are broken down by, such as crsPurpose or dac2aAidType, is a column with its code, beside <property>_label. currency, price_basis and base_year are the parts of the unit of an amount of money. A version whose files were written before they had these columns keeps its files. A cell with no value is null in parquet and json and empty in csv and xlsx, which put an apostrophe before a text a spreadsheet would run as a formula. frame is the canonical frame, for one use, checking a version id. Its rows are the ones the id is computed from, its stat_var has the `dcid:` prefix, a derived version's column of codes has the prefix stat_var_, and it has no names or added columns, so read parquet for anything else. The xlsx is written from the parquet, and the bundle from the csv and the codebook written with them, so a version with no codebook makes no bundle. A version whose parquet is not written yet answers parquet, json and xlsx, one prepared before included, with 503 service_unavailable, cause file_pending and Retry-After. A version kept from a pinned frame has its frame and its csv, whose names are empty until its parquet is written, and no bundle, since it has no codebook. Only a repair, or a build after storage loses one of its files, writes the codebook. An xlsx of a version with too many rows for a sheet answers 422 too_many_rows with next naming GET /v2/datasets/{id}/versions/{cv}/data?format=parquet. A withdrawn version answers 410 version_withdrawn, or 410 version_replaced with next reading its successor, and an expired one 410 version_expired with next its rebuild. An anonymous caller past the day's file redirects answers a file with 429 allowance_exhausted, with Retry-After and the X-RateLimit headers of the daily count, and still reads format=json.
      */
     get: operations["getData"];
     put?: never;
@@ -206,7 +203,7 @@ export interface paths {
     };
     /**
      * Batch get, name lookup, or list by kind
-     * @description Choose exactly one of id, name or kind. The body's mode says which was chosen. Pagination applies to JSON kind listings. Page tokens refer to the current release and listing. Any view= answers 400 request_invalid naming the parameter.
+     * @description Choose exactly one of id, name or kind. The body's mode says which was chosen. Pagination applies to JSON kind listings. Page tokens refer to the current release and listing.
      */
     get: operations["getNodes"];
     put?: never;
@@ -288,7 +285,7 @@ export interface paths {
     post?: never;
     /**
      * Withdraw
-     * @description The owner withdraws a component with If-Match, which is compared by its stored-state part only, so a takedown never draws the component and never waits for the graph. A component whose drawing is unavailable is withdrawn with the validator its read's problem returns. Withdrawing a page also withdraws the components that the request which made the page made for its items, inline or as a copy. One that another owner has, or that another page still shows, in any revision, stays, and so does a component that the page names by its id. Withdrawing a citation leaves its version permanent. The answer is the component as stored, with withdrawn true. The same request sent again within 24 hours, with the same If-Match, answers it again, and any other DELETE of a withdrawn component answers 410 component_withdrawn. A 503 withdraws nothing, except where the outcome of the commit is unknown. The request deadline can cut the commit, or a connection can be lost before it is confirmed. Such a request answers an error, and the component may be withdrawn. Either way the same request is safe to send again.
+     * @description The owner withdraws a component with If-Match, which is compared by its stored-state part only, so a takedown never draws the component and never waits for the graph. A component whose drawing is unavailable is withdrawn with the validator its read's problem returns. Withdrawing a page also withdraws the components that the request which made the page made for its items, inline or as a copy. One that another owner has, or that another page still shows, in any revision, stays, and so does a component that the page names by its id. Withdrawing a citation leaves its version permanent. The answer is the component as stored, with withdrawn true. The same request sent again within 24 hours, with the same If-Match, answers it again, and any other DELETE of a withdrawn component answers 410 component_withdrawn. A 503 withdraws nothing, except where the outcome of the commit is unknown. The request deadline can cut the commit, or a connection can be lost before it is confirmed. Such a request answers an error, and the component may be withdrawn. Either way the same request is safe to send again. A page made from a version 1 share is also withdrawn with the write token that the share's create returned, in x-dfo-write-token, with no account and no If-Match. The id is then the share's own or its page's, and the answer is 204, also when the request is sent again. The token allows nothing but this. Another token, or one of a page that an account owns, answers 403 forbidden.
      */
     delete: operations["withdrawComponent"];
     options?: never;
@@ -329,7 +326,7 @@ export interface paths {
     };
     /**
      * The citation link of a version
-     * @description The link cite_as prints, outside the API major. A request whose Accept prefers text/html gets the version's landing page. Any other request answers 303 to /v2/datasets/{id}/versions/{cv}. A withdrawn version answers 410 version_withdrawn, a replaced one 410 version_replaced, an unknown cv_ 404 version_unknown, and an id that is no cv_ 404 not_found. Responses vary on Accept.
+     * @description The link cite_as prints, outside the API major. A request whose Accept prefers text/html gets the version's landing page. Any other request answers 303 to /v2/datasets/{id}/versions/{cv}. A withdrawn version answers 410 version_withdrawn, a replaced one 410 version_replaced, each as a page where Accept prefers text/html, an unknown cv_ 404 version_unknown, and an id that is no cv_ 404 not_found. Responses vary on Accept.
      */
     get: operations["getCitation"];
     put?: never;
@@ -385,7 +382,7 @@ export interface components {
       code: string;
       action: components["schemas"]["Action"];
       retry_after?: number;
-      /** @description A sub-code that narrows a code, such as file_pending or build_interrupted under service_unavailable; the reason of a derive_step_invalid; spend_share_spent or spend_in_flight under model_unavailable; and build_over_anonymous_cap under unauthenticated. x-problem-registry lists each code's causes, and a cause can be added to any code. A client that does not know a cause ignores it and reads the code. */
+      /** @description A sub-code that narrows a code, such as file_pending or build_interrupted under service_unavailable; the reason of a derive_step_invalid; spend_in_flight under model_unavailable; spend_share_spent or spend_caller_spent under allowance_exhausted; and build_over_anonymous_cap under unauthenticated. x-problem-registry lists each code's causes, and a cause can be added to any code. A client that does not know a cause ignores it and reads the code. */
       cause?: string;
       /** @description The values the problem names, and on a page refused for its items the problem of each. */
       params?: {
@@ -394,7 +391,7 @@ export interface components {
       } & components["schemas"]["ProblemParamsExtensible"];
       /** @description The JSON pointer of the body member the problem is about. On a build that a step fails, it points into the body that stores the definition, such as /derive/steps/0, or /derive/inputs/aid where the step is one of that input's own. */
       pointer?: string;
-      /** @description The query parameter or header the problem is about, such as view or rebuild. */
+      /** @description The query parameter or header the problem is about, such as revision. */
       parameter?: string;
       /** @description On a 422 problem only, as in a refusal. */
       alternatives?: components["schemas"]["AlternativeList"];
@@ -410,7 +407,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the caller's own part of the daily model spend, which GET /v2 does not state. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the model spend of the caller's tier or the caller's own part of it, whose cause says which and which GET /v2 does not state in numbers. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files and the downloads of chosen columns. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -1221,7 +1218,7 @@ export interface components {
     };
     /** @description What a calculation reads when the dataset is one of its inputs, by the rules that check the steps of a derive. It follows from the definition alone, so a dataset with no version has it too. A line is the rows that share a value in every key column. Absent for a dataset that no calculation can read, because no version of its definition can build or a definition under it is no longer stored. */
     DatasetAsInput: {
-      /** @description The columns of the dataset by the word a step names each with, in the order of their names. A step that names any other column is refused. */
+      /** @description The columns of the dataset by the word a step names each with, in the order of their names. A step that names any other column is refused, but for the class and the types of a provider, recipient or place listed here as key or single, which the by of an aggregate and a filter can name as provider_party_class, recipient_party_class, provider_type, recipient_type and place_type. */
       columns: {
         /** @description The word that by and a filter of a step name the column with, such as recipient or crsPurpose. */
         name: string;
@@ -1381,7 +1378,10 @@ export interface components {
        * @enum {string}
        */
       op: "aggregate";
-      /** By */
+      /**
+       * By
+       * @description The columns to keep apart. One can be the class or type of a party or place of the input: provider_party_class, recipient_party_class, provider_type, recipient_type or place_type.
+       */
       by:
         | string
         | components["schemas"]["StoredDerivedV2_Level"]
@@ -1398,7 +1398,12 @@ export interface components {
       /** Leave Out */
       leave_out?: components["schemas"]["StoredDerivedV2_LeftOut"][];
     };
-    /** CodeSelection */
+    /**
+     * CodeSelection
+     * @description The rows whose cell in `column` is one of `in`. A column is a provider, recipient or place, a
+     *     column of codes, or the class or type of a party or place: `provider_party_class`,
+     *     `recipient_party_class`, `provider_type`, `recipient_type` or `place_type`.
+     */
     StoredDerivedV2_CodeSelection: {
       /** Column */
       column: string;
@@ -1881,7 +1886,7 @@ export interface components {
       requested?: components["schemas"]["VersionId"];
       /** @description On a rebuild that returns another cv_. true when the canonical rows differ, false when they match, and absent when the old digest is unknown. It does not say which figure moved, and an upstream identifier rename alone can make it true. */
       rows_changed?: boolean;
-      /** @description On a rebuild that returns another cv_. Names what moved, such as source_revision or build_rule. A name the client does not know still means that thing moved, and the client shows it as written. */
+      /** @description On a rebuild that returns another cv_. Names what moved, such as source_revision or build_rule. Absent when the rows differ and the stored versions record no cause. A name the client does not know still means that thing moved, and the client shows it as written. */
       changed?: string[];
     } & (WithRequired<
       components["schemas"]["VersionFactsBaseExtensible"],
@@ -2868,6 +2873,7 @@ export interface components {
       title?: components["schemas"]["ComponentTitle"];
       text?: components["schemas"]["ComponentText"];
       source?: components["schemas"]["ComponentSourceRequest"];
+      /** @description What the component shows of its source. Leave it out for a titled chart of the whole dataset, or its plain rows on a version that such a chart cannot draw. The component then has no select in a response, and what it shows is chosen again on each version it moves to. An empty object asks for the plain rows. A key number that would show several series answers 422 binding_invalid. */
       select?: components["schemas"]["ComponentSelect"];
       /**
        * @description true by default, which is also what makes the component readable by its id. An unpublished component is readable only by its owner. A citation takes no published member.
@@ -2875,7 +2881,7 @@ export interface components {
        */
       published?: boolean;
     };
-    /** @description An existing component, shown on the page as this item states it. The item is the component itself where it states nothing else than the component has. A title, text or view that differs, or a note, makes a copy with that change, on the same source and selection, in the same request. The caller owns the copy, which is published when the component is and never listed, and it counts as a component made. Anyone who can read a component can copy it, and the component does not change. Only its owner can save a component's drawing on a page, so an item that saves another owner's is a copy too. A page or a citation is never copied, and an item that needs a copy of one answers 400 request_invalid. */
+    /** @description An existing component, shown on the page as this item states it. The item is the component itself where it states nothing else than the component has. A title, text or view that differs, or a note, makes a copy with that change, on the same source and selection, in the same request. So does live, on the same dataset without a version. The caller owns the copy, which is published when the component is and never listed, and it counts as a component made. Anyone who can read a component can copy it, and the component does not change. Only its owner can save a component's drawing on a page, so an item that saves another owner's is a copy too. A page or a citation is never copied, and an item that needs a copy of one answers 400 request_invalid. */
     ComponentShownRequest: {
       from: components["schemas"]["ComponentId"];
       /** @description The component's current revision. Another one answers 400 request_invalid with cause item_changed at the item. */
@@ -2885,6 +2891,11 @@ export interface components {
        * @constant
        */
       saved?: true;
+      /**
+       * @description Makes the item follow its dataset. A component whose source names a version stays on it, so the item is a copy whose source names the dataset alone, drawn on the latest version. A component without a version in its source follows its dataset already, and is shown itself unless its words or view differ. A component without a source, as a note or a page is, answers 400 request_invalid at /items/N/live, N the item's place from 0. An item is saved or live. One with both answers 400 request_invalid at the item.
+       * @constant
+       */
+      live?: true;
       /** @description Left out, the title is the component's. A title that differs from it is a ComponentTitle. One equal to it can be longer, as a component mapped from a v1 card holds it. */
       title?: string;
       /** @description Stands in place of the component's text. Left out, the text is the component's. A text that differs from it is a ComponentText. One equal to it can be longer, as a component mapped from a v1 card holds it. */
@@ -2976,7 +2987,7 @@ export interface components {
     } & {
       [key: string]: string | number | null;
     };
-    /** @description One row of a version, with the columns of its Parquet and CSV files, as format=json pages of getData and a component's payload.rows serve it. A format=json page has the names read when the version was built, or when a repair or a later build wrote its files again. A component's names are read from the graph when the component is served, so after a graph release they can differ from the version's files. stat_var is the variable's id without the `dcid:` prefix the frame file gives it, and stat_var_label its name. Each role of the dataset, such as financingProvider or financingRecipient, is a column holding the entity's node id, beside <role>_label, <role>_code, the entity's published code, <role>_code_system, the system that code is in, and the party columns <role>_party_kind, <role>_type, <role>_party_class and <role>_party_whole. The facet columns, such as unit, measurementMethod and provenance, each have a <column>_label. A row of a file or of a format=json page also has a column for each property that its variables are broken down by, such as crsPurpose, with its code, beside <property>_label, and currency, price_basis and base_year. A component's rows have none of these, name a derived version's column of codes stat_var_<property>, and give a converted or composed unit as its JSON text. A column the client does not know is a further dimension of the row. */
+    /** @description One row of a version, with the columns of its Parquet and CSV files, as format=json pages of getData and a component's payload.rows serve it. A format=json page has the names read when the version was built, or when a repair or a later build wrote its files again. A component's names are read from the graph when the component is served, so after a graph release they can differ from the version's files. stat_var is the variable's id without the `dcid:` prefix the frame file gives it, and stat_var_label its name. Each role of the dataset, such as financingProvider or financingRecipient, is a column holding the entity's node id, beside <role>_label, <role>_code, the entity's published code, <role>_code_system, the system that code is in, and the party columns <role>_party_kind, <role>_type, <role>_party_class and <role>_party_whole. A calculation by the class or type of a party or place has it as a column, such as provider_party_class, with the class or type, or untyped where none is known, beside its <column>_label, such as Official donors. The facet columns, such as unit, measurementMethod and provenance, each have a <column>_label. A row of a file or of a format=json page also has a column for each property that its variables are broken down by, such as crsPurpose, with its code, beside <property>_label, and currency, price_basis and base_year. A component's rows have none of these, name a derived version's column of codes stat_var_<property>, and give a converted or composed unit as its JSON text. A column the client does not know is a further dimension of the row. */
     FrameRow: {
       /** @description The variable's id, such as Amount_EconomicActivity_ODA. */
       stat_var: string;
@@ -3036,7 +3047,7 @@ export interface components {
       caps: {
         [key: string]: number;
       };
-      /** @description The limits per tier of x-limits, by tier, and the response caps a client can size against. */
+      /** @description The limits of x-limits, by tier and, for address and mcp-address, by address, and the response caps a client can size against. */
       limits: {
         /** @description The most parts an answer has. */
         answer_parts: number;
@@ -3160,7 +3171,7 @@ export interface components {
         pointer: string;
         member?: string;
       }[];
-      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the caller's own part of the daily model spend, which GET /v2 does not state. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
+      /** @description On allowance_exhausted, the daily allowance that is spent, by its name in the limits of GET /v2, or model_spend for the model spend of the caller's tier or the caller's own part of it, whose cause says which and which GET /v2 does not state in numbers. answer counts the parts of answers. build counts the builds that version requests start. write counts the datasets sent to POST /v2/datasets. read-heavy counts the reads that search or draw, such as the options of a dataset and the reads of components. file_redirects counts the links to files and the downloads of chosen columns. component_writes counts the components made, changed and fixed. cite counts the citations made. call counts the metered requests made with an account's API keys, or with one key that has a daily cap. */
       allowance?:
         | (
             | "answer"
@@ -3634,6 +3645,7 @@ export interface operations {
         };
       };
       304: components["responses"]["NotModified"];
+      400: components["responses"]["Problem"];
       429: components["responses"]["ProblemRetry"];
       500: components["responses"]["ProblemRetry"];
       503: components["responses"]["ProblemRetry"];
@@ -3786,6 +3798,7 @@ export interface operations {
         };
         content?: never;
       };
+      400: components["responses"]["Problem"];
       404: components["responses"]["Problem"];
       409: components["responses"]["Problem"];
       410: components["responses"]["Problem"];
@@ -3929,7 +3942,7 @@ export interface operations {
       };
       cookie?: never;
     };
-    /** @description A plain version request sends the body {} with Content-Type application/json, so curl -H 'Content-Type application/json' -d '{}' works, and a form on another site is refused with 415 unsupported_media_type and Accept-Post application/json. rebuild and priority go in the body, and either in the query answers 400 request_invalid with parameter naming it. */
+    /** @description A plain version request sends the body {} with Content-Type application/json, so curl -H 'Content-Type application/json' -d '{}' works, and a form on another site is refused with 415 unsupported_media_type and Accept-Post application/json. rebuild and priority go in the body. */
     requestBody: {
       content: {
         "application/json": components["schemas"]["VersionRequest"];
@@ -4086,6 +4099,8 @@ export interface operations {
     parameters: {
       query?: {
         format?: ("parquet" | "csv" | "xlsx" | "bundle" | "json" | "frame") | (string & {});
+        /** @description With format=csv, the columns to keep, a comma-separated list of names as the file's header states them. A column can be left out if it repeats another as a label, code, code system or party class (its name and _label, _code, _code_system or _party_class), or is part_value or whole_value. A column with a label of its own stays. Every other column is always in the answer, asked for or not, since a value cannot be read right without its unit, currency, prices, period and source, or without what tells a group's total from its members. A name the version does not have answers 400 request_invalid listing its columns. */
+        columns?: string;
         page_size?: components["parameters"]["PageSize"];
         page_token?: components["parameters"]["PageToken"];
       };
@@ -4102,18 +4117,24 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description format=json, a page of rows, read from the version's Parquet file with its columns, values and names, so a page never changes. */
+      /** @description format=json, a page of rows, read from the version's Parquet file with its columns, values and names, so a page never changes. With columns=, the version's CSV without the columns left out, streamed in the file's order with its cells as they are. It is a view of the version, with no id, ETag or stored file. A connection that ends before the body does has sent part of the file. */
       200: {
         headers: {
-          "Cache-Control": components["headers"]["CacheShort"];
+          /** @description The short class for format=json, and no-store with columns=. */
+          "Cache-Control":
+            ("public, max-age=0, must-revalidate, s-maxage=60" | "no-store") | (string & {});
           "x-dfo-commit": components["headers"]["DfoCommit"];
           "x-dfo-trace-id": components["headers"]["DfoTraceId"];
           "Server-Timing": components["headers"]["ServerTiming"];
           ETag: components["headers"]["ETag"];
+          /** @description The file name of the CSV, which has the version's id. */
+          "Content-Disposition"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["RowPage"];
+          /** @description The CSV with the chosen columns (columns=). */
+          "text/csv": string;
         };
       };
       /** @description A file, by a storage URL signed for 5 minutes. */
@@ -4263,7 +4284,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The node. Any view= answers 400 request_invalid naming the parameter. */
+      /** @description The node. */
       200: {
         headers: {
           /** @description The short class, or no-store when built from a cut read. */
@@ -4496,7 +4517,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The component, with format=png its image, with format=csv its shown rows. An older revision has its editing state and no payload. Every JSON read has an ETag, an owner's read of an unpublished component included. Any view= answers 400 request_invalid naming the parameter. */
+      /** @description The component, with format=png its image, with format=csv its shown rows. An older revision has its editing state and no payload. Every JSON read has an ETag, an owner's read of an unpublished component included. */
       200: {
         headers: {
           /** @description The file name of the CSV. */
@@ -4548,7 +4569,8 @@ export interface operations {
         "If-Match"?: components["parameters"]["IfMatch"];
       };
       path: {
-        id: components["parameters"]["ComponentIdPath"];
+        /** @description A component's id. With x-dfo-write-token, also the id of a version 1 share. */
+        id: string;
       };
       cookie?: never;
     };
@@ -4570,6 +4592,20 @@ export interface operations {
         content: {
           "application/json": components["schemas"]["ComponentStored"];
         };
+      };
+      /** @description Withdrawn with a version 1 share's write token, or withdrawn before. */
+      204: {
+        headers: {
+          "Cache-Control": components["headers"]["CacheNoStore"];
+          "x-dfo-commit": components["headers"]["DfoCommit"];
+          "x-dfo-trace-id": components["headers"]["DfoTraceId"];
+          "Server-Timing": components["headers"]["ServerTiming"];
+          "X-RateLimit-Limit": components["headers"]["RateLimitLimit"];
+          "X-RateLimit-Remaining": components["headers"]["RateLimitRemaining"];
+          "X-RateLimit-Reset": components["headers"]["RateLimitReset"];
+          [name: string]: unknown;
+        };
+        content?: never;
       };
       400: components["responses"]["Problem"];
       401: components["responses"]["ProblemUnauthenticated"];
@@ -4726,7 +4762,21 @@ export interface operations {
         content?: never;
       };
       404: components["responses"]["Problem"];
-      410: components["responses"]["Problem"];
+      /** @description The version was withdrawn or replaced. A page that says so where Accept prefers text/html, else the problem. */
+      410: {
+        headers: {
+          "Cache-Control": components["headers"]["CacheNoStore"];
+          "x-dfo-commit": components["headers"]["DfoCommit"];
+          "x-dfo-trace-id": components["headers"]["DfoTraceId"];
+          "Server-Timing": components["headers"]["ServerTiming"];
+          Vary: components["headers"]["VaryAccept"];
+          [name: string]: unknown;
+        };
+        content: {
+          "text/html": string;
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
       429: components["responses"]["ProblemRetry"];
       500: components["responses"]["ProblemRetry"];
       503: components["responses"]["ProblemRetry"];
