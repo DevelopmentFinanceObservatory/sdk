@@ -110,7 +110,8 @@ def _cache_status(_: argparse.Namespace) -> None:
     directory = cache_directory()
     if directory is None:
         raise client_error(
-            INVALID_ARGUMENT, "No home directory is known. Set DFO_CACHE_DIR"
+            INVALID_ARGUMENT,
+            "There is no cache directory. Set DFO_CACHE_DIR to an absolute path",
         )
     entries = disk_entries(directory)
     files = sum(path.parent.name == "files" for *_, path in entries)

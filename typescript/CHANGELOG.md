@@ -107,7 +107,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A card create refused with a problem that carries `current` says that DFO stored the card, and tells you to read your components before you create it again.
 - A `snapshot` whose page is fixed and whose read after it fails names the page: `DFO fixed the page <id> at <url> as a snapshot before this error.`
 - A refusal's `deadline_exceeded` throws `DfoTimeoutError`. A problem's `parameter` appears in the message as `?name`, when the problem has no `pointer`.
-- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_share_spent` or `spend_in_flight`) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
+- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_in_flight`), `allowance_exhausted` (`spend_caller_spent` or `spend_share_spent`, with `model_spend` as `error.problem.params.allowance`, when the hour's or day's model spend for new questions is used) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
 
 #### Changes for users of the unreleased `v2` branch
 

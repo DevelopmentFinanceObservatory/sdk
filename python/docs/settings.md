@@ -144,10 +144,12 @@ The file lives at the first of:
 A stored version never changes, so the client keeps each version it fetches on disk: its facts and its Parquet file. A later fetch of the same version reads the file from there.
 
 - Online, `dfo.fetch(ref)` asks DFO for the version's facts, one small request, and downloads nothing. When DFO has withdrawn or replaced the version, the fetch raises `VersionUnavailableError` and removes the copy.
-- With no connection, or when DFO does not answer, `dfo.fetch(ref)` reads the copy. It also reads the copy of a version that expired at DFO.
+- With no connection, or when DFO does not answer, `dfo.fetch(ref)` reads the copy. It tries to reach DFO once, for at most 5 seconds, and then reads the copies of the whole ref. It also reads the copy of a version that expired at DFO.
 - A search, a dataset id, a recipe, a share and `latest=` always ask DFO, and raise when they cannot. The version they fetch is kept, so `dfo.fetch(data.ref)` reads it later.
 
 The cache sits in `$DFO_CACHE_DIR`, else `$BBLOCKS_CACHE_DIR`, else `~/.cache/dfo` on Linux (or `$XDG_CACHE_HOME/dfo`), `~/Library/Caches/dfo` on macOS, and `%LOCALAPPDATA%\dfo\Cache` on Windows. It is readable by your user alone, holds no key, and keeps the copies of each base URL apart. It keeps up to 2 GiB and removes the least recently used first. A copy that fails its checksum is downloaded again, and a disk that is full or read-only leaves the fetch to download.
+
+A copy kept while a source's licence allowed it stays usable if the licence later changes, as a saved file does.
 
 ```bash
 dfo cache status

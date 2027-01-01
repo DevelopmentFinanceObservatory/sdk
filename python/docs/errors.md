@@ -129,7 +129,7 @@ asyncio.run(main())
 
 ## Retrying
 
-The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent daily allowance (`allowance_exhausted`) raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
+The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent allowance (`allowance_exhausted`), of the day or of model spend in the hour, raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
 
 ```python
 import dfo
@@ -198,7 +198,7 @@ print(dfo.lookup.error_code("rate_coverage_gap"))
 | `AuthenticationError`     | A key is missing, unknown, revoked, expired, or malformed, or the credentials file is bad | Run `dfo auth login`, or fix the file the message names                  |
 | `PermissionDeniedError`   | The key lacks a scope the call needs, or did not make the card or share                   | Ask for the scope, or use the key that made it                           |
 | `RateLimitError`          | Over the rate limit after the client's retries                                            | Wait `retry_after` seconds                                               |
-| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent (`allowance_exhausted`)            | Wait `retry_after` seconds, until the allowance resets                   |
+| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent, or the hour's or day's model spend for new questions (`allowance_exhausted`) | Wait `retry_after` seconds, until the allowance resets                   |
 | `ServerError`             | The server failed after the client's retries, or a download failed its check              | Report the trace id                                                      |
 | `ContractError`           | A response lacks a member the client acts on, or has a form it does not know              | Upgrade `development-finance`, and report it if the newest release fails |
 | `NetworkError`            | The connection failed, or `DFO_OFFLINE=1` blocks a call that needs the server             | Retry later, fetch the ref of data fetched before, or load a saved file with `dfo.load` |
@@ -272,7 +272,7 @@ Three classes carry more:
 - `VersionUnavailableError.newest_version` is the version a rebuild of an expired one returned in its place, or None. `dfo.fetch(ref, latest=True)` reads the newest version.
 - `ContractError.pointer` is the JSON Pointer of the member at fault, or None.
 
-A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the step's former code. That of `model_unavailable` is `spend_share_spent` or `spend_in_flight`, and that of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
+A problem document's `cause` and `params` stay in `error.problem`. `error.problem["cause"]` of `derive_step_invalid` holds the step's former code. That of `model_unavailable` is `spend_in_flight`. When model spend for new questions is used, `allowance_exhausted` has `model_spend` as `error.problem["params"]["allowance"]`, and its cause is `spend_caller_spent` for your own part or `spend_share_spent` for the part all callers of your tier share. That of `unauthenticated` is `build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem["params"]`. A problem's `parameter` (a query parameter) is named in the message as `?name`, when the problem has no `pointer`.
 
 ### Server codes
 

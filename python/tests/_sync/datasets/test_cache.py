@@ -101,6 +101,41 @@ def test_a_latest_version_is_kept_for_its_ref_and_asked_for_again(
     assert (fetch(unplugged, first.ref)).ref == first.ref
 
 
+def test_a_ref_with_copies_tries_the_network_once() -> None:
+    ref = DatasetRef((*REF.members, VersionRefMember(dataset=OTHER, version=VERSION)))
+    fetch(VersionServer(), ref)
+    attempts: list[float] = []
+
+    def hanging(request: httpx2.Request) -> httpx2.Response:
+        attempts.append(request.extensions["timeout"]["connect"])
+        raise httpx2.ConnectTimeout("no answer")
+
+    assert (fetch(hanging, ref, max_retries=2)).ref == ref
+    assert attempts == [5.0]
+
+
+@pytest.mark.parametrize("fetched_as", ["its own id", "both", "the old id"])
+def test_a_takedown_removes_the_copies_under_every_id(
+    fetched_as: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old = DatasetRef((VersionRefMember(dataset=OLD[0], version=OLD[1]),))
+    served = VersionServer(moved={OLD: (DATASET, VERSION)})
+    for name, ref in (("its own id", REF), ("the old id", old)):
+        if fetched_as in (name, "both"):
+            fetch(served, ref)
+
+    def withdrawn(request: httpx2.Request) -> httpx2.Response:
+        moves = request.url.path.startswith(f"/v2/datasets/{OLD[0]}/")
+        return served(request) if moves else problem("version_withdrawn")
+
+    asked = REF if fetched_as == "the old id" else old
+    with pytest.raises(DfoError):
+        fetch(withdrawn, asked)
+    directory = cache_directory()
+    assert directory is not None
+    assert [path for path in directory.rglob("*") if path.is_file()] == []
+
+
 def test_a_second_fetch_online_reads_the_facts_alone() -> None:
     fetch(VersionServer())
     server = VersionServer()

@@ -25,7 +25,7 @@ import os
 import re
 import tempfile
 import time
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -44,9 +44,15 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 def app_directory() -> Path | None:
     """The absolute directory the caches of every release of this client sit in, or
-    None when its path starts at a home directory the platform does not know."""
+    None when its path starts at a home directory the platform does not know, or at
+    a working directory that is gone."""
     root = cache_root(home=os.path.expanduser("~"))  # Path.home raises
-    return None if root.startswith("~") else Path(root).absolute() / "v1" / "dfo"
+    if root.startswith("~"):
+        return None
+    try:
+        return Path(root).absolute() / "v1" / "dfo"
+    except OSError:
+        return None
 
 
 def cache_directory() -> Path | None:
@@ -72,13 +78,17 @@ class VersionCache:
     def facts(self, dataset: str, version: str) -> Mapping[str, Any] | None:
         """The facts kept for the version a request named, or None."""
         path = self._facts_path(dataset, version)
+        if (facts := self._load(path)) is not None:
+            _touch(path)
+        return facts
+
+    def _load(self, path: Path) -> Mapping[str, Any] | None:
         if (entry := self._read(path)) is None:
             return None
         digest, _, body = entry.partition(b"\n")
         if digest != sha256(body).hexdigest().encode():
             _remove(path)
             return None
-        _touch(path)
         return json.loads(body)
 
     def file(self, digest: str) -> KeptFile | None:
@@ -99,10 +109,16 @@ class VersionCache:
         return KeptFile(data, fetched)
 
     def keep_facts(self, dataset: str, version: str, facts: Mapping[str, Any]) -> None:
-        """Keep the facts served for the version a request named."""
+        """Keep the facts served for the version a request named, and remove the
+        least recently used copies past `MAX_BYTES`."""
         body = json.dumps(facts).encode()
         entry = sha256(body).hexdigest().encode() + b"\n" + body
-        self._write(self._facts_path(dataset, version), entry)
+        path = self._facts_path(dataset, version)
+        if self._read(path) == entry:
+            _touch(path)
+            return
+        self._write(path, entry)
+        self._trim()
 
     def keep_file(self, digest: str, data: bytes, fetched_at: datetime) -> None:
         """Keep a file already checked against `digest`, its SHA-256 hex, and remove
@@ -112,11 +128,25 @@ class VersionCache:
         self._write(self._copies / "files" / digest, data, fetched_at)
         self._trim()
 
-    def forget(self, dataset: str, version: str, digest: str) -> None:
-        """Remove a version's facts and its file."""
-        _remove(self._facts_path(dataset, version))
-        if _SHA256.fullmatch(digest):
-            _remove(self._copies / "files" / digest)
+    def forget(self, taken_down: Collection[tuple[str, str]]) -> None:
+        """Remove the facts kept under each dataset and version in `taken_down`, those
+        kept under any other id DFO moved to one, and the files no other version
+        here has."""
+        gone: set[str] = set()
+        kept: set[str] = set()
+        for path in (self._copies / "facts").glob("*/*"):
+            if (facts := self._load(path)) is None:
+                continue
+            files = {file.get("sha256") for file in facts["files"].values()}
+            ids = {(path.parent.name, path.name), (facts["dataset"]["id"], facts["id"])}
+            if ids.isdisjoint(taken_down):
+                kept |= files
+            else:
+                gone |= files
+                _remove(path)
+        for path in (self._copies / "files").glob("*"):
+            if path.name in gone - kept:
+                _remove(path)
 
     def _facts_path(self, dataset: str, version: str) -> Path:
         return self._copies / "facts" / dataset / version
