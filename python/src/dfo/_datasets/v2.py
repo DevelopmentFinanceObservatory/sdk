@@ -731,7 +731,8 @@ def _check_ids(dataset_id: object, version: object) -> None:
         )
     ):
         raise client_error(
-            INVALID_ARGUMENT, f"A /v2 version is a cv_ id, not {version!r}"
+            INVALID_ARGUMENT,
+            f"A /v2 version is a cv_ id, or an ocv_ id of an ops_ dataset, not {version!r}",
         )
 
 
