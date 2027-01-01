@@ -1,49 +1,25 @@
 """The HTTP transport every DFO client call goes through.
 
-The transport owns the base URL, the key, retries, deadlines and the reading of
-problem documents. A path resolves under the base URL and a root-relative URL
-the server returns resolves against the base URL's origin. The key travels only
-to that origin. A file a files route redirects to is fetched by `download`, with
-the client's headers and key on the API's origin and with a bare request on the
-storage host. Under `DFO_OFFLINE=1` every request raises `offline` before it is
-sent, and a fetch of an exact version reads the copy `dfo._http.cache` keeps.
+The key travels only to the base URL's origin, and never over plain http to a host that
+is not loopback (`insecure_transport`). Two URLs share an origin when their scheme, host
+and port match after lower-casing, dropping the scheme's default port and a host's
+trailing dot. Under `DFO_OFFLINE=1` every request raises `offline` before it is sent,
+and a fetch of an exact version reads the copy `dfo._http.cache` keeps.
 
-The base URL is an absolute http or https URL with no userinfo, query, fragment,
-dot segment or backslash, whose port, when it names one, is 1 to 65535, and
-whose host, when it reads as an IPv4 address, is four decimal numbers such as
-127.0.0.1, not `127.1` or `2130706433` (`base_url_invalid`). It is the URL `/v2`
-paths resolve under, so one with no path gets `/v2`, and one whose path ends in
-`/api` or `/api/v1` is refused, since DFO does not serve them. A client built with
-no base URL reads `DFO_BASE_URL`, and with that unset or empty uses the public API.
-Two URLs share an origin when their scheme, host and port match after lower-casing,
-dropping the scheme's default port and a host's trailing dot. A key never
-travels over plain http to a host that is not loopback (`insecure_transport`).
-Loopback is `localhost`, a name under `.localhost`, an address in 127.0.0.0/8 or
-`[::1]`, compared lower case without one trailing dot. A key, header name or
-header value with a character the header cannot hold is refused before any
-request (`key_invalid`, `header_invalid`), and so is a header that frames the
-message or names a hop, such as `Content-Length` or `Connection`, which httpx2
-sets itself, or names `X-DFO-Client`, which the client sets on every request to
-the API's origin and on none to another. A path with a dot segment is refused
-(`invalid_argument`).
+A caller's header that frames the message or names a hop, such as `Content-Length`, is
+refused, because httpx2 sets it. `X-DFO-Client` is refused too, because the client sets
+it on every request to the API's origin and on none to another.
 
-A forked child keeps its parent's transports and settings. The first request in a
-new process builds a fresh connection pool over the proxies the parent read, and
-keeps the inherited pool open and untouched, since its connections belong to the
-parent.
+A forked child keeps its parent's transports and settings. Its first request builds a
+fresh connection pool, and the inherited pool stays open and untouched, since its
+connections belong to the parent.
 
-The client's `attempt_timeout` bounds one whole attempt, body included, and a
-call's deadline bounds the whole call. The client's `timeout` sets that deadline
-for a call that names none, such as a lookup. A signed download's attempt runs to
-the call's deadline, and fails retryably (`network_error`) once no byte arrives for
-`DOWNLOAD_STALL_S`. The asynchronous transport can cancel platform name resolution
-at those limits. Its generated synchronous form cannot: blocking platform name
-resolution may run past a timeout or deadline. After name
-resolution, both forms clamp the connect, TLS handshake, and each read and write
-to the time left on the attempt. A header provider gets the time left on the
-attempt too, except in the generated synchronous form, which calls it on the
-caller's thread without a bound. The key resolves when the transport is built,
-and again after a 401.
+`attempt_timeout` bounds one whole attempt, body included, and a call's deadline bounds
+the whole call. The asynchronous transport can cancel platform name resolution at those
+limits. Its generated synchronous form cannot, so blocking name resolution may run past
+them, and it calls a header provider on the caller's thread without a bound. After name
+resolution, both forms clamp the connect, TLS handshake, and each read and write to the
+time left on the attempt.
 """
 
 import copy
@@ -145,18 +121,14 @@ from dfo._version import __version__
 
 DEFAULT_BASE_URL = "https://developmentfinance.org/v2"
 
-# The ends of a base URL's path that named the API DFO no longer serves.
 _RETIRED_PATHS = ("/api", "/api/v1")
 
 USER_AGENT = f"dfo-python/{__version__}"
 
-# The header naming the client, its version and the runtime on every API request.
 CLIENT_HEADER = "X-DFO-Client"
 
 
 def client_identity(version: str, runtime: str, runtime_version: str) -> str:
-    """The `X-DFO-Client` value of `dfo-python` at `version` on `runtime`, with the
-    runtime's major and minor version, as `dfo-python/0.1.0 (CPython 3.14)`."""
     major, minor = runtime_version.split(".")[:2]
     return f"dfo-python/{version} ({runtime} {major}.{minor})"
 
@@ -165,46 +137,40 @@ CLIENT_IDENTITY = client_identity(
     __version__, platform.python_implementation(), platform.python_version()
 )
 
-# The host that serves the signed URLs a files route redirects to.
 STORAGE_ORIGIN = "https://storage.googleapis.com"
 
 _BACKOFF_FIRST = 0.5
 _BACKOFF_CAP = 8.0
 
-# The longest `Retry-After` a refusal is waited for. A longer one, or one past
-# the call's deadline, raises the refusal at once with its `retry_after` set.
+# The longest `Retry-After` a refusal is waited for. A longer one, or one past the
+# call's deadline, raises the refusal at once with its `retry_after` set.
 RETRY_AFTER_MAX_S = 60.0
 
-# The decoded bytes a downloaded file may hold when its manifest names no size.
 DOWNLOAD_MAX_BYTES = 2 * 2**30
 
-# The longest a signed download waits for its connection, TLS handshake
-# included, or for its next byte, in seconds. A download that waits this long
-# fails retryably (`network_error`).
+# The longest a signed download waits for its connection, TLS handshake included, or for
+# its next byte.
 DOWNLOAD_STALL_S = 30.0
 
-# The decoded bytes an API response's body may hold, far above any JSON body DFO
-# serves.
 JSON_BODY_MAX_BYTES = 16 * 2**20
 
-# The most retries a client takes, and the count it takes by default.
 _RETRIES_MAX = 10
 _DEFAULT_MAX_RETRIES = 2
 
-# The variables a client's `timeout` and `max_retries` left out read, and the
+# The variables read when a client's `timeout` or `max_retries` is left out, and the
 # ASCII text each takes: seconds such as `300` or `2.5`, and a count such as `5`.
 TIMEOUT_VARIABLE = "DFO_TIMEOUT"
 MAX_RETRIES_VARIABLE = "DFO_MAX_RETRIES"
 _SECONDS_TEXT = re.compile(r"[0-9]+(?:\.[0-9]+)?")
 _COUNT_TEXT = re.compile(r"[0-9]+")
 
-# A host other than an IPv6 address whose last label is a number, which a URL
-# parser reads as an IPv4 address, such as `127.1`, `0x7f.1` or `2130706433`.
+# A host other than an IPv6 address whose last label is a number, which a URL parser
+# reads as an IPv4 address, such as `127.1`, `0x7f.1` or `2130706433`.
 _NUMERIC_HOST = re.compile(r"(?:[^:]*\.)?(?:0x[0-9a-f]*|[0-9]+)")
 
-# The headers that frame a message or concern one hop, lower case. httpx2 and
-# h11 set the framing and the host themselves, and a caller's value would
-# contradict the body sent or the connection used.
+# The headers that frame a message or concern one hop, lower case. httpx2 and h11 set
+# the framing and the host themselves, and a caller's value would contradict the body
+# sent or the connection used.
 _TRANSPORT_HEADERS = frozenset(
     {
         "content-length",
@@ -218,10 +184,8 @@ _TRANSPORT_HEADERS = frozenset(
     }
 )
 
-# The methods a request may use.
 _METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 
-# A `Retry-After` value: ASCII digits, or an IMF-fixdate.
 _SECONDS = re.compile(r"[0-9]+")
 _IMF_FIXDATE = re.compile(
     r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} "
@@ -229,13 +193,12 @@ _IMF_FIXDATE = re.compile(
     r"[0-9]{2}:[0-9]{2}:[0-9]{2} GMT"
 )
 
-# The pools a forked child inherited, held so that no collection closes the
-# parent's connections from the child.
+# The pools a forked child inherited, kept so that no collection closes the parent's
+# connections from the child.
 _inherited: list[object] = []
 
 
 def offline() -> bool:
-    """Whether `DFO_OFFLINE=1` refuses every request."""
     return os.environ.get("DFO_OFFLINE") == "1"
 
 
@@ -246,13 +209,8 @@ type BaseUrlSource = Literal["argument", "environment", "default"]
 class BaseUrl:
     """A checked base URL and where it came from.
 
-    Attributes:
-        url: The base URL, its origin and path with no trailing slash.
-        origin: Its scheme, host and port.
-        source: `argument` for a `base_url` passed in, `environment` for
-            `DFO_BASE_URL`, `default` for the public API.
-        in_clear: Whether a request to it crosses the network unencrypted,
-            over plain http to a host that is not loopback.
+    `in_clear` says whether a request to it crosses the network unencrypted, over plain
+    http to a host that is not loopback.
     """
 
     url: str
@@ -264,22 +222,8 @@ class BaseUrl:
 def resolve_base_url(
     base_url: str | None, *, env: Mapping[str, str] | None = None
 ) -> BaseUrl:
-    """The URL `/v2` paths resolve under: `base_url`, else a non-empty
-    `DFO_BASE_URL`, else the public API. A URL with no path gets `/v2`.
-
-    Args:
-        base_url: The client's argument; None looks the URL up.
-        env: The environment, defaulting to this process's.
-
-    Raises:
-        InvalidRequestError: The URL is not a string, is empty, holds a
-            character outside visible ASCII, is not an absolute http or https
-            URL, carries userinfo, a query, a fragment, a dot segment or a
-            backslash, names a port that is not 1 to 65535, or has a path that
-            ends in `/api` or `/api/v1`, which DFO does not serve
-            (`base_url_invalid`). The message names `DFO_BASE_URL` when the
-            URL came from it.
-    """
+    """The URL `/v2` paths resolve under: `base_url`, else a non-empty `DFO_BASE_URL`,
+    else the public API."""
     source: BaseUrlSource = "argument"
     if base_url is None:
         from_env = (os.environ if env is None else env).get("DFO_BASE_URL")
@@ -291,20 +235,15 @@ def resolve_base_url(
 
 
 def _setting(source: BaseUrlSource) -> str:
-    """What a message calls the setting a base URL from `source` came from."""
     return "DFO_BASE_URL" if source == "environment" else "base_url"
 
 
 def _split_base_url(base_url: str, source: BaseUrlSource) -> tuple[str, str]:
-    """The base URL as its origin and path with no trailing slash, `/v2` for a URL
-    with no path, and the origin.
+    """The base URL with no trailing slash, `/v2` for a URL with no path, and its
+    origin.
 
-    Raises:
-        InvalidRequestError: `base_url` is not a string, is empty, holds a
-            character outside visible ASCII, is not an absolute http or https
-            URL, carries userinfo, a query, a fragment, a dot segment or a
-            backslash, names a port that is not 1 to 65535, or has a path that
-            ends in `/api` or `/api/v1` (`base_url_invalid`).
+    A host that reads as an IPv4 address must be four decimal numbers, since a URL
+    parser also reads `127.1` as one.
     """
 
     def refuse(problem: str) -> NoReturn:
@@ -365,14 +304,12 @@ def _split_base_url(base_url: str, source: BaseUrlSource) -> tuple[str, str]:
 
 
 def _host(url: str) -> str:
-    """The host `url` names, lower case, without one trailing dot or the brackets
-    of an IPv6 address."""
     return (urlsplit(url).hostname or "").removesuffix(".")
 
 
 def _dotted_quad(host: str) -> ipaddress.IPv4Address | None:
-    """The IPv4 address `host` writes as four decimal numbers from 0 to 255 with
-    no leading zero, or None for any other host."""
+    """The IPv4 address `host` writes as four decimal numbers from 0 to 255 with no
+    leading zero, or None for any other host."""
     try:
         return ipaddress.IPv4Address(host)
     except ValueError:
@@ -380,8 +317,8 @@ def _dotted_quad(host: str) -> ipaddress.IPv4Address | None:
 
 
 def _sends_in_clear(url: str) -> bool:
-    """Whether a request to `url` crosses the network unencrypted: plain http
-    to a host that is not loopback.
+    """Whether a request to `url` crosses the network unencrypted: plain http to a host
+    that is not loopback.
 
     Loopback is `localhost`, a name under `.localhost`, an address in 127.0.0.0/8
     written as four decimal numbers, or `[::1]`.
@@ -396,18 +333,8 @@ def _sends_in_clear(url: str) -> bool:
 
 
 def _checked_headers(headers: Mapping[str, str], source: str) -> Mapping[str, str]:
-    """Return `headers` once every name is an HTTP token that is not a framing or
-    hop-by-hop header, and every value is a string of visible ASCII, space and
-    tab.
-
-    Raises:
-        InvalidRequestError: A value is not a string, or holds a control or
-            non-ASCII character, or a name is not a token, or is one of
-            `Content-Length`, `Transfer-Encoding`, `Host`, `Connection`,
-            `Keep-Alive`, `TE`, `Trailer`, `Upgrade` and `X-DFO-Client`
-            (`header_invalid`). The message names the header and the value's faulty
-            character's position, and omits the value.
-    """
+    """Return `headers` once every name and value is one a caller may send. A refusal
+    names the header and omits the value."""
     for name, value in headers.items():
         if not isinstance(value, str):
             raise client_error(
@@ -445,12 +372,8 @@ def _checked_headers(headers: Mapping[str, str], source: str) -> Mapping[str, st
 
 
 def _checked_timeout(timeout: float, option: str = "timeout") -> float:
-    """Return `timeout` once it is a finite number of seconds above 0. The
-    refusal names `option`, the argument that took it.
-
-    Raises:
-        InvalidRequestError: It is not (`invalid_argument`).
-    """
+    """Return `timeout` once it is a finite number of seconds above 0. `option` is the
+    argument a refusal names."""
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, int | float)
@@ -465,11 +388,6 @@ def _checked_timeout(timeout: float, option: str = "timeout") -> float:
 
 
 def _checked_retries(max_retries: int) -> int:
-    """Return `max_retries` once it is an integer from 0 to 10.
-
-    Raises:
-        InvalidRequestError: It is not (`invalid_argument`).
-    """
     if (
         isinstance(max_retries, bool)
         or not isinstance(max_retries, int)
@@ -488,21 +406,8 @@ type SettingSource = Literal["argument", "environment", "default"]
 def resolve_timeout(
     timeout: ClientTimeoutArgument, *, env: Mapping[str, str] | None = None
 ) -> tuple[float | None, SettingSource]:
-    """A client's bound on each call, in seconds, or None to leave each call
-    its own default, and where it came from: `timeout`, else a non-empty
-    `DFO_TIMEOUT`, else the default, None. A `timeout` passed in leaves
-    `DFO_TIMEOUT` unread.
-
-    Args:
-        timeout: The client's argument; `FROM_ENVIRONMENT` looks it up.
-        env: The environment, defaulting to this process's.
-
-    Raises:
-        InvalidRequestError: `timeout` is not None or a finite number above 0,
-            or `DFO_TIMEOUT` is not ASCII digits with an optional fraction,
-            such as `300` or `2.5`, naming a finite value above 0
-            (`invalid_argument`). The message names the one that held it.
-    """
+    """A client's bound on each call, in seconds, or None, and where it came from. A
+    `timeout` passed in leaves `DFO_TIMEOUT` unread."""
     if timeout is not FROM_ENVIRONMENT:
         return (None if timeout is None else _checked_timeout(timeout)), "argument"
     text = (os.environ if env is None else env).get(TIMEOUT_VARIABLE)
@@ -520,19 +425,8 @@ def resolve_timeout(
 def resolve_max_retries(
     max_retries: MaxRetriesArgument, *, env: Mapping[str, str] | None = None
 ) -> tuple[int, SettingSource]:
-    """A client's retry count and where it came from: `max_retries`, else a
-    non-empty `DFO_MAX_RETRIES`, else the default, 2. A `max_retries` passed in
-    leaves `DFO_MAX_RETRIES` unread.
-
-    Args:
-        max_retries: The client's argument; `FROM_ENVIRONMENT` looks it up.
-        env: The environment, defaulting to this process's.
-
-    Raises:
-        InvalidRequestError: `max_retries` is not an integer from 0 to 10, or
-            `DFO_MAX_RETRIES` is not ASCII digits naming one
-            (`invalid_argument`). The message names the one that held it.
-    """
+    """A client's retry count and where it came from. A `max_retries` passed in leaves
+    `DFO_MAX_RETRIES` unread."""
     if max_retries is not FROM_ENVIRONMENT:
         return _checked_retries(max_retries), "argument"
     text = (os.environ if env is None else env).get(MAX_RETRIES_VARIABLE)
@@ -556,14 +450,6 @@ def resolve_max_retries(
 
 
 def _json_content(json: Any, method: str) -> bytes | None:
-    """`json` encoded as the body of a `method` request, or None for no body.
-
-    The encoding is httpx2's: UTF-8, no spaces, and no NaN or infinity.
-
-    Raises:
-        InvalidRequestError: `json` goes with a GET or HEAD, or cannot be
-            encoded as JSON (`invalid_argument`).
-    """
     if json is None:
         return None
     if method in ("GET", "HEAD"):
@@ -584,9 +470,8 @@ def _json_content(json: Any, method: str) -> bytes | None:
 def retry_after(response: httpx2.Response) -> float | None:
     """Return the wait a `Retry-After` header asks for, in seconds, or None.
 
-    The value is ASCII digits, a count of seconds, or an IMF-fixdate such as
-    `Sun, 06 Nov 1994 08:49:37 GMT`, of which a past date asks for 0. Any other
-    value asks for nothing, and the caller backs off on its own.
+    A past date asks for 0. A value that is neither digits nor an IMF-fixdate asks for
+    nothing, and the caller backs off instead.
     """
     value = response.headers.get("retry-after", "").strip()
     if _SECONDS.fullmatch(value):
@@ -608,8 +493,8 @@ _UNSENT = (
     httpx2.ProxyError,
 )
 
-# The clock and the reading the attempt in flight must end by, or None when it
-# has no deadline. `_DeadlineBackend` reads it at each network operation.
+# The clock and the reading the attempt in flight must end by, or None when it has no
+# deadline. `_DeadlineBackend` reads it at each network operation.
 _ATTEMPT: ContextVar[tuple[Clock, float] | None] = ContextVar(
     "dfo_attempt", default=None
 )
@@ -617,7 +502,6 @@ _ATTEMPT: ContextVar[tuple[Clock, float] | None] = ContextVar(
 
 @contextmanager
 def attempt_deadline(clock: Clock, deadline: float | None) -> Generator[None]:
-    """Bound post-resolution network operations inside the block to `deadline`."""
     token = _ATTEMPT.set(None if deadline is None else (clock, deadline))
     try:
         yield
@@ -626,11 +510,8 @@ def attempt_deadline(clock: Clock, deadline: float | None) -> Generator[None]:
 
 
 def _time_left(timeout: float | None, expired: type[Exception]) -> float | None:
-    """Return `timeout` clamped to the time left on the attempt in flight.
-
-    Raises:
-        Exception: An `expired` timeout, once the attempt's deadline has passed.
-    """
+    """Return `timeout` clamped to the time left on the attempt in flight, or raise
+    `expired` once its deadline has passed."""
     bound = _ATTEMPT.get()
     if bound is None:
         return timeout
@@ -642,12 +523,11 @@ def _time_left(timeout: float | None, expired: type[Exception]) -> float | None:
 
 
 async def _read_within(response: httpx2.Response, limit: int) -> bool:
-    """Read `response`'s body as it decodes, and return whether it fit in `limit`
-    bytes. Reading stops once the body passes `limit`, and the response keeps an
-    empty body.
+    """Read `response`'s body as it decodes, and return whether it fit in `limit` bytes.
+    A body that does not fit is left empty.
 
-    httpx2 decodes a compressed body in pieces of at most 1 MiB, so at most one
-    piece past `limit` is held before reading stops.
+    httpx2 decodes a compressed body in pieces of at most 1 MiB, so at most one piece
+    past `limit` is in memory before reading stops.
     """
     pieces = []
     size = 0
@@ -663,8 +543,6 @@ async def _read_within(response: httpx2.Response, limit: int) -> bool:
 
 
 class _DeadlineStream(httpcore2.AsyncNetworkStream):
-    """A connection whose every read and write waits at most the time left."""
-
     def __init__(self, stream: httpcore2.AsyncNetworkStream) -> None:
         self._stream = stream
 
@@ -700,11 +578,8 @@ class _DeadlineStream(httpcore2.AsyncNetworkStream):
 class _DeadlineBackend(httpcore2.AsyncNetworkBackend):
     """A network backend whose connections keep to the attempt's deadline.
 
-    httpx2 times each phase on its own, and on HTTP/1.1 httpcore2 takes a body's
-    read timeout once, when the body starts. Clamping each operation's timeout
-    here bounds the connect, TLS handshake, and every read and write after name
-    resolution. The asynchronous backend can cancel name resolution; the
-    generated synchronous backend cannot.
+    httpx2 times each phase separately, and on HTTP/1.1 httpcore2 takes a body's read
+    timeout once, when the body starts, so neither bounds a whole attempt.
     """
 
     def __init__(self, backend: httpcore2.AsyncNetworkBackend) -> None:
@@ -745,11 +620,6 @@ class _DeadlineBackend(httpcore2.AsyncNetworkBackend):
 
 
 class _ResponseStream(httpx2.AsyncByteStream):
-    """A response body from httpcore2, read with httpx2's errors.
-
-    Closing it returns the connection to the pool.
-    """
-
     def __init__(self, stream: AsyncIterable[bytes]) -> None:
         self._stream = stream
 
@@ -767,20 +637,15 @@ class _ResponseStream(httpx2.AsyncByteStream):
 
 
 def _connection_pool(proxy_url: str | None) -> httpcore2.AsyncConnectionPool:
-    """An httpcore2 pool, direct or through `proxy_url`, whose connections keep to
-    the attempt's deadline through `_DeadlineBackend`.
+    """An httpcore2 pool, direct or through `proxy_url`, whose connections keep to the
+    attempt's deadline.
 
-    TLS verifies against the system's trust store, or `SSL_CERT_FILE` and
-    `SSL_CERT_DIR` when set, as httpx2's own transport does. A socks5 or socks5h
-    proxy needs `socksio` installed.
-
-    Raises:
-        InvalidRequestError: `proxy_url`'s scheme is not http, https, socks5 or
-            socks5h (`proxy_invalid`).
+    TLS verifies against the system's trust store, or `SSL_CERT_FILE` and `SSL_CERT_DIR`
+    when set, as httpx2's transport does.
     """
     ssl_context = httpx2.create_ssl_context(verify=True, trust_env=True)
-    # httpcore2 declares a stand-in class when anyio or socksio is missing, so
-    # the isinstance checks narrow its types.
+    # httpcore2 declares a stand-in class when anyio or socksio is missing, so the
+    # isinstance checks narrow its types.
     network = httpcore2.AnyIOBackend()
     assert isinstance(network, httpcore2.AsyncNetworkBackend)
     backend = _DeadlineBackend(network)
@@ -823,13 +688,8 @@ def _connection_pool(proxy_url: str | None) -> httpcore2.AsyncConnectionPool:
 
 
 class _DeadlineTransport(httpx2.AsyncBaseTransport):
-    """An httpx2 transport over an httpcore2 pool whose every network operation
-    keeps to the attempt's deadline.
-
-    It sends as httpx2's own transport does: HTTP/1.1, no connection retries,
-    the request's extensions (its timeouts among them) passed to httpcore2 and
-    the response's passed back, and httpcore2's errors raised as httpx2's.
-    """
+    """An httpx2 transport whose every network operation keeps to the attempt's
+    deadline. Otherwise it sends as httpx2's transport does."""
 
     def __init__(self, proxy_url: str | None = None) -> None:
         self._pool = _connection_pool(proxy_url)
@@ -859,13 +719,6 @@ class _DeadlineTransport(httpx2.AsyncBaseTransport):
 
 
 async def _check_location(response: httpx2.Response) -> None:
-    """Refuse a redirect whose `Location` does not resolve to an http or https
-    URL with a host, such as one with a malformed IPv6 host or port, or a
-    `javascript:` URL.
-
-    Raises:
-        ContractError: The `Location` is not such a URL (`unexpected_response`).
-    """
     if not response.has_redirect_location:
         return
     try:
@@ -886,19 +739,15 @@ async def _check_location(response: httpx2.Response) -> None:
 class _Pool:
     """The httpx2 client a transport and its copies send through.
 
-    The first use in a process other than the one that built it, a forked child,
-    builds a fresh client and keeps the inherited one, unclosed, in
-    `_inherited`. Sending on the parent's connections, or closing them, would
-    garble the parent's traffic. An async client's connections belong to the
-    event loop that opened them, so the first use on another loop builds a fresh
-    client too. The old loop has usually closed, and its connections with it. A
-    client over a transport the caller passed in is kept as it is, since that
-    transport holds its own connections. Once closed, the pool refuses every use.
+    The first use in a forked child builds a fresh client and keeps the inherited one,
+    unclosed, in `_inherited`. Sending on the parent's connections, or closing them,
+    would garble the parent's traffic. An async client's connections belong to the event
+    loop that opened them, so the first use on another loop builds a fresh client too. A
+    client over a transport the caller passed in is kept as it is, since that transport
+    manages its connections itself. Once closed, the pool refuses every use.
 
-    The proxies come from the environment, or on macOS and Windows the system
-    settings, read once when the pool is built. Every client the pool builds
-    later routes through those, since the macOS lookup crashes a child forked
-    from a process with running threads.
+    The proxies are read once, when the pool is built, since the macOS lookup crashes a
+    child forked from a process with running threads.
     """
 
     def __init__(self, http_transport: httpx2.AsyncBaseTransport | None) -> None:
@@ -924,12 +773,6 @@ class _Pool:
 
     @property
     def client(self) -> httpx2.AsyncClient:
-        """The client for this process and event loop, built afresh after a fork
-        or on another loop.
-
-        Raises:
-            InvalidRequestError: The pool is closed (`invalid_argument`).
-        """
         if self._closed:
             raise client_error(
                 INVALID_ARGUMENT,
@@ -948,23 +791,19 @@ class _Pool:
 
     @property
     def closed(self) -> bool:
-        """Whether the pool is closed."""
         return self._closed
 
     async def aclose(self) -> None:
-        """Close the client, unless it belongs to the process this one forked from
-        or to another event loop, whose connections this loop cannot close."""
+        """Close the client, unless it belongs to the process this one forked from or to
+        another event loop, whose connections this loop cannot close."""
         self._closed = True
         if self._pid == os.getpid() and self._loop in (None, event_loop(self._client)):
             await self._client.aclose()
 
 
 class AsyncTransport:
-    """One HTTP client with the DFO API's base URL, key, retries and deadlines.
-
-    A transport is built once per client. `with_options` makes copies that share
-    its connection pool and key. Only the transport that built the pool closes it.
-    """
+    """One HTTP client with the DFO API's base URL, key, retries and deadlines. Only the
+    transport that built the pool closes it."""
 
     def __init__(
         self,
@@ -982,42 +821,13 @@ class AsyncTransport:
         caller: str = "client",
         cache: bool = False,
     ) -> None:
-        """Build the transport and resolve its key.
+        """Build the transport and resolve its key. The options are those of
+        `AsyncClient`.
 
-        Args:
-            base_url: The URL `/v2` paths resolve under; None reads
-                `DFO_BASE_URL`, then takes the public API.
-            api_key: The key, an `ApiKey`, a callable returning one, False for
-                anonymous use, or None to look one up.
-            timeout: The longest a call takes, in seconds, when it names no
-                bound of its own. None leaves each call its own default, and
-                left out reads `DFO_TIMEOUT`.
-            attempt_timeout: The longest one attempt waits, in seconds.
-            max_retries: Further attempts after a retryable failure. Left out
-                reads `DFO_MAX_RETRIES`, then takes 2.
-            headers: Headers sent with every API request.
-            header_provider: Called before every API request for more headers,
-                such as an identity token.
-            http_transport: The httpx2 transport, for tests. A transport
-                passed in times itself, and dfo's own keeps to the attempt's
-                deadline at every network operation.
-            sleep: Waits between attempts.
-            clock: A monotonic clock, in seconds, for deadlines.
-            caller: What a hint names the owner of a call it suggests: `client`
-                for a client the user builds, as in `client.fetch(spec)`, and
-                `dfo` for the default client behind `dfo.fetch`.
-            cache: Whether fetches keep and read copies of exact versions on disk.
-
-        Raises:
-            InvalidRequestError: The base URL is invalid (`base_url_invalid`), a
-                header's name is not an HTTP token or names `X-DFO-Client`, or its
-                value not visible ASCII, spaces and tabs (`header_invalid`), the key
-                would travel over plain http to a host that is not loopback
-                (`insecure_transport`), `timeout` or `DFO_TIMEOUT` is not None or a
-                finite number above 0, `attempt_timeout` not a finite number above 0, or
-                the retry count or `DFO_MAX_RETRIES` not an integer from 0 to 10, or
-                `cache` not a bool (`invalid_argument`).
-            AuthenticationError: The key lookup failed.
+        `http_transport`, for tests, times itself, while the default one keeps to the
+        attempt's deadline at every network operation. `caller` is the name a hint gives
+        the client in a call it suggests: `client` for a client the user builds, and
+        `dfo` for the default client behind `dfo.fetch`.
         """
         call_timeout, _ = resolve_timeout(timeout)
         attempt_timeout = _checked_timeout(attempt_timeout, "attempt_timeout")
@@ -1051,18 +861,14 @@ class AsyncTransport:
 
     @property
     def base_url(self) -> str:
-        """The base URL, without a trailing slash."""
         return self._base_url
 
     @property
     def base_url_source(self) -> BaseUrlSource:
-        """Where the base URL came from: the argument, `DFO_BASE_URL`, or the
-        default."""
         return self._base_url_source
 
     @property
     def caller(self) -> str:
-        """What a hint names the owner of a call it suggests, `client` or `dfo`."""
         return self._caller
 
     @property
@@ -1071,7 +877,6 @@ class AsyncTransport:
         return self._cache
 
     def _refuse_offline(self, request: str) -> None:
-        """Raise `offline` before `request` when `DFO_OFFLINE=1` forbids the network."""
         if not offline():
             return
         saved = f"{self._caller}.fetch(data.ref) of data fetched before, or "
@@ -1083,28 +888,22 @@ class AsyncTransport:
 
     @property
     def origin(self) -> str:
-        """The base URL's scheme and host."""
         return self._origin
 
     @property
     def key(self) -> ResolvedKey:
-        """The key the transport sends, and the source it came from."""
         return self._keys.resolved
 
     @property
     def timeout(self) -> float | None:
-        """The longest a call that names no bound takes, in seconds, as
-        `ClientSeconds`, or None to leave each call its own default."""
         return None if self._call_timeout is None else ClientSeconds(self._call_timeout)
 
     @property
     def attempt_timeout(self) -> float:
-        """The longest one attempt waits, in seconds."""
         return self._attempt_timeout
 
     @property
     def max_retries(self) -> int:
-        """Further attempts after a retryable failure."""
         return self._max_retries
 
     def with_options(
@@ -1114,14 +913,8 @@ class AsyncTransport:
         attempt_timeout: float | None = None,
         max_retries: int | None = None,
     ) -> Self:
-        """Return a copy with other limits that shares the pool and the key. A
-        limit left out keeps this transport's.
-
-        Raises:
-            InvalidRequestError: `timeout` is not None or a finite number above
-                0, `attempt_timeout` not a finite number above 0, or the retry
-                count not an integer from 0 to 10 (`invalid_argument`).
-        """
+        """Return a copy with other limits that shares the pool and the key. A limit
+        left out keeps this transport's."""
         clone = copy.copy(self)
         clone._owner = False
         if timeout is not CLIENT_TIMEOUT:
@@ -1135,20 +928,13 @@ class AsyncTransport:
         return clone
 
     def now(self) -> float:
-        """Return the transport's clock reading, in seconds."""
         return self._clock()
 
     def call_timeout(
         self, timeout: CallTimeout, /, *, default: float | None = None
     ) -> float | None:
-        """The bound on one call, in seconds, or None for none: `timeout` when
-        the call names one, else the transport's `timeout` as `ClientSeconds`,
-        else `default`.
-
-        Raises:
-            InvalidRequestError: `timeout` is not None, `CLIENT_TIMEOUT` or a
-                finite number above 0 (`invalid_argument`).
-        """
+        """The bound on one call, in seconds, or None for none: `timeout` when the call
+        names one, else the transport's `timeout` as `ClientSeconds`, else `default`."""
         if timeout is CLIENT_TIMEOUT:
             if self._call_timeout is None:
                 return default
@@ -1157,12 +943,9 @@ class AsyncTransport:
 
     def deadline(self, seconds: float | None) -> float | None:
         """Return the clock reading `seconds` from now, or None for no deadline.
-        `ClientSeconds` give a `ClientDeadline`, so a deadline the client's
-        `timeout` set says so when it passes.
 
-        Raises:
-            InvalidRequestError: `seconds` is not None or a finite number above
-                0 (`invalid_argument`).
+        `ClientSeconds` give a `ClientDeadline`, so a deadline the client's `timeout`
+        set says so when it passes.
         """
         if seconds is None:
             return None
@@ -1172,22 +955,20 @@ class AsyncTransport:
         )
 
     async def sleep(self, seconds: float) -> None:
-        """Wait `seconds` through the transport's sleep."""
         await self._sleep(seconds)
 
     def backoff(self, attempt: int) -> float:
-        """The wait before retry `attempt` (from 0) of a refusal with no
-        `Retry-After`, starting at 0.5 seconds and doubling to 8."""
+        """The wait before retry `attempt` (from 0) of a refusal with no `Retry-After`,
+        starting at 0.5 seconds and doubling to 8."""
         return min(_BACKOFF_FIRST * 2**attempt, _BACKOFF_CAP)
 
     def refusal_wait(
         self, error: DfoError, attempt: int, deadline: float | None
     ) -> float | None:
-        """The wait before retry `attempt` (from 0) after `error`, or None when
-        the error raises now.
+        """The wait before retry `attempt` (from 0) after `error`, or None when the
+        error raises now.
 
-        The wait is the refusal's `Retry-After`, else `backoff(attempt)`. A
-        `Retry-After` past `RETRY_AFTER_MAX_S`, or a wait that ends at or past
+        A `Retry-After` past `RETRY_AFTER_MAX_S`, or a wait that ends at or past
         `deadline`, gives None.
         """
         wait = error.retry_after
@@ -1200,16 +981,8 @@ class AsyncTransport:
         return wait
 
     def origin_url(self, reference: str) -> str:
-        """Resolve a URL the server returned on the base URL's origin, by the
-        rule `same_origin_url` gives.
-
-        Raises:
-            ContractError: The URL holds a control character, is neither a path
-                starting with one `/` nor an http or https URL on the API's
-                origin with no userinfo, `%` or `\\` in its authority, or its
-                path holds a dot segment, raw, percent-encoded or between
-                backslashes (`contract_violation`).
-        """
+        """Resolve a URL the server returned on the base URL's origin, by the rule
+        `same_origin_url` gives."""
         if fault := control_fault(reference):
             raise client_error(
                 CONTRACT_VIOLATION,
@@ -1264,15 +1037,9 @@ class AsyncTransport:
     def _attempt_bounds(
         self, timeout: float | None, deadline: float | None
     ) -> tuple[float | None, float | None, str]:
-        """One attempt's timeout for httpx2, its post-resolution end time, and
-        what an attempt that runs out of it says ran out.
-
-        The limit is clamped to the time left before `deadline`, so the attempt
-        ends by the earlier of the deadline and now plus the limit after platform
-        name resolution. The generated synchronous transport cannot interrupt a
-        blocking platform resolver; its asynchronous source can. Both are None
-        for an infinite `timeout` and no deadline.
-        """
+        """One attempt's timeout for httpx2, its post-resolution end time, and what an
+        attempt that runs out of it says ran out. Both are None for an infinite
+        `timeout` and no deadline."""
         limit = self._attempt_timeout if timeout is None else timeout
         bound = (
             f"one attempt ran past the client's attempt_timeout of {limit:g} s"
@@ -1305,30 +1072,14 @@ class AsyncTransport:
     ) -> httpx2.Response:
         """Send `request` and read its body by `deadline`, after name resolution.
 
-        `stall` is the timeout `request` carries on every phase: the connect,
-        TLS handshake included, the wait for a pooled connection, each write,
-        and the wait for each byte read. It is None when the request carries
-        the attempt's own timeout. A phase that waits that long before
-        `deadline` is a stall, which fails retryably as a network fault.
+        `stall` is the timeout `request` has on every phase, or None when that is the
+        attempt's timeout. A phase that waits that long before `deadline` fails
+        retryably as a network fault. `bound` names the limit an attempt that times out
+        ran out of, for its message.
 
-        The body is read as it decodes, and reading stops at the first piece
-        that takes a 2xx body past `limit` bytes, or any other body past
-        `JSON_BODY_MAX_BYTES`, so a redirect or a refusal reads as on any route.
-        A redirect or refusal past its limit keeps an empty body, so a refusal
-        raises the class of its status. `bound` names the limit an attempt
-        that times out ran out of, for its message.
-
-        Raises:
-            DfoTimeoutError: The attempt timed out, or `deadline` passed while
-                the body was read (`deadline_exceeded`, retryable).
-            NetworkError: The connection failed, a phase stalled for `stall`
-                seconds, or the client was closed while the request was in
-                flight (`network_error`, retryable).
-            ServerError: A 2xx response's decoded body passed `limit`
-                (`response_too_large`).
-            ContractError: The body does not decode as its `Content-Encoding`
-                says, or a redirect's `Location` is not a URL
-                (`unexpected_response`).
+        `limit` bounds the decoded bytes of a 2xx body. Any other body is bounded by
+        `JSON_BODY_MAX_BYTES`, so a redirect or a refusal reads as on any route. One
+        past that keeps an empty body, so a refusal raises the class of its status.
         """
         try:
             with attempt_deadline(self._clock, deadline):
@@ -1384,13 +1135,11 @@ class AsyncTransport:
     def success_problem(
         self, response: httpx2.Response, body: object
     ) -> DfoError | None:
-        """The error for a problem document the server sent with a 2xx status, or
-        None when `body` is no problem document.
+        """The error for a problem document the server sent with a 2xx status, or None
+        when `body` is no problem document.
 
-        A problem document is a JSON object with a string `code` and no `kind`. A
-        code the contract maps to a class, through its action or the status the
-        website proxy answers it with, gives that class, with the body's trace
-        id; any other code gives `contract_violation`, since a success status
+        A problem document is a JSON object with a string `code` and no `kind`. A code
+        the contract maps to no class gives `contract_violation`, since a success status
         leaves no status to map it on.
         """
         if not isinstance(body, Mapping) or "kind" in body:
@@ -1418,12 +1167,6 @@ class AsyncTransport:
         )
 
     def _authorization(self) -> str | None:
-        """The `Authorization` value for the key, or None for anonymous use.
-
-        Raises:
-            InvalidRequestError: The key would travel over plain http to a host
-                that is not loopback (`insecure_transport`).
-        """
         key = self._keys.resolved.key
         if key is None:
             return None
@@ -1440,15 +1183,6 @@ class AsyncTransport:
     async def _headers(
         self, extra: Mapping[str, str] | None, limit: float | None
     ) -> httpx2.Headers:
-        """The headers of one API request, with the header provider bounded by
-        `limit` seconds, or without limit for None, through `async_within`.
-
-        Raises:
-            DfoTimeoutError: The header provider gave nothing within `limit`
-                (`deadline_exceeded`).
-            InvalidRequestError: A header is invalid (`header_invalid`), or the
-                key would travel over plain http (`insecure_transport`).
-        """
         headers = httpx2.Headers(
             {
                 "User-Agent": USER_AGENT,
@@ -1475,7 +1209,6 @@ class AsyncTransport:
         return headers
 
     def _secret(self) -> str | None:
-        """The key's value, to strip from server text the client shows."""
         key = self._keys.resolved.key
         return None if key is None else key.reveal()
 
@@ -1508,11 +1241,10 @@ class AsyncTransport:
             )
 
     def _rekeyed(self, refusal: DfoError) -> bool:
-        """Resolve the key again after `refusal`, a 401, and return whether it
-        changed.
+        """Resolve the key again after `refusal`, a 401, and return whether it changed.
 
-        A lookup that fails leaves the key as it was and becomes the refusal's
-        cause, so the server's `AuthenticationError` is the one that raises.
+        A lookup that fails leaves the key as it was and becomes the refusal's cause, so
+        the server's `AuthenticationError` is the one that raises.
         """
         try:
             return self._keys.refresh()
@@ -1536,63 +1268,21 @@ class AsyncTransport:
 
         A 2xx or 3xx response, a redirect included, returns as it is. A refusal retries
         when its problem document says `retryable` (or, with no such member, when its
-        status is one that clears), waiting for `Retry-After` or backing off from 0.5 to
-        8 seconds. A `Retry-After` past `RETRY_AFTER_MAX_S`, or past the deadline,
-        raises the refusal at once with its `retry_after` set, and so does a code whose
-        action is `wait_for_reset`, whatever its document says. A 401 resolves the key
-        again and, when the key changed, sends once more. When that lookup fails, the
-        401 raises with the failure as its cause. A 404 with no refusal code names the
-        request, since the base URL is the likely fault, and so does a 404 from a
-        server with no `/v2` routes. A refusal's body is read as a problem document
-        when it parses as a JSON object, whatever its media type, and
-        its trace id falls back to the `x-dfo-trace-id` header. A refusal whose body
-        passes `JSON_BODY_MAX_BYTES` raises the class of its status, retryable by its
-        status, with no code of its own (`refusal_without_code`).
+        status is one that clears). A `Retry-After` past `RETRY_AFTER_MAX_S`, or past
+        the deadline, raises the refusal at once, and so does a code whose action is
+        `wait_for_reset`, whatever its document says. A 401 resolves the key again and,
+        when the key changed, sends once more.
 
-        `may_have_landed` says of the error raised, a cancellation included,
-        whether DFO may have done the request's work: whether any attempt was
-        sent and then got no reply, a reply that could not be read, or a 5xx,
-        whatever the last attempt answered. An attempt that failed to connect
-        did not, but one cancelled while it connects counts.
+        `may_have_landed` says of the error raised, a cancellation included, whether DFO
+        may have done the request's work: whether any attempt was sent and then got no
+        reply, a reply that could not be read, or a 5xx, whatever the last attempt
+        answered. An attempt that failed to connect did not, but one cancelled while it
+        connects counts.
 
-        Args:
-            method: The HTTP method, in any case.
-            target: A path under the base URL, or an absolute URL on its origin.
-            params: Query parameters.
-            json: The JSON body.
-            headers: Headers for this request only.
-            timeout: The longest one attempt takes after platform name
-                resolution, body included. Defaults to the transport's
-                `attempt_timeout`.
-                `math.inf` lets each attempt run until the deadline, or without
-                limit when there is none. The generated synchronous transport
-                cannot interrupt blocking platform name resolution.
-            deadline: A clock reading the whole call, waits included, that
-                bounds every phase after name resolution; each attempt's timeout
-                is clamped to it. None sets no bound. `CLIENT_TIMEOUT`, the
-                default, bounds the call by the transport's `timeout` from now.
-            max_retries: Further attempts; defaults to the transport's.
-
-        Raises:
-            DfoError: The class the refusal maps to, once retries are spent.
-            NetworkError: The connection failed on every attempt, or
-                `DFO_OFFLINE=1` is set (`offline`).
-            DfoTimeoutError: An attempt timed out with no retry left, or the
-                deadline passed, while waiting or while a body was read, or the
-                header provider gave nothing in the time left on the attempt.
-            InvalidRequestError: A header's name is not an HTTP token or names
-                a framing or hop-by-hop header or `X-DFO-Client`, or its value is not
-                visible ASCII, spaces and tabs (`header_invalid`), the key would travel
-                over plain http (`insecure_transport`), or `target` holds a dot segment
-                or a control character, `method` is not one the API serves, `json` is
-                not JSON or goes with a GET or HEAD, `target` is neither a path nor a
-                URL on the API's origin, or the transport is closed
-                (`invalid_argument`).
-            ServerError: A 2xx response's decoded body passed `JSON_BODY_MAX_BYTES`
-                (`response_too_large`).
-            ContractError: A body does not decode as its `Content-Encoding`
-                says, or a redirect's `Location` is not a URL
-                (`unexpected_response`).
+        `target` is a path under the base URL or an absolute URL on its origin.
+        `timeout` bounds one attempt, and `math.inf` lets each run until the deadline.
+        `deadline` is a clock reading that bounds the whole call, waits included. None
+        sets no bound, and `CLIENT_TIMEOUT` takes the transport's `timeout` from now.
         """
         if isinstance(method, str):
             method = method.upper()
@@ -1687,30 +1377,12 @@ class AsyncTransport:
     ) -> bytes:
         """Fetch the file a files route redirected to, once.
 
-        The URL is on the API's origin or the storage host. On the API's origin
-        the request carries the client's headers and key, as any API request
-        does. A signed URL on the storage host gets a bare request, with no
-        client header, no key and nothing from the header provider. The fetch
-        reads until the deadline after platform name resolution, or without limit
-        when there is none, but waits at most `DOWNLOAD_STALL_S` for the
-        connection, its TLS handshake, the request's write and each byte.
-        The generated synchronous transport cannot interrupt blocking platform name
-        resolution. A failed fetch is not retried. A signed URL can expire, so the
-        caller asks the files route for a fresh one.
-        Reading stops once the decoded file passes `max_bytes`, or once any
-        other response's body passes `JSON_BODY_MAX_BYTES`.
-
-        Raises:
-            ContractError: The URL is on neither origin (`contract_violation`),
-                or the body does not decode (`unexpected_response`).
-            ServerError: The host answered anything but 200 (`download_failed`),
-                a refusal past `JSON_BODY_MAX_BYTES` included, or a file past
-                `max_bytes` (`response_too_large`).
-            NetworkError: The connection failed, the connection or a byte took
-                longer than `DOWNLOAD_STALL_S` (`network_error`, retryable), or
-                `DFO_OFFLINE=1` is set (`offline`).
-            DfoTimeoutError: The fetch timed out or the deadline passed.
-            InvalidRequestError: The transport is closed (`invalid_argument`).
+        On the API's origin the request has the client's headers and key. A signed URL
+        on the storage host gets a bare request, with no client header, no key and
+        nothing from the header provider. The fetch reads until `deadline`, but waits at
+        most `DOWNLOAD_STALL_S` for the connection, the request's write and each byte. A
+        failed fetch is not retried: a signed URL can expire, so the caller asks the
+        files route for a fresh one.
         """
         origin = origin_of(url)
         if origin not in (self._origin, STORAGE_ORIGIN):
@@ -1765,15 +1437,9 @@ class AsyncTransport:
 
 @dataclass(frozen=True, slots=True)
 class Session:
-    """What a client's calls go through.
-
-    Attributes:
-        transport: The transport requests go through.
-    """
-
     transport: AsyncTransport
-    # A default-client session holds its client only while an operation uses it.
-    # That keeps a replaced default client's transport open through its request.
+    # A default-client session keeps its client only while an operation uses it, so a
+    # replaced default client's transport stays open through its request.
     owner: object | None = field(default=None, compare=False, repr=False)
 
 

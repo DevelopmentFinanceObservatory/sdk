@@ -1,9 +1,6 @@
-/**
- * Reply builders shaped by the strict `/v2` contract, for test doubles to serve.
- *
- * A problem takes its status and action from the document's `x-problem-registry`, so a double
- * cannot pair a code with a status or action the service never sends.
- */
+/** Reply builders shaped by the strict `/v2` contract. A problem takes its status and action
+ *  from the document's `x-problem-registry`, so a double cannot pair a code with a status or
+ *  action the service never sends. */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
@@ -11,7 +8,7 @@ import { strictContract } from "./served.ts";
 
 const TYPE_BASE = "https://docs.developmentfinance.org/codes/";
 
-/** The codes whose row in the contract's actions forbids a retry, whatever the problem's own
+/** The codes whose row in the contract's actions forbids a retry, whatever the problem's
  *  `action`, `retryable` or status says. */
 export const NEVER_RETRIED: readonly string[] = (
   JSON.parse(readFileSync(new URL("../../contract/actions.json", import.meta.url), "utf8")) as {
@@ -26,11 +23,8 @@ type Row = { status: number; action: string };
 const registry = (): Record<string, Row | undefined> =>
   strictContract().document["x-problem-registry"] as Record<string, Row | undefined>;
 
-/**
- * A problem for `code`, with its registered status and action, and `retry_after` when the action
- * is `retry`. A code outside the registry, which a client reads as any other, needs `status` and
- * `action` in `members`. `members` add to or replace the rest.
- */
+/** A code outside the registry, which a client reads as any other, needs `status` and `action`
+ *  in `members`. `members` add to or replace the rest. */
 export function problemBody(
   code: string,
   members: Record<string, unknown> = {},
@@ -54,8 +48,6 @@ export function problemBody(
   };
 }
 
-/** `problemBody(code, members)` as an `application/problem+json` reply, with `Retry-After`
- *  beside a `retry_after`. */
 export function v2Problem(
   code: string,
   members: Record<string, unknown> = {},
@@ -73,19 +65,13 @@ export function v2Problem(
   });
 }
 
-/** A strong component ETag, the quoted hex digest the contract declares, distinct for each
- *  `parts`. */
 export const etag = (...parts: unknown[]): string =>
   `"${createHash("sha256").update(parts.map(String).join("\0")).digest("hex").slice(0, 32)}"`;
 
-/** The shorter strong ETag that a problem on a component's read carries. */
 export const problemEtag = (...parts: unknown[]): string => `${etag(...parts).slice(0, 17)}"`;
 
 type Shown = Record<string, unknown>;
 
-/** `body` with the members every component carries where it leaves them out: its revisions,
- *  `published`, `listed` and `created_at`, and the `href` of its source's dataset. Each expanded
- *  item of a page is filled in the same way. */
 export function componentBody(body: Shown): Shown {
   const created = "2026-01-01T00:00:00Z";
   const filled: Shown = {
@@ -111,7 +97,6 @@ export function componentBody(body: Shown): Shown {
   return filled;
 }
 
-/** `componentBody(body)` as a reply with its ETag, `tag` or one for its revision. */
 export const componentReply = (
   body: Shown,
   {
@@ -120,8 +105,6 @@ export const componentReply = (
   }: { status?: number; tag?: string } = {},
 ): Response => Response.json(componentBody(body), { status, headers: { etag: tag } });
 
-/** Route 8 facts for `version` of `dataset` with the required members, one temporary version of
- *  four rows. `members` add to or replace them. */
 export const versionFacts = (
   dataset: string,
   version: string,

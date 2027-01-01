@@ -1,6 +1,3 @@
-"""`scripts/gen_wire.py` renders the contract's enums and rules, and refuses one that
-breaks its format."""
-
 from typing import Any
 
 import gen_wire

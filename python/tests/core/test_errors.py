@@ -1,5 +1,3 @@
-"""Tests for the error tree, the error map and codes, and the warning helpers."""
-
 import ast
 import builtins
 import json
@@ -61,7 +59,6 @@ from tests.rule_vectors import CONTRACT
 
 ORIGIN = "https://api.example.org"
 
-# The contract README's table of actions and the class each maps to.
 ACTION_CLASSES = {
     "fix_request": InvalidRequestError,
     "check_id": NotFoundError,
@@ -96,8 +93,8 @@ def _under_success(code: str) -> DfoError | None:
         )
 
 
-# Every way the client builds an error from a code a server can send, with a retry
-# stated each time.
+# Every way the client builds an error from a code a server can send, each with a retry
+# stated.
 BUILDERS: dict[str, Callable[[str], DfoError | None]] = {
     "constructor": lambda code: DfoError("refused", code=code, retryable=True),
     "problem_error": _refused,
@@ -199,8 +196,8 @@ def test_an_error_pickles_with_its_fields() -> None:
     )
 
 
-# Each call that raised a builtin in 0.1.0, with the `DfoError` class it raises,
-# the builtin that class subclasses, and its code.
+# Each call that raised a builtin in 0.1.0, with the `DfoError` class it raises, the
+# builtin that class subclasses, and its code.
 _ONCE_BUILTIN = {
     "ref-member-kind": (
         lambda: dfo.DatasetRef((object(),)),  # ty: ignore[invalid-argument-type]
@@ -254,7 +251,6 @@ def test_a_call_that_raised_a_builtin_still_raises_one(
         call()
     assert isinstance(caught.value, builtin)
     assert caught.value.code == code
-    # It shows, and pickles as, the class a caller imports.
     assert repr(caught.value).startswith(f"{cls.__name__}(")
     copy = pickle.loads(pickle.dumps(caught.value))
     assert (type(copy), copy.code, str(copy)) == (
@@ -317,8 +313,8 @@ def test_warn_once_shows_a_key_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_warn_once_keeps_a_bounded_record(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The `warnings` registry counts too: under the default filter it records
-    # every text shown, which it would keep in this module for good.
+    # The `warnings` registry counts too: under the default filter it records every text
+    # shown, which it would keep in this module for good.
     monkeypatch.setattr(_errors, "_warned", set())
     monkeypatch.setattr(_errors, "_registry", {})
     monkeypatch.setattr(_errors, "_WARNED_MAX", 4)
@@ -340,8 +336,8 @@ _CLIENT_ROWS = json.loads((CONTRACT / "client-codes.json").read_text(encoding="u
 _CLIENT_CODES = {
     name: value for name, value in vars(_codes).items() if isinstance(value, ClientCode)
 }
-# A FormatError or BundleError sets its `code` to its `reason`, so these rows have
-# no `dfo._core.codes` constant.
+# A FormatError or BundleError sets its `code` to its `reason`, so these rows have no
+# `dfo._core.codes` constant.
 _REASON_CLASSES = {"FormatError", "BundleError"}
 _SOURCE = Path(dfo.__file__).parent
 _ERROR_CLASSES = {
@@ -367,7 +363,6 @@ def test_the_map_holds_the_contract_client_codes_and_each_constant_is_its_row() 
         for row in _CLIENT_ROWS
         if row["code"].upper() in _CLIENT_CODES
     }
-    # The codes of a fetch this client does not make.
     assert {
         row["code"]
         for row in _CLIENT_ROWS
@@ -398,7 +393,6 @@ def test_a_format_or_bundle_error_carries_its_reason_as_its_code() -> None:
 
 
 def _raises() -> list[tuple[str, str, ast.Call]]:
-    """Every call in the package that builds an error: where, the callee, the call."""
     calls = []
     for path in sorted(_SOURCE.rglob("*.py")):
         name = path.relative_to(_SOURCE).as_posix()
@@ -411,7 +405,6 @@ def _raises() -> list[tuple[str, str, ast.Call]]:
 
 
 def _constant(call: ast.Call) -> str | None:
-    """The `dfo._core.codes` constant a `client_error` call names, or None."""
     first = call.args[0] if call.args else None
     if isinstance(first, ast.Name) and first.id in _CLIENT_CODES:
         return first.id
@@ -422,10 +415,7 @@ def test_the_package_builds_errors() -> None:
     assert len(_raises()) > 50
 
 
-# The builtin raises the package keeps, by file and enclosing function. Each is an
-# internal check whose caller raises a `DfoError` in its place, a check of a
-# value the client built itself, or a refusal the Python data model defines as a
-# `TypeError`.
+# The builtin raises the package keeps, by file and enclosing function.
 _BUILTIN_RAISES = {
     # Callers raise `FormatError` or `ContractError` in its place.
     ("_core/json_text.py", "_no_constant"),
@@ -446,8 +436,6 @@ _BUILTIN_RAISES = {
 
 
 def _builtin_raises() -> set[tuple[str, str]]:
-    """Each file and function outside `dfo._sync` that raises a builtin
-    `ValueError` or `TypeError`, or a builtin subclass of one."""
     builtin = {
         name
         for name, value in vars(builtins).items()
@@ -474,19 +462,15 @@ def _builtin_raises() -> set[tuple[str, str]]:
 
 
 def test_a_public_call_raises_no_builtin_value_or_type_error() -> None:
-    """Every fault in a caller's input or file raises a `DfoError`, so `except
-    DfoError` catches it; only the raises listed above are builtin."""
+    """`except DfoError` must catch every fault in a caller's input or file."""
     assert _builtin_raises() == _BUILTIN_RAISES
 
 
 def test_every_client_raise_names_a_contract_code() -> None:
-    """A raise takes its code and class from one row of `client-codes.json`.
-
-    `client_error` takes a `dfo._core.codes` constant, never a string. A class built by
-    name outside `dfo._core.errors` must carry a refusal's code (`code=<error>.code`),
-    or a code the contract maps to that class in `actions.json`, so no raise can set
-    a code the contract lacks, or none at all.
-    """
+    """`client_error` takes a `dfo._core.codes` constant, never a string. A class built
+    by name outside `dfo._core.errors` must carry a refusal's code
+    (`code=<error>.code`), or a code the contract maps to that class in
+    `actions.json`."""
     problems = []
     for where, callee, call in _raises():
         if callee == "client_error":
@@ -535,7 +519,6 @@ def test_a_client_error_prints_its_code(code: ClientCode[DfoError]) -> None:
     assert repr(error) == f"{code.error_class.__name__}('Bad input. [{code.code}]')"
 
 
-# One code per action, so every error class a refusal maps to is covered.
 _ACTION_CODES = {row["action"]: row["code"] for row in reversed(_ROWS)}
 
 
@@ -573,8 +556,7 @@ _WARNING_CODES = {
     for name, value in vars(_codes).items()
     if isinstance(value, WarningCode)
 }
-# The classes of the warnings the client issues itself, and the row type: only
-# `client_warning` builds the first, and only `dfo._core.codes` the second.
+# Only `client_warning` builds the first, and only `dfo._core.codes` the second.
 _OWN_WARNING_BUILDERS = frozenset(
     {"DfoWarning", "DfoDeprecationWarning", "WarningCode"}
 )
@@ -597,19 +579,14 @@ def test_the_map_holds_the_contract_warning_codes_and_each_constant_is_its_row()
         for row in _WARNING_ROWS
         if row["code"].upper() in _WARNING_CODES
     }
-    # The codes of warnings this client has no call for.
     assert {row["code"].upper() for row in _WARNING_ROWS} - set(_WARNING_CODES) == {
         "REF_DIGEST_CHANGED"
     }
 
 
 def test_every_client_warning_names_a_contract_code() -> None:
-    """A warning of the client's own takes its code and class from one row.
-
-    Only `client_warning` builds one, from a `WarningCode` in `dfo._core.codes`, so
-    no warning can carry a code `warning-codes.json` lacks, and every constant is
-    used.
-    """
+    """Only `client_warning` builds one, from a `WarningCode` in `dfo._core.codes`, and
+    every constant is used."""
     problems = []
     used = set()
     for path in sorted(_SOURCE.rglob("*.py")):
@@ -715,8 +692,6 @@ _ERRORS_DOC = Path(__file__).parents[2] / "docs" / "errors.md"
 
 
 def _doc_table(heading: str) -> list[list[str]]:
-    """The cells of the first table under `heading` in docs/errors.md, header and
-    rule left out, each cell stripped of its backticks."""
     text = _ERRORS_DOC.read_text(encoding="utf-8").split(f"\n{heading}\n", 1)[1]
     lines = text.splitlines()
     first = next(index for index, line in enumerate(lines) if line.startswith("|"))

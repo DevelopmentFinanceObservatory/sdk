@@ -1,17 +1,15 @@
 // Every `analysis` operation against `DFO_BASE_URL`, its `/v2`. Each step fetches the dataset DFO
-// computed, reads the versions its facts say it was computed from, fetches those versions,
-// computes the figures again from their rows, and compares every row to a relative 1e-9.
-// `test/compute-cases.ts` holds the recipes and the checks.
+// computed and the versions its facts name as inputs, computes the figures again from their rows,
+// and compares every row.
 //
 //   DFO_BASE_URL=https://.../v2 pnpm test:e2e
 //
 // `DFO_E2E_DIR` names a directory shared with the Python run. This one writes
-// `compute-typescript.json` there: `inputs`, the dataset id of each input, and `recipes`, the
-// `dataset` and `rows_sha256` of each recipe by name. When `compute-python.json` exists, the
-// recipes start from the inputs it names, and the ids and digests must be equal.
+// `compute-typescript.json` there. When `compute-python.json` exists, the recipes start from the
+// inputs it names, and the ids and digests must be equal.
 //
-// `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud Run
-// keeps private. The card and the pin need an account key in `DFO_API_KEY`, and skip without one.
+// `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud Run keeps
+// private. The card and the pin need an account key in `DFO_API_KEY`, and skip without one.
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -43,7 +41,6 @@ const e2eDir = process.env["DFO_E2E_DIR"];
 const shared = (language: string): string | null =>
   e2eDir === undefined || e2eDir === "" ? null : join(e2eDir, `compute-${language}.json`);
 
-/** What the Python run wrote, or null when it did not run. */
 async function pythonRun(): Promise<Run | null> {
   const path = shared("python");
   if (path === null) return null;
@@ -57,7 +54,6 @@ async function pythonRun(): Promise<Run | null> {
 
 const window = [FIRST, LAST] as const;
 
-/** The one dataset an answer reads. */
 async function found(question: string): Promise<`spec_${string}`> {
   const answer = await client.search(question);
   assert.equal(answer.datasets.length, 1, String(answer));
@@ -76,8 +72,8 @@ async function flow(
   return client.edit(await found(question), { window, entities, partyTotals: false });
 }
 
-/** The dataset id of each input. A bound window and bound parties settle what a search leaves
- *  open, so a second run gets the same ids. */
+/** A bound window and bound parties settle what a search leaves open, so a second run gets the
+ *  same ids. */
 async function searched(): Promise<Ids> {
   return {
     aid: await flow(

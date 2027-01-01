@@ -1,29 +1,13 @@
-"""The dashboard journey against the dfo-apis local stack at `DFO_BASE_URL`.
+"""The dashboard journey against the dfo-apis local stack, which
+`scripts/local-stack-journeys.sh` brings up, seeds and takes down.
 
-Marked `live` and deselected by default. `scripts/local-stack-journeys.sh` in
-the repository root brings the stack up, seeds it, runs this module, and brings
-the stack down; `both` in place of `python` also runs the TypeScript journey
-and then this module's crossing test, which reads the ref that journey wrote:
+The script sets `DFO_E2E_SEEDED`, the file the stack's seed writes with each reading's
+dataset id, and `DFO_E2E_OWNER_TOKEN`, an account token, since only an account can own a
+pin, a card and a page. The local stack has no Search and no Graph.
 
-    DFO_APIS_DIR=/path/to/dfo-apis scripts/local-stack-journeys.sh python
-
-The journey reads two settings the script makes. `DFO_E2E_SEEDED` names the file the
-stack's seed writes, which lists each reading by name with its dataset id.
-`DFO_E2E_OWNER_TOKEN` is an account token the stack accepts, since DFO gives a pin, a
-card and a page an owner who can change them only when an account makes them.
-
-The journey divides German ODA by Kenya's population on DFO, checks the derived
-Dataset's rows, ref, file and inputs, reads it back under `latest`, saves and
-loads it, draws a line and a stat card of it, and walks a live share from create
-to unshare. Its first step reads the ODA reading's file through `file_url` before and
-after a pin. Its last sums ODA by recipient and fixes the result in a snapshot share.
-
-The local stack has no Search and no Graph. `Shim` records every request.
-
-`DFO_E2E_DIR` names a directory shared with the TypeScript journey: the module
-writes `derived-python.json` there and reads `derived-typescript.json` when the
-TypeScript journey has written it. Without it the files go to a temporary
-directory and the crossing test skips.
+The module writes `derived-python.json` to `DFO_E2E_DIR` and reads
+`derived-typescript.json` once the TypeScript journey has written it. Without the
+directory the crossing test skips.
 """
 
 import hashlib
@@ -50,7 +34,6 @@ pytestmark = [
     pytest.mark.filterwarnings("ignore::dfo.errors.DataWarning"),
 ]
 
-# The names the stack's seed gives the readings the journey uses.
 ODA = "oda_germany_to_kenya_ghana_nigeria"
 POPULATION = "kenya_population"
 GNI = "kenya_gni"
@@ -61,9 +44,6 @@ ROW_COLUMNS = ("time_period", "financingRecipient", "value")
 
 
 class Shim(httpx2.BaseTransport):
-    """An HTTP transport that records every request and can lose the reply to the next
-    page create."""
-
     def __init__(self) -> None:
         self.inner = httpx2.HTTPTransport()
         self.sent: list[tuple[str, str, Any, str | None]] = []
@@ -113,7 +93,6 @@ def shim() -> Shim:
 
 
 def over(shim: Shim, base_url: str, headers: Mapping[str, str]) -> Client:
-    """A client with no key that sends `headers` through `shim`."""
     transport = Transport(
         base_url=base_url, api_key=False, headers=headers, http_transport=shim
     )
@@ -122,8 +101,8 @@ def over(shim: Shim, base_url: str, headers: Mapping[str, str]) -> Client:
 
 @pytest.fixture(scope="module")
 def client(base_url: str, shim: Shim) -> Iterator[Client]:
-    # A direct call names its caller from the rightmost X-Forwarded-For entry,
-    # which Cloud Run appends in production.
+    # A direct call names its caller from the rightmost X-Forwarded-For entry, which
+    # Cloud Run appends in production.
     token = _setting("DFO_E2E_OWNER_TOKEN")
     headers = {"X-Forwarded-For": "127.0.0.1", "Authorization": f"Bearer {token}"}
     with over(shim, base_url, headers) as client:
@@ -145,7 +124,6 @@ def e2e_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 def seeded(client: Client, name: str) -> Dataset:
-    """The reading the stack's seed registered under `name`, built when it is new."""
     entries = json.loads(Path(_setting("DFO_E2E_SEEDED")).read_text())
     (entry,) = [entry for entry in entries if entry["name"] == name]
     data = client.fetch(entry["spec_id"])
@@ -182,13 +160,11 @@ def share(client: Client, cards: tuple[Card, Card]) -> Share:
 
 
 def _rows(data: Dataset) -> list[dict[str, Any]]:
-    """The journey's columns of every row, by recipient and year."""
     rows = data.to_arrow().select(ROW_COLUMNS).to_pylist()
     return sorted(rows, key=lambda row: (row["financingRecipient"], row["time_period"]))
 
 
 def _version(data: Dataset) -> tuple[str, str]:
-    """The dataset and version ids the one member of `data.ref` names."""
     (member,) = data.ref.members
     assert isinstance(member, VersionRefMember)
     return member.dataset, member.version
@@ -200,7 +176,6 @@ def _facts(client: Client, data: Dataset) -> Mapping[str, Any]:
 
 
 def _without_ids(value: object) -> object:
-    """A card's payload without what differs between two creates of one card."""
     if isinstance(value, Mapping):
         return {
             key: _without_ids(item)
@@ -219,9 +194,8 @@ def _component(client: Client, card_id: str) -> Mapping[str, Any]:
 def test_00_file_url_links_a_file_any_client_reads_and_a_pin_keeps(
     client: Client, oda: Dataset
 ) -> None:
-    """`file_url` gives a link a plain GET with no key reads: it follows the redirect
-    to storage and answers the member's rows as Parquet. A pin leaves the link as it
-    is."""
+    """A plain GET with no key follows the redirect to storage and reads the member's
+    rows. A pin leaves the link as it is."""
     (member,) = oda.members
     url = client.file_url(member)
     dataset, version = _version(oda)
@@ -259,7 +233,6 @@ def test_01_quotient_of_answers_the_fixture_quotients(
     ]
     assert len(expected) == 6
     assert sorted(_rows(quotient), key=lambda row: row["time_period"]) == expected
-    # Ghana and Nigeria have no population beside them.
     assert "members_left_out" in {notice.code for notice in quotient.warnings}
 
 
@@ -346,7 +319,6 @@ def test_07_share_fetch_replace_snapshot_history(
     line, stat = cards
     replaced = client.share([stat, line], latest=True, replace=share)
     assert (replaced.id, replaced.revision, replaced.url) == (share.id, 2, share.url)
-    # Anyone reads the page, and only its owner takes it down.
     stranger = over(shim, client.base_url, {"X-Forwarded-For": "127.0.0.1"})
     assert _rows(stranger.fetch(share, slot=2)) == _rows(quotient)
     with pytest.raises(AuthenticationError):
@@ -400,8 +372,8 @@ def test_10_a_derived_version_pins(client: Client, quotient: Dataset) -> None:
 
 
 def test_11_card_variables_are_a_set(client: Client, population: Dataset) -> None:
-    """Two table cards whose variables come in either order draw the same table. Each
-    SDK lists a frame's variables in its own read order."""
+    """Each SDK lists a frame's variables in its read order, and two table cards whose
+    variables come in either order draw the same table."""
     joined = client.fetch(analysis.join(population, seeded(client, GNI), by="place"))
     variables = sorted(set(joined.to_arrow().column("stat_var").to_pylist()))
     assert len(variables) == 2
@@ -418,8 +390,8 @@ def test_11_card_variables_are_a_set(client: Client, population: Dataset) -> Non
 def test_12_crossing_writes_the_derived_ref(
     client: Client, population: Dataset, quotient: Dataset, e2e_dir: Path
 ) -> None:
-    """Writes the quotient's ref and rows, and a table card's payload of the
-    population and GNI join, for the TypeScript journey to compare with its own."""
+    """Writes the quotient's ref and rows, and a table card's payload of the population
+    and GNI join, for the TypeScript journey to compare with."""
     joined = client.fetch(analysis.join(population, seeded(client, GNI), by="place"))
     card = client.cards.table(joined, title="Kenya")
     written = {

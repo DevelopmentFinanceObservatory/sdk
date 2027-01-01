@@ -1,14 +1,11 @@
 /**
- * Cards: charts, tables, headline numbers and source notes DFO stores and draws.
- *
- * Each call stores one component through `components.ts` and returns its `Card`. A card draws the
- * dataset version a Dataset holds or a `DatasetRef` names, every series of it unless `select`
- * binds columns to values. Data DFO computed for an analysis is refused before any request.
+ * Cards: charts, tables, headline numbers and source notes DFO stores and draws from one dataset
+ * version.
  *
  * A window is `{start, end}`, each side a year as text or a latest year as
  * `{anchor: "latest", offset}`, which DFO settles each time the card is drawn. A stat card shows
- * the value of one year, so it sends `year` as both ends of its window; with `compareTo` its
- * window runs from `compareTo` to `year`, and its `change` names those two years as its basis.
+ * one year's value, so it sends `year` as both ends of its window. With `compareTo` its window runs
+ * from `compareTo` to `year`, and its `change` names those two years as its basis.
  */
 
 import { citeVersion, createCardV2, storedVersion } from "./components.ts";
@@ -25,7 +22,6 @@ import { quoted } from "../core/text.ts";
 import { DatasetRef } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 
-/** The column every frame names its variable in. */
 const STAT_VAR = "stat_var";
 
 /** Frame columns and values a component draws. */
@@ -75,21 +71,12 @@ const STAT_OPTIONS = declareOptions<StatOptions>("cards.stat", {
   select: true,
 });
 
-/** A stat card's `change` words, in the card schema's derivations: `difference` is its
- *  default, which the intent leaves out. */
+/** `difference` is the card schema's default, which the intent leaves out. */
 const STAT_DERIVATIONS: Readonly<Record<StatChange, string | null>> = {
   difference: null,
   percent: "percent_change",
 };
 
-/**
- * Stores a card of `kind` drawing `data`, with the intent's other members.
- *
- * @throws {InvalidRequestError} `data` is not a Dataset or ref of one version with rows
- *   (`invalid_argument`), and no request is sent; or DFO refused the intent.
- * @throws {QuotaExceededError} The daily card allowance is spent (`allowance_exhausted`);
- *   `retryAfterMs` says when it resets.
- */
 async function createCard(
   transport: Transport,
   kind: CardKind,
@@ -122,11 +109,8 @@ function selected(select: CardSelection | undefined): Record<string, unknown> {
   return { select: { ...select, [STAT_VAR]: refs } };
 }
 
-/** `variable` as a card's `select` names it, `dcid:` first. The rows of a fetch name it without
- *  the prefix. */
 const variableRef = (variable: string): string => `dcid:${variable.replace(/^dcid:/, "")}`;
 
-/** The ref of the one version `data` holds. */
 function oneVersion(data: unknown): DatasetRef {
   if (data instanceof Dataset) {
     if (data.rowCount === 0) throw invalid("The Dataset holds no rows, so a card draws nothing.");
@@ -147,7 +131,6 @@ function oneVersion(data: unknown): DatasetRef {
   return data;
 }
 
-/** What a value that is neither a Dataset nor a ref is, for a refusal. */
 function described(value: unknown): string {
   if (isRecord(value) && typeof value["spec_id"] === "string") return "a spec";
   if (value === null) return "null";
@@ -155,11 +138,6 @@ function described(value: unknown): string {
   return `a ${typeof value}`;
 }
 
-/**
- * A card's `[firstYear, lastYear]` as its intent's window.
- *
- * @throws {InvalidRequestError} `window` is not a pair of years (`invalid_argument`).
- */
 function cardWindow(window: unknown): Record<string, unknown> {
   if (!Array.isArray(window) || window.length !== 2) {
     throw invalid(
@@ -181,12 +159,6 @@ function titled(title: unknown): Record<string, unknown> {
 const windowed = (window: unknown): Record<string, unknown> =>
   window === undefined ? {} : { window: cardWindow(window) };
 
-/**
- * A stat card's title, window and change.
- *
- * @throws {InvalidRequestError} `compareTo` is given without `year`, `change` is not a `StatChange`
- *   or is `percent` without `compareTo`, or a year is malformed (`invalid_argument`).
- */
 export function statIntent(options: StatOptions): Record<string, unknown> {
   const { year, compareTo, change = "difference", title } = options;
   if (!Object.hasOwn(STAT_DERIVATIONS, change)) {
@@ -237,7 +209,6 @@ export class Cards {
     return "<Cards: line, bar, table, stat, source>";
   }
 
-  /** Node's `console.log` and `util.inspect` show it as `String(client.cards)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }

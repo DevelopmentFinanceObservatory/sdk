@@ -51,10 +51,10 @@ requires = ["uv_build>=0.12.3,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv]
-# Resolve only releases at least 7 days old, so a hijacked or yanked-soon release
-# cannot enter uv.lock the day it appears. A security fix younger than the gate
-# needs a temporary entry such as `exclude-newer-package = { pkg = "<date>" }`
-# with the advisory named beside it. Remove the entry once the release is 7 days old.
+# Resolve only releases at least 7 days old, so a hijacked or soon-yanked release cannot
+# enter uv.lock the day it appears. A security fix younger than that needs a temporary
+# entry such as `exclude-newer-package = { pkg = "<date>" }` with the advisory named
+# beside it. Remove the entry once the release is 7 days old.
 exclude-newer = "7 days"
 
 [tool.uv.build-backend]
@@ -121,17 +121,14 @@ ignore = [
 ]
 
 
-# Allow autofix for all enabled rules
 fixable = ["ALL"]
 unfixable = []
 
 [tool.ruff.lint.per-file-ignores]
 
-# Tests don't need annotations or pylint-complexity gates.
 "tests/**/*.py" = ["ANN", "PLR2004"]
 # Generated from the async tests, where `async with` cannot join a plain `with`.
 "tests/_sync/**/*.py" = ["SIM117"]
-# Notebooks: don't require annotations; allow REPL-style patterns.
 "**/*.ipynb" = ["ANN", "F401", "F811", "E402"]
 
 
@@ -150,9 +147,8 @@ python-version = "3.12"
 [tool.ty.src]
 include = ["src/dfo"]
 
-# Each layer imports at runtime only from the layers below it; an import under
-# `if TYPE_CHECKING:` may cross upwards. The `_sync` twin of an async module sits in
-# its layer. CONTRIBUTING.md lists what each layer holds.
+# An import under `if TYPE_CHECKING:` may cross upwards. CONTRIBUTING.md lists the
+# layers.
 [tool.importlinter]
 root_package = "dfo"
 exclude_type_checking_imports = true

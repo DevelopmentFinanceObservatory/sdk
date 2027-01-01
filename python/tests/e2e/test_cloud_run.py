@@ -1,4 +1,5 @@
-"""`id_token_headers`. Only the live run sends the header, so this pins the header's shape and the empty case the `website` target relies on."""
+"""Only the live run sends the header, so this pins its shape and the empty case the
+`website` target relies on."""
 
 import pytest
 

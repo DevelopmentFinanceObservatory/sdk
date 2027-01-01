@@ -20,13 +20,11 @@ const records = async (): Promise<RefRecord[]> => {
   return Promise.all(names.map((name) => contractJson<RefRecord>(`refs/${name}`)));
 };
 
-/** The stored ref of the contract's one-member record. */
 const oneMember = async (): Promise<{ members: Record<string, unknown>[] }> =>
   (await contractJson<{ ref: { members: Record<string, unknown>[] } }>("refs/ref-one-member.json"))
     .ref;
 
-/** A stored ref with every rendering's cut spelled `without_party_totals: true`, as a client
- *  writes it whichever spelling it read. */
+/** A client writes `without_party_totals: true` whichever spelling it read. */
 function cutWrittenOld(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(cutWrittenOld);
   if (value === null || typeof value !== "object") return value;
@@ -44,8 +42,8 @@ describe("the contract's DatasetRef records", async () => {
     test(record.name, () => {
       if (record.expect === "accept") {
         const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
-        // A loaded ref writes back the stored format exactly, definition included, with the
-        // party-totals cut in the spelling clients older than 0.2.0 read.
+        // A loaded ref writes back the stored format exactly, with the party-totals cut in the
+        // spelling clients older than 0.2.0 read.
         assert.equal(JSON.stringify(ref), JSON.stringify(cutWrittenOld(record.ref)));
         return;
       }
@@ -140,7 +138,6 @@ describe("DatasetRef.fromJSON", () => {
   });
 });
 
-/** The stored ref of the contract's derived-member record. */
 const derived = async (): Promise<{ members: Record<string, unknown>[] }> =>
   (
     await contractJson<{ ref: { members: Record<string, unknown>[] } }>(
@@ -189,7 +186,6 @@ describe("a derived ref", () => {
 
   test("compares its data with a ref alone", async () => {
     const ref = DatasetRef.fromJSON(await derived());
-    // The ref's JSON in place of the ref, the mistake the check names.
     const stored: unknown = ref.toJSON();
     assert.throws(() => ref.sameData(stored as DatasetRef), {
       name: "InvalidRequestError",
@@ -305,7 +301,6 @@ describe("DatasetRef.equals", () => {
   };
   const artifact = (member: Record<string, unknown>) =>
     member["artifact"] as { digest: string; rendering: Record<string, unknown> };
-  // Each row edits the stored member and says whether the ref still equals the original.
   for (const [name, edit, equal] of [
     ["another digest", (m) => (artifact(m).digest = `sha256:${"e".repeat(64)}`), true],
     ["another sentence", (m) => (m["sentence"] = "Another sentence."), true],

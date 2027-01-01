@@ -1,10 +1,5 @@
 """A search by publisher series codes: the body it posts and the checks on Search's
-answer.
-
-`parts_body` builds one part per code, so each code answers on its own, and
-`held_code_gap` tells whether a definite part read from a code is that code's
-series alone.
-"""
+answer."""
 
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -29,13 +24,6 @@ def parts_body(
     open_roles: object = None,
     source: object = None,
 ) -> dict[str, Any]:
-    """The body of a search by series codes: one separate part per code, each
-    carrying the same variable words, entities, years and source.
-
-    Raises:
-        InvalidRequestError: An argument breaks its rule (`invalid_argument`).
-            No request is sent.
-    """
     asked = checked_codes(codes)
     words = _text("variable", variable)
     shared: dict[str, Any] = {}
@@ -62,13 +50,11 @@ def parts_body(
 
 
 def checked_codes(codes: object) -> list[str]:
-    """The codes a search asks for, each without the surrounding white space
-    `WHITESPACE` lists, as both clients trim it.
+    """The codes a search asks for, each trimmed of `WHITESPACE`, as both clients trim
+    it.
 
-    Raises:
-        InvalidRequestError: `codes` is a string, not a non-empty list or tuple
-            of non-empty strings, or names one code twice, compared upper-cased
-            as Search compares them (`invalid_argument`).
+    Two codes are the same when they match upper-cased, as Search compares them. Raises
+    `InvalidRequestError` for a code named twice.
     """
     if isinstance(codes, str):
         raise client_error(
@@ -107,15 +93,9 @@ def check_reply(
     *,
     years: bool,
 ) -> None:
-    """Refuse an answer checked against codes that the client cannot read part by
-    part: one whose parts do not match the codes one to one, or, when `years`
-    says the client sent years as text, that could not read them.
-
-    Raises:
-        ContractError: Search answered with another number of parts than codes,
-            or warned `time_text_not_parsed` with `years` true
-            (`contract_violation`).
-    """
+    """Refuse an answer checked against codes that the client cannot read part by part:
+    one whose parts do not match the codes one to one, or, when `years` says the client
+    sent years as text, that could not read them."""
     if len(parts) != len(codes):
         raise client_error(
             CONTRACT_VIOLATION,
@@ -142,11 +122,13 @@ def held_code_gap(
     *,
     take: str,
 ) -> Gap | None:
-    """The gap a part asked by `code` leaves unless every entry of `held` names
-    `code`, compared upper-cased as Search compares codes, with
-    `exact` true. An empty `held`, or an entry whose `exact` is false or
-    missing, leaves a gap: the reading is not known to be the code's series
-    alone. `take` is the call that fetches the reading as it is."""
+    """The gap a part asked by `code` leaves unless every entry of `held` names `code`,
+    compared upper-cased as Search compares codes, with `exact` true.
+
+    An empty `held`, or an entry whose `exact` is false or missing, leaves a gap: the
+    reading is not known to be the code's series alone. `take` is the call that fetches
+    the reading as it is.
+    """
     if held and all(_exact(entry, code) for entry in held):
         return None
     if not held:
@@ -168,7 +150,6 @@ def held_code_gap(
 
 
 def _exact(entry: Mapping[str, Any], code: str) -> bool:
-    """Whether a held entry names `code` exactly."""
     held = entry.get("code")
     return (
         isinstance(held, str)
@@ -178,7 +159,6 @@ def _exact(entry: Mapping[str, Any], code: str) -> bool:
 
 
 def _held_line(entry: Mapping[str, Any]) -> str:
-    """One held entry as a gap names it: its code, marked when it is not exact."""
     shown = cited(entry.get("code"))
     return shown if entry.get("exact") is True else f"{shown} (not exact)"
 
@@ -203,13 +183,8 @@ def _role_key(argument: str, key: object, keys: Sequence[str]) -> str:
 
 
 def _entities(entities: Entities) -> list[dict[str, str]]:
-    """The rows of `entities` as a part names them: each dcid with its role.
-
-    Raises:
-        InvalidRequestError: `entities` is not a map of role keys to non-empty
-            lists of dcids, as `fetch` reads it, or binds a role to None or to no
-            entity (`invalid_argument`).
-    """
+    """The rows of `entities` as a part names them: each dcid with its role. A role
+    bound to None or to no entity is refused."""
     if not isinstance(entities, Mapping):
         raise client_error(
             INVALID_ARGUMENT,
@@ -238,8 +213,8 @@ def _entities(entities: Entities) -> list[dict[str, str]]:
 
 
 def _time_text(window: Window) -> str | None:
-    """The `time` a window posts, read by `fetch`'s window rule. None for
-    `"all"`, which posts none."""
+    """The `time` a window posts, read by `fetch`'s window rule. None for `"all"`, which
+    posts none."""
     checked = (scope(window=window) or {})["window"]
     match checked["kind"]:
         case "range":

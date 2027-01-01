@@ -1,8 +1,6 @@
-// Brings contract/ to the apis commit contract/SOURCE names, by running the repository's one
-// fetcher, scripts/sync_contract.py, through uv on Python 3.12 or later. The fetcher does nothing
-// when contract/.synced names SOURCE and all required files exist. The package scripts run this
-// first. It exits non-zero when uv is missing, and when the fetch fails, whose own error names
-// the command to rerun.
+// Brings contract/ to the apis commit contract/SOURCE names, by running scripts/sync_contract.py
+// through uv. It does nothing when contract/.synced names SOURCE and all required files exist, so
+// the package scripts run it first.
 //
 //   node scripts/fetch-contract.ts
 import { spawnSync } from "node:child_process";

@@ -1,11 +1,7 @@
-/**
- * Datasets built without a server: Parquet frames, the members of a dataset over them, and saved
- * files read and changed by their `dfo.*` keys.
- *
- * The `saved-v1-*.parquet` files under `test/data/` are ones an earlier TypeScript client wrote:
- * `chain`, `rank` and `rank-per` hold frames DFO computed for an analysis, `partial-answer` one of
- * an answer's two parts, and `place-choice` a gap whose options settle an ambiguous place.
- */
+/** The `saved-v1-*.parquet` files under `test/data/` were written by an earlier TypeScript
+ *  client: `chain`, `rank` and `rank-per` have frames DFO computed for an analysis,
+ *  `partial-answer` one of an answer's two parts, and `place-choice` a gap whose options settle
+ *  an ambiguous place. */
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 
@@ -23,7 +19,6 @@ export const dataFile = async (name: string): Promise<Uint8Array<ArrayBuffer>> =
 export const digestOf = (data: Uint8Array): string =>
   `sha256:${createHash("sha256").update(data).digest("hex")}`;
 
-/** A Parquet file of `columns`, each typed by its values. */
 export const parquetOf = (columns: Record<string, unknown[]>): Uint8Array<ArrayBuffer> =>
   new Uint8Array(
     parquetWriteBuffer({
@@ -31,7 +26,6 @@ export const parquetOf = (columns: Record<string, unknown[]>): Uint8Array<ArrayB
     }),
   );
 
-/** A frame of aid flows: three years of one donor's aid to one recipient. */
 export const FLOWS = parquetOf({
   time_period: ["2020", "2021", "2022"],
   financingProvider: Array<string>(3).fill("country/DEU"),
@@ -41,7 +35,6 @@ export const FLOWS = parquetOf({
   stat_var: Array<string>(3).fill("dfo/grossOda"),
 });
 
-/** A frame of an indicator: two years of one place. */
 export const INDICATOR = parquetOf({
   time_period: ["2020", "2021"],
   observationAbout: Array<string>(2).fill("country/NGA"),
@@ -50,7 +43,6 @@ export const INDICATOR = parquetOf({
   stat_var: Array<string>(2).fill("Amount_EconomicActivity_GrossDomesticProduction_Nominal"),
 });
 
-/** `data` as a built version, ready to join a dataset. */
 export function member(data: Uint8Array, overrides: Partial<FetchedMember> = {}): FetchedMember {
   return {
     parts: [],
@@ -66,11 +58,9 @@ export function member(data: Uint8Array, overrides: Partial<FetchedMember> = {})
   };
 }
 
-/** The dataset an earlier client saved as `test/data/saved-v1-<name>.parquet`. */
 export const oldDataset = async (name: string): Promise<Dataset> =>
   Dataset.fromBytes(await dataFile(`saved-v1-${name}.parquet`));
 
-/** A saved file's key-value metadata. */
 export const metadataOf = (bytes: Uint8Array): Record<string, string | undefined> =>
   Object.fromEntries(
     (parquetMetadata(bytes.slice().buffer).key_value_metadata ?? []).map(({ key, value }) => [
@@ -79,12 +69,10 @@ export const metadataOf = (bytes: Uint8Array): Record<string, string | undefined
     ]),
   );
 
-/** The key-value metadata of the file `dataset` writes. */
 export const savedMetadata = async (
   dataset: Dataset,
 ): Promise<Record<string, string | undefined>> => metadataOf(await dataset.toBytes());
 
-/** A Parquet file of `metadata` alone, its footer and no pages. */
 export function footerOnly(metadata: FileMetaData): Uint8Array {
   const writer = new ByteWriter();
   writer.appendUint32(0x31524150);
@@ -93,7 +81,6 @@ export function footerOnly(metadata: FileMetaData): Uint8Array {
   return new Uint8Array(writer.getBuffer());
 }
 
-/** `bytes` with its footer rewritten by `change`, its pages as they stand. */
 export function withFooter(
   bytes: Uint8Array,
   change: (metadata: FileMetaData) => FileMetaData,
@@ -107,7 +94,6 @@ export function withFooter(
   return rewritten;
 }
 
-/** `bytes` with the values of the keys `changes` names replaced, each as JSON. */
 export const withKeys = (bytes: Uint8Array, changes: Record<string, unknown>): Uint8Array =>
   withFooter(bytes, (metadata) => ({
     ...metadata,

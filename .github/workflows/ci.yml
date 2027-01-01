@@ -7,8 +7,7 @@ on:
   pull_request:
     branches: [main, v2, v2-both, 'feat/**', 'cc/**']
     types: [opened, synchronize, reopened, edited, ready_for_review]
-  # release.yml calls this with `all: true` on the tagged commit, so a release
-  # publishes only after every job below passed on exactly what it ships.
+  # release.yml calls this with `all: true` on the tagged commit.
   workflow_call:
     inputs:
       all:
@@ -16,17 +15,16 @@ on:
         type: boolean
         default: false
 
-# A new push to a pull request cancels its running checks. A push or a release
-# call runs in full under its ref and SHA, so a release's call never shares a
-# group with the main push run of the same commit. The prefix is a literal
-# because inside workflow_call, github.workflow names the caller, so a prefix
-# built from it would match release.yml's own group.
+# A new push to a pull request cancels its running checks. Other runs are grouped by ref
+# and SHA, so a release's call never shares a group with the main push run of the same
+# commit. The prefix is a literal because github.workflow names the caller inside
+# workflow_call.
 concurrency:
   group: ci-${{ github.event.pull_request.number || format('{0}@{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# A called workflow gets no more than its caller grants. release.yml grants
-# contents: read and pull-requests: read, the most any job here asks for.
+# A called workflow gets no more than its caller grants, so release.yml must grant the
+# most any job here asks for.
 permissions:
   contents: read
 
@@ -38,7 +36,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    # With `all`, every package counts as changed and the filter does not run.
     outputs:
       python: ${{ inputs.all || steps.filter.outputs.python }}
       typescript: ${{ inputs.all || steps.filter.outputs.typescript }}
@@ -133,9 +130,8 @@ jobs:
       - name: Run tests
         run: uv run pytest --cov='src/dfo' --cov-report=xml --cov-report=term
 
-      # The package must satisfy the bblocks family contract. The doctor is
-      # pinned to the bblocks-projects commit that checks subdirectory packages
-      # until a release carries it.
+      # Pinned to the bblocks-projects commit that checks subdirectory packages until a
+      # release carries it.
       - name: Run the family doctor
         if: matrix.python-version == '3.12'
         working-directory: .
@@ -144,8 +140,8 @@ jobs:
           "git+https://github.com/ONEcampaign/bblocks-projects@e260942acaae5a3a8773665f0592391e2a76e6c8#subdirectory=bblocks-projects"
           bblocks-projects doctor --family --strict --path python
 
-  # The extras' floors (pandas, polars) are lower than the dev group's, so the
-  # project and its extras are installed without the dev group.
+  # The extras' floors (pandas, polars) are lower than the dev group's, so the dev group
+  # is not installed.
   python-lowest:
     needs: changes
     if: needs.changes.outputs.python == 'true'
@@ -176,11 +172,9 @@ jobs:
       - name: Set up Python 3.12
         run: uv python install 3.12
 
-      # One install call, so `lowest-direct` lowers only the package's own direct
-      # dependencies and its extras. The test tools are pinned to their uv.lock
-      # versions on the command line, and their other dependencies resolve
-      # together with the package's, so a shared one such as typing-extensions
-      # lands on the package's floor.
+      # One install call, so `lowest-direct` lowers only the package's direct
+      # dependencies and extras, and a shared one such as typing-extensions lands on the
+      # package's floor. The test tools are pinned to their uv.lock versions.
       - name: Install the package and its extras at their lowest versions
         run: |
           uv venv --python 3.12 "$VIRTUAL_ENV"
@@ -201,8 +195,7 @@ jobs:
       - name: Run tests
         run: uv run --active --no-project pytest --no-cov
 
-  # A release gates on the locked dependency graph. Pull requests and the
-  # weekly run cover the newest releases.
+  # A release gates on the locked dependency graph only.
   python-newest:
     needs: changes
     if: needs.changes.outputs.python == 'true' && !inputs.all
@@ -226,7 +219,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Reads the pnpm version from typescript/package.json's packageManager.
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -264,9 +256,8 @@ jobs:
       - name: Build
         run: pnpm build
 
-  # `apache-arrow` is an optional peer dependency, `^21.0.0`. The lockfile pins
-  # the dev copy, so these two jobs swap it for the oldest and the newest 21.x.
-  # A release runs the oldest only, for the same reason python-newest skips it.
+  # The lockfile pins one `apache-arrow`, an optional peer at `^21.0.0`, so these two
+  # jobs swap in the oldest and the newest 21.x. A release runs the oldest only.
   typescript-arrow:
     needs: changes
     if: needs.changes.outputs.typescript == 'true'
@@ -301,10 +292,8 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The add leaves the lockfile unchanged because the job tests a version the
-      # lockfile does not pin. pnpm-workspace.yaml holds new releases back for
-      # 7 days, which would refuse the newest 21.x in its first week. The flag
-      # lifts the hold for this one add, which changes only this job's checkout.
+      # pnpm-workspace.yaml holds new releases back for 7 days, which would refuse the
+      # newest 21.x in its first week, so the flag lifts the hold for this one add.
       - name: Install apache-arrow ${{ matrix.arrow }}
         env:
           ARROW: ${{ matrix.arrow }}
@@ -374,10 +363,10 @@ jobs:
       - name: zizmor
         run: pipx run --spec zizmor==1.33.1 zizmor --offline .github
 
-  # The aggregate check for branch rules. A skipped required check counts as
-  # passed, so this job always runs and fails unless changes and workflow-lint
-  # passed and every other job passed or was skipped by the path filter. With
-  # `all`, the jobs a release gates on must pass by name.
+  # The check to require in branch rules. A skipped required check counts as passed, so
+  # this job always runs. It fails unless changes and workflow-lint passed and every
+  # other job passed or was skipped by the path filter. With `all`, the jobs a release
+  # gates on must pass by name.
   ci:
     if: always()
     needs:

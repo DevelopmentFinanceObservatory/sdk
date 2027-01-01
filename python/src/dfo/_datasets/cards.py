@@ -1,17 +1,8 @@
 """Cards: charts, tables, headline numbers and source notes DFO stores and draws.
 
-Each call stores one component through `dfo._datasets.components` and returns its
-`Card`. A card draws the dataset version a Dataset holds or a `DatasetRef` names,
-every series of it unless `select` binds columns to values. Data DFO computed for
-an analysis is refused before any request.
-
-A window is `{start, end}`, each side a year as text or a latest year as
-`{anchor: "latest", offset}`, which DFO settles each time the card is drawn. A
-stat card shows the value of one year, so it sends `year` as both ends of its
-window; with `compare_to` its window runs from `compare_to` to `year`, and its
-`change` names those two years as its basis.
-
-`AsyncCards` holds the `client.cards` calls.
+A stat card shows the value of one year, so it sends `year` as both ends of its window.
+With `compare_to` its window runs from `compare_to` to `year`, and its `change` names
+those two years as its basis.
 """
 
 from collections.abc import Mapping, Sequence
@@ -33,7 +24,6 @@ from dfo._datasets.publication import (
 )
 from dfo._http.transport import AsyncTransport
 
-# The column every frame names its variable in.
 _STAT_VAR = "stat_var"
 
 
@@ -43,15 +33,7 @@ async def create_card(
     data: object,
     intent: Mapping[str, Any],
 ) -> Card:
-    """Store a card of `kind` drawing `data`, with the intent's other members.
-
-    Raises:
-        InvalidRequestError: `data` is not a Dataset or ref of one version
-            with rows (`invalid_argument`), and no request is sent; or DFO
-            refused the intent.
-        QuotaExceededError: The daily card allowance is spent
-            (`allowance_exhausted`); `retry_after` says when it resets.
-    """
+    """Store a card of `kind` drawing `data`, with the intent's other members."""
     return await create_card_v2(
         transport,
         kind,
@@ -62,7 +44,6 @@ async def create_card(
 
 
 def _one_version(data: object, caller: str) -> DatasetRef:
-    """The ref of the one version `data` holds."""
     if isinstance(data, Dataset):
         if not data.members:
             raise client_error(
@@ -91,18 +72,12 @@ def _one_version(data: object, caller: str) -> DatasetRef:
 
 
 def _variable_ref(variable: str) -> str:
-    """`variable` as a card's `select` names it, `dcid:` first. The rows of a
-    fetch name it without the prefix."""
+    """`variable` as a card's `select` names it, `dcid:` first. The rows of a fetch name
+    it without the prefix."""
     return f"dcid:{variable.removeprefix('dcid:')}"
 
 
 def card_window(window: object) -> dict[str, Any]:
-    """A card's `(first_year, last_year)` as its intent's window.
-
-    Raises:
-        InvalidRequestError: `window` is not a pair of years
-            (`invalid_argument`).
-    """
     if not isinstance(window, tuple) or len(window) != 2:
         raise client_error(
             INVALID_ARGUMENT,
@@ -162,12 +137,6 @@ def _selected(select: CardSelection | None) -> dict[str, Any]:
 def stat_intent(
     *, year: object, compare_to: object, change: object, title: object
 ) -> dict[str, Any]:
-    """A stat card's window and change.
-
-    Raises:
-        InvalidRequestError: `compare_to` is given without `year`, `change` is
-            not a `StatChange`, or a year is malformed (`invalid_argument`).
-    """
     if change not in ("difference", "percent"):
         raise client_error(
             INVALID_ARGUMENT,

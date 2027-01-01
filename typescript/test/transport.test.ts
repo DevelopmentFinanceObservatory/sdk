@@ -86,8 +86,8 @@ describe("requests to the API", () => {
     assert.equal(seen[0]?.url, "https://api.example/api/datasets/operations/op_1");
   });
 
-  /** A `Headers` from another realm or package, such as npm undici's: iterable, and no
-   *  instance of this realm's class. */
+  /** A `Headers` from another realm or package, such as npm undici's: iterable, and no instance
+   *  of this realm's class. */
   class ForeignHeaders {
     readonly #pairs: [string, string][];
     constructor(pairs: [string, string][]) {
@@ -101,7 +101,6 @@ describe("requests to the API", () => {
     }
   }
 
-  // Each row gives what the headerProvider returns for one header pair.
   for (const [shape, provide] of [
     ["a record", (name: string, value: string) => ({ [name]: value })],
     ["an array of pairs", (name: string, value: string) => [[name, value]]],
@@ -118,7 +117,6 @@ describe("requests to the API", () => {
         apiKey: KEY,
         fetch,
         defaultHeaders: { "x-first-party": "site" },
-        // A foreign Headers stands for an iterable plain JavaScript can return.
         headerProvider: ({ url }) =>
           provide("x-serverless-authorization", `token for ${url.host}`) as HeadersInit,
       });
@@ -308,8 +306,6 @@ describe("refusals", () => {
     });
   }
 
-  // A body with no refusal code shows its detail, else its title, else its legacy error, else
-  // the code that is not one.
   for (const [body, text] of [
     [{ code: "x\nInjected", detail: "d" }, "d"],
     [{ code: "Rate_Limited" }, "Rate_Limited"],
@@ -368,7 +364,6 @@ describe("refusals", () => {
     ["/input is required", "/input", "/input is required [request_invalid trace=trace-1]"],
     ["Field required", "", "Field required [request_invalid trace=trace-1]"],
     ["Field required", 7, "Field required [request_invalid trace=trace-1]"],
-    // `problem` gives every document the title "Refused", which a document with no detail shows.
     [undefined, "/input", "Refused at /input [request_invalid trace=trace-1]"],
   ] as const) {
     test(`name the pointer ${JSON.stringify(pointer)} in the message of ${JSON.stringify(detail)}`, async () => {
@@ -427,7 +422,6 @@ describe("refusals", () => {
     assert.equal(error.status, 415);
   });
 
-  // A coded body with no detail shows its title, else its legacy error, else the status.
   for (const [body, message, detail] of [
     [{ title: "Bad input", error: "bad" }, "Bad input [request_invalid]", "Bad input"],
     [{ error: "bad" }, "bad [request_invalid]", "bad"],
@@ -499,7 +493,6 @@ describe("refusals", () => {
     });
   });
 
-  // A trace id that is not an HTTP token reads as none.
   for (const [body, header, traceId] of [
     [undefined, "trace-header", "trace-header"],
     ["a b", "trace-header", "trace-header"],
@@ -624,7 +617,6 @@ describe("keys", () => {
   });
 
   const importScripts = (): void => undefined;
-  // Stand-ins for the scope constructors each kind of worker defines.
   const WorkerGlobalScope = (): void => undefined;
   const Scope = (): void => undefined;
   for (const [scope, globals, browser] of [
@@ -659,7 +651,6 @@ describe("keys", () => {
         const { fetch, seen } = mockFetch(json({}));
         await transport({ apiKey: "dfo_p_publishable", fetch }).request({ path: "/x" });
         assert.equal(seen[0]?.headers.has("user-agent"), !browser);
-        // A secret key in an Authorization header of the caller's is refused as the apiKey is.
         for (const [source, options, headers] of [
           ["headers", { defaultHeaders: { Authorization: `Bearer ${KEY}` } }, {}],
           ["headerProvider", { headerProvider: () => ({ authorization: `bearer ${KEY}` }) }, {}],
@@ -773,14 +764,12 @@ describe("failures and cancellation", () => {
   }
 });
 
-/** A response that arrives after `ms`, or rejects with the abort reason when the request's
- *  signal aborts first. */
 const answerAfter =
   (ms: number, respond: () => Response = json({ ok: true })) =>
   (_request: unknown, init: RequestInit): Promise<Response> =>
     new Promise((resolve, reject) => {
-      // AbortSignal.timeout does not hold the event loop open; a real request's socket does,
-      // and this timer stands in for it.
+      // AbortSignal.timeout does not hold the event loop open; a real request's socket does, and
+      // this timer stands in for it.
       const socket = setTimeout(() => {
         resolve(respond());
       }, ms);
@@ -790,7 +779,6 @@ const answerAfter =
       });
     });
 
-/** A 200 whose body sends one chunk and then never ends, until the request aborts. */
 const stalledBody = (_request: unknown, init: RequestInit): Response => {
   const socket = setTimeout(() => undefined, 5_000);
   const body = new ReadableStream<Uint8Array>({
@@ -941,7 +929,6 @@ describe("timeouts", () => {
   });
 
   test("let a download outlast its stall bound while bytes keep arriving", async () => {
-    // Six chunks 10 ms apart: 60 ms in all, never 30 ms without a byte.
     const trickle = () => {
       let sent = 0;
       const body = new ReadableStream<Uint8Array>({
@@ -1099,7 +1086,7 @@ describe("downloads", () => {
   }
 
   test("redact the key a redirect's host quotes, whatever its case", async () => {
-    // The URL parser lowercases a host, so the origin quoted holds the key in lower case.
+    // The URL parser lower-cases a host, so the origin quoted has the key in lower case.
     const { fetch } = mockFetch(redirect(`https://${KEY}.elsewhere.example/object`));
     const client = transport({ baseUrl: "https://api.example/service", apiKey: KEY, fetch });
     await assert.rejects(client.locate({ url: "/api/datasets/files/d" }), (error) => {
@@ -1267,8 +1254,6 @@ describe("downloads", () => {
 describe("body limits", () => {
   const SIGNED = "https://storage.googleapis.com/bucket/object";
 
-  /** A body of `chunk`-byte pieces with no end, counting how many pieces were pulled from it
-   *  and whether its reader was cancelled. */
   function endless(chunk: number, status = 200) {
     const counts = { pulls: 0, cancelled: false };
     const body = new ReadableStream<Uint8Array>(
@@ -1288,7 +1273,6 @@ describe("body limits", () => {
     return { counts, response };
   }
 
-  // A refusal too large to read raises by its status, here a retryable 503.
   for (const [name, call, status, chunk, limit, code = "response_too_large"] of [
     [
       "a JSON body, by JSON_BODY_MAX_BYTES",
@@ -1375,7 +1359,7 @@ describe("body limits", () => {
 });
 
 describe("server warnings", () => {
-  // `warnOnce` holds its keys for the process, so each test uses header values of its own.
+  // `warnOnce` keeps its keys for the process, so each test uses different header values.
   test("warn once per header value for Deprecation and once per message for x-dfo-warning", async () => {
     const warnings: DfoWarning[] = [];
     const headers = {
@@ -1450,8 +1434,8 @@ describe("base URLs", () => {
     });
   }
 
-  // In a page, a scheme-relative base URL resolves against the page, and its authority is read
-  // as written, as an absolute one's is.
+  // In a page, a scheme-relative base URL resolves against the page, and its authority is read as
+  // written, as an absolute one's is.
   for (const [baseUrl, valid] of [
     ["//api.example:8443/dfo", true],
     ["//api.example:0/dfo", false],
@@ -1474,16 +1458,15 @@ describe("base URLs", () => {
 
   for (const baseUrl of [5, new Uint8Array([104]), {}]) {
     test(`refuse a base URL of ${Object.prototype.toString.call(baseUrl)}, which is no string`, () => {
-      assert.throws(
-        // Plain JavaScript can pass any value.
-        () => transport({ baseUrl: baseUrl as unknown as string, apiKey: false }),
-        { name: "InvalidRequestError", code: "base_url_invalid" },
-      );
+      assert.throws(() => transport({ baseUrl: baseUrl as unknown as string, apiKey: false }), {
+        name: "InvalidRequestError",
+        code: "base_url_invalid",
+      });
     });
   }
 
-  // One rule names a file URL and a problem's docs page on the API's origin. A row gives the
-  // URL each names under https://api.example/api, or null where the rule refuses it.
+  // One rule names a file URL and a problem's docs page on the API's origin. A row gives the URL
+  // each names under https://api.example/api, or null where the rule refuses it.
   for (const [reference, named] of [
     ["/api/datasets/s/c/files/d", "https://api.example/api/datasets/s/c/files/d"],
     ["/datasets/s/c/files/d", "https://api.example/datasets/s/c/files/d"],
@@ -1500,12 +1483,10 @@ describe("base URLs", () => {
     ["https://api.example?x", "https://api.example/?x"],
     ["https://api.example/x#/../..", "https://api.example/x#/../.."],
     ["https://api.example//evil.example/x", "https://api.example//evil.example/x"],
-    // userinfo
     ["https://u:p@api.example/x", null],
     ["https://@api.example/x", null],
     ["https://u@api.example/../x", null],
     ["https://api.example\\@evil.example/x", null],
-    // another origin
     ["https://other.example/x", null],
     ["http://api.example/x", null],
     ["https://api.example:8443/x", null],
@@ -1520,7 +1501,6 @@ describe("base URLs", () => {
     // a character outside ASCII in the authority, such as a fullwidth letter
     ["https://\uff41pi.example/x", null],
     ["https://api.example\\x", null],
-    // scheme-relative, backslash and relative forms
     ["//api.example/x", null],
     ["/\\evil.example/x", null],
     ["\\\\evil.example/x", null],
@@ -1532,7 +1512,6 @@ describe("base URLs", () => {
     ["../x", null],
     ["", null],
     ["about:blank", null],
-    // dot segments, raw, percent-encoded or backslash-separated
     ["/api/datasets/../../admin/x", null],
     ["/api/%2e%2e/x", null],
     ["/api/.%2E/x", null],
@@ -1549,7 +1528,6 @@ describe("base URLs", () => {
     ["/api/.", null],
     ["https://api.example:443/api/../admin", null],
     ["https://api.example/x/%2E%2E/y", null],
-    // a control character
     ["/api/.\t./admin/x", null],
     ["/api/x\r\nHost: evil", null],
     ["/api/\u001b[2J", null],
@@ -1648,8 +1626,6 @@ describe("base URLs", () => {
       const build = () => transport({ baseUrl, apiKey: KEY });
       if (allowed) assert.doesNotThrow(build);
       else assert.throws(build, { name: "InvalidRequestError", code: "insecure_transport" });
-      // A key a function resolves later is refused before the first request; anonymous use is
-      // fine anywhere.
       const { fetch, seen } = mockFetch(json({}), json({}));
       const later = transport({ baseUrl, apiKey: () => Promise.resolve(KEY), fetch });
       const sent = later.request({ path: "/x" });
@@ -1704,7 +1680,6 @@ describe("key and header characters", () => {
   });
 
   test("refuse a key function's value that is not a string", async () => {
-    // Plain JavaScript can return undefined from a key function.
     const apiKey = (() => Promise.resolve(undefined)) as unknown as () => Promise<string>;
     const { fetch, seen } = mockFetch();
     await assert.rejects(transport({ apiKey, fetch }).request({ path: "/x" }), {
@@ -1714,7 +1689,6 @@ describe("key and header characters", () => {
     assert.equal(seen.length, 0);
   });
 
-  // The headers HTTP sets itself, from any source and in any case.
   for (const name of [
     "Content-Length",
     "transfer-encoding",
@@ -1763,7 +1737,6 @@ describe("key and header characters", () => {
   ] as const) {
     test(`${code === null ? "send" : "refuse"} a provided header ${JSON.stringify(value)}`, async () => {
       const { fetch, seen } = mockFetch(json({}));
-      // A number stands for a value plain JavaScript can pass.
       const provided = { "x-token": value } as Record<string, string>;
       const sent = transport({ fetch, headerProvider: () => provided }).request({
         path: "/x",
@@ -1827,7 +1800,6 @@ describe("key providers", () => {
       assert.equal(error.code, "key_revoked");
       assert.ok(error.cause instanceof Error);
       assert.match(error.cause.message, /keychain locked|token service down/);
-      // The earlier key stays in use.
       await assert.rejects(client.request({ path: "/x" }), { code: "key_revoked" });
       assert.equal(seen[1]?.headers.get("authorization"), `Bearer ${KEY}`);
     });
@@ -1836,8 +1808,7 @@ describe("key providers", () => {
 
 describe("server text", () => {
   // A problem document under HTTP 200, as Search and the lookups send one, raises through
-  // problemAt200 from the parsed body. The key echoed with a character the message strips
-  // inside it is masked too.
+  // problemAt200. The key echoed with a character inside it that the message strips is masked too.
   for (const status of [400, 200]) {
     // U+034F, U+FE0F and U+3164 are default-ignorable without being format characters.
     for (const inside of [
@@ -1894,7 +1865,6 @@ describe("server text", () => {
     const codeless = await client.request({ path: "/x" }).catch((value: unknown) => value);
     assert.ok(codeless instanceof DfoError);
     assert.equal(codeless.code, "refusal_without_code");
-    // The cap counts the server's text alone, after the client's own lead.
     assert.equal(
       codeless.message,
       `HTTP 502 with no refusal code: ${"y".repeat(1_000)}… [refusal_without_code]`,

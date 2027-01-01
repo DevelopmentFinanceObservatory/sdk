@@ -1,22 +1,15 @@
-"""The share journey through the website's `/v2`, on the dfo-apis local stack.
+"""The share journey through the website's `/v2`, on the dfo-apis local stack, which
+`scripts/local-stack-journeys.sh proxy` brings up.
 
-Marked `live` and deselected by default. `scripts/local-stack-journeys.sh proxy` in the
-repository root brings the stack up and seeds it, starts a throwaway Postgres for the website
-and the website's dev server in front of the stack, runs this module, and stops them all:
+The client calls `DFO_WEBSITE_URL` with the `X-Forwarded-For` address the site's front
+end would append, and the cookie the site gives a verified guest, signed here under
+`DFO_CALLER_HMAC_KEY`, the key the website and the stack share. The website signs a
+guest token for a call that makes a card, naming the guest and an `ip:` digest of the
+address. The journey ends by checking that dfo-apis counted the component writes against
+that guest and that digest, and against no other caller.
 
-    DFO_APIS_DIR=/path/to/dfo-apis DFO_WEBSITE_DIR=/path/to/dfo-website \\
-        scripts/local-stack-journeys.sh proxy
-
-The client reads `DFO_WEBSITE_URL`, the site's `/v2`, and sends every call with
-`X-Forwarded-For: 203.0.113.7`, the address the site's front end would append, and the
-cookie the site gives a verified guest, signed here under `DFO_CALLER_HMAC_KEY`, the key the
-website and the stack share. The website signs a guest token for a call that makes a card,
-naming the guest and an `ip:` digest of the address under the same key. The journey divides
-German ODA by Kenya's population, draws a line card of it, shares the card live, reads the
-share back, replaces it and takes it down, then checks that dfo-apis counted the component
-writes against that guest and that digest, and against no other caller.
-
-The counts are read from the stack's Postgres container, `dfo-local-stack-postgres-1`.
+The counts are read from the stack's Postgres container,
+`dfo-local-stack-postgres-1`.
 """
 
 import base64
@@ -55,7 +48,6 @@ STACK_POSTGRES = "dfo-local-stack-postgres-1"
 
 
 def _guest_cookie() -> str:
-    """The `dfo_guest` cookie the site gives a guest it has verified, for an hour."""
     payload = f"{GUEST}.{int(time.time()) + 3600}"
     signed = hmac.new(
         _setting("DFO_CALLER_HMAC_KEY").encode(),
@@ -67,7 +59,6 @@ def _guest_cookie() -> str:
 
 
 def _component_writes() -> dict[str, int]:
-    """Today's component writes per caller key, as dfo-apis counted them."""
     query = (
         "select caller_key, count from datasets.daily_count"
         " where class = 'component' and day = (now() at time zone 'utc')::date"

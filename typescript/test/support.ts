@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { isVersionMember } from "../src/core/ref.ts";
 import type { AnyRefMember, VersionRefMember } from "../src/core/ref.ts";
 
-/** Reads a file under the repository's contract/ directory. */
 export const contractText = (name: string): Promise<string> =>
   readFile(new URL(`../../contract/${name}`, import.meta.url), "utf8");
 
@@ -15,9 +14,6 @@ export type Seen = { url: string; method: string; headers: Headers; body: string
 
 type Handler = (request: Seen, init: RequestInit) => Response | Promise<Response>;
 
-/** A `fetch` that answers from a queue of handlers, one per request, and records each request.
- *  A request beyond the queue fails the test. A transport built over it checks each reply
- *  (served.ts). */
 export function mockFetch(...handlers: Handler[]): {
   fetch: typeof globalThis.fetch;
   seen: Seen[];
@@ -62,7 +58,6 @@ export const problem = (fields: Record<string, unknown>, headers: Record<string,
     { "content-type": "application/problem+json", ...headers },
   );
 
-/** A sleep that records each wait and returns at once. */
 export function recordingSleep(): { sleep: (ms: number) => Promise<void>; waits: number[] } {
   const waits: number[] = [];
   return {
@@ -80,19 +75,15 @@ export function recordingSleep(): { sleep: (ms: number) => Promise<void>; waits:
 export const idTokenHeaders = (token = process.env["DFO_E2E_ID_TOKEN"]): Record<string, string> =>
   token ? { "X-Serverless-Authorization": `Bearer ${token}` } : {};
 
-/** A fixture the Python client's tests share, under python/tests/data/. */
 const recordedUrl = (name: string): URL =>
   new URL(`../../python/tests/data/${name}`, import.meta.url);
 
 export const recordedJson = async <T = Record<string, unknown>>(name: string): Promise<T> =>
   JSON.parse(await readFile(recordedUrl(name), "utf8")) as T;
 
-/** A `/v2` reply the Python client's tests share, under python/tests/data-v2/. */
 export const recordedV2 = async (name: string): Promise<Record<string, unknown>> =>
   JSON.parse(await readFile(recordedUrl(`../data-v2/${name}`), "utf8")) as Record<string, unknown>;
 
-/** `member`, asserted present and a member with a spec: a dataset or derived member, not a
- *  `/v2` version member. */
 export function specMember<TMember extends AnyRefMember>(
   member: TMember | undefined,
 ): Exclude<TMember, VersionRefMember> {

@@ -1,8 +1,6 @@
-/**
- * What a `/v2` version's facts state of the link it is cited by, what it was computed from and the
- * group totals it left out. A saved file keeps them under `dfo.version_facts`, one object per
- * member, in the form the facts have.
- */
+/** What a `/v2` version's facts state of the link it is cited by, what it was computed from and
+ *  the group totals it left out. A saved file keeps them under `dfo.version_facts`, one object
+ *  per member, in the form the facts have. */
 import { isRecord, objects } from "../core/json.ts";
 import type { Member } from "./dataset.ts";
 import type { PartyTotalsLeftOut } from "./party-totals.ts";
@@ -35,8 +33,6 @@ export type VersionStatements = {
 const isIdMap = (value: unknown): value is Record<string, string> =>
   isRecord(value) && Object.values(value).every((id) => typeof id === "string");
 
-/** What `facts`, or a saved file's record of them, state. A member of another shape is left
- *  out. */
 export function versionStatements(facts: Readonly<Record<string, unknown>>): VersionStatements {
   const { cite_as: link, inputs, resolved_periods: periods } = facts;
   const totals = objects(facts["party_totals_left_out"]).flatMap(({ id, label }) =>
@@ -60,7 +56,6 @@ export const memberStatements = ({
   ...(resolvedPeriods === undefined ? {} : { resolvedPeriods: Object.freeze(resolvedPeriods) }),
 });
 
-/** A member's statements as a saved file and a provenance record write them. */
 export const statementsJson = ({
   citeAs,
   inputs,
@@ -71,8 +66,6 @@ export const statementsJson = ({
   ...(resolvedPeriods === undefined ? {} : { resolved_periods: resolvedPeriods }),
 });
 
-/** The group totals versions left out, one entry for each that left any, from its dataset id and
- *  statements. */
 export const versionTotals = (
   versions: readonly (readonly [specId: string, stated: VersionStatements])[],
 ): PartyTotalsLeftOut[] =>

@@ -1,8 +1,5 @@
-/**
- * A candidates part's readings as `Candidate`s, and a no_data part's choices as `Option`s, which
- * an answer's gap and a stored dataset's `missing` both offer, so a stored gap reads as the live
- * one.
- */
+/** An answer's gap and a stored dataset's `missing` both read their choices here, so a stored
+ *  gap reads as the live one. */
 import { isRecord, objects, strings, text } from "./json.ts";
 import { partFacts, warningsOf } from "./parse.ts";
 import type { CandidatesPart, DefinitePart, NoDataPart } from "./parts.ts";
@@ -11,7 +8,6 @@ import type { Assumption, Notice } from "./facts.ts";
 
 const NO_ASSUMPTIONS: readonly Assumption[] = Object.freeze([]);
 
-/** Each reading of a candidates part, with what Search assumed for it and warns of it. */
 export function candidatesOf(part: CandidatesPart): Candidate[] {
   const { readingAssumptions } = partFacts(part);
   // `reasons` is by `spec_id`, and `warnings` one list per spec in order. A saved gap can lack
@@ -27,9 +23,8 @@ export function candidatesOf(part: CandidatesPart): Candidate[] {
   );
 }
 
-/** A candidate from its full spec and what Search assumed for it. The label is the sentence's
- *  heading and the unit the byline's unit slot, so label, unit and source together say what the
- *  sentence says. */
+/** The label is the sentence's heading and the unit the byline's unit slot, so label, unit and
+ *  source together say what the sentence says. */
 function candidateFrom(
   spec: DefinitePart["spec"],
   assumptions: readonly Assumption[],
@@ -66,8 +61,6 @@ function candidateFrom(
   });
 }
 
-/** A refusal's choices, from `no_data.options`, read tolerantly. Each option's `data_query` is
- *  the request that settles it. */
 export function queryOptions(noData: NoDataPart["no_data"]): Option[] {
   return objects(noData.options).map((option) => ({
     kind: "query",
@@ -78,7 +71,6 @@ export function queryOptions(noData: NoDataPart["no_data"]): Option[] {
   }));
 }
 
-/** A non-negative JSON integer, or null for any other value. */
 function indexOf(value: unknown): number | null {
   return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }

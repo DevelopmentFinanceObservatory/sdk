@@ -1,28 +1,13 @@
 """A `Dataset` from the facts of a `/v2` version and its Parquet file.
 
-A `/v2` version serves its facts (route 8 or route 10 of the `/v2` contract) and a
-Parquet file: the rows of the pipeline frame, one column per axis, with the names
-of their codes beside them, such as `financingProvider_label` and `unit_label`. So
-`time_period` is text. Every column but `value`, and the two amounts of a share,
-is text, and `stat_var` has no `dcid:` prefix.
+Every column of the file but `value`, and the two amounts of a share, is text,
+`time_period` included, and `stat_var` has no `dcid:` prefix. Names of codes stand
+beside them, such as `unit_label`.
 
-`member_from_facts` reads the facts into the manifest members `build_dataset`
-reads:
-
-- the member's spec is the facts' `dataset`, with the facts' `sentence` and an
-  empty definition, since the facts carry no definition;
-- `content_version` is the facts' `id`, and `digest` the Parquet's SHA-256;
-  the member's ref member is a `VersionRefMember` of the two ids;
-- `cite_text` is the citation text, and each `citation` entry a source labelled by
-  its `source`, with its other members. A version built before they were recorded
-  has an empty text, and sources with an empty `ref`;
-- each warning becomes a notice whose message is its `detail` and whose `spec_id`
-  is the id of the `dataset` it is about;
-- `retention` becomes `state`, and with `expires_at` the `pinned` flag (true for
-  `permanent` only) and `held_until` (the date a `temporary` version expires);
-- `coverage.rows` counts the rows the file must hold;
-- `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` are kept as
-  served, where the facts state them.
+The facts have no definition, so the member's spec has an empty one. A version built
+before `cite_text` and `citation` refs were recorded has an empty text, and sources with
+an empty `ref`. Only a `permanent` version is `pinned`, and `held_until` is the date a
+`temporary` one expires.
 """
 
 from collections.abc import Mapping, Sequence
@@ -37,8 +22,6 @@ from dfo._datasets.dataset import FetchedMember, version_statements
 
 
 def dataset_id_of(facts: Mapping[str, Any]) -> object:
-    """The dataset id a version's facts name, at `/dataset/id`; None when the
-    facts name none."""
     dataset = facts.get("dataset")
     return dataset.get("id") if isinstance(dataset, Mapping) else None
 
@@ -56,7 +39,6 @@ def _text(value: object) -> str | None:
 
 
 def citation_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """The `citation` of a manifest, from a version's facts."""
     return {
         "text": _text(facts.get("cite_text")) or "",
         "sources": [
@@ -75,13 +57,10 @@ def citation_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def facts_citation(facts: Mapping[str, Any]) -> Citation:
-    """The citation a version's facts state."""
     return parse_citation(citation_manifest(facts))
 
 
 def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """The manifest members `build_dataset` reads, from a version's facts:
-    `citation`, `warnings`, `retention` and `coverage.rows`."""
     warnings = [
         {
             "code": _text(warning.get("code")) or "",
@@ -99,8 +78,8 @@ def facts_manifest(facts: Mapping[str, Any]) -> dict[str, Any]:
     }
     retention = facts.get("retention")
     if isinstance(retention, str):
-        # `permanent` pins the version; `expires_at` is present exactly when it is
-        # `temporary`. Any other value, `kept` included, is neither pinned nor timed.
+        # `expires_at` is present exactly when the version is `temporary`. Any value but
+        # `permanent` and `temporary`, `kept` included, is neither pinned nor timed.
         manifest["retention"] = {
             "state": retention,
             "pinned": retention == "permanent",
@@ -116,20 +95,8 @@ def member_from_facts(
     digest: str,
     fetched_at: datetime,
 ) -> FetchedMember:
-    """The member `build_dataset` reads for one `/v2` version: its facts and its
-    Parquet file.
-
-    Args:
-        facts: The version's facts, as route 8 or route 10 served them.
-        data: The Parquet file's bytes, already checked against the
-            `sha256` the facts give them.
-        digest: The SHA-256 of `data`, `sha256:<hex>`.
-        fetched_at: When `data` left the server.
-
-    Raises:
-        ContractError: The facts' `id` is not a version id or their `dataset` not
-            a spec id (`contract_violation`).
-    """
+    """The member `build_dataset` reads for one `/v2` version. `data` is already checked
+    against the `sha256` the facts give, and `digest` is its `sha256:<hex>`."""
     version, dataset = facts.get("id"), dataset_id_of(facts)
     if not isinstance(version, str) or not CONTENT_VERSION.fullmatch(version):
         raise client_error(

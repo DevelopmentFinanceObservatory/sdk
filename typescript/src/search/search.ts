@@ -1,4 +1,3 @@
-/** Search: a question, or publisher series codes, in; an answer of what DFO understood out. */
 import { SEARCH_OPTIONS } from "./answer.ts";
 import { partsBody, resolveV2Answer } from "./answer-v2.ts";
 import type { Answer, AnswerContext, SearchOptions } from "./answer.ts";
@@ -8,7 +7,6 @@ import { clientError } from "../core/errors.ts";
 import { isRecord, present } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 
-/** The keys a search by codes takes. */
 const CODE_SEARCH_OPTIONS = declareOptions<CodeSearchOptions>("client.search", {
   codes: true,
   variable: true,
@@ -21,16 +19,11 @@ const CODE_SEARCH_OPTIONS = declareOptions<CodeSearchOptions>("client.search", {
 });
 
 /**
- * Asks Search a question, or for publisher series codes, and returns what it understood, part
- * by part.
+ * Asks Search a question, or for publisher series codes, one part per code.
  *
- * A question posts `{"question": ...}` to `/v2/search/resolve`, and a search by codes posts a
- * `parts` body, one part per code (`partsBody`).
- *
- * @throws {InvalidRequestError} The question is not a string, is empty or only whitespace, or
- *   holds a lone surrogate, which UTF-8 cannot encode; a question comes with a key of a search
- *   by codes; a search by codes breaks a key's rule; or the options hold a key the call does not
- *   take (`invalid_argument`), before any request.
+ * @throws {InvalidRequestError} The question is not a string, is blank, or has a lone surrogate,
+ *   which UTF-8 cannot encode; a question comes with a key of a search by codes; or a key breaks
+ *   its rule (`invalid_argument`), before any request.
  * @throws {ContractError} The answer lacks a member the client acts on; or a search by codes is
  *   answered with another number of parts than codes, or Search could not read the years sent
  *   (`contract_violation`).
@@ -86,10 +79,6 @@ export async function search(
   return resolveV2Answer(context, { question }, { ...call, question });
 }
 
-/**
- * @throws {InvalidRequestError} A key of the search breaks its rule, `codes` is missing, or the
- *   object holds a key a search by codes does not take (`invalid_argument`).
- */
 async function searchCodes(context: AnswerContext, search: CodeSearchOptions): Promise<Answer> {
   const checked = checkOptions(CODE_SEARCH_OPTIONS, search);
   const { signal, timeout, ...keys } = checked;
@@ -116,7 +105,6 @@ async function searchCodes(context: AnswerContext, search: CodeSearchOptions): P
   });
 }
 
-/** Names as a sentence lists them: `a`, `a and b`, `a, b and c`. */
 function listed(names: readonly string[]): string {
   return names.length === 1 ? names[0]! : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
 }

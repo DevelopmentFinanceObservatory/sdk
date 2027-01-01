@@ -47,7 +47,6 @@ export class ApiKey {
   }
 }
 
-/** Why a key fails the format check. */
 export type KeyFormatReason = "unknown_prefix" | "not_base62" | "checksum_mismatch";
 
 export type KeyFormatVerdict = { verdict: "pass" } | { verdict: "warn"; reason: KeyFormatReason };
@@ -60,7 +59,6 @@ const CRC32_TABLE = Array.from({ length: 256 }, (_, index) => {
   return value >>> 0;
 });
 
-/** CRC32 (ISO-HDLC, as zlib computes it) of an ASCII string. */
 function crc32(text: string): number {
   let crc = 0xffffffff;
   for (let index = 0; index < text.length; index += 1) {
@@ -79,10 +77,8 @@ function base62(value: number): string {
   return digits;
 }
 
-/**
- * Checks a key's prefix, characters and checksum, per `contract/rules/README.md`. A failure is
- * a warning. The client sends the key anyway, so a new key format forces no upgrade.
- */
+/** Checks a key's prefix, characters and checksum, per `contract/rules/README.md`. A failure is
+ *  only a warning and the client sends the key anyway, so a new key format forces no upgrade. */
 export function checkKeyFormat(key: string): KeyFormatVerdict {
   const prefix = PREFIXES.find((p) => key.startsWith(p));
   if (prefix === undefined) return { verdict: "warn", reason: "unknown_prefix" };
@@ -113,12 +109,8 @@ type KeyLookup = {
   readCredentialsFile?: CredentialsFileReader | undefined;
 };
 
-/**
- * A key whose characters are all visible ASCII, which is all an Authorization header carries
- * intact. The error names the source and the position and leaves the key out.
- *
- * @throws {AuthenticationError} The key holds another character (`key_invalid`).
- */
+/** The key, once all its characters are visible ASCII, which is all an Authorization header
+ *  carries intact. The error leaves the key out. */
 function visibleKey(key: ApiKey, source: string): ApiKey {
   const fault = keyFault(key.reveal());
   if (fault !== null) {
@@ -131,11 +123,6 @@ function visibleKey(key: ApiKey, source: string): ApiKey {
   return key;
 }
 
-/** The key the `apiKey` argument gives.
- *
- * @throws {AuthenticationError} The argument is empty (`key_empty`), or not a string or an
- *   `ApiKey`, or holds a character outside visible ASCII (`key_invalid`).
- */
 function argumentKey(value: unknown): ResolvedKey {
   if (typeof value !== "string" && !(value instanceof ApiKey)) {
     throw clientError("key_invalid", {
@@ -151,15 +138,9 @@ function argumentKey(value: unknown): ResolvedKey {
   return { source: "argument", key: visibleKey(key, "the apiKey argument") };
 }
 
-/**
- * @internal Resolves the key by the lookup order in `contract/rules/README.md`, at once: the
- * `apiKey` argument, `DFO_API_KEY`, the credentials file's profile `$DFO_PROFILE` (else
- * `default`), then anonymous. A key function is called here, and only one that returns a promise
- * makes the result a promise. The file is read only when no earlier source wins. An empty
- * `DFO_API_KEY` reads as unset. A key from any source must be visible ASCII.
- *
- * @throws {AuthenticationError} As `resolveApiKey` raises it, synchronously.
- */
+/** @internal Resolves the key by the lookup order in `contract/rules/README.md`, synchronously,
+ *  so a fault raises at once. Only an `apiKey` function that returns a promise makes the result
+ *  a promise. The file is read only when no earlier source wins. */
 export function lookUpApiKey({
   apiKey,
   env = readProcessEnv,
@@ -208,38 +189,23 @@ export function lookUpApiKey({
   };
 }
 
-/**
- * Resolves the key by the lookup order in `contract/rules/README.md`: the `apiKey` argument,
- * `DFO_API_KEY`, the credentials file's profile `$DFO_PROFILE` (else `default`), then anonymous.
- * The file is read only when no earlier source wins. An empty `DFO_API_KEY` reads as unset.
- *
- * @throws {AuthenticationError} The argument is an empty key, the key holds a character outside
- *   visible ASCII, the credentials file cannot be read or is invalid, `DFO_PROFILE` names a
- *   profile it lacks, or the chosen profile's key is missing or empty.
- */
 export async function resolveApiKey(lookup: KeyLookup): Promise<ResolvedKey> {
   return lookUpApiKey(lookup);
 }
 
-/**
- * True when the code runs in a browser page or worker: a window with a document, or a dedicated,
- * shared or service worker, which all define `importScripts`. Server runtimes that borrow the
- * worker globals, such as Cloudflare's workerd, define no `importScripts`.
- */
+/** True in a browser page or worker. Server runtimes that borrow the worker globals, such as
+ *  Cloudflare's workerd, define no `importScripts`. */
 export const inBrowser = (): boolean => {
   const scope = globalThis as { window?: { document?: unknown }; importScripts?: unknown };
   return typeof scope.window?.document !== "undefined" || typeof scope.importScripts === "function";
 };
 
 /**
- * Refuses a secret key in a browser page or worker unless the caller allows it, since the
- * script that holds it is delivered to every visitor. `credential` is a key or the value of an
- * `Authorization` header, refused when it holds the secret prefix anywhere, in any case, so
- * `Bearer dfo_k_…`, `Bearer "dfo_k_…"` and `DFO_K_…` are caught too. A well-formed publishable
- * key holds no `_` after its prefix, so it never holds the secret one.
- *
- * @throws {InvalidRequestError} It carries a secret key in a browser without
- *   `dangerouslyAllowBrowser` (`invalid_argument`).
+ * Refuses a secret key in a browser page or worker unless the caller allows it, since the script
+ * that contains it is delivered to every visitor. `credential` is a key or the value of an
+ * `Authorization` header, and is refused when it has the secret prefix anywhere, in any case, as
+ * `Bearer "dfo_k_…"` does. A well-formed publishable key has no `_` after its prefix, so it never
+ * matches.
  */
 export function refuseSecretInBrowser(
   credential: string | undefined,

@@ -1,9 +1,3 @@
-"""Tests for the versions a client keeps on disk: what a second fetch reads from
-there, and when the server's word goes before it.
-
-`scripts/gen_sync.py` derives `tests/_sync/datasets/test_cache.py` from this file.
-"""
-
 import errno
 import io
 import tempfile

@@ -1,5 +1,3 @@
-// Fetching what a share shows: the slot's frame now or at a moment, read as the exact version,
-// and every refusal of a slot, moment or option.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -33,7 +31,6 @@ const share = new Share({
 
 const cardId = (slot: number): string => `comp_${"0".repeat(24)}1${slot}`;
 
-/** A chart whose slot drew `EARLIER` from January 2026 and `LATEST` from March. */
 const chart = (slot: number): Record<string, unknown> => ({
   id: cardId(slot),
   kind: "line",
@@ -48,8 +45,6 @@ const chart = (slot: number): Record<string, unknown> => ({
 });
 const NOTE = { id: cardId(9), kind: "note", revision: 1, text: "Read me" };
 
-/** A transport over a server that holds a page of `items` and both versions, and the paths it
- *  is asked for. */
 function served(items: readonly Record<string, unknown>[] = [chart(1), chart(2), chart(3)]) {
   const asked: string[] = [];
   const transport = new Transport({

@@ -1,8 +1,5 @@
-/**
- * What an answer reads as: its text, its gaps, the refusals of `choose` and `fetch`, and the
- * violations its reader raises. The bodies are the recorded `/v2` answers in
- * `python/tests/data-v2/`, some edited to hold what no recording does.
- */
+/** The bodies are the recorded `/v2` answers in `python/tests/data-v2/`, some edited to have
+ *  what no recording does. */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -42,7 +39,6 @@ function transportOf(
   });
 }
 
-/** The recorded answer `name`, edited, over a transport that answers with `handlers`. */
 async function answerOf(
   name: string,
   edit: Edit = () => undefined,
@@ -62,7 +58,6 @@ async function answerOf(
 
 const linesOf = (value: unknown): string[] => String(value).split("\n");
 
-/** Gives part `index` a refusal whose alternatives are `labels`, each with an ask. */
 const offering =
   (index: number, ...labels: string[]): Edit =>
   (_, parts) => {
@@ -78,10 +73,8 @@ const offering =
     };
   };
 
-/** An error's message without its last line, which names its code and trace. */
 const saidBy = (error: Error): string => error.message.replace(/\n\[[^\n]*\]$/, "");
 
-/** What `call` is refused with, an `InvalidRequestError` with the code `choice_invalid`. */
 async function refusal(call: Promise<unknown>): Promise<string> {
   let message = "";
   await assert.rejects(call, (error: unknown) => {
@@ -144,7 +137,6 @@ describe("an incomplete answer's text", () => {
     const { answer } = await answerOf("probe-resubmit-placeholders", both);
     const lines = linesOf(answer);
     assert.deepEqual(lines.slice(2, 4), ["    [0] Congo [DRC]", "    [1] Congo [Republic]"]);
-    // A label two options share cannot name one, so the hint names its index.
     assert.deepEqual(lines.slice(-2), [
       '  Choose: (await answer.choose("Congo [DRC]", { part: "GDP" })).fetch()',
       '  Choose: (await answer.choose(0, { part: "ODA disbursements" })).fetch()',
@@ -267,7 +259,6 @@ describe("choose refuses before any request", () => {
 
   test("options that are not an object", async () => {
     const { answer, seen } = await answerOf("search-4", congo);
-    // A JavaScript caller can pass the part itself.
     const choose = answer.choose.bind(answer) as (option: number, part: unknown) => Promise<Answer>;
     await assert.rejects(choose(0, "price of tea"), {
       name: "InvalidRequestError",
@@ -278,7 +269,6 @@ describe("choose refuses before any request", () => {
 });
 
 describe("choose by label", () => {
-  /** search-1.json's answer, which describes a chosen dataset with one part. */
   const described = async () => json(await recordedV2("search-1.json"));
 
   test("a reading is named by its sentence and by its printed line, closing stop or not", async () => {
@@ -338,7 +328,6 @@ describe("fetch", () => {
     assert.equal(seen.length, 0);
   });
 
-  /** A version build the server refuses, which ends a fetch after its warnings. */
   const refused = () => v2Problem("dataset_unknown");
 
   test("a step, a departure and a warning arrive as one SearchWarning", async () => {
@@ -354,7 +343,6 @@ describe("fetch", () => {
       },
       refused,
     );
-    // Search's sentence states the departure, so the text leaves it out.
     assert.deepEqual(linesOf(answer).slice(1), [
       '  Not done: rank ("top 5")',
       "  Note: One source was slow.",
@@ -395,7 +383,6 @@ describe("fetch", () => {
         delete body["warnings"];
         Object.assign(parts[0]!, { departures: [departure], steps: [], warnings: [] });
       });
-      // Search's sentence cannot word it, so the answer shows it too.
       assert.deepEqual(linesOf(answer).slice(1), [line, "  Fetch: answer.fetch()"]);
       await assert.rejects(answer.fetch({ strict: true }), (error: unknown) => {
         assert.ok(error instanceof SearchWarning);
@@ -519,7 +506,6 @@ describe("reading a Search answer", () => {
 });
 
 describe("client.search", () => {
-  /** A reply that arrives after `ms`, or fails when the request aborts. */
   const slow =
     (ms: number, body: unknown) =>
     (_request: unknown, init: RequestInit): Promise<Response> =>
@@ -539,7 +525,6 @@ describe("client.search", () => {
     const quick = mockFetch(slow(60, body));
     const patient = clientOver(transportOf(quick.fetch, { attemptTimeout: 20 }));
     assert.equal((await patient.search("q")).question, "q");
-    // A search past its own timeout raises once, with no retry.
     const late = mockFetch(slow(1_000, body), slow(1_000, body));
     const stuck = clientOver(transportOf(late.fetch, { maxRetries: 2 }));
     await assert.rejects(stuck.search("q", { timeout: 30 }), {

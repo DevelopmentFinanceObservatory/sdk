@@ -1,50 +1,25 @@
 /**
- * Fetching a dataset version through the `/v2` data path, as the Python client's
- * `dfo._datasets.v2` does.
+ * Fetching a dataset version through the `/v2` data path, as the Python client's `dfo._datasets.v2`
+ * does.
  *
- * A dataset id and a ref of version members are fetched this way. An exact version's facts come
- * from `GET /v2/datasets/{id}/versions/{cv}`, which answers 200. The latest version's come from the
- * version request (`POST /v2/datasets/{id}/versions`), which sends the body `{}` and `Prefer:
- * wait=N`, waiting at most 60 seconds, or less when the call's deadline is nearer. It names no
- * `format`, so a stored or just-built version answers with its facts. It answers in one of three
- * ways:
+ * An exact version's facts come from `GET /v2/datasets/{id}/versions/{cv}`. The latest version's
+ * come from `POST /v2/datasets/{id}/versions`, which answers 200 or 201 with the facts, 202 with a
+ * job to poll, or a problem. A succeeded job's `result.href` names the exact version, and the
+ * version request is never sent again.
  *
- * - 200 or 201 carries the version's facts, whose `files.parquet` has the rows with the names of
- *   their codes, and an `href` that names the rows URL;
- * - 202 carries a job, which the fetch reads at `GET /v2/jobs/{id}` with `Prefer: wait=N` until
- *   it succeeds or fails. A succeeded job's `result.href` names the exact version, whose facts
- *   the fetch reads there, and the version request is never sent again. A failed job raises its
- *   problem;
- * - a problem raises.
+ * The rows URL answers 302 to a signed URL, which is fetched with no client header when it is on
+ * the storage host. The file must hash to the `sha256` the facts give.
  *
- * The rows URL answers 302 to a signed URL, which `Transport.fetchSigned` fetches with no client
- * header when it is on the storage host. The file must hash to that
- * entry's `sha256`. `datasetFromFacts` makes the `Dataset` from the facts and the file, and
- * `fetchVersions` fetches several versions, one after another under one deadline, into one
- * Dataset of a member each. A 308 from any of these routes is followed with the same method and
- * body, at most `MOVES_MAX` times. `servedIdentity` reads the version the facts must name from the
- * URL the facts came from, so an exact version the server moved to its kept version is the kept
- * version's member, which records the requested ids as `movedFrom`. Requests the server moved to
- * one version make one member.
+ * An exact version the server moved with a 308 to its kept version is the kept version's member,
+ * which records the requested ids as `movedFrom`. Requests the server moved to one version make one
+ * member.
  *
- * An exact version that answers `410 version_expired` is rebuilt once: the problem's `next` names
- * the version request whose body carries `rebuild`, the expired `cv_`, which the fetch sends as
- * given. A rebuild that returns the same `cv_` gives its member; one that returns
- * another raises `VersionUnavailableError`, downloading nothing.
+ * An exact version that answers `410 version_expired` is rebuilt once, through the request the
+ * problem's `next` names. A rebuild that returns another `cv_` raises `VersionUnavailableError`,
+ * downloading nothing.
  *
- * A browser hides a redirect's `Location`, answering an opaque redirect. On the rows URL,
- * `Transport.fetchSigned` asks the rows URL again with `follow` and the browser follows the
- * redirect to the file. On any other route, the request is sent again with `follow` and the
- * browser follows the 308 on the API's origin.
- *
- * A problem whose code has a row in the contract's `actions.json` raises the class of that row, and
- * is retryable when its `action` is `retry`, unless the row is `wait_for_reset`. Any other maps by
- * its `action`: `retry` is retryable and keeps the class of its status, `fix` raises
- * `InvalidRequestError` and `stop` `PermissionDeniedError`, except that a 401 raises
- * `AuthenticationError`, a 404 `NotFoundError` and a 410 `VersionUnavailableError` under either.
- * The error keeps the problem's `code`. A retryable refusal, such as `503 service_unavailable`
- * with cause `file_pending`, is sent again after its `Retry-After`, as many times as the client's
- * `maxRetries` allows.
+ * A browser hides a redirect's `Location` behind an opaque redirect, so the request is sent again
+ * with `follow` and the browser follows it.
  */
 
 import {
@@ -83,25 +58,20 @@ import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fe
 import type { BuildProgress } from "./fetch.ts";
 import { versionStatements } from "./version-statements.ts";
 
-/** The longest `Prefer: wait` the contract takes, in seconds. */
 export const WAIT_MAX_S = 60;
-/** The longest a request waits on a build whose progress the caller follows, since a held request
- *  reports nothing until it answers. */
+/** The longest a request waits on a build whose progress the caller follows, since a held
+ *  request reports nothing until it answers. */
 const PROGRESS_WAIT_S = 5;
-/** The most datasets a stored-versions check reads at once. */
 const CHECKS_AT_ONCE = 8;
-/** The most 308 moves one request follows. */
 const MOVES_MAX = 5;
 type ErrorClass = new (options: ConstructorParameters<typeof DfoError>[0]) => DfoError;
 
-/** The classes a `fix` or `stop` problem takes on these statuses. */
 const STATUS_OVERRIDES: Readonly<Record<number, ErrorClass>> = {
   401: AuthenticationError,
   404: NotFoundError,
   410: VersionUnavailableError,
 };
 
-/** The class a `retry` problem keeps: its status's. */
 function statusClass(status: number): ErrorClass {
   if (status === 401) return AuthenticationError;
   if (status === 403) return PermissionDeniedError;
@@ -113,8 +83,8 @@ function statusClass(status: number): ErrorClass {
   return InvalidRequestError;
 }
 
-/** The class a problem maps to. A code with a row in the contract's actions takes its class from
- *  the row, whatever the status; a code without one takes it from its `action` and status. */
+/** A code with a row in the contract's actions takes its class from the row, whatever the
+ *  status; a code without one takes it from its `action` and status. */
 function problemClass(
   action: "retry" | "fix" | "stop",
   status: number,
@@ -127,9 +97,9 @@ function problemClass(
   );
 }
 
-/** `error` as the class `problemClass` gives its problem, retryable when the problem's `action` is
- *  `retry`. `DfoError` still refuses a retry to a code that forbids one. An error whose problem
- *  carries no action stays as it is. */
+/** `error` as the class `problemClass` gives its problem, retryable when the problem's `action`
+ *  is `retry`. `DfoError` still refuses a retry to a code that forbids one. An error whose
+ *  problem carries no action stays as it is. */
 export function v2Error(error: DfoError): DfoError {
   const action = error.problem?.["action"];
   if ((action !== "retry" && action !== "fix" && action !== "stop") || error.status === null) {
@@ -154,7 +124,6 @@ export function v2Error(error: DfoError): DfoError {
   });
 }
 
-/** A response and the URL it came from, after every move the request followed. */
 export type Sent = { response: RawResponse; url: URL };
 
 export type V2Call = {
@@ -163,15 +132,12 @@ export type V2Call = {
   onProgress?: ((progress: BuildProgress) => unknown) | undefined;
 };
 
-/** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or `PROGRESS_WAIT_S` when the call
- *  follows the progress, or the whole seconds left before the deadline when fewer. */
 function waitSeconds(transport: Transport, { deadline, onProgress }: V2Call): number {
   const longest = onProgress === undefined ? WAIT_MAX_S : PROGRESS_WAIT_S;
   if (deadline === Infinity) return longest;
   return Math.max(0, Math.min(longest, Math.floor((deadline - transport.now()) / 1000)));
 }
 
-/** A redirect's `Location`, resolved against the request's URL. */
 function locationOf({ response, url }: Sent, method: string): string {
   const location = response.headers.get("location");
   if (location === null || location === "") {
@@ -185,8 +151,8 @@ function locationOf({ response, url }: Sent, method: string): string {
 }
 
 /** Sends one `/v2` request, following a 308 and retrying a retryable refusal. `attemptTimeout`
- *  bounds one attempt that sends no `Prefer: wait`; the transport's by default. A browser's opaque
- *  redirect is returned with `keepOpaque`, and otherwise sent again for the browser to follow. */
+ *  bounds one attempt that sends no `Prefer: wait`. A browser's opaque redirect is returned with
+ *  `keepOpaque`, and otherwise sent again for the browser to follow. */
 export async function send(
   transport: Transport,
   method: string,
@@ -243,7 +209,6 @@ export async function send(
       continue;
     }
     if (response.opaqueRedirect && !keepOpaque && !follow) {
-      // A browser hid the redirect's Location, so the browser follows it.
       follow = true;
       continue;
     }
@@ -288,24 +253,16 @@ export function objectOf(sent: Sent): Record<string, unknown> {
 
 export const objectAt = (value: unknown): Record<string, unknown> => (isRecord(value) ? value : {});
 
-/** The dataset and version ids a facts route's path names: `.../datasets/{id}/versions/{cv}`,
- *  or `.../datasets/{id}/versions` for the version request, which names no version. */
 const FACTS_PATH = /\/datasets\/([^/]+)\/versions(?:\/([^/]+))?$/;
 
-/** The dataset id a version's facts name, at `/dataset/id`; undefined when they name none. */
 function datasetIdOf(facts: Readonly<Record<string, unknown>>): unknown {
   return objectAt(facts["dataset"])["id"];
 }
 
-/**
- * The dataset version a facts response served: the facts' `dataset.id` and `id`, which must be the
- * ids the path of the URL the response came from names, after every 308 the request followed.
- * The version request's path names the dataset alone. A request the server never moved ends on
- * the URL it named, so its facts must name the version it asked for.
- *
- * @throws {ContractError} The URL is not a facts route, or the facts name another dataset or
- *   version than its path (`contract_violation`).
- */
+/** The dataset version a facts response served. The facts must name the ids in the path of the
+ *  URL the response came from, after every 308 the request followed. A request the server never
+ *  moved ends on the URL it named, so its facts must name the version it asked for. The version
+ *  request's path names the dataset alone. */
 export function servedIdentity(
   sent: Sent,
   facts: Readonly<Record<string, unknown>>,
@@ -330,16 +287,12 @@ export function servedIdentity(
   return { dataset, version };
 }
 
-/**
- * The format of the Parquet file in a version's `files` to read: `parquet`, whose columns name the
- * codes, or `frame`, the same rows without names, for a version whose `parquet` is not written
- * yet.
- */
+/** `parquet`, whose columns name the codes, or `frame`, the same rows without names, for a
+ *  version whose `parquet` is not written yet. */
 function parquetFormat(files: Record<string, unknown>): "frame" | "parquet" {
   return "frame" in files && !("sha256" in objectAt(files["parquet"])) ? "frame" : "parquet";
 }
 
-/** The rows URL and SHA-256 hex of the facts' Parquet file (`parquetFormat`). */
 function rowsFile(facts: Record<string, unknown>, sent: Sent): { href: string; sha256: string } {
   const files = objectAt(facts["files"]);
   const format = parquetFormat(files);
@@ -355,7 +308,6 @@ function rowsFile(facts: Record<string, unknown>, sent: Sent): { href: string; s
   return { href, sha256 };
 }
 
-/** The error a failed job's problem raises. */
 function jobProblem(transport: Transport, job: Record<string, unknown>, sent: Sent): DfoError {
   const problem = isRecord(job["problem"]) ? job["problem"] : null;
   const given = problem?.["status"];
@@ -374,7 +326,6 @@ function jobProblem(transport: Transport, job: Record<string, unknown>, sent: Se
   );
 }
 
-/** The progress a job reports, or null when it reports none. */
 function progressOf(job: Record<string, unknown>): BuildProgress | null {
   const { rows_written: written, rows_estimated: estimated } = objectAt(job["progress"]);
   const dataset = datasetIdOf(job);
@@ -386,7 +337,6 @@ function progressOf(job: Record<string, unknown>): BuildProgress | null {
   };
 }
 
-/** Reads a job until it ends, and returns the href of the version it built. */
 async function finishedJob(
   transport: Transport,
   job: Record<string, unknown>,
@@ -410,8 +360,8 @@ async function finishedJob(
     if (status === "failed") throw jobProblem(transport, job, sent);
     const jobId = job["id"];
     if (status !== "queued" && status !== "running") {
-      // A status outside the four is read by `done`: a final job holds a result or a problem,
-      // and an unfinished one is read again.
+      // A status outside the four is read by `done`: a final job has a result or a problem, and an
+      // unfinished one is read again.
       const done = job["done"];
       if (done === true) {
         const href = objectAt(job["result"])["href"];
@@ -449,9 +399,9 @@ async function finishedJob(
   }
 }
 
-/** Downloads a file through its rows URL. A failure of the request for the signed URL or of the
- *  download that can clear is tried again through a new signed URL. Both share the `maxRetries` of
- *  one call. */
+/** Downloads a file through its rows URL. A failure that can clear, of the request for the
+ *  signed URL or of the download, is tried again through a new signed URL. Both share the
+ *  `maxRetries` of one call. */
 async function rows(
   transport: Transport,
   url: URL,
@@ -471,8 +421,6 @@ async function rows(
   }
 }
 
-/** Downloads the signed URL a rows URL's 302 names, once. In a browser, which hides the 302's
- *  `Location`, it asks the rows URL again and the browser follows the redirect. */
 async function signedFile(
   transport: Transport,
   url: URL,
@@ -492,7 +440,6 @@ async function signedFile(
   return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
-/** The `citation` of a manifest, from a version's facts. */
 export const citationManifest = (facts: Readonly<Record<string, unknown>>) => ({
   text: text(facts["cite_text"]) ?? "",
   sources: list(facts["citation"]).map((entry) => {
@@ -509,8 +456,6 @@ export const citationManifest = (facts: Readonly<Record<string, unknown>>) => ({
   }),
 });
 
-/** The manifest `Dataset.create` reads, from a version's facts: `citation`, `warnings`,
- *  `retention`, `coverage.rows` and what `versionStatements` reads. */
 export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const warnings = list(facts["warnings"]).map((entry) => {
     const warning = objectAt(entry);
@@ -529,8 +474,8 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
     warnings,
     coverage: { rows: objectAt(facts["coverage"])["rows"] },
     ...versionStatements(facts),
-    // `permanent` pins the version, and `expires_at` is present exactly when it is `temporary`.
-    // Any other value, `kept` included, is neither pinned nor timed.
+    // `permanent` pins the version, and `expires_at` is present exactly when it is `temporary`. Any
+    // other value, `kept` included, is neither pinned nor timed.
     ...(typeof retention === "string"
       ? {
           retention: {
@@ -544,23 +489,13 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
 }
 
 /**
- * The member `Dataset.create` reads for one `/v2` version: its facts and its Parquet file. That
- * file holds one column per axis, with the names of their codes beside them, such as
- * `financingProvider_label` and `unit_label`. The Dataset is the frame layout, so `time_period` is
- * text. Every column but `value`, and the two amounts of a share, is text, and `stat_var` has no
- * `dcid:` prefix.
+ * The member `Dataset.create` reads for one `/v2` version: its facts and its Parquet file. Every
+ * column but `value`, and the two amounts of a share, is text, `time_period` included, and
+ * `stat_var` has no `dcid:` prefix.
  *
- * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
- * none, and its sentence the facts' `sentence`. `cite_text` is the citation text, and each
- * `citation` entry a source labelled by its `source`, with its other members. A version built
- * before they were recorded has an empty text, and sources with an empty `ref`. Each warning
- * becomes a notice whose message is its `detail`, whose `params` are its own, and whose `spec_id`
- * is the id of the `dataset` it is about, absent when it names none. `retention` becomes `state`, and with `expires_at` the
- * `pinned` flag (true for `permanent` only) and `heldUntil` (the date a `temporary` version
- * expires).
- *
- * @throws {ContractError} The facts' `id` is not a version id or their `dataset` not a spec id
- *   (`contract_violation`).
+ * The facts carry no definition, so the member's spec has an empty one. A version built before its
+ * citation text was recorded has an empty text, and sources with an empty `ref`. A warning's
+ * `spec_id` is the id of the `dataset` it is about, absent when it names none.
  */
 export function memberFromFacts(
   facts: Readonly<Record<string, unknown>>,
@@ -592,8 +527,6 @@ export function memberFromFacts(
   };
 }
 
-/** What a dataset fetched for an answer holds of it: the parts it left out, the question, what
- *  the answer states of the parts fetched, and the words of the parts each version answers. */
 type Answered = {
   missing?: readonly Gap[] | undefined;
   question?: string | null | undefined;
@@ -602,19 +535,13 @@ type Answered = {
 };
 
 /**
- * Fetches a dataset's latest version, or the exact `version`, through the `/v2` data path, as a
- * Dataset of one member in the frame layout. `missing` and `question` are the gaps and question
- * of the answer it is fetched for, which the dataset holds.
+ * Fetches a dataset's latest version, or the exact `version`, as a Dataset of one member in the
+ * frame layout. `missing` and `question` are the gaps and question of the answer it is fetched for.
  *
- * @throws {InvalidRequestError} `datasetId` is not a `spec_` or `ops_` id, `version` is not a
- *   `cv_` id (`invalid_argument`); no request is sent. A problem whose action is `fix`.
  * @throws {DataWarning} Under `strict`, the facts' first warning above `info`.
  * @throws {ServerError} The Parquet does not match the sha256 the facts give (`digest_mismatch`).
- * @throws {ContractError} A response the contract does not give, or facts of another version
- *   than `version`.
  * @throws {VersionUnavailableError} `version` has expired and its rebuild refused, or returned
  *   another version, which `newestVersion` names (`version_expired`).
- * @throws {DfoError} A problem, mapped by its `action` and status.
  */
 export function fetchVersion(
   transport: Transport,
@@ -633,34 +560,19 @@ export function fetchVersion(
   });
 }
 
-/** The options of `fetchVersion` and `fetchVersions`. */
 export type FetchVersionsOptions = {
   strict?: boolean | undefined;
-  /** Reads the version DFO stores as each dataset's latest, where none is named, and builds one
-   *  only where DFO stores none. */
   stored?: boolean | undefined;
   onProgress?: V2Call["onProgress"];
-  /** The longest the whole fetch takes, in milliseconds, every version included. */
   timeout?: number | undefined;
-  /** The existing call deadline when another read selected these versions. */
   deadline?: number | undefined;
   signal?: AbortSignal | undefined;
 };
 
-/**
- * Fetches several dataset versions through the `/v2` data path, one after another under one
- * deadline, into one Dataset of a member each in the order given. An undefined `version` fetches
- * the dataset's latest. Several versions stack under a first column `part`, each member's rows
- * holding its parts, or its sentence when it has none. `parts` names the words of the answer parts
- * each version answers, one entry per version, and versions served as one share a member that names
- * the parts of each.
- *
- * @throws {InvalidRequestError} No versions, or a malformed id (`invalid_argument`); no request
- *   is sent.
- * @throws {DfoError} As for `fetchVersion`, from the first version that fails.
- * @throws {ContractError} As for `fetchVersion`, or two versions hold a column whose types
- *   cannot widen to one (`contract_violation`).
- */
+/** Fetches several dataset versions one after another under one deadline, into one Dataset of a
+ *  member each in the order given. An undefined `version` fetches the dataset's latest. `parts`
+ *  names the words of the answer parts each version answers, one entry per version. Versions
+ *  served as one share a member that names the parts of each. */
 export async function fetchVersions(
   transport: Transport,
   versions: readonly { dataset: string; version?: string | undefined }[],
@@ -686,8 +598,8 @@ export async function fetchVersions(
     signal,
     onProgress,
   };
-  // Members keyed by the version the server served, so requests it moved to one version make one
-  // member, which answers each and downloads its file once.
+  // Keyed by the version the server served, so requests it moved to one version make one member,
+  // which answers each and downloads its file once.
   const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
   let fetchedAt: Date | undefined;
   for (const [index, requested] of versions.entries()) {
@@ -735,21 +647,17 @@ export async function fetchVersions(
   );
 }
 
-/** One version a `/v2` fetch asks for: a dataset's exact version, or its latest. */
 type RequestedVersion = { dataset: string; version?: string | undefined };
 
-/** A requested version as an error names it: `spec_… at cv_…`, or `spec_… (latest)`. */
 const requestText = ({ dataset, version }: RequestedVersion): string =>
   version === undefined ? `${dataset} (latest)` : `${dataset} at ${version}`;
 
-/** The requested exact version, when the server served another in its place. */
 function movesOf(requested: RequestedVersion, served: VersionRefMember): VersionRefMember[] {
   const { dataset, version } = requested;
   if (version === undefined) return [];
   return dataset === served.dataset && version === served.version ? [] : [{ dataset, version }];
 }
 
-/** `member` with `moves` added to the requested ids it records, each pair once. */
 function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): FetchedMember {
   const movedFrom = [...(member.movedFrom ?? [])];
   for (const move of moves) {
@@ -764,8 +672,7 @@ function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): F
   return movedFrom.length === 0 ? member : { ...member, movedFrom };
 }
 
-/** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
- *  undefined nor a `cv_` id, or under an `ops_` id an `ocv_` id (`invalid_argument`). */
+/** A version is a `cv_` id, or under an `ops_` id also an `ocv_` id. */
 export function checkIds(datasetId: unknown, version: unknown): void {
   if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
     throw clientError("invalid_argument", {
@@ -782,13 +689,8 @@ export function checkIds(datasetId: unknown, version: unknown): void {
   }
 }
 
-/** A version's facts, the response that carried them, and the version `servedIdentity` reads
- *  from the URL it came from. */
 type ServedFacts = { facts: Record<string, unknown>; sent: Sent; served: VersionRefMember };
 
-/** The facts of one requested version, read at the exact version or through the version
- *  request. An exact version that answers `410 version_expired` is rebuilt once through the
- *  request its problem's `next` names, as `expiredRebuild` reads it. */
 async function versionFacts(
   transport: Transport,
   { dataset, version }: RequestedVersion,
@@ -822,13 +724,6 @@ function servedFacts(sent: Sent): ServedFacts {
   return { facts, sent, served: servedIdentity(sent, facts) };
 }
 
-/**
- * The facts of a stored version. It builds nothing.
- *
- * @throws {VersionUnavailableError} DFO moved the version's dataset and kept no version for it
- *   (`version_unavailable`).
- * @throws {NotFoundError} DFO holds no such version (`version_unknown`).
- */
 async function storedFacts(
   transport: Transport,
   { dataset, version }: VersionRefMember,
@@ -855,32 +750,19 @@ async function storedFacts(
   return servedFacts(sent);
 }
 
-/**
- * The version DFO keeps for one an earlier client saved, which may have other ids. Nothing is
- * built.
- *
- * @throws {DfoError} DFO keeps no such version.
- */
+/** The version DFO keeps for one an earlier client saved, which may have other ids. Nothing is
+ *  built. */
 export const keptVersion = async (
   transport: Transport,
   saved: VersionRefMember,
   call: V2Call,
 ): Promise<VersionRefMember> => (await storedFacts(transport, saved, call)).served;
 
-/** The dataset id a dataset route's path names: `.../datasets/{id}`. */
 const DATASET_PATH = /\/datasets\/([^/]+)$/;
 
-/**
- * The latest version of each dataset, by the id asked, or null for a dataset with no version yet.
- * Each is one `GET /v2/datasets/{id}`, at most `CHECKS_AT_ONCE` at a time, under one deadline.
- * Nothing is built. An old id is followed to its dataset, as a fetch follows it. The first read to
- * fail aborts the others.
- *
- * @throws {DfoError} A dataset could not be read, such as an id DFO does not know
- *   (`NotFoundError`). The message names the id, and `problem` holds the refusal with its `next`.
- * @throws {ContractError} An answer names another dataset than its path, or holds no readable
- *   `latest_version` (`contract_violation`).
- */
+/** The latest version of each dataset, by the id asked, or null for a dataset with no version
+ *  yet. Nothing is built. An old id is followed to its dataset, as a fetch follows it. The first
+ *  read to fail aborts the others, and its message names the id. */
 export async function latestVersions(
   transport: Transport,
   datasetIds: readonly string[],
@@ -916,12 +798,6 @@ export async function latestVersions(
   return versions;
 }
 
-/**
- * The answer of `GET /v2/datasets/{id}`, an object that names the dataset its path does.
- *
- * @throws {DfoError} The server answered a problem.
- * @throws {ContractError} The answer names another dataset than its path (`contract_violation`).
- */
 export async function datasetObject(
   transport: Transport,
   datasetId: string,
@@ -948,8 +824,8 @@ const datasetViolation = (sent: Sent, fault: string): DfoError =>
     traceId: traceIdOf(sent.response.headers),
   });
 
-/** The version DFO stores as a dataset's latest, under the dataset's own id, and whether DFO marks
- *  it as due a check for newer data; null for a dataset with no version yet. */
+/** The dataset id is the one the answer gives, which differs from `datasetId` when the dataset
+ *  moved. Null for a dataset with no version yet. */
 async function latestVersion(
   transport: Transport,
   datasetId: string,
@@ -968,16 +844,9 @@ async function latestVersion(
   return { dataset: dataset as string, version, stale: objectAt(latest)["stale"] === true };
 }
 
-/**
- * The URL of a stored version's file in `rendering`: the bundle, or the
- * file in its format. A Parquet rendering in the frame layout links the file a fetch
- * reads (`parquetFormat`). One read of the version's facts finds the ids the server holds it under, and
- * nothing is built or kept.
- *
- * @throws {NotFoundError} DFO holds no such version, or the version's facts list no such file
- *   (`not_found`).
- * @throws {VersionUnavailableError} The version expired or was withdrawn.
- */
+/** The URL of a stored version's file in `rendering`. A Parquet rendering in the frame layout
+ *  links the file a fetch reads. One read of the version's facts finds the ids the server holds
+ *  it under, and nothing is built or kept. */
 export async function versionFileUrl(
   transport: Transport,
   requested: VersionRefMember,
@@ -1001,8 +870,6 @@ export async function versionFileUrl(
   return `${transport.baseUrl.href}/datasets/${served.dataset}/versions/${served.version}/data?format=${format}`;
 }
 
-/** Sends the version request at `url` with `body` and returns the response that holds the
- *  facts: its 200 or 201, or the version a 202's job built, read at the job's result. */
 async function versionRequest(
   transport: Transport,
   url: URL,
@@ -1020,9 +887,10 @@ async function versionRequest(
   return sent;
 }
 
-/** The version request a `410 version_expired` for `version` names in its problem's `next`:
- *  a POST on the API's origin to a dataset's `/versions` under the base URL, whose body's
- *  `rebuild` is `version`, which the fetch sends as given. Null for any other failure, or when `next` names no such request. */
+/** The version request a `410 version_expired` for `version` names in its problem's `next`,
+ *  which the fetch sends as given: a POST on the API's origin to a dataset's `/versions` under
+ *  the base URL, whose body's `rebuild` is `version`. Null for any other failure, or when `next`
+ *  names no such request. */
 function expiredRebuild(
   transport: Transport,
   failure: unknown,
@@ -1060,8 +928,6 @@ function expiredRebuild(
   return null;
 }
 
-/** The error of an expired version whose rebuild returned another version, `built`: the
- *  `version_expired` refusal, naming the version the rebuild returned as the newest. */
 function rebuiltElsewhere(
   expired: DfoError,
   { dataset, version }: VersionRefMember,
@@ -1079,14 +945,10 @@ function rebuiltElsewhere(
   });
 }
 
-/**
- * The member of a version's facts and the Parquet file they name, recording `movedFrom`, the
- * requested exact versions the server moved to this one, when there are any. A file read that
- * answers `410 version_expired` rebuilds the version once, as `versionFacts` does, and reads the
- * rebuilt file.
- *
- * @throws {ContractError} The facts name no Parquet file (`contract_violation`).
- */
+/** The member of a version's facts and the Parquet file they name, recording as `movedFrom` the
+ *  requested exact versions the server moved to this one. A file read that answers
+ *  `410 version_expired` rebuilds the version once, as `versionFacts` does, and reads the
+ *  rebuilt file. */
 async function memberOf(
   transport: Transport,
   facts: Record<string, unknown>,

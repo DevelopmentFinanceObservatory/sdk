@@ -37,7 +37,6 @@ def write_keys(directory: Path) -> None:
 
 
 def minted(directory: Path, subject: str) -> str:
-    """An account token for `subject`, with the claims the website signs."""
     private = json.loads((directory / "signing-key.json").read_text())
     now = int(time.time())
     claims = {

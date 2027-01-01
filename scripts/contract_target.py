@@ -7,7 +7,6 @@ from collections.abc import Callable
 
 
 def parents(repository: str, branch: str) -> list[str]:
-    """Look up open pull requests for a branch in the same repository."""
     owner = repository.split("/", maxsplit=1)[0]
     result = subprocess.run(
         [
@@ -31,7 +30,7 @@ def parents(repository: str, branch: str) -> list[str]:
 def target(
     repository: str, branch: str, lookup: Callable[[str, str], list[str]] = parents
 ) -> str:
-    """Follow a stack to its target, rejecting a missing or ambiguous chain."""
+    """Follow a stack to its target, refusing a missing or ambiguous chain."""
     seen: set[str] = set()
     while branch not in {"main", "v2", "v2-both"}:
         if branch in seen:

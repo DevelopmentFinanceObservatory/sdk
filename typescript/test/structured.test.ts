@@ -1,5 +1,5 @@
-// A search by series codes, against python/tests/data-v2/search-codes.json: two IDS codes DFO holds
-// exactly and one it does not hold. Each gap case changes only the code names of the first part.
+// python/tests/data-v2/search-codes.json has two IDS codes DFO holds exactly and one it does not
+// hold. Each gap case changes only the code names of the first part.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -16,7 +16,6 @@ const MLAT = { kind: "code", text: "DT.TDS.MLAT.CD", exact: true };
 type Name = Record<string, unknown>;
 type Body = { parts: { names: Name[]; warnings?: unknown[] }[] };
 
-/** The reply with its first part's code names replaced by `codes`. */
 async function reply(codes: readonly Name[] = [MLAT]): Promise<Body> {
   const body = (await recordedV2("search-codes.json")) as Body;
   const [part] = body.parts;

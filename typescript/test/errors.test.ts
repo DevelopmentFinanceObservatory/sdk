@@ -57,8 +57,6 @@ const transport = (): Transport =>
     fetch: mockFetch().fetch,
   });
 
-// Every way the client builds an error from a code a server can send, with a retry stated each
-// time.
 const stated = { action: "retry", retryable: true };
 const refusedWith = (code: string): DfoError =>
   transport().problemError({ code, ...stated }, { status: 503, traceId: null, untold: "Refused." });
@@ -75,7 +73,6 @@ for (const [name, build] of Object.entries(builders)) {
     test(`${name} never makes ${code} retryable`, () => {
       const error = build(code);
       assert.deepEqual([error?.code, error?.retryable], [code, false]);
-      // The same builder keeps the retry a server states for any other code.
       const other = build("internal_error");
       assert.deepEqual([other?.code, other?.retryable], ["internal_error", true]);
     });
@@ -216,7 +213,6 @@ test("warnOnce forgets what it has seen once it holds 1,024 keys", () => {
 test("the public entry points that take caller input throw only DfoError", async () => {
   const client = clientOver(transport());
   const notJson = new RawResponse(200, new Headers(), new TextEncoder().encode("<html>"));
-  // Each row calls one entry point with input it refuses, and the code the refusal carries.
   const rows: [string, () => unknown, string][] = [
     ["DatasetRef.fromJSON", () => DatasetRef.fromJSON("{"), "format_invalid"],
     ["Answer.fromJSON", () => Answer.fromJSON("{", client), "format_invalid"],

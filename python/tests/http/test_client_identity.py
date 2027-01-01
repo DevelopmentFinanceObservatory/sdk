@@ -1,6 +1,3 @@
-"""The `client-identity` vectors: the `X-DFO-Client` value, and the caller's
-headers that name it."""
-
 import json
 import re
 from typing import Any

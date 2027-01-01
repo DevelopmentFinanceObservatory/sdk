@@ -1,6 +1,5 @@
 // Builds the package into a scratch node_modules that has its dependencies but no apache-arrow,
-// then typechecks a consumer with skipLibCheck off and reads the built declarations. Two tsc runs
-// and a program over the declarations make this the suite's slowest test, a few seconds.
+// then typechecks a consumer with skipLibCheck off and reads the built declarations.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
@@ -236,7 +235,6 @@ before(async () => {
     { cwd: PACKAGE },
   );
   await copyFile(join(PACKAGE, "package.json"), join(installed, "package.json"));
-  // The package's dependencies, as an install gives them; its optional peer stays out.
   for (const dependency of ["hyparquet", "hyparquet-writer"]) {
     const source = await realpath(join(PACKAGE, "node_modules", dependency));
     await symlink(source, join(root, "node_modules", dependency), "dir");
@@ -264,9 +262,6 @@ test("only the arrow entry point needs apache-arrow", async () => {
   assert.match(output, /Cannot find module 'apache-arrow'/);
 });
 
-/** The types the entries' exports name in their public declarations that no entry exports, each
- *  with the exports that name it. A member marked `@internal`, a private member and the generated
- *  `components`, `paths` and `operations` maps are not read. */
 function unexported(entries: string[]): Map<string, Set<string>> {
   const program = ts.createProgram(entries, { strict: true, noEmit: true, types: [] });
   const checker = program.getTypeChecker();

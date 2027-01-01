@@ -1,11 +1,6 @@
-/**
- * The parts of a Search answer as `Answer.parts` gives them. A part types the members the client
- * acts on: `status` and the member it names (`spec`, `candidates.specs`, `no_data.reason` or
- * `unsupported.code`), and within a spec its `spec_id`, `definition.spec_id`,
- * `definition.identity` and `resolved`. Every other member is `unknown`. Read assumptions,
- * departures, operations and warnings from `answer.facts`, which reads them through `partFacts`.
- * The wire schemas are in `@developmentfinance/client/wire`.
- */
+/** The parts of a Search answer. A part types only the members the client checks and acts on,
+ *  and every other member is `unknown`. Read assumptions, departures, operations and warnings
+ *  from `answer.facts`. */
 import { isRecord, text } from "./json.ts";
 import type { UnknownPart } from "./unknown-part.ts";
 
@@ -78,8 +73,6 @@ export const PART_STATUSES: readonly KnownPart["status"][] = [
   "unsupported",
 ];
 
-/** Whether a value is a reading: an object with a string `spec_id`, a `definition` with its own
- *  string `spec_id` and an `identity` object, and a `resolved` object. */
 const isReading = (value: unknown): boolean =>
   isRecord(value) &&
   typeof value["spec_id"] === "string" &&
@@ -114,11 +107,8 @@ export function isKnownPart(part: Part): part is KnownPart {
   }
 }
 
-/** A part's variable text, or null when the part holds none or holds a value that is not a
- *  string. */
 export const partText = (part: Part): string | null => text(part.variable_text);
 
-/** The definite parts, in order. */
 export function definiteParts(parts: readonly Part[]): DefinitePart[] {
   return parts.filter(
     (part): part is DefinitePart => isKnownPart(part) && part.status === "definite",

@@ -1,7 +1,7 @@
-"""Shared pieces of the fetch tests: mock servers and reply builders.
+"""Mock servers and reply builders of the fetch tests.
 
-Nothing here awaits, so the async tests and the sync tests generated from them
-use the same helpers.
+Nothing here awaits, so the async tests and the generated sync tests use the same
+helpers.
 """
 
 import contextlib
@@ -54,8 +54,6 @@ def problem(
 
 
 class Body(httpx2.SyncByteStream, httpx2.AsyncByteStream):
-    """A response body served piece by piece, counting the pieces read."""
-
     def __init__(self, pieces: Sequence[bytes] | Iterator[bytes]) -> None:
         self._pieces = iter(pieces)
         self.read = 0
@@ -81,8 +79,6 @@ def parquet(data: bytes) -> httpx2.Response:
 
 
 class Server:
-    """Serves queued responses and records the requests that took them."""
-
     def __init__(self, *responses: httpx2.Response | Exception) -> None:
         self.responses = list(responses)
         self.requests: list[httpx2.Request] = []
@@ -105,12 +101,6 @@ class Server:
 
 @contextmanager
 def stalling_server(*, first_chunk_after: float) -> Iterator[str]:
-    """Serve one response that sends its headers, one body chunk after
-    `first_chunk_after` seconds, and then nothing until the block ends.
-
-    Yields:
-        The server's `http://127.0.0.1:<port>`.
-    """
     done = threading.Event()
     listener = socket.create_server(("127.0.0.1", 0))
 
@@ -138,13 +128,6 @@ def stalling_server(*, first_chunk_after: float) -> Iterator[str]:
 
 @contextmanager
 def trickling_server(*, chunks: int, every: float) -> Iterator[str]:
-    """Serve one 200 that sends its headers at once and then `chunks` one-byte
-    chunks, each `every` seconds after the last, stopping when the block ends or
-    the client hangs up.
-
-    Yields:
-        The server's `http://127.0.0.1:<port>`.
-    """
     done = threading.Event()
     listener = socket.create_server(("127.0.0.1", 0))
 
@@ -175,13 +158,9 @@ def trickling_server(*, chunks: int, every: float) -> Iterator[str]:
 
 @contextmanager
 def silent_server(*, close_after: float) -> Iterator[str]:
-    """Accept one connection, send nothing on it, and close it after
-    `close_after` seconds, so a client that waits on the TLS handshake fails
-    then rather than hanging.
-
-    Yields:
-        The server's `https://127.0.0.1:<port>`.
-    """
+    """Accept one connection, send nothing on it, and close it after `close_after`
+    seconds, so a client that waits on the TLS handshake fails then rather than
+    hanging."""
     listener = socket.create_server(("127.0.0.1", 0))
 
     def serve() -> None:

@@ -1,5 +1,3 @@
-"""Datasets from fetched members: provenance, stacking, conversions, display and saving."""
-
 import copy
 import json
 import math
@@ -57,7 +55,6 @@ QUESTION = "Germany's \"ODA\" to Côte d'Ivoire"
 
 
 def built(*members: FetchedMember) -> Dataset:
-    """A dataset of `members`, or of the recorded member."""
     return build_dataset(members or [recorded_member()])
 
 
@@ -76,13 +73,11 @@ def _parquet(table: pa.Table) -> bytes:
 
 
 def with_table(member: FetchedMember, table: pa.Table) -> FetchedMember:
-    """`member` holding `table`."""
     data = _parquet(table)
     return replace(member, digest=sha256_digest(data), data=data)
 
 
-# The forms of `held_until` both clients read alike, and values both read as
-# unknown; the TypeScript client's `heldUntilOf` table holds the same rows.
+# The TypeScript client's `heldUntilOf` table has the same rows.
 _HELD_UNTIL_FORMS = [
     ("2026-11-18", date(2026, 11, 18)),
     ("2026-11-18T10:00:00Z", date(2026, 11, 18)),
@@ -182,7 +177,7 @@ def test_several_members_stack_with_a_part_column() -> None:
     data = built(first, second)
     table = data.to_arrow()
     # The second member's `observationAbout` fills the subject slot, after the
-    # recipient; the rest keep the recorded order.
+    # recipient. The rest keep the recorded order.
     subject = COLUMNS.index("financingRecipient_label") + 1
     columns = list(COLUMNS)
     columns.insert(subject, "observationAbout")
@@ -201,7 +196,6 @@ def test_several_members_stack_with_a_part_column() -> None:
 
 
 def _vector_member(base: FetchedMember, served: dict[str, Any]) -> FetchedMember:
-    """`base` holding a vector member's table as the server wrote it, under its part."""
     columns, rows = served["columns"], served["rows"]
     # The server writes every column of an empty file as text.
     table = pa.table(
@@ -230,7 +224,6 @@ def test_the_reading_order_vectors(vector: dict[str, Any]) -> None:
 
 
 def _years(*years: int, part: list[str] | None = None) -> pa.Table:
-    """A member's table of `years`, with a `part` data column when given."""
     columns = {
         "time_period": [str(year) for year in years],
         "value": [1.0] * len(years),
@@ -260,8 +253,8 @@ def _years(*years: int, part: list[str] | None = None) -> pa.Table:
 def test_member_boundaries_come_from_the_members_not_the_part_label(
     tmp_path: Path, tables: list[pa.Table], rows: list[list[object]]
 ) -> None:
-    """Members whose label is one keep their own rows apart, and a lone member's
-    `part` column sorts as any varying column, before and after a save."""
+    """Members of one label keep their rows apart, and a lone member's `part` column
+    sorts as any varying column, before and after a save."""
     bases = [recorded_member(sentence="ODA"), other_member(sentence="ODA")]
     data = built(
         *(with_table(base, table) for base, table in zip(bases, tables, strict=False))
@@ -294,8 +287,6 @@ def test_a_column_of_another_nesting_is_refused(column: pa.Array) -> None:
 
 
 def test_struct_columns_stack_by_field_name() -> None:
-    """Two members' structs unify by field name, in the order the first names
-    them, a field one member lacks null in its rows."""
     # Typed in full, since older pyarrow sorts the keys of an inferred struct.
     first = pa.table(
         {
@@ -331,7 +322,6 @@ def test_struct_columns_stack_by_field_name() -> None:
 
 
 def _struct_member(base: FetchedMember, column: pa.Array) -> FetchedMember:
-    """`base` holding one row whose `s` column holds `column`."""
     table = pa.table({"time_period": ["2020"], "value": [1.0], "s": column})
     return with_table(base, table)
 
@@ -367,7 +357,6 @@ def test_a_sort_key_the_order_cannot_compare_is_refused() -> None:
 
 
 def _halves(values: list[float]) -> pa.Array:
-    """A 16-bit float array."""
     return pa.array(values).cast(pa.float16())
 
 
@@ -408,8 +397,8 @@ def test_a_column_varies_by_value(share: pa.Array, varies: bool) -> None:
 
 def test_a_list_column_varies_by_value_and_sorts_no_rows() -> None:
     plain = pq.read_table(PARQUET).replace_schema_metadata(None)
-    # Descending items, which as a sort key would reverse the rows that tie before
-    # the time period.
+    # Descending items, which as a sort key would reverse the rows that tie before the
+    # time period.
     rows = plain.num_rows
     nested = plain.append_column(
         "nested", pa.array([[rows - index] for index in range(rows)])
@@ -417,16 +406,13 @@ def test_a_list_column_varies_by_value_and_sorts_no_rows() -> None:
     table = built(with_table(recorded_member(), nested)).to_arrow()
     expected = built(with_table(recorded_member(), plain)).to_arrow()
     assert table.drop_columns(["nested"]).equals(expected)
-    # The list column varies, so it leads the columns after the reading slots,
-    # which here are all constant.
     after = expected.column_names.index("financingProvider")
     names = expected.column_names
     assert table.column_names == [*names[:after], "nested", *names[after:]]
 
 
 def test_the_preview_and_the_digest_keep_their_order() -> None:
-    """The notebook preview leads with the reading columns, and the member's
-    digest is the server file's, hashed before the columns moved."""
+    """The digest is the server file's, hashed before the columns moved."""
     member = recorded_member()
     data = built(member)
     markup = data._repr_html_()
@@ -440,7 +426,6 @@ def test_the_preview_and_the_digest_keep_their_order() -> None:
 def with_column(
     member: FetchedMember, values: pa.Array, name: str = "extra"
 ) -> FetchedMember:
-    """`member` with a `name` column holding `values` in every row."""
     table = pq.read_table(pa.BufferReader(member.data))
     return with_table(
         member, table.append_column(name, pa.repeat(values[0], table.num_rows))
@@ -483,8 +468,8 @@ def _with_value(values: list[object]) -> bytes:
 
 
 def _empty_as_served() -> bytes:
-    """The recorded table with no rows and every column text, as the server
-    writes an empty build."""
+    """The recorded table with no rows and every column text, as the server writes an
+    empty build."""
     table = _recorded_table().slice(0, 0)
     return _parquet(
         table.cast(pa.schema([(name, pa.string()) for name in table.column_names]))
@@ -686,7 +671,6 @@ def test_save_then_load_returns_an_equal_dataset(tmp_path: Path) -> None:
 def test_save_streams_to_pyarrow_without_building_the_bytes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # pyarrow writes the file as it builds it, to a path or a filesystem URI.
     data = _saved()
     expected = data.to_bytes()
     monkeypatch.setattr(Dataset, "to_bytes", _no_bytes)
@@ -753,8 +737,6 @@ def test_a_saved_file_of_another_format_version_is_refused(
 
 
 def _derived() -> Dataset:
-    """A saved analysis: aid per person, then its growth, which dropped three
-    series over its two steps."""
     return saved_v1("derived")
 
 
@@ -783,7 +765,7 @@ def test_a_derived_dataset_prints_its_steps_period_and_left_out_series() -> None
         "  Missing data: 3 series left out · data.left_out",
         "  Version: ocv_422e3d46d9e05f9ea8027c97c0c2f58b (exact), held until 27 "
         "November 2026, not pinned",
-        # A frame holds time_period as text, which a filter on 2022 would miss.
+        # A frame has time_period as text, which a filter on 2022 would miss.
         '  Rows: 1, time_period as text, such as "2022" or "2021/2022"',
         # No fetch reads the ref of a frame DFO computed.
         "  Keep: data.save(path)>",
@@ -795,7 +777,6 @@ def test_a_derived_dataset_prints_its_steps_period_and_left_out_series() -> None
 
 
 def _partitioned() -> Dataset:
-    """A saved ranking split per destination."""
     return saved_v1("rank-per")
 
 
@@ -912,7 +893,7 @@ def test_a_per_the_format_does_not_allow_is_refused(
     tmp_path: Path, per: object, pointer: str
 ) -> None:
     path = tmp_path / "derived.parquet"
-    # Format 2 refuses any per; format 3 refuses a per that breaks its rule.
+    # Format 2 refuses any per, and format 3 a per that breaks its rule.
     (saved_v1("rank") if per == ["destination"] else _partitioned()).save(path)
     table = pq.read_table(path)
     steps = [{"verb": "rank", "by": ["financingRecipient"], "limit": 2, "per": per}]
@@ -929,7 +910,6 @@ def test_a_step_is_checked_in_key_order_so_both_clients_give_one_pointer(
     path = tmp_path / "derived.parquet"
     _partitioned().save(path)
     table = pq.read_table(path)
-    # A bad limit, verb and per: the limit is the first the loaders refuse.
     steps = [{"verb": 1, "by": ["a"], "limit": "x", "per": []}]
     metadata = {**table.schema.metadata, b"dfo.steps": json.dumps(steps).encode()}
     pq.write_table(table.replace_schema_metadata(metadata), path)
@@ -1052,7 +1032,7 @@ DATASET_KEYS_0_1_0 = {
         (
             {
                 "role": "observationAbout",
-                # A unit that is an object, as a frame in constant prices holds it.
+                # A unit that is an object, as a frame in constant prices has it.
                 "kept_in": (
                     KeptSeries(
                         {
@@ -1111,16 +1091,12 @@ def test_a_dataset_without_party_totals_left_out_saves_no_key(tmp_path: Path) ->
 
 
 def _saved() -> Dataset:
-    """A saved dataset of two members and two gaps, with every provenance member
-    filled."""
     return saved_v1("answer")
 
 
 def _dataset_edit(
     change: Callable[[dict[str, Any]], None],
 ) -> Callable[[dict[bytes, bytes]], None]:
-    """A metadata edit that changes the decoded `dfo.dataset` object in place."""
-
     def edit(metadata: dict[bytes, bytes]) -> None:
         rest = json.loads(metadata[b"dfo.dataset"])
         change(rest)
@@ -1276,7 +1252,7 @@ def test_repr_leads_with_the_sentence() -> None:
     assert text.startswith("<Dataset " + SENTENCE)
     assert "Source: OECD Creditor Reporting System (CRS)" in text
     assert f"Version: {VERSION} (exact), held until 11 January 2027" in text
-    # The recorded file is in the long layout, which holds integer years.
+    # The recorded file is in the long layout, which has integer years.
     assert "  Rows: 4, time_period as integer years\n" in text
     assert "(exact)" in text
     assert text.splitlines()[-1].startswith("  Keep: data.save(")

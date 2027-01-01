@@ -1,16 +1,5 @@
-"""What cards and shares are: the values `dfo.cards`, `dfo.share` and
-`dfo.history` return, and how the client reads a share's name, slot and moment.
-
-A `Card` is one chart, table, headline number or source note DFO stores and
-draws from one frame. A `Share` publishes cards under one `/s/<code>` link, one
-card per numbered slot: a live share follows new data and takes new cards under
-the same URLs, and a snapshot keeps the versions its cards drew when it was
-made. A `Served` is one frame a share's slot served, as `dfo.history` lists it.
-`dfo.fetch(share)` reads the frame a slot shows, which `ShownFrame` names.
-
-Every value here is plain data with no client, so it pickles and compares like any
-frozen dataclass. This module is sync and shared by both clients.
-"""
+"""What cards and shares are, and how the client reads a share's name, slot and
+moment."""
 
 import re
 from collections.abc import Mapping, Sequence
@@ -39,9 +28,7 @@ type StatChange = Literal["percent", "difference"]
 difference as a percentage of the earlier year's value, where 25.0 is a 25%
 rise; or `difference`, the shown value minus the earlier, in the data's unit."""
 
-# A share id as DFO mints it, or keeps it from a website share.
 SHARE_ID = re.compile(r"[A-Za-z0-9]{8}")
-# The share pages whose last path segment is the share id.
 _SHARE_PAGES = ("s", "embed")
 
 _MONTHS = (
@@ -105,10 +92,13 @@ class Card:
 
 
 class _Copies:
-    """The slot where a `Share` keeps the ids of the copies of cards share calls
-    made for its page, which `unshare` withdraws. It stands outside the
-    dataclass fields, so `fields`, `asdict`, the repr and equality leave it out.
-    A `Share` that a replace or a snapshot of another returned holds the same list."""
+    """The slot where a `Share` keeps the ids of the copies of cards share calls made
+    for its page, which `unshare` withdraws.
+
+    It stands outside the dataclass fields, so `fields`, `asdict`, the repr and equality
+    leave it out. A `Share` that a replace or a snapshot of another returned has the
+    same list.
+    """
 
     __slots__ = ("_copies",)
     _copies: list[str]
@@ -253,10 +243,9 @@ def _day(day: date) -> str:
 
 
 def share_id_in(target: object) -> str | None:
-    """The id of the share `target` names: a `Share`, or the URL of its page or
-    embed, such as `https://developmentfinance.org/s/k3Qx8vTa`; None when it is
-    neither. From a URL it can be the page's code, which the API redirects to
-    the page."""
+    """The id of the share `target` names, or None when it is neither a `Share` nor the
+    URL of its page or embed. From a URL it can be the page's code, which the API
+    redirects to the page."""
     if isinstance(target, Share):
         return target.id
     if isinstance(target, str):
@@ -274,11 +263,6 @@ def share_id_in(target: object) -> str | None:
 
 
 def share_id_of(target: object, caller: str) -> str:
-    """The id of the share `target` names, as `share_id_in` reads it.
-
-    Raises:
-        InvalidRequestError: `target` names no share (`invalid_argument`).
-    """
     share_id = share_id_in(target)
     if share_id is not None:
         return share_id
@@ -291,8 +275,8 @@ def share_id_of(target: object, caller: str) -> str:
 
 
 # The text forms `as_of` takes, the same in both clients: a day, or an RFC 3339
-# date-time with its offset, `T` and `Z` in either case.
-# re.ASCII, so `\d` matches the ASCII digits alone, as JavaScript's does.
+# date-time with its offset, `T` and `Z` in either case. re.ASCII, so `\d` matches the
+# ASCII digits alone, as JavaScript's does.
 _AS_OF_DAY = re.compile(r"(\d{4})-(\d{2})-(\d{2})", re.ASCII)
 _AS_OF_MOMENT = re.compile(
     r"(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?"
@@ -304,13 +288,8 @@ _AS_OF_MOMENT = re.compile(
 def as_of_instant(as_of: object) -> tuple[datetime, date]:
     """The moment `as_of` names, to the microsecond, and its day.
 
-    A date reads as the last microsecond of that day in UTC, so it names what
-    the share showed on that day; a datetime must carry its time zone. Text is
-    a day, `YYYY-MM-DD`, read as a date, or an RFC 3339 date-time with its
-    offset, such as `2026-10-28T10:00:00Z`, whose day is the date it writes.
-
-    Raises:
-        InvalidRequestError: `as_of` is none of those (`invalid_argument`).
+    A date reads as the last microsecond of that day in UTC, so it names what the share
+    showed on that day. A datetime must have its time zone.
     """
     if isinstance(as_of, str):
         as_of = _written_moment(as_of) or as_of
@@ -327,8 +306,6 @@ def as_of_instant(as_of: object) -> tuple[datetime, date]:
 
 
 def _written_moment(text: str) -> date | datetime | None:
-    """`text` as a day, else an RFC 3339 date-time, else None when it is
-    neither or names a day or time that does not exist."""
     if found := _AS_OF_DAY.fullmatch(text):
         with suppress(ValueError):
             return date(*map(int, found.groups()))
@@ -359,11 +336,6 @@ def _written_moment(text: str) -> date | datetime | None:
 
 
 def check_slot(slot: object) -> None:
-    """Refuse a `slot` that is neither None nor a slot number from 1.
-
-    Raises:
-        InvalidRequestError: It is not (`invalid_argument`).
-    """
     if slot is None or (
         isinstance(slot, int) and not isinstance(slot, bool) and slot >= 1
     ):
@@ -376,12 +348,6 @@ def check_slot(slot: object) -> None:
 
 
 def chosen_slot(slot: int | None, count: int, share_id: str) -> int:
-    """The slot a share fetch reads: `slot`, or the only one of a share of one.
-
-    Raises:
-        InvalidRequestError: The share has several slots and `slot` is None, or
-            `slot` is past its last (`invalid_argument`).
-    """
     if slot is None and count == 1:
         return 1
     if slot is not None and slot <= count:

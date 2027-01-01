@@ -1,5 +1,5 @@
-"""The recipes of `dfo.analysis`: the request each sends, checked against
-`tests/rules/derive.json`, which both clients read, and what the client refuses."""
+"""The requests are checked against `tests/rules/derive.json`, which both clients
+read."""
 
 import copy
 import json
@@ -34,7 +34,6 @@ FIXED = DatasetRef((VersionRefMember(A, "cv_" + "1" * 32),))
 KENYA = "country/KEN"
 YEARLY = a.aggregate(A, by=["provider", "period"])
 
-# Each case of the file as a caller writes it.
 RECIPES: dict[str, Recipe] = {
     "filter keep": a.filter(A, keep={"recipient": KENYA}),
     "filter keep of two ids": a.filter(A, keep={"recipient": [KENYA, "country/GHA"]}),
@@ -111,7 +110,6 @@ RECIPES: dict[str, Recipe] = {
         a.aggregate(B, by=["place", "period"]),
         by={"recipient": "place"},
     ),
-    # The step both sides read is built twice, and sent once.
     "one recipe read twice": a.share_of(
         YEARLY.rank(limit=5),
         a.aggregate(A, by=["provider", "period"]),

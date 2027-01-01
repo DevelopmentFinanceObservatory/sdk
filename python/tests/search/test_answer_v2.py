@@ -1,8 +1,5 @@
-"""Tests for the bodies `search` posts and the reader of the answer.
-
-The answers in `tests/data-v2/` are what `/v2` serves, and the TypeScript client's
-tests read them too.
-"""
+"""The answers in `tests/data-v2/` are what `/v2` serves, and the TypeScript client's
+tests read them too."""
 
 import json
 from collections.abc import Callable
@@ -35,7 +32,6 @@ pytestmark = pytest.mark.anyio
 
 V2_DATA = DATA.parent / "data-v2"
 ANSWERS = sorted(path.name for path in V2_DATA.glob("*.json"))
-# The codes the search behind `search-codes.json` named, one per part.
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
 RESOLVE_V2 = f"{ORIGIN}/v2/search/resolve"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
@@ -193,9 +189,8 @@ def test_a_warning_names_the_dataset_it_is_about() -> None:
 
 
 async def test_a_candidates_own_warning_prints_under_it_and_is_saved() -> None:
-    """The part has no warning of its own, so the candidate is the one place that
-    says why it has no figures. Readings of one dataset each keep their own, and a
-    severity this client does not know reads as `warn`."""
+    """The part has no warning, so the candidate is the one place that says why it has
+    no figures. A severity this client does not know reads as `warn`."""
     body = _body("search-2.json")
     first, withheld, last = body["parts"][0]["candidates"]
     first["dataset"] = last["dataset"] = withheld["dataset"]
@@ -270,8 +265,6 @@ def test_a_code_part_whose_code_name_names_another_code_is_a_gap() -> None:
 def test_a_code_part_is_confirmed_only_by_an_exact_code_name(
     change: Callable[[dict[str, Any]], object],
 ) -> None:
-    """The same code text with `exact` false or missing leaves a gap, so `fetch`
-    asks the reader to confirm it."""
     body = _body("search-codes.json")
     exact = answer_from_v2_body(body, question=None, source=_source, codes=CODES)
     assert [gap.part_index for gap in exact.gaps] == [2]

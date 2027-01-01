@@ -1,33 +1,17 @@
-"""How a server refusal maps to its error class, and the trace id an error carries.
+"""How a server refusal maps to its error class, and the trace id an error has.
 
-A refusal's body is read as a problem document when it parses as a JSON object,
-whatever its media type, as a success body is. A code maps through
-`dfo._generated.error_map.ACTIONS`, generated from the contract's `actions.json`.
-A code the website proxy answers itself and `actions.json` has no row for maps
-on the class its `proxy-codes.json` row names, else on the status the row gives
-it, and any other code maps on its HTTP status. A refusal whose body
-carries no code, or a code that is not lower-case snake case of at most
-`CODE_MAX_LENGTH` characters, takes `refusal_without_code`, with the class of its
-status. Its message and detail read `HTTP <status> with no refusal code: <text>`,
-where the text is the body's string `detail`, else `title`, else the `error`
-member older servers sent, else the text in the code's place, or `HTTP <status>
-with no refusal code.` when the body has none of them. A message quotes at most
-`MESSAGE_TEXT_MAX` characters of the server's text, and the error's `detail`
-keeps it whole. A trace id is an HTTP token. One the body lacks comes from the
-response's `x-dfo-trace-id` header, and one with any other character, or holding
-the key the request carried, is dropped. The stored problem document (its member
-names included), the message and the detail have the client's key replaced by
-`[redacted]`, a copy with characters inside it that `printable` drops included.
-Every JSON body the client reads, success or refusal, has the key its request
-carried redacted the same way before any member reaches an error, a warning or
-a dataset.
+A body that parses as a JSON object is read as a problem document, whatever its media
+type. A code maps through the contract's `actions.json`, else through its
+`proxy-codes.json` row, else on the HTTP status. A missing or malformed code becomes
+`refusal_without_code`.
 
-An error the client raises itself on reading a response, `unexpected_response`,
-`contract_violation`, or a `DataWarning` or `SearchWarning`, carries that
-response's trace id, read the same way: the body's `trace_id`, else the header.
-`answer_declined` and `answer_incomplete` carry the trace id of the Search
-response that gave the answer. Any other client error describes the caller's
-input or a storage-host fetch and carries none.
+Every JSON body the client reads, success or refusal, has the key its request carried
+replaced by `[redacted]` before any member reaches an error, a warning or a dataset.
+
+An error or warning about a response the client read carries that response's trace id.
+`answer_declined` and `answer_incomplete` carry the one of the Search response that gave
+the answer. Any other client error describes the caller's input or a storage-host fetch
+and carries none.
 """
 
 import re
@@ -72,28 +56,24 @@ from dfo._generated.error_map import (
 
 TRACE_HEADER = "x-dfo-trace-id"
 
-# The client codes of errors that describe a response the client read.
 _RESPONSE_CODES = frozenset({UNEXPECTED_RESPONSE.code, CONTRACT_VIOLATION.code})
 
-# A code, a refusal's or a registry's, is lower-case snake case of at most
-# `CODE_MAX_LENGTH` characters. Other text in a refusal code's place is no code.
-# The longest code the contract names, `derived_membership_requires_version`, has
-# 35 characters.
+# Other text in a refusal code's place is no code. The longest code the contract names
+# has 35 characters.
 CODE_MAX_LENGTH = 64
 CODE = re.compile(rf"[a-z][a-z0-9_]{{0,{CODE_MAX_LENGTH - 1}}}")
 
 # Statuses worth another attempt when the body does not say `retryable`.
 _RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
 
-# The code of a refusal of the request's method. The contract maps it to
-# "upgrade", which holds for a route the client wraps. On a raw request the
-# caller chose the method.
+# The contract maps this code to "upgrade", which fits a route the client wraps. On a
+# raw request the caller chose the method.
 _METHOD_NOT_ALLOWED = "method_not_allowed"
 
 
 def error_class(code: str | None, status: int | None) -> type[DfoError]:
-    """Return the class for a refusal, from its code's action, else from the class
-    or the status the website proxy's row for its code gives, else from `status`."""
+    """Return the class for a refusal, from its code's action, else from the class or
+    the status the website proxy's row for its code gives, else from `status`."""
     if code is not None and (action := ACTIONS.get(code)) is not None:
         return _class_for_action(action)
     if code is not None and (name := PROXY_CLASSES.get(code)) is not None:
@@ -104,8 +84,7 @@ def error_class(code: str | None, status: int | None) -> type[DfoError]:
 
 
 def maps_to_class(code: str) -> bool:
-    """Whether the contract maps `code` to a class whatever the status, because it
-    has an action or the website proxy answers it with a fixed status."""
+    """Whether the contract maps `code` to a class whatever the status."""
     return code in ACTIONS or code in PROXY_STATUSES
 
 
@@ -162,23 +141,18 @@ def _text(value: object) -> str | None:
 
 
 def _token(value: object) -> str | None:
-    """`value` when it is a string that is an HTTP token, the shape of a trace id."""
     return value if isinstance(value, str) and is_token(value) else None
 
 
 def _at_field(message: str, field: str | None) -> str:
-    """`message` naming the field a problem document's `pointer` (a body member) or
-    `parameter` (a query parameter) names, unless the field is empty or the message
-    names it already."""
+    """`message` naming the field at `pointer` (a body member) or `parameter` (a query
+    parameter)."""
     if field is None or field in message:
         return message
     return f"{message.rstrip('.')} at {field}"
 
 
 def json_body(response: httpx2.Response) -> object:
-    """A response's body as JSON, whatever its media type, with the key its
-    request carried redacted as `redacted_json` does, or None when it is not
-    JSON."""
     if not response.content:
         return None
     try:
@@ -189,15 +163,12 @@ def json_body(response: httpx2.Response) -> object:
 
 
 def sent_key(response: httpx2.Response) -> str | None:
-    """The bearer credential the response's request carried, or None."""
     authorization = response.request.headers.get("authorization", "")
     scheme, _, credential = authorization.partition(" ")
     return credential if scheme.lower() == "bearer" and credential else None
 
 
 def _trace_token(value: object, response: httpx2.Response) -> str | None:
-    """`value` when it is a trace id that does not hold the key `response`'s
-    request carried."""
     if (token := _token(value)) is None:
         return None
     key = sent_key(response)
@@ -205,20 +176,14 @@ def _trace_token(value: object, response: httpx2.Response) -> str | None:
 
 
 def trace_header(response: httpx2.Response) -> str | None:
-    """A response's `x-dfo-trace-id` header, or None when it is absent, not an
-    HTTP token, or holds the key the request carried."""
     return _trace_token(response.headers.get(TRACE_HEADER), response)
 
 
 def trace_id_of(response: httpx2.Response, body: object = None) -> str | None:
     """A response's trace id, from the body's `trace_id`, else the `x-dfo-trace-id`
-    header, else None. A trace id that is not an HTTP token, or that holds the
-    key the request carried, counts as none.
+    header, else None.
 
-    Args:
-        response: The response.
-        body: Its decoded body, when the caller has decoded it; None reads the
-            body as `json_body` does.
+    Pass `body` when it is already decoded.
     """
     if body is None:
         body = json_body(response)
@@ -228,11 +193,11 @@ def trace_id_of(response: httpx2.Response, body: object = None) -> str | None:
 
 @contextmanager
 def describing(trace_id: str | None) -> Generator[None]:
-    """Give `trace_id` to an error raised inside that describes the response
-    it names, unless the error carries a trace id already.
+    """Give `trace_id` to an error raised inside that describes the response it names,
+    unless the error has a trace id already.
 
-    A `DataWarning` or `SearchWarning` is built with its response's trace id, so
-    it passes through untouched.
+    A `DataWarning` or `SearchWarning` is built with its response's trace id, so it
+    passes through untouched.
     """
     try:
         yield
@@ -256,35 +221,12 @@ def problem_error(
 ) -> DfoError:
     """Build the error for a refused response.
 
-    Args:
-        status: The response's HTTP status.
-        body: The parsed JSON body, or None when the body is not JSON.
-        reason: The HTTP reason phrase, the message of a refusal with a code
-            whose body gives no text.
-        origin: The API's origin, which a root-relative `type` resolves against.
-        retry_after: The wait the response's `Retry-After` header asked for.
-        trace_id: The response's trace id header, as `trace_header` reads it,
-            used when the body carries no trace id.
-        route: The method and URL refused. A 404 whose body carries no code
-            matched no route; the message names it and points at `base_url`,
-            the likely fault. A 404 with a code answered from a route.
-        v2: Whether `route` is under the client's `/v2` base URL. Every `/v2`
-            problem has an `action`, so a 404 without one came from a server
-            that does not serve `/v2`.
-        key: The client's key, replaced by `[redacted]` wherever the server's
-            text quotes it.
-
-    Returns:
-        The error, of the class the code or else the status maps to. A problem
-        document's `retryable` outranks the status, `DfoError` makes a code whose action
-        is `wait_for_reset` never retryable, and the document's `pointer` or `parameter`
-        (as `?name`) is named in the message. The website proxy answers its own refusals
-        with problem documents too. The body's text is its string `detail`, else
-        `title`, else `error`. A body without a code, or with text that is not a code in
-        the code's place, takes `refusal_without_code`, whose
-        detail reads `HTTP <status> with no refusal code: <text>`, the text falling back
-        to what sat in the code's place. The message quotes at most `MESSAGE_TEXT_MAX`
-        characters of the text.
+    A problem document's `retryable` outranks the status, but a code whose action is
+    `wait_for_reset` is never retryable. A 404 whose body has no code matched no route,
+    so the message names `route` and points at `base_url`. Every `/v2` problem has an
+    `action`, so under `v2` a 404 without one came from a server that does not serve
+    `/v2`. `trace_id` is the header's, used when the body has none, and `key` is
+    replaced by `[redacted]` wherever the text quotes it.
     """
     problem = body if isinstance(body, dict) else None
     if problem is not None and key:
@@ -344,8 +286,8 @@ def problem_error(
 
 
 def caller_refusal(error: DfoError) -> DfoError:
-    """The error a raw request raises for `error`. A refused method is the caller's
-    to fix and becomes an `InvalidRequestError`. Any other error stays as it is."""
+    """The error a raw request raises for `error`. A refused method is the caller's to
+    fix and becomes an `InvalidRequestError`."""
     if error.code != _METHOD_NOT_ALLOWED or isinstance(error, InvalidRequestError):
         return error
     return recast(error, InvalidRequestError)

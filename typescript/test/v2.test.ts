@@ -1,6 +1,4 @@
-/** The `/v2` data path: the version request, the job, the rows URL, and the Dataset made from a
- *  version's facts and canonical Parquet, as the Python client's tests/_async/datasets/test_v2.py
- *  checks them. */
+/** The cases match the Python client's tests/_async/datasets/test_v2.py. */
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -62,7 +60,6 @@ const ROWS = `${VERSION_URL}/data?format=parquet`;
 const SENTENCE =
   "Gross ODA disbursements from Germany to Nigeria, in US dollars (OECD Creditor Reporting System)";
 
-/** A canonical frame of four rows: one column per axis, node ids, no label. */
 const FILE = new Uint8Array(
   parquetWriteBuffer({
     columnData: [
@@ -82,8 +79,6 @@ const FILE = new Uint8Array(
     ],
   }),
 );
-/** The rows of `FILE` as the `parquet` file states them: names beside the codes, and `stat_var`
- *  without its `dcid:` prefix. */
 const NAMED = new Uint8Array(
   parquetWriteBuffer({
     columnData: Object.entries({
@@ -101,8 +96,6 @@ const NAMED = new Uint8Array(
 );
 const sha256 = (data: Uint8Array): string => createHash("sha256").update(data).digest("hex");
 
-/** The facts of `VERSION`, as a build and a stored read answer them. Their warning is at
- *  `severity`, and only one above `info` is issued. */
 function facts({
   data = FILE,
   dataset = DATASET,
@@ -158,7 +151,6 @@ const job = (status: string, members: Record<string, unknown> = {}) => ({
   ...members,
 });
 
-/** The dataset `GET /v2/datasets/{id}` answers, at its latest `version`. */
 const datasetBody = (
   dataset: string,
   version: string | null,
@@ -190,7 +182,6 @@ const problemOf =
   () =>
     v2Problem(code, { status, action, ...extra }, headers);
 
-/** A finished build's result: the version, its facts and its files. */
 const jobResult = (version = VERSION) => ({
   kind: "version",
   version,
@@ -238,7 +229,6 @@ async function rejection(promise: Promise<unknown>): Promise<DfoError> {
   return assert.fail("the call resolved");
 }
 
-/** `data` is `VERSION` of `DATASET`, read from `FILE` and the facts. */
 async function assertVersion(data: Dataset, { pinned = false }: { pinned?: boolean | null } = {}) {
   const [member] = data.members;
   assert.ok(member !== undefined && "spec" in member);
@@ -287,7 +277,6 @@ test("a facts warning names only the dataset it is about", () => {
   );
 });
 
-/** The members as a saved file keeps them: the retention value is not saved. */
 const unkept = (members: Dataset["members"]) =>
   members.map((member) =>
     Object.fromEntries(Object.entries(member).filter(([key]) => key !== "retention")),
@@ -668,7 +657,6 @@ describe("a /v2 fetch", () => {
       { dataset: DATASET, rowsWritten: 500, rowsEstimated: 900 },
       { dataset: DATASET, rowsWritten: 900, rowsEstimated: 900 },
     ]);
-    // A request held for a minute would report nothing for that minute.
     assert.deepEqual(
       seen.slice(0, 3).map((request) => request.headers.get("prefer")),
       ["wait=5", "wait=5", "wait=5"],
@@ -775,7 +763,6 @@ describe("a /v2 fetch", () => {
     assert.deepEqual(calls(seen), [`POST ${VERSIONS}`, `GET ${ROWS}`]);
   });
 
-  /** `body` listing a stored `frame` file beside its `parquet` file. */
   const withFrame = (body: Record<string, unknown>, parquet = {}) => {
     const { parquet: stored } = facts()["files"] as { parquet: { href: string } };
     const frame = { ...stored, href: stored.href.replace("=parquet", "=frame") };
@@ -976,8 +963,8 @@ describe("an edit of a dataset", () => {
     });
   }
 
-  // A party a definition says nothing of keeps its group totals, which a sum would count twice,
-  // so a dropped one is opened where the shape allows it.
+  // A party a definition says nothing of keeps its group totals, which a sum would count twice, so
+  // a dropped one is opened where the shape allows it.
   const drops: [string, Record<string, unknown>, EditOptions["entities"], unknown][] = [
     [
       "the other party open",
@@ -1014,8 +1001,6 @@ describe("an edit of a dataset", () => {
     });
   }
 
-  // The dataset's definition, the parties it has rows for, the call's roles, and the edit, or null
-  // where the client refuses it.
   const totals: [string, object, string[], EditOptions["entities"], object | null][] = [
     [
       "an unstated party",
@@ -1076,7 +1061,6 @@ describe("an edit of a dataset", () => {
           depth: 0,
         },
       };
-      // A dataset of one variable has no options.
       const listed = "variable" in read.definition.shape ? [] : takes;
       const { fetch, seen } = mockFetch(
         ...Array<(request: Seen) => Response>(4).fill((request) => {
@@ -1307,8 +1291,8 @@ describe("a citation the facts state", () => {
     assert.deepEqual(again.citation, data.citation);
     assert.deepEqual(again.members[0]!.citation, data.citation);
     assert.ok(Provenance.fromJSON(JSON.stringify(data.provenance)).equals(data.provenance));
-    // The closed sources keep the keys an earlier release reads. Python's `test_v2.py` holds
-    // the same key.
+    // The closed sources keep the keys an earlier release reads. Python's `test_v2.py` has the same
+    // key.
     const metadata = await metadataOf(data);
     const saved = JSON.parse(metadata.get("dfo.citation")!) as { sources: object[] };
     assert.deepEqual(Object.keys(saved.sources[0]!), [
@@ -1340,7 +1324,7 @@ describe("a joined citation keeps what every version states", () => {
   });
   const recent = { ref: "dc/CRS", attribution: "OECD (2026)." };
   const wdi = source({ label: "WDI", url: null });
-  // Python's `test_v2.py` holds the same table.
+  // Python's `test_v2.py` has the same table.
   const cases: [
     string,
     [string, CitationSource[]],
@@ -1404,7 +1388,6 @@ describe("a joined citation keeps what every version states", () => {
 });
 
 describe("a ref of a /v2 version", () => {
-  /** `VERSION` of `DATASET`, fetched through the version request. */
   async function v2Dataset(): Promise<Dataset> {
     const { fetch } = mockFetch(json(facts()), signedRedirect, file());
     return fetchVersion(transportOf(fetch), DATASET);
@@ -1559,12 +1542,11 @@ describe("a ref of a /v2 version", () => {
   });
 });
 
-/** A response a browser gives for a redirect it hid: an opaque redirect, whose `Location` no code
- *  can read. Node's `Response` takes no status 0, so the double keeps 200 and sets the type. */
+/** An opaque redirect, whose `Location` no code can read. Node's `Response` takes no status 0,
+ *  so the double keeps 200 and sets the type. */
 const opaqueRedirect = (): Response =>
   Object.defineProperty(new Response(null, { status: 200 }), "type", { value: "opaqueredirect" });
 
-/** `response` as the browser gives it after following a redirect to `url`. */
 const endedAt = (response: Response, url: string): Response =>
   Object.defineProperty(response, "url", { value: url });
 
@@ -1645,8 +1627,6 @@ describe("a /v2 fetch in a browser", () => {
   });
 });
 
-/** A canonical frame of two rows whose `stat_var` names `dataset`, so each version's rows
- *  differ. */
 const memberFile = (dataset: string): Uint8Array =>
   new Uint8Array(
     parquetWriteBuffer({
@@ -1660,9 +1640,6 @@ const memberFile = (dataset: string): Uint8Array =>
 
 const VERSION_PATH = /^\/v2\/datasets\/((?:spec|ops)_\w+)\/versions(?:\/(o?cv_\w+))?(\/data)?$/;
 
-/** A `fetch` that serves the facts and canonical Parquet of any version a request names, at its
- *  exact id or through the version request, which answers `latest`. A version in `kept` is
- *  answered with a 308 to the one it maps to. Any other request gets a 404 problem. */
 function versionServer(
   latest = VERSION,
   kept: ReadonlyMap<string, readonly [dataset: string, version: string]> = new Map(),
@@ -1688,7 +1665,6 @@ function versionServer(
     const [, dataset, version, rowsPath] = found as unknown as [string, string, string?, string?];
     const target = kept.get(version ?? "");
     if (target !== undefined) {
-      // The API moves a computed version to the dataset alone.
       const kept = version!.startsWith("ocv_") ? "" : `/versions/${target[1]}`;
       return Promise.resolve(moved(`/v2/datasets/${target[0]}${kept}`, 308)());
     }
@@ -1779,8 +1755,6 @@ describe("every DatasetRef the contract accepts", async () => {
   const accepted = records.filter((record) => record.expect === "accept");
   assert.ok(accepted.length > 0, "the contract accepts no ref");
   for (const record of accepted) {
-    // A ref of `/v2` versions reads them, and one of `/api/v1` the versions DFO kept for them,
-    // which it does for no computed one.
     test(`is fetched: ${record.name}`, async () => {
       const ref = DatasetRef.fromJSON(JSON.stringify(record.ref));
       const id = (index: number) => index.toString(16).padStart(32, "0");
@@ -1891,7 +1865,6 @@ describe("a stored-versions check on /v2", () => {
   const NEWER = `cv_${"2".repeat(32)}`;
   const spec = (specId: string): Spec => ({ spec_id: specId, definition: {} });
 
-  /** A fetch that answers each dataset read by its id, whatever the order. */
   const byId = (answer: (id: string) => Response | Promise<Response>) => {
     const asked: string[] = [];
     const fetch: typeof globalThis.fetch = async (input) => {

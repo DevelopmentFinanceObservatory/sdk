@@ -1,14 +1,11 @@
 """Making a Dataset's exact versions permanent, and linking to their files.
 
-`pin` cites each member's version, one after another, which makes the version
-permanent. It cannot be undone. A call that fails part-way leaves the members before
-the failing one pinned, and its error names their versions in `pinned` and in its
-message. A frame an earlier release computed is refused before any request.
+`pin` cites each member's version, which makes it permanent and cannot be undone. A call
+that fails part-way leaves the members before the failing one pinned, and its error
+names them in `pinned` and in its message.
 
-`file_url` gives a member's file as a link a pipeline can commit and read with any
-HTTP client, `GET /v2/datasets/{id}/versions/{cv}/data`. It reads the version's
-facts once and changes nothing. The facts do not say how long DFO holds the version,
-so the link is given whether or not the version is permanent.
+The facts do not say how long DFO holds the version, so `file_url` gives the link
+whether or not the version is permanent.
 """
 
 from dataclasses import replace
@@ -29,17 +26,8 @@ from dfo._http.transport import AsyncTransport
 
 
 async def pin(transport: AsyncTransport, data: Dataset) -> Dataset:
-    """Keep `data`'s versions fetchable with no time limit, and return it pinned.
-
-    Raises:
-        InvalidRequestError: `data` is not a Dataset, names no version, or holds
-            frames DFO computed (`invalid_argument`); no request is sent.
-        QuotaExceededError: The caller's daily pin allowance is spent
-            (`allowance_exhausted`).
-        ContractError: DFO answered for another version (`contract_violation`).
-        DfoError: Whatever the failing pin raised, with `pinned` naming the
-            versions pinned before it, which stay pinned.
-    """
+    """Keep `data`'s versions fetchable with no time limit, and return it pinned. A
+    frame an earlier release computed is refused before any request."""
     members = _dataset_members(data, transport.caller)
     deadline = transport.deadline(transport.timeout)
     for index, member in enumerate(members):
@@ -63,7 +51,6 @@ async def pin(transport: AsyncTransport, data: Dataset) -> Dataset:
 
 
 def _part_way(error: DfoError, pinned: tuple[Member, ...]) -> DfoError:
-    """`error`, naming the members a pin pinned before it failed."""
     named = ", ".join(f"{m.spec.spec_id} at {m.content_version}" for m in pinned)
     hinted = with_hint(error, f"Pinned before it failed, and still pinned: {named}.")
     hinted.pinned = tuple(member.content_version for member in pinned)
@@ -95,18 +82,8 @@ def _dataset_members(data: object, caller: str) -> tuple[Member, ...]:
 
 
 async def file_url(transport: AsyncTransport, member: object) -> str:
-    """The URL of a version's file in the member's format, for as long as DFO holds
-    the version. A Parquet member in the frame layout, as every ref of a `/v2`
-    version is, links the Parquet file a fetch reads.
-
-    Raises:
-        VersionUnavailableError: The version expired or was withdrawn.
-        InvalidRequestError: `member` is no member of a Dataset or a ref, or names a
-            frame DFO computed (`invalid_argument`), and no request is sent.
-        NotFoundError: DFO never stored the version, or it has no file in the
-            member's format.
-        DfoError: Whatever else reading the version's facts raised.
-    """
+    """The URL of a version's file in the member's format, for as long as DFO holds the
+    version."""
     if isinstance(member, VersionRefMember):
         dataset, version, rendering = member.dataset, member.version, V2_RENDERING
     else:
@@ -123,7 +100,6 @@ async def file_url(transport: AsyncTransport, member: object) -> str:
 
 
 def _reading(member: object, caller: str) -> Member | RefMember:
-    """`member`, refused unless it is a dataset version's member."""
     if isinstance(member, DerivedMember | DerivedRefMember):
         raise client_error(
             INVALID_ARGUMENT,

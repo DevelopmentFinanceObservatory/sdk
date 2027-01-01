@@ -1,5 +1,3 @@
-"""Tests for the package skeleton."""
-
 import subprocess
 import sys
 from importlib.metadata import version
@@ -12,16 +10,12 @@ from dfo._core.errors import DfoError, DfoWarning
 
 
 def test_version_matches_the_distribution() -> None:
-    """`dfo.__version__` and the `development-finance` metadata agree."""
     assert dfo.__version__ == version("development-finance")
 
 
 def test_import_leaves_pyarrow_unloaded() -> None:
-    """`import dfo` defers pyarrow to the first call that reads or builds a table.
-
-    A fresh interpreter runs the import, since this process has loaded pyarrow
-    through other tests.
-    """
+    """A fresh interpreter runs the import, since this process has loaded pyarrow
+    through other tests."""
     result = subprocess.run(
         [
             sys.executable,
@@ -36,8 +30,6 @@ def test_import_leaves_pyarrow_unloaded() -> None:
 
 
 def test_type_hints_resolve_without_pyarrow() -> None:
-    """`typing.get_type_hints` reads every public class's fields, `Dataset._table`
-    included, in a fresh interpreter that never loads pyarrow."""
     script = (
         "import inspect, sys, typing, dfo\n"
         "modules = (dfo, dfo.types, dfo.errors, dfo.cards, dfo.lookup, dfo.auth)\n"
@@ -247,7 +239,6 @@ def test_each_task_module_exports_its_names(
 
 
 def test_every_error_and_warning_class_is_in_dfo_errors() -> None:
-    """A class the client raises or issues cannot be left out of `dfo.errors`."""
     found: set[str] = set()
     pending: list[type] = [DfoError, DfoWarning]
     while pending:

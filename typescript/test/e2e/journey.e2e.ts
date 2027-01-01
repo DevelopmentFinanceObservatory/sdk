@@ -1,13 +1,11 @@
 // The live journey against `DFO_BASE_URL`, the DFO API's `/v2`, through the package's public
-// surface. Each step asserts on what the wire carries: codes, ids, digests, row counts and years.
-// The place choice skips with what the server served when it offers no option. The client sends no
-// key, so step 13 checks that a pin asks for one.
+// surface. The place choice skips with what the server served when it offers no option.
 //
 //   DFO_BASE_URL=https://.../v2 pnpm test:e2e
 //
 // `DFO_E2E_DIR` names a directory both clients share: this suite writes `ref-typescript.json` and
-// `provenance-typescript.json` there, and reads `ref-python.json` and `provenance-python.json`
-// when the Python suite has written them.
+// `provenance-typescript.json` there, and reads `ref-python.json` and `provenance-python.json` when
+// the Python suite has written them.
 //
 // `DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud Run keeps
 // private.
@@ -37,12 +35,10 @@ if (baseUrl === undefined || baseUrl === "") {
 }
 const e2eDir = process.env["DFO_E2E_DIR"];
 
-/** One request the client made and the JSON the server answered with. */
 type Exchange = { method: string; url: string; json: unknown };
 
 const wire: Exchange[] = [];
 
-/** The platform's fetch, recording every exchange; JSON bodies are read from a clone. */
 const recording: typeof fetch = async (input, init) => {
   const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
   const response = await fetch(input, init);
@@ -59,14 +55,12 @@ const client = new Client({
   headers: idTokenHeaders(),
 });
 
-/** The exchanges made while `run` ran. */
 async function exchangesOf<T>(run: () => Promise<T>): Promise<{ value: T; exchanges: Exchange[] }> {
   const start = wire.length;
   const value = await run();
   return { value, exchanges: wire.slice(start) };
 }
 
-/** The fields of an answer's part the steps read from the wire. */
 type WirePart = {
   status: string;
   question?: string;
@@ -79,7 +73,6 @@ type WirePart = {
 const wireParts = (answer: Answer): WirePart[] =>
   (JSON.parse(JSON.stringify(answer.raw)) as { parts: WirePart[] }).parts;
 
-/** The fields of a stored version's facts the steps read. */
 type Facts = {
   id: string;
   dataset: { id: string };
@@ -91,21 +84,18 @@ type Facts = {
   inputs?: Record<string, string>;
 };
 
-/** The dataset and version ids the one member of `data.ref` names. */
 function versionOf(data: Dataset): [dataset: string, version: string] {
   const [member] = data.ref.members;
   assert.ok(member && isVersionMember(member) && data.ref.members.length === 1);
   return [member.dataset, member.version];
 }
 
-/** What the server says of the stored version `data` holds. */
 async function factsOf(data: Dataset): Promise<Facts> {
   const [dataset, version] = versionOf(data);
   return (await client.request("GET", `/datasets/${dataset}/versions/${version}`)).json() as Facts;
 }
 
-/** What the server says a dataset holds. A version's sentence is its title, which states no years
- *  and no unit, so they are read here. */
+/** A version's sentence is its title, which states no years and no unit, so they are read here. */
 async function definitionOf(dataset: string): Promise<Record<string, unknown>> {
   const body = (await client.request("GET", `/datasets/${dataset}`)).json();
   return (body as { definition: Record<string, unknown> }).definition;
@@ -117,16 +107,13 @@ const versions = (data: Dataset): string[][] =>
 const sha256 = (bytes: Uint8Array): string =>
   `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-// A period starts with its year.
 const yearOf = (row: Row): number => Number(`${row["time_period"] as string | number}`.slice(0, 4));
 
-/** Each row's year and value, in an order both sides of a comparison share. */
 const valuesOf = (rows: readonly Row[]): [year: number, value: number][] =>
   rows
     .map((row): [number, number] => [yearOf(row), Number(row["value"])])
     .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
-/** The error a promise rejects with; the step fails when it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
@@ -136,7 +123,6 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
   return assert.fail("the call resolved");
 }
 
-/** Validates a provenance record against the contract's schema, with the schemas it names. */
 async function provenanceValidator() {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   for (const name of ["actions", "dataset-ref"]) {
@@ -150,7 +136,6 @@ const SPEC_ID = /^spec_[0-9a-f]{32}$/;
 const CONTENT_VERSION = /^cv_[0-9a-f]{32}$/;
 const STEP_TIMEOUT = 300_000;
 
-// State the later steps read from the earlier ones.
 let health: Answer | undefined;
 let healthData: Dataset | undefined;
 
@@ -214,7 +199,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
     "3. several readings, and the first fetched by choice and by its id",
     { timeout: STEP_TIMEOUT },
     async () => {
-      // The step needs a question Search reads several ways.
       const answer = await client.search("government education spending Kenya");
       const error = await rejection(answer.fetch());
       assert.ok(error instanceof IncompleteAnswerError, String(error));
@@ -270,7 +254,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       assert.equal(rows.length, dataset.rowCount);
       const partValues = new Set(rows.map((row) => row["part"]));
       assert.equal(partValues.size, dataset.members.length);
-      // Each member names the parts of the question its dataset answers.
       const asked = answer.datasets.map((id) =>
         wireParts(answer).flatMap(({ dataset: read, question }) =>
           read?.id === id ? [question] : [],
@@ -303,7 +286,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const [computed] = versionOf(data);
       assert.match(computed, SPEC_ID);
       assert.notEqual(computed, id);
-      // The calculation read the exact version its input ref names.
       assert.deepEqual(Object.values((await factsOf(data)).inputs ?? {}), [version]);
 
       const again = await client.fetch(DatasetRef.fromJSON(JSON.stringify(data.ref)));
@@ -320,7 +302,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       t.skip(`the server offers no place options: the gap says "${gap.message}"`);
       return;
     }
-    // An option is the reading of one of the two countries, named in its sentence.
     const named = gap.options.flatMap(({ label }) =>
       label?.includes("Democratic Republic of the Congo") === true ? [label] : [],
     );
@@ -395,7 +376,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const ref = DatasetRef.fromJSON(text);
       const dataset = await client.fetch(ref);
       assert.ok(dataset.ref.equals(ref));
-      // The provenance Python wrote beside its ref names the same versions.
       let provenance: string;
       try {
         provenance = await readFile(join(e2eDir, "provenance-python.json"), "utf8");
@@ -468,8 +448,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       assert.ok(provenance.equals(healthData.provenance));
       assert.ok(provenance.ref?.equals(healthData.ref));
 
-      // The member's retention is the one its version's facts serve, which give an `expires_at` to
-      // a temporary version alone.
       const facts = await factsOf(healthData);
       const served = [facts.retention === "permanent", facts.expires_at?.slice(0, 10) ?? null];
       const record = provenance.toJSON();
@@ -503,7 +481,6 @@ describe(`the journey against ${baseUrl}`, { concurrency: false }, () => {
       const again = await client.fetch(saved.ref);
       assert.deepEqual(versions(again), versions(dataset));
 
-      // A pin belongs to an account, and this client sends no key.
       const refused = await rejection(client.pin(dataset));
       assert.ok(refused instanceof AuthenticationError, String(refused));
 

@@ -1,9 +1,5 @@
-/**
- * Shares: cards published under one link that follows new data or stays fixed.
- *
- * Each function checks a call's options and hands it to `components.ts`, which sends the requests.
- * The account key authorises a change. One deadline, the client's `timeout`, bounds the whole call.
- */
+/** Shares: cards published under one link that follows new data or stays fixed. The account key
+ *  authorises a change. One deadline, the client's `timeout`, bounds the whole call. */
 
 import { shareV2 } from "./components.ts";
 import type { Share, ShareUrl } from "./publication.ts";
@@ -36,10 +32,6 @@ export const SHOWN_FRAME = declareOptions<ShownFrameOptions>("client.shownFrame"
   asOf: true,
 });
 
-/**
- * Publishes `cards` as a new share, or gives the live share `replace` names these cards under its
- * URLs, as `shareV2` does.
- */
 export async function share(
   transport: Transport,
   cards: unknown,

@@ -1,13 +1,6 @@
-/**
- * The actions on an answer from `/v2/search/resolve`: `choose`, `follow`, `fetch`, `toJSON` and
- * `Answer.fromJSON` at format 4, as the Python client's tests/search/test_answer_v2_actions.py
- * checks them.
- *
- * The answers are the generated `/v2` answers in `python/tests/data-v2/`, some with an
- * alternative added that the fixtures do not hold: a source row carrying an `edit`, and a
- * refusal alternative carrying an `ask`. Every body a test posts, and every answer and dataset a
- * mock serves, is checked against the contract.
- */
+/** The answers are the generated `/v2` answers in `python/tests/data-v2/`, some with an
+ *  alternative added that the fixtures lack. Every body a test posts, and every answer and
+ *  dataset a mock serves, is checked against the contract. */
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -59,7 +52,6 @@ const partsOf = (body: Body): WirePart[] => body["parts"] as WirePart[];
 
 const CONTRACT = await contractJson<Body>("v2/openapi.strict.json");
 const ajv = new Ajv2020.default({ strict: false, validateFormats: false });
-/** Checks a value against a schema of the `/v2` contract. */
 function conforms(schema: string, value: unknown): void {
   const validate = ajv.compile({
     $ref: `#/components/schemas/${schema}`,
@@ -68,14 +60,12 @@ function conforms(schema: string, value: unknown): void {
   assert.ok(validate(value), `${schema}: ${JSON.stringify(validate.errors)}`);
 }
 
-/** The body a request posted, checked against the contract's schema for its route. */
 function posted(request: Seen): unknown {
   const body: unknown = JSON.parse(request.body!);
   conforms(request.url === DATASETS_V2 ? "DatasetCreateRequest" : "AnswerRequest", body);
   return body;
 }
 
-/** A mock that serves `body` as a `/v2` answer, checked against the contract first. */
 function answering(body: Body) {
   conforms("Answer", body);
   return json(body);
@@ -96,7 +86,6 @@ function transportOf(
   });
 }
 
-/** The answer a fixture holds, read through a client whose requests go to `handlers`. */
 async function answerOver(
   name: string,
   ...handlers: Parameters<typeof mockFetch>
@@ -111,7 +100,6 @@ async function answerOver(
   return { answer, seen, body, client };
 }
 
-/** The one-part answer Search gives for `{"base": id}`: search-1.json's part, naming `id`. */
 async function describedAs(id: string): Promise<Body> {
   const body = await v2Of("search-1.json");
   const [part] = partsOf(body);
@@ -143,7 +131,6 @@ describe("choose", () => {
     assert.equal(next.complete, true);
     assert.deepEqual(next.datasets, [partsOf(fixture)[0]!.dataset!.id, chosen]);
     assert.deepEqual(next.parts[0], answer.parts[0]);
-    // The part keeps the words it was asked by, where the description gives the dataset's id.
     assert.equal(partText(next.parts[1]!), partText(answer.parts[1]!));
     const sentences = [partsOf(fixture)[0]!, partsOf(described)[0]!].map((p) => p["sentence"]);
     assert.equal(next.sentence, sentences.join(" "));
@@ -192,7 +179,6 @@ describe("choose", () => {
     assert.deepEqual(option.dataQuery, ask);
     const next = await answer.choose("ODA to Kenya");
     assert.deepEqual(posted(seen[0]!), ask);
-    // The review's two-part case: the option on part 1 keeps part 0's reading.
     assert.equal(next.question, "q");
     assert.deepEqual(next.raw["parts"], [partsOf(fixture)[0], { ...partsOf(reply)[0], index: 1 }]);
     assert.deepEqual(next.datasets, [
@@ -226,7 +212,6 @@ describe("choose", () => {
       "XX.NOPE.CD",
     ]);
     const next = await answer.choose("Population", { part: 1 });
-    // The reply names no SP.POP.TOTL code, so the chosen part is a gap of its code.
     assert.deepEqual(
       next.gaps.map((gap) => gap.partIndex),
       [0, 1],
@@ -301,7 +286,6 @@ describe("choose", () => {
     assert.equal(seen.length, 1);
   });
 
-  /** search-4.json with an option on its no-data part whose ask is `ask`. */
   async function withAsk(ask: Body): Promise<Body> {
     const fixture = await v2Of("search-4.json");
     const noData = partsOf(fixture)[1]!;
@@ -366,7 +350,6 @@ describe("choose", () => {
   });
 });
 
-/** search-oda-deu-ken.json with two source rows: the current one, and one carrying an edit. */
 async function withSources(): Promise<Body> {
   const fixture = await v2Of("search-oda-deu-ken.json");
   const [part] = partsOf(fixture);
@@ -407,7 +390,6 @@ async function withSources(): Promise<Body> {
   return edited;
 }
 
-/** Route 5's answer for a stored edit, checked against the contract. */
 function storedDataset(status = 201, id = STORED) {
   const dataset = {
     id,
@@ -587,7 +569,6 @@ describe("follow (mock route 5)", () => {
     assert.deepEqual(posted(seen[0]!), { base: dataset });
     assert.deepEqual((next.raw["parts"] as Body[])[0], edited.parts[0]);
     assert.equal((next.raw["parts"] as Body[])[1]!["status"], "definite");
-    // A copy equal to both parts' alternatives names no part, so it is refused until one is named.
     const copy = structuredClone(answer.facts[1]!.alternatives[0]!);
     await assert.rejects(answer.follow(copy), (error: unknown) => {
       assert.ok(error instanceof InvalidRequestError);
@@ -668,7 +649,6 @@ describe("follow (mock route 5)", () => {
   });
 });
 
-/** A canonical frame of two rows. */
 const FILE = new Uint8Array(
   parquetWriteBuffer({
     columnData: [
@@ -682,7 +662,6 @@ const FILE = new Uint8Array(
   }),
 );
 
-/** Route 8's facts for the latest version of `dataset`. */
 const factsOf = (dataset: string): Body => ({
   id: VERSION,
   dataset: { id: dataset, href: `/v2/datasets/${dataset}` },
@@ -709,7 +688,6 @@ const factsOf = (dataset: string): Body => ({
 });
 
 const SIGNED = "https://storage.googleapis.com/bucket/object?X-Goog-Signature=redacted";
-/** The rows URL's redirect to a signed URL, then the file it serves. */
 const parquet = [
   () => new Response(null, { status: 302, headers: { location: SIGNED } }),
   () => new Response(FILE.slice(), { status: 200 }),
@@ -717,8 +695,6 @@ const parquet = [
 
 const editedId = (n: number): string => `spec_8e41${String(n).padStart(28, "0")}`;
 
-/** Handlers for up to `count` requests in any order: each version and file, and each edit, the
- *  nth stored as the dataset `editedId(n)`, whose body `edits` keeps. */
 const versionsAndEdits = (count: number, edits: unknown[] = []) =>
   Array<(request: Seen) => Response>(count).fill((request) => {
     if (request.url === DATASETS_V2) {
@@ -855,7 +831,6 @@ describe("fetch", () => {
     test(`parts that share a dataset share a member that names them, the last ${second === undefined ? "without" : "with"} words`, async () => {
       const body = await v2Of("probe-resubmit-candidate-chosen.json");
       const [health, debt] = partsOf(body);
-      // JSON leaves an undefined member out, as a part without words does.
       const folded = JSON.parse(JSON.stringify({ ...health, index: 2, question: second })) as Body;
       const parts = [{ ...health, question: "health ODA" }, debt, folded];
       const { fetch } = mockFetch(...versionsAndEdits(6));
@@ -1122,7 +1097,8 @@ describe("format 4 and the reader", () => {
 });
 
 describe("replacePart", () => {
-  // The top-level `release` is the shared one, and `as_of` holds only when every part was read on that day.
+  // The top-level `release` is the shared one, and `as_of` stays only when every part was read on
+  // that day.
   for (const [name, kept, replyRelease, release, asOf] of [
     ["same release", [0, 1], "same", "same", "2026-12-14"],
     ["only part replaced", [1], "r".repeat(64), "r".repeat(64), "2026-12-15"],

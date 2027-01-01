@@ -1,7 +1,3 @@
-/**
- * The reply check (served.ts) and the hook on the client's transport that applies it to every
- * reply the client receives through a `fetch` option.
- */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, test } from "node:test";
@@ -30,7 +26,6 @@ const component = (members: Record<string, unknown> = {}) =>
   componentBody({ id: COMPONENT, kind: "line", revision: 1, ...members });
 
 const READ = `/v2/components/${COMPONENT}`;
-/** A component create the contract takes. */
 const CREATE = { kind: "note", text: "Read me" };
 const TAGGED = { ...JSON_TYPE, etag: `"${"a".repeat(32)}"` };
 const PROBLEM_TYPE = { "content-type": "application/problem+json" };
@@ -39,7 +34,6 @@ const nodes = (members: Record<string, unknown> = {}) => ({
   items: [{ id: "country/KEN", kind: "place", label: "Kenya", origin: "base", ...members }],
 });
 
-/** The functions that read one of these headers for their callers. */
 const READERS: Readonly<Record<string, string>> = {
   locationOf: "location",
   retryAfterMs: "retry-after",
@@ -63,8 +57,6 @@ const READS: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** The functions of the source that hold each header name as a string, whatever its case, or call
- *  its reader. `generated` is left out, since it holds the contract's own types and codes. */
 function namedInSource(names: ReadonlySet<string>): Record<string, string[]> {
   const root = new URL("../src/", import.meta.url);
   const found: Record<string, string[]> = {};
@@ -237,7 +229,6 @@ describe("the reply check", () => {
       "/v2/graph/node",
       new Response(null, { status: 200, headers: JSON_TYPE }),
       JSON.stringify(nodes({ detail: {} })),
-      // Each `oneOf` branch the item fails, then the `oneOf` itself.
       Array<string>(5).fill("body_schema"),
     ],
     [
@@ -341,7 +332,6 @@ describe("the reply check", () => {
   });
 
   test("checks a reply the client receives through any fetch option", async () => {
-    // A plain function, built with no helper, as any test may write one.
     const reply = () =>
       Promise.resolve(
         Response.json(component({ source: { dataset: DATASET } }), {
@@ -368,7 +358,6 @@ describe("the reply check", () => {
     );
   });
 
-  // Each reply makes the transport raise the code given, before it returns the reply.
   const refusedReplies: [string, () => Response, number, string, string[]][] = [
     [
       "past the size limit",

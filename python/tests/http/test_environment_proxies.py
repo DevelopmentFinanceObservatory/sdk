@@ -1,5 +1,3 @@
-"""Tests for the proxy mounts the transport reads from the environment."""
-
 import pytest
 
 from dfo._http.proxies import environment_proxies

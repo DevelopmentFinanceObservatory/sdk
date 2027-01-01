@@ -1,10 +1,9 @@
 /**
  * The `DatasetRef` format every DFO client writes and reads, fixed by
- * `contract/dataset-ref.schema.json`, so a ref saved by one language loads in another. Format 1
- * holds dataset members, each a version of a built spec. Format 2 holds derived members, each the
- * frame an analysis recipe computed. Format 3 holds version members, each a dataset version named
- * by its dataset and version ids alone. A fetch writes format 3. Formats 1 and 2 name versions of
- * `/api/v1`, which a file saved by an earlier client holds.
+ * `contract/dataset-ref.schema.json`, so a ref saved by one language loads in another. Format 1 has
+ * dataset members, format 2 derived members (frames an analysis recipe computed) and format 3
+ * version members, named by their dataset and version ids alone. A fetch writes format 3. Formats 1
+ * and 2 name versions of `/api/v1`, which a file saved by an earlier client has.
  */
 
 import { clientError, DfoError } from "./errors.ts";
@@ -122,8 +121,6 @@ export type VersionRefMember = {
   readonly movedFrom?: readonly VersionRefMember[];
 };
 
-/** A member of a ref, of any of its kinds. Public signatures spell the union out, so the type
- *  stays internal. */
 export type AnyRefMember = RefMember | DerivedRefMember | VersionRefMember;
 
 /** Whether a member of a ref or a dataset is a derived member, whose `spec` is a
@@ -147,7 +144,6 @@ export const isDatasetMember = <TMember extends RefMember | DerivedRefMember | V
 ): member is Exclude<TMember, DerivedRefMember | VersionRefMember> =>
   !isDerived(member) && !isVersionMember(member);
 
-/** The spec or dataset id and the version id a ref's member names. */
 export const memberVersion = (member: AnyRefMember): readonly [string, string] =>
   isVersionMember(member)
     ? [member.dataset, member.version]
@@ -228,15 +224,12 @@ export class FormatError extends DfoError {
 }
 Object.defineProperty(FormatError.prototype, "name", { value: "FormatError", configurable: true });
 
-/** A `format_invalid` error at `pointer`. */
 export const invalid = (pointer: string, detail: string): FormatError =>
   new FormatError("format_invalid", pointer, detail);
 
-/** The ref format of dataset members, of derived members, and of version members. */
 const DATASET_FORMAT = 1;
 const DERIVED_FORMAT = 2;
 const VERSION_FORMAT = 3;
-/** A dataset spec's id, and the id of a recipe's frame DFO computed. */
 export const SPEC_ID = /^spec_[0-9a-f]{32}$/;
 export const OPS_ID = /^ops_[0-9a-f]{32}$/;
 export const DERIVED_VERSION = /^ocv_[0-9a-f]{32}$/;
@@ -245,15 +238,12 @@ const NORMAL_FORM_HASH = /^rnf_[0-9a-f]{32}$/;
 const REPLAY_KEY = /^rpk_[0-9a-f]{32}$/;
 const EXECUTION_IDENTITY = /^[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+$/;
 const PERIOD = /^[0-9]{4}$/;
-/** A version's id, as the ref format and the server write it. */
 export const CONTENT_VERSION = /^cv_[0-9a-f]{32}$/;
 export const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const FORMATS: readonly string[] = ["csv", "xlsx", "parquet"];
 const isFormat = (value: unknown): value is Rendering["format"] =>
   typeof value === "string" && FORMATS.includes(value);
 
-/** Whether a value is a member's rendering: a known format, a boolean `bundle`, `layout` absent
- *  or `"frame"`, and `without_party_totals` absent or true. */
 export const isRendering = (value: unknown): value is Rendering =>
   isRecord(value) &&
   isFormat(value["format"]) &&
@@ -261,25 +251,19 @@ export const isRendering = (value: unknown): value is Rendering =>
   (value["layout"] === undefined || value["layout"] === "frame") &&
   (value["without_party_totals"] === undefined || value["without_party_totals"] === true);
 
-/** The bare Parquet rendering of a frame, which every `/v2` version is served in. */
 export const FRAME_RENDERING: Rendering = { format: "parquet", bundle: false, layout: "frame" };
 
-/** The layout a rendering holds. */
 export const layoutOf = (rendering: Rendering): Layout =>
   rendering.layout === "frame" ? "frame" : "long";
 
-/** A rendering member that spells the party-totals cut wrongly, and what is wrong with it. */
 type CutFault = {
   readonly key: "without_party_totals" | "party_totals";
   readonly detail: string;
 };
 
-/**
- * Whether a stored ref's rendering object spells the party-totals cut.
- * The cut is `without_party_totals: true`, `party_totals: false`, or both, and a plain rendering
- * holds neither key. Either key with any other value is a fault, which also covers a pair that
- * disagrees, since each key has one valid value. The ref loader refuses a fault.
- */
+/** Whether a stored ref's rendering leaves the party totals out. The cut is
+ *  `without_party_totals: true`, `party_totals: false`, or both, and a plain rendering has
+ *  neither key. Either key with any other value is a fault. */
 function partyTotalsCut(rendering: Readonly<Record<string, unknown>>): boolean | CutFault {
   const old = Object.hasOwn(rendering, "without_party_totals");
   if (old && rendering["without_party_totals"] !== true) {
@@ -292,14 +276,12 @@ function partyTotalsCut(rendering: Readonly<Record<string, unknown>>): boolean |
   return old || renamed;
 }
 
-/** Whether two renderings are the same: format, bundle, layout and the party-totals cut. */
 const sameRendering = (a: Rendering, b: Rendering): boolean =>
   a.format === b.format &&
   a.bundle === b.bundle &&
   layoutOf(a) === layoutOf(b) &&
   (a.without_party_totals === true) === (b.without_party_totals === true);
 
-/** A derived member in the stored format, its keys in the schema's order. */
 const derivedJson = (member: DerivedRefMember) => ({
   parts: [...member.parts],
   sentence: member.sentence,
@@ -330,14 +312,13 @@ const derivedJson = (member: DerivedRefMember) => ({
   artifact: { digest: member.digest, rendering: { ...member.rendering } },
 });
 
-/** A groupby in the stored format, `levels` only when it names an axis, its axes sorted. */
 const groupbyJson = (groupby: Groupby) => {
   const { by, op, levels } = normalGroupby(groupby);
   return { by: [...by], op, ...(levels === undefined ? {} : { levels: { ...levels } }) };
 };
 
-/** A groupby frozen with `levels` only when it names an axis, its axes sorted on an object with
- *  no prototype, so key order leaves the JSON alone and a `__proto__` axis stays an axis. */
+/** `levels` is kept only when it names an axis. Its axes are sorted, so key order leaves the
+ *  JSON alone, on an object with no prototype, so a `__proto__` axis stays an axis. */
 function normalGroupby({ by, levels = {} }: Groupby): Groupby {
   const axes = Object.keys(levels).sort();
   if (axes.length === 0) return Object.freeze({ by: Object.freeze([...by]), op: "sum" });
@@ -346,8 +327,6 @@ function normalGroupby({ by, levels = {} }: Groupby): Groupby {
   return Object.freeze({ by: Object.freeze([...by]), op: "sum", levels: Object.freeze(depths) });
 }
 
-/** Whether two members are one identity: the same spec at the same version in the same
- *  rendering, for derived members the same recipe, and for version members the same ids. */
 function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
   if (isVersionMember(a) || isVersionMember(b)) {
     return (
@@ -369,7 +348,6 @@ function sameIdentity(a: AnyRefMember, b: AnyRefMember): boolean {
   );
 }
 
-/** Whether `from` is version member `to`, or one the server moved to it. */
 function movedTo(from: AnyRefMember, to: AnyRefMember): boolean {
   if (!isVersionMember(to)) return false;
   const [fromDataset, fromVersion] = memberVersion(from);
@@ -381,9 +359,6 @@ function movedTo(from: AnyRefMember, to: AnyRefMember): boolean {
   );
 }
 
-/** Whether two members hold the same output: derived members with one output digest, dataset
- *  members at one version with the same party-totals cut, or a version member and one that names
- *  its version or was moved to it. */
 function sameOutput(a: AnyRefMember, b: AnyRefMember): boolean {
   if (isVersionMember(a) || isVersionMember(b)) {
     return movedTo(a, b) || movedTo(b, a);
@@ -463,7 +438,6 @@ export class DatasetRef {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show the ref as `String(ref)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -513,15 +487,9 @@ export class DatasetRef {
   }
 }
 
-/** A ref member's kind, which one ref holds one of. */
 const memberKind = (member: AnyRefMember): "dataset" | "derived" | "version" =>
   isVersionMember(member) ? "version" : isDerived(member) ? "derived" : "dataset";
 
-/**
- * A ref stored as a parsed JSON object at `pointer` in a larger document.
- *
- * @throws {FormatError} As `DatasetRef.fromJSON` throws, its pointer under `pointer`.
- */
 export function loadRef(value: unknown, pointer: string): DatasetRef {
   const ref = objectAt(value, pointer);
   checkKeys(ref, pointer, ["format_version", "members"]);
@@ -556,13 +524,11 @@ export function loadRef(value: unknown, pointer: string): DatasetRef {
   return new DatasetRef(loaded);
 }
 
-/** The object at `pointer`, or a `format_invalid` error. */
 export function objectAt(value: unknown, pointer: string): Record<string, unknown> {
   if (!isRecord(value)) throw invalid(pointer, "not an object");
   return value;
 }
 
-/** Refuses an object without each required key or with a key the format does not name. */
 export function checkKeys(
   value: Record<string, unknown>,
   pointer: string,
@@ -590,7 +556,6 @@ function matching(pattern: RegExp, value: unknown, pointer: string, what: string
   return value;
 }
 
-/** A member's `parts` and `sentence`. */
 function loadText(
   member: Record<string, unknown>,
   pointer: string,
@@ -606,7 +571,6 @@ function loadText(
   return { parts: Object.freeze([...parts]), sentence };
 }
 
-/** A member's artifact digest and rendering. */
 function loadArtifact(value: unknown, pointer: string): { digest: string; rendering: Rendering } {
   const artifact = objectAt(value, pointer);
   checkKeys(artifact, pointer, ["digest", "rendering"]);
@@ -750,7 +714,6 @@ function loadVersionMember(value: unknown, pointer: string): VersionRefMember {
   });
 }
 
-/** The loader of one member, by the ref's format version. */
 const MEMBER_LOADERS: Readonly<
   Record<1 | 2 | 3, (value: unknown, pointer: string) => AnyRefMember>
 > = {
@@ -759,8 +722,8 @@ const MEMBER_LOADERS: Readonly<
   [VERSION_FORMAT]: loadVersionMember,
 };
 
-/** The items of a stored array, each loaded, frozen, and none repeated. Items compare by their
- *  JSON, which holds the same keys in the same order for every item one loader returns. */
+/** Items compare by their JSON, which has the same keys in the same order for every item one
+ *  loader returns. */
 function uniqueItems<TItem>(
   value: unknown,
   pointer: string,
@@ -801,7 +764,6 @@ function loadRoot(value: unknown, pointer: string): Root {
   };
 }
 
-/** The deepest level a root's groupby rolls a hierarchical axis up to. */
 const MAX_GROUPBY_LEVEL = 99;
 
 function loadGroupby(value: unknown, pointer: string): Groupby {
@@ -846,11 +808,9 @@ function loadResolvedPeriod(value: unknown, pointer: string): ResolvedPeriod {
   };
 }
 
-/** A deep copy of a definition, frozen at every level, so a later change to the value the ref
- *  was loaded from, or through the ref, leaves the ref as loaded.
- *
- * @throws {FormatError} The definition holds a value JSON cannot hold, such as a function.
- */
+/** A deep frozen copy of a definition, so a later change to the value the ref was loaded from
+ *  leaves the ref as loaded. Throws a `FormatError` for a value JSON cannot express, such as a
+ *  function. */
 function frozenCopy<T extends object>(value: T, pointer: string): T {
   let copy: T;
   try {

@@ -1,19 +1,11 @@
-/**
- * `load(path)`: reading a saved dataset from a file, on a platform whose entry point installs a
- * file reader. Under the `node` export condition that is the file system; elsewhere there is no
- * file to read, and `Dataset.fromBytes` reads the file's bytes.
- */
 import { datasetAt } from "./dataset.ts";
 import type { Dataset } from "./dataset.ts";
 import { clientError } from "../core/errors.ts";
 
-/** Reads a file's bytes from a path. */
 export type FileReader = (path: string | URL) => Promise<Uint8Array>;
 
-/** The installed reader, or none on a platform with no file system. */
 let platformReader: FileReader | undefined;
 
-/** Installs `reader`, or with undefined removes the installed one. */
 export function installFileReader(reader: FileReader | undefined): void {
   platformReader = reader;
 }

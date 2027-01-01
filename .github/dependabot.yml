@@ -1,7 +1,6 @@
-# Weekly updates grouped into a minor-and-patch PR and a major PR per
-# ecosystem, plus a security group for uv and npm (SHA-pinned actions get no
-# alerts). The 7-day cooldown matches the release-age gates in
-# python/pyproject.toml and typescript/pnpm-workspace.yaml.
+# SHA-pinned actions get no alerts, so only uv and npm have a security group. The 7-day
+# cooldown matches the release-age gates in python/pyproject.toml and
+# typescript/pnpm-workspace.yaml.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -26,8 +25,8 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # uv-build is the build backend; its requirement cap is widened by hand,
-    # because each release would otherwise open an ungrouped PR.
+    # The cap on uv-build is widened by hand, because each release would otherwise open
+    # an ungrouped PR.
     ignore:
       - dependency-name: uv-build
     groups:
@@ -49,13 +48,13 @@ updates:
       interval: weekly
     cooldown:
       default-days: 7
-    # @types/node follows the Node major in package.json's engines floor, the
-    # lowest Node CI tests, so the types offer no API that Node lacks.
+    # @types/node follows the Node major in package.json's engines floor, so the types
+    # offer no API that Node lacks.
     ignore:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
-      # typescript-eslint does not run on TypeScript 7 and the package uses
-      # the compiler API that 7.0 drops; the move is tracked in #81.
+      # typescript-eslint does not run on TypeScript 7, and the package uses the
+      # compiler API that 7.0 drops (#81).
       - dependency-name: typescript
         versions: [">=7"]
     groups:

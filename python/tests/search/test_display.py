@@ -1,5 +1,3 @@
-"""Tests for how an answer reads: its text, its notebook HTML and its status line."""
-
 import json
 import sys
 import types
@@ -69,7 +67,6 @@ def test_a_one_part_answer_chooses_a_candidate_by_index_alone() -> None:
 
 
 def with_options(part: dict[str, Any], *labels: str) -> dict[str, Any]:
-    """`part` offering a question to ask under each of `labels`."""
     part["refusal"]["alternatives"] = [
         {"relation": "edit", "label": label, "ask": {"question": label}}
         for label in labels

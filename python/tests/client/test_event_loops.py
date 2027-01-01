@@ -1,7 +1,7 @@
 """An async client used from one event loop after another opens fresh connections.
 
-Each `asyncio.run` makes a new loop, which `scripts/gen_sync.py` cannot express,
-so this test has no sync twin.
+Each `asyncio.run` makes a new loop, which `scripts/gen_sync.py` cannot express, so this
+test has no sync twin.
 """
 
 import asyncio
@@ -15,8 +15,6 @@ from dfo._client.client import AsyncClient
 
 @contextmanager
 def keep_alive_server() -> Iterator[str]:
-    """Serve `{}` on every path over HTTP/1.1, keeping each connection open."""
-
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 

@@ -1,10 +1,3 @@
-"""Tests for `lookup.stat_vars`: the download each call makes, the local filters
-and their refusals.
-
-`scripts/gen_sync.py` derives `tests/_sync/search/test_stat_vars.py` from this
-file, so the sync client passes the same tests.
-"""
-
 import json
 
 import httpx2
@@ -39,8 +32,8 @@ SIGNED_FILE = f"GET {SIGNED.partition('?')[0]}"
 
 
 def client_over(server: Server, *, clock: list[float] | None = None) -> AsyncClient:
-    """A client over `server`. With `clock`, its first item is the time the
-    transport reads, which a test moves on."""
+    """With `clock`, its first item is the time the transport reads, which a test moves
+    on."""
     transport = AsyncTransport(
         base_url=BASE,
         api_key=False,
@@ -129,9 +122,9 @@ async def test_a_table_past_its_size_limit_is_refused(
 async def test_a_deadline_that_passes_while_the_table_is_read_raises(
     monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """A step that ends past the deadline raises. The slow step moves a fake
-    clock past it. `tests/search/test_stat_vars_deadline.py` covers the async
-    client stopping its wait for a step still under way."""
+    """The slow step moves a fake clock past the deadline.
+    `tests/search/test_stat_vars_deadline.py` covers the async client stopping its wait
+    for a step still under way."""
     clock = [0.0]
 
     if step == "hash":

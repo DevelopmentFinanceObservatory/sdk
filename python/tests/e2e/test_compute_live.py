@@ -1,21 +1,13 @@
 """Every `dfo.analysis` operation against the DFO API at `DFO_BASE_URL`, its `/v2`, and
 against pandas.
 
-Each live test fetches the dataset DFO computed, reads the versions its facts say it was
-computed from, fetches those versions, computes the figure again from their rows, and
+Each live test computes the figure again from the versions the dataset's facts name, and
 compares every row to a relative tolerance of 1e-9. The functions that compute it again
 are checked on small tables without the network.
 
-    DFO_BASE_URL=http://localhost:8000 uv run pytest -m live tests/e2e/test_compute_live.py
-
-`DFO_E2E_DIR` names a directory shared with the TypeScript run. This one writes
-`compute-python.json` there: `inputs`, the dataset id of each input, and `recipes`, the
-`dataset` and `rows_sha256` of each recipe by name. When `compute-typescript.json` exists,
-the recipes start from the inputs it names, and the ids and digests must be equal.
-
-`DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target Cloud
-Run keeps private. The card and the pin need an account key in `DFO_API_KEY`, and skip
-without one.
+This run writes `compute-python.json` to `DFO_E2E_DIR`. When `compute-typescript.json`
+exists there, the recipes start from the inputs it names, and the ids and digests must
+be equal. CONTRIBUTING.md ("Live journeys") gives the command and the settings.
 """
 
 import json
@@ -41,24 +33,17 @@ RANKED = 2022
 DONORS = ("DEU", "FRA", "GBR", "JPN", "USA")
 
 PERIOD = "time_period"
-# The frame's column for each word a step uses.
 COLUMNS = {
     "provider": "financingProvider",
     "recipient": "financingRecipient",
     "place": "observationAbout",
 }
 
-# Rows as amounts by their key: the ids of some roles, then the period.
 type Rows = pd.Series
 type Frames = Mapping[str, pd.DataFrame]
 
 
-# The figures, computed again.
-
-
 def rows(frame: pd.DataFrame, *roles: str) -> Rows:
-    """The sum of `value` for each combination of `roles` and period, over every other
-    column, group totals left out."""
     kept = frame.dropna(subset=["value"])
     for column in [name for name in kept.columns if name.endswith("_party_kind")]:
         kept = kept[kept[column] != "total"]
@@ -67,17 +52,14 @@ def rows(frame: pd.DataFrame, *roles: str) -> Rows:
 
 
 def only(lines: Rows, member: str) -> Rows:
-    """The rows whose first key is `member`, without that key."""
     return lines.xs(member, level=0)
 
 
 def over_all_years(lines: Rows) -> Rows:
-    """Each line's sum over its years, by the line's members alone."""
     return lines.groupby(level=_members(lines)).sum()
 
 
 def largest(lines: Rows, limit: int) -> Rows:
-    """The `limit` largest rows, and every row tied with the last of them."""
     return lines.nlargest(limit, keep="all")
 
 
@@ -86,14 +68,11 @@ def in_year(lines: Rows, year: str) -> Rows:
 
 
 def change(lines: Rows, *, relative: bool) -> Rows:
-    """Each line's change from FIRST to LAST: a fraction when `relative`, else an
-    amount."""
     start, end = (in_year(lines, str(year)).droplevel(PERIOD) for year in (FIRST, LAST))
     return (end / start - 1 if relative else end - start).dropna()
 
 
 def pooled_shares(lines: Rows) -> Rows:
-    """Each row as a percentage of its year's sum."""
     return 100 * lines / lines.groupby(level=PERIOD).transform("sum")
 
 
@@ -102,7 +81,6 @@ def _members(lines: Rows) -> list[Any]:
 
 
 def same(computed: Rows, expected: Rows) -> None:
-    """Every key on both sides, each with values equal to a relative 1e-9."""
     left, right = (
         {key: float(value) for key, value in side.items()}
         for side in (computed, expected)
@@ -117,13 +95,8 @@ def same(computed: Rows, expected: Rows) -> None:
     assert not apart
 
 
-# The recipes, one check each.
-
-
 @dataclass(frozen=True)
 class Case:
-    """A recipe over named inputs, and the check of its result against their rows."""
-
     recipe: Callable[[Mapping[str, str]], Recipe]
     check: Callable[[pd.DataFrame, Frames], None]
 
@@ -201,7 +174,6 @@ def _two_sides(sign: int) -> Callable[[pd.DataFrame, Frames], None]:
 def _join(result: pd.DataFrame, inputs: Frames) -> None:
     aid = only(rows(inputs["aid"], "recipient"), "country/KEN")
     people = rows(inputs["people"])
-    # `stat_var` tells the sides apart.
     (population,) = set(inputs["people"]["stat_var"])
     is_people = result["stat_var"] == population
     years = aid.index.intersection(people.index)
@@ -288,9 +260,6 @@ CASES = {
 }
 
 
-# The live run.
-
-
 @pytest.fixture(autouse=True)
 def online(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DFO_OFFLINE", raising=False)
@@ -314,7 +283,6 @@ def _shared(language: str) -> Path | None:
 
 @pytest.fixture(scope="module")
 def typescript() -> dict[str, Any] | None:
-    """What the TypeScript run wrote, if it ran."""
     path = _shared("typescript")
     return json.loads(path.read_text()) if path and path.exists() else None
 
@@ -361,7 +329,6 @@ def inputs(client: Client, typescript: dict[str, Any] | None) -> dict[str, str]:
 
 @pytest.fixture(scope="module")
 def recorded(inputs: dict[str, str]) -> Iterator[dict[str, dict[str, str]]]:
-    """The dataset and digest of each recipe, written to `DFO_E2E_DIR` at the end."""
     recipes: dict[str, dict[str, str]] = {}
     yield recipes
     if recipes and (path := _shared("python")):
@@ -382,7 +349,6 @@ def _input_frames(
     ids: Mapping[str, str],
     facts: Mapping[str, Any],
 ) -> dict[str, pd.DataFrame]:
-    """The rows of each version the facts name, under the input's name in `ids`."""
     names = {dataset: name for name, dataset in ids.items()}
     frames = {}
     for wire_name, dataset in recipe.derive()["inputs"].items():
@@ -442,9 +408,6 @@ def test_a_result_is_pinned(client: Client, inputs: dict[str, str]) -> None:
     assert client.pin(data).pinned
 
 
-# The checks themselves, on small tables.
-
-
 def _flows(*cells: tuple[str, str, int | str, float], **more: object) -> pd.DataFrame:
     frame = pd.DataFrame(
         [(f"country/{a}", f"country/{b}", str(year), v) for a, b, year, v in cells],
@@ -478,7 +441,6 @@ GIVEN = _flows(
     ("DEU", "ETH", LAST, 15),
 )
 PEOPLE = _population(("KEN", FIRST, 5), ("KEN", LAST, 3))
-# Two variables of one flow, and a group total beside its member.
 VARIABLES = pd.concat(
     [
         _flows(("DEU", "KEN", FIRST, 1), financingProvider_party_kind="party"),

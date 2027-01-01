@@ -1,9 +1,5 @@
-"""Tests for what bounds a request in flight: an async header provider that never
-answers, and a client closed while it waits.
-
-These run on the real clock, since the provider bound and the close race real
-waits, so each test keeps its waits to a fraction of a second.
-"""
+"""These run on the real clock, since the provider bound and the close race real waits,
+so each test keeps its waits to a fraction of a second."""
 
 import asyncio
 import time

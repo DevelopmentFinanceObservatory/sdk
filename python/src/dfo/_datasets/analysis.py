@@ -1,18 +1,16 @@
-"""The nine calculations DFO stores as datasets, and the `Recipe` that holds a chain
-of them.
+"""The nine calculations DFO stores as datasets, and the `Recipe` that is a chain of
+them.
 
 A recipe is a value: it does no I/O, and `dfo.fetch(recipe)` posts what
-`recipe.derive()` returns to `POST /v2/datasets` and fetches the dataset that comes
-back. Each function of this module is the method of the same name on its first
-argument, so `rank(growth(data))` and `growth(data).rank()` are one recipe.
+`recipe.derive()` returns.
 
-`derive()` names inputs `in0`, `in1`, … and steps `step0`, `step1`, … in the order
-the calculation reads them. The names are part of what DFO stores, so one calculation
-has one dataset id in every client. `tests/rules/derive.json` holds the bodies both
-clients must give.
+`derive()` names inputs `in0`, `in1`, … and steps `step0`, `step1`, … in the order the
+calculation reads them. The names are part of what DFO stores, so one calculation has
+one dataset id in every client. `tests/rules/derive.json` has the bodies both clients
+must give.
 
-The client checks what it must to write the request. The server checks the rest, such
-as whether the data has a column, and its refusal points at the step.
+The client checks only what it must to write the request. The server checks the rest,
+such as whether the data has a column, and its refusal points at the step.
 """
 
 import copy
@@ -62,7 +60,6 @@ type Operation = Literal["sum", "mean", "max", "min"]
 
 type _Read = Recipe | str | AnyRefMember
 
-# The most characters a recipe's repr holds.
 _REPR_MAX = 1000
 
 # What a problem about a derive points at: a step by its position, or an input.
@@ -239,9 +236,8 @@ class Recipe:
         return {"inputs": inputs, "steps": [step for step, _ in steps]}
 
     def _walk(self) -> tuple[dict[str, Any], list[tuple[dict[str, Any], "Recipe"]]]:
-        """The inputs by name, and each step as sent with the recipe it ends, in the
-        order read: `data`, then `other`, then the step. An input or a step met again
-        keeps its first name."""
+        """The inputs by name, and each step as sent with the recipe it ends. An input
+        or a step met again keeps its first name."""
         inputs: dict[str, Any] = {}
         steps: list[tuple[dict[str, Any], Recipe]] = []
         names: dict[str, str] = {}
@@ -304,7 +300,6 @@ class Recipe:
         return swapped[id(self)]
 
     def _steps(self) -> "list[Recipe]":
-        """The recipe's steps, each once and after those it reads."""
         ordered: dict[int, Recipe] = {}
 
         def visit(step: Recipe) -> None:
@@ -328,7 +323,6 @@ class Recipe:
         *,
         match: str | None = None,
     ) -> "Recipe":
-        """This recipe with a step that reads `other` as well."""
         members: dict[str, Any] = {}
         if operation is not None:
             members["operation"] = operation
@@ -351,11 +345,6 @@ class Recipe:
         *,
         other: "Recipe | None" = None,
     ) -> "Recipe":
-        """This recipe with one more step.
-
-        Raises:
-            InvalidRequestError: An argument has no JSON form (`invalid_argument`).
-        """
         try:
             jcs_text(members)
         except ValueError as error:
@@ -615,24 +604,16 @@ def join(data: Input, other: Input, /, *, by: Pairing) -> Recipe:
 
 
 def started(data: object) -> Recipe:
-    """`data` as the recipe a step is added to. A dataset gives a recipe with no
-    step, which the first step replaces.
-
-    Raises:
-        InvalidRequestError: `data` is not a dataset id, a `Spec`, a `Dataset` or
-            `DatasetRef` of one version, or a `Recipe` (`invalid_argument`).
-    """
+    """`data` as the recipe a step is added to. A dataset gives a recipe with no step,
+    which the first step replaces."""
     return data if isinstance(data, Recipe) else Recipe("", {}, _dataset_read(data))
 
 
 def _source(recipe: Recipe) -> _Read:
-    """What a step added to `recipe` reads."""
     return recipe if recipe.op else recipe.data
 
 
 def _dataset_read(data: object) -> str | AnyRefMember:
-    """A dataset as a step reads it: an id for its latest version, or for a Dataset or
-    a ref the exact version it holds."""
     if isinstance(data, Spec):
         data = data.spec_id
     if isinstance(data, str) and (SPEC_ID.fullmatch(data) or OPS_ID.fullmatch(data)):
@@ -653,8 +634,8 @@ def _dataset_read(data: object) -> str | AnyRefMember:
 
 
 def step_hint(recipe: Recipe, error: DfoError) -> DfoError:
-    """`error` with the call that added the step its problem points at, or the
-    dataset of the input, named in its message. Any other error as it is."""
+    """`error` with the call that added the step its problem points at, or the dataset
+    of the input, named in its message."""
     pointer = error.problem.get("pointer") if error.problem else None
     found = _POINTER.fullmatch(pointer) if isinstance(pointer, str) else None
     if found is None:
@@ -684,12 +665,10 @@ def _read_text(read: str | AnyRefMember) -> str:
 
 
 def _call(name: str, given: Mapping[str, object]) -> str:
-    """A call as the repr prints it, without what it reads."""
     return f"{name}({', '.join(f'{key}={value!r}' for key, value in given.items())})"
 
 
 def _stated(**given: tuple[object, object]) -> dict[str, object]:
-    """The arguments whose value is not their default, from `(value, default)`."""
     return {name: value for name, (value, default) in given.items() if value != default}
 
 
@@ -716,7 +695,6 @@ def _mapping(argument: str, value: object) -> Mapping[Any, Any]:
 
 
 def _listed(argument: str, value: object) -> Sequence[Any]:
-    """A list or tuple argument, whose order is what the caller wrote."""
     if not isinstance(value, list | tuple):
         raise _refusal(
             f"{argument} is a column or a list of columns, not {capped(repr(value))}"
@@ -730,7 +708,6 @@ def _columns(argument: str, value: object) -> list[str]:
 
 
 def _groups(by: object) -> list[Any]:
-    """The `by` of an aggregate, whose `{"role", "level"}` entries go as given."""
     entries = [by] if isinstance(by, str | Mapping) else _listed("by", by)
     return [
         dict(entry) if isinstance(entry, Mapping) else _word(entry) for entry in entries

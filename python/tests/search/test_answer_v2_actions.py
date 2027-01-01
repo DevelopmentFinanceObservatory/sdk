@@ -1,10 +1,7 @@
-"""Tests for the actions on an answer from `/v2/search/resolve`: `choose`,
-`follow`, `fetch`, and `to_json` and `from_json` at format 4.
+"""The actions on an answer from `/v2/search/resolve`.
 
-The answers are the generated fixtures in `tests/data-v2/`. Route 5
-(`POST /v2/datasets`) is served from the contract's own example of a scope
-alternative's edit. Every request body the client sends and every body the mock
-answers is checked against the strict contract.
+Every request body the client sends and every body the mock answers is checked against
+the strict contract.
 """
 
 import copy
@@ -59,9 +56,7 @@ RESOLVE = f"{V2}/search/resolve"
 DATASETS = f"{V2}/datasets"
 KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe"
 SCHEMAS = json.loads(STRICT_CONTRACT.read_text())["components"]
-# The dataset an edit stores, as route 5 names it.
 EDITED = "spec_8e410000000000000000000000000001"
-# The request schema of each `/v2` route a test posts to.
 REQUESTS = {
     RESOLVE: "AnswerRequest",
     DATASETS: "DatasetCreateRequest",
@@ -78,14 +73,12 @@ def fixture(name: str) -> dict[str, Any]:
 
 
 def conforms(value: object, schema: str) -> None:
-    """Check `value` against a schema of the strict contract."""
     jsonschema.Draft202012Validator(
         {"$ref": f"#/components/schemas/{schema}", "components": SCHEMAS}
     ).validate(value)
 
 
 def sent_conform(server: Server) -> None:
-    """Every request body the client sent is one its route takes."""
     for request in server.requests:
         url = str(request.url.copy_with(query=None))
         if url in REQUESTS:
@@ -98,9 +91,6 @@ def served(body: Mapping[str, Any]) -> Any:
 
 
 def described(dataset: str, like: Mapping[str, Any], index: int) -> dict[str, Any]:
-    """Route 4's one-part answer for `{"base": dataset}`: part `index` of a
-    generated answer, moved to `dataset` and to index 0, its question the
-    dataset's id."""
     part = copy.deepcopy(dict(like["parts"][index]))
     part["index"] = 0
     part["dataset"] = {"id": dataset, "href": f"/v2/datasets/{dataset}"}
@@ -129,7 +119,6 @@ def client(server: Server) -> AsyncClient:
 
 
 def read(body: Mapping[str, Any], server: Server) -> AsyncAnswer:
-    """`body` read as `search` reads it, acting through `server`."""
     conforms(body, "Answer")
     return answer_from_v2_body(
         body, question=body.get("question"), source=client(server)._current
@@ -151,7 +140,6 @@ async def test_choosing_a_candidate_describes_its_dataset_in_place() -> None:
     sent_conform(server)
     assert got.raw["parts"][0] == asked["parts"][0]
     assert [type(part) for part in got.parts] == [DefinitePart, DefinitePart]
-    # The part keeps the words it was asked by.
     assert got.parts[1].variable_text == answer.parts[1].variable_text
     assert got.datasets == (asked["parts"][0]["dataset"]["id"], candidate)
     assert got.complete
@@ -231,8 +219,6 @@ async def test_following_a_reading_on_a_no_data_part_describes_its_dataset() -> 
 
 
 def with_unit_edit(body: dict[str, Any]) -> dict[str, Any]:
-    """`body` with the contract example's constant-dollar scope alternative on
-    its first part, its edit based on that part's dataset."""
     edited = copy.deepcopy(body)
     part = edited["parts"][0]
     part["alternatives"] = [
@@ -318,7 +304,6 @@ async def test_choosing_a_no_data_option_posts_its_ask() -> None:
 
 
 def with_part_option(body: dict[str, Any], index: int) -> dict[str, Any]:
-    """`body` with an option on its no-data part `index` whose ask is one part."""
     asked = copy.deepcopy(body)
     asked["parts"][index]["refusal"]["alternatives"] = [
         {
@@ -331,8 +316,6 @@ def with_part_option(body: dict[str, Any], index: int) -> dict[str, Any]:
 
 
 async def test_choosing_an_option_replaces_that_part_and_keeps_the_others() -> None:
-    """The review's two-part case: an option chosen on part 1 keeps part 0's
-    reading, and the reply's one part takes part 1's place."""
     asked = with_part_option(fixture("search-4.json"), 1)
     reply = described(
         fixture("search-1.json")["parts"][0]["dataset"]["id"],
@@ -349,7 +332,6 @@ async def test_choosing_an_option_replaces_that_part_and_keeps_the_others() -> N
     assert got.raw["parts"][0] == asked["parts"][0]
     assert got.raw["parts"][1] == {**reply["parts"][0], "index": 1}
     assert got.question == answer.question
-    # The ask names a code that the reply's part does not, so that part is a gap.
     assert got._codes == (None, "SP.POP.TOTL")
     assert [gap.part_index for gap in got.gaps] == [1]
     conforms(got.raw, "Answer")
@@ -427,8 +409,8 @@ async def test_an_option_asked_by_code_is_checked_against_its_code() -> None:
 async def test_an_option_asked_by_code_in_an_answer_to_words_checks_the_reply(
     exact: bool,
 ) -> None:
-    """The review's probe: a question in words carries no codes, and the
-    option's ask names one, so the reply is checked against it."""
+    """A question in words carries no codes, and the option's ask names one, so the
+    reply is checked against it."""
     asked = with_part_option(fixture("search-4.json"), 1)
     reply = described(EDITED, fixture("search-1.json"), 0)
     reply["parts"][0]["names"] = [
@@ -479,8 +461,8 @@ async def test_an_alternative_binds_to_its_own_part_over_an_equal_earlier_one() 
 
 
 async def test_follow_posts_the_stored_action_over_an_equal_looking_copy() -> None:
-    """An alternative whose object differs is another alternative: Python
-    equality includes it, so a lookalike with another edit is refused."""
+    """Python equality includes an alternative's object, so a lookalike with another
+    edit is refused."""
     asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
     server = Server()
     answer = read(asked, server)
@@ -496,8 +478,8 @@ async def test_follow_posts_the_stored_action_over_an_equal_looking_copy() -> No
 
 
 async def test_alternative_equality_reads_raw_as_canonical_json() -> None:
-    """A raw with its members in another order is the same alternative; one
-    whose member is `1` for `true` is another, as in TypeScript."""
+    """A raw with its members in another order is the same alternative. One whose member
+    is `1` for `true` is another, as in TypeScript."""
     asked = with_unit_edit(fixture("search-oda-deu-ken.json"))
     server = Server()
     answer = read(asked, server)
@@ -555,8 +537,8 @@ def test_replace_part_keeps_every_other_part() -> None:
 def test_replace_part_reads_release_and_day_from_the_parts(
     kept: list[int], reply_release: str, release: str | None, as_of: str | None
 ) -> None:
-    """The top-level `release` is the shared one, and `as_of` holds only when
-    every part was read on that day."""
+    """The top-level `release` is the shared one, and `as_of` stays only when every part
+    was read on that day."""
     whole = fixture("search-two-parts-candidates.json")
     asked = {
         **whole,
@@ -578,8 +560,7 @@ def test_replace_part_reads_release_and_day_from_the_parts(
 
 
 def test_replace_part_refuses_a_reply_read_against_another_release() -> None:
-    """Parts of two releases cannot share one answer, whose `release` is
-    required."""
+    """Parts of two releases cannot share one answer, whose `release` is required."""
     whole = fixture("search-two-parts-candidates.json")
     asked = {**whole, "release": "a" * 64, "as_of": "2026-12-14"}
     reply = {
@@ -698,8 +679,8 @@ async def test_members_that_answer_the_same_words_are_told_apart_by_sentence() -
 async def test_parts_that_share_a_dataset_share_a_member_that_names_them(
     second: str | None, tmp_path: Path
 ) -> None:
-    """In query order, a part without words adding none, and a file and a
-    provenance record keep them."""
+    """In query order, a part without words adding none, and a file and a provenance
+    record keep them."""
     body = fixture("probe-resubmit-candidate-chosen.json")
     health, debt = body["parts"]
     folded = {**health, "index": 2}
@@ -801,7 +782,6 @@ async def test_a_partial_fetch_saves_gaps_that_load() -> None:
     server = Server(
         json_response(200, facts(dataset=dataset)), redirect(), parquet(FILE)
     )
-    # Part 0 and the no-data part, so one dataset is fetched and one gap left.
     answer = answer_from_v2_body(
         {**asked, "parts": [asked["parts"][0], asked["parts"][2]]},
         question=None,

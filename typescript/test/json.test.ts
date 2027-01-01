@@ -1,4 +1,4 @@
-// The client's own bound on JSON nesting, independent of the call stack.
+// The client's bound on JSON nesting is independent of the call stack.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

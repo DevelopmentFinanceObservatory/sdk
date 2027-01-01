@@ -1,7 +1,4 @@
-/**
- * Group totals a fetch left out of a dataset's rows, as a manifest's trace and a derived
- * manifest's roots name them and a saved file keeps them, and the text form's line counting them.
- */
+/** Group totals a fetch left out of a dataset's rows, as manifests and saved files name them. */
 import { canonicalJson, compareCodePoints, isRecord } from "../core/json.ts";
 import { COLUMN_ROLE_KEYS } from "../generated/role-keys.ts";
 
@@ -46,10 +43,8 @@ export type PartyTotalsLeftOut = {
   readonly labels: Readonly<Record<string, string>>;
 };
 
-/** A non-empty string. */
 const isFilled = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-/** Compares two lists element by element with `compare`, a shorter prefix first. */
 function compareLists<T>(
   a: readonly T[],
   b: readonly T[],
@@ -62,16 +57,11 @@ function compareLists<T>(
   return Math.sign(a.length - b.length);
 }
 
-/** One series cell's sort key: its column, then null before a string before an object, then the
- *  string or the object's JCS text. */
 type CellKey = readonly [column: string, kind: number, text: string];
 
 const compareCellKeys = (a: CellKey, b: CellKey): number =>
   compareCodePoints(a[0], b[0]) || a[1] - b[1] || compareCodePoints(a[2], b[2]);
 
-/** A `kept_in` item as `{series, timePeriods}` with its sort key, or null when it is no object of
- *  exactly a `series` object whose cells are strings, nulls or objects and `time_periods`, a
- *  non-empty list of non-empty strings sorted by code point, each once. */
 function keptSeries(item: unknown): { kept: KeptSeries; key: CellKey[] } | null {
   if (!isRecord(item)) return null;
   const names = Object.keys(item);
@@ -102,8 +92,6 @@ function keptSeries(item: unknown): { kept: KeptSeries; key: CellKey[] } | null 
   return { kept, key };
 }
 
-/** The series an entry's `kept_in` lists: empty when it is absent, and null when it is no
- *  non-empty list of well-formed items in the contract's order, no two with the same series. */
 function keptInOf(value: unknown): KeptSeries[] | null {
   if (value === undefined) return [];
   if (!Array.isArray(value) || value.length === 0) return null;
@@ -119,13 +107,8 @@ function keptInOf(value: unknown): KeptSeries[] | null {
   return kept;
 }
 
-/**
- * One entry of a saved file's `dfo.party_totals_left_out` as `{role, entities, provenance,
- * kept_in}`, where an absent `provenance` means every dataset's rows. It is null when the entry is
- * no object, its `role` is no non-empty string, its `entities` is no list of non-empty strings,
- * its `provenance` is neither absent, a string nor null, or its `kept_in` is neither absent nor a
- * well-formed list in the contract's order. Other keys are ignored.
- */
+/** One entry of a saved file's `dfo.party_totals_left_out`, or null when it is malformed. An
+ *  absent `provenance` means every dataset's rows. Other keys are ignored. */
 export function partyTotalsEntry(entry: unknown, specId: string): PartyTotalsLeftOut | null {
   if (!isRecord(entry)) return null;
   const { role, entities, provenance } = entry;
@@ -148,10 +131,8 @@ export function partyTotalsEntry(entry: unknown, specId: string): PartyTotalsLef
   });
 }
 
-/** The text form's line counting the totals left out on each role, with the key a caller names
- *  it by where the client knows it, as
- *  `Party totals left out: 15 on financingProvider (origin) · data.partyTotalsLeftOut`. A derived
- *  dataset's line counts the totals its readings left out. */
+/** As `Party totals left out: 15 on financingProvider (origin) · data.partyTotalsLeftOut`, with
+ *  the key a caller names the role by where the client knows it. */
 export function partyTotalsLine(
   entries: readonly PartyTotalsLeftOut[],
   derived: boolean,

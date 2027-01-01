@@ -1,13 +1,10 @@
 /**
- * The entity roles a spec takes: the keys `entities` narrows by.
+ * The entity roles a spec takes: the keys `entities` narrows by. A spec lists roles under the API's
+ * wire roles, and a caller names them by the keys in `contract/rules/role-keys.json`.
  *
- * A spec's identity binds roles in `entities` and lists the flow roles it reads member by member
- * in `open_roles`, under the API's wire roles. A caller keys each role by its caller key from
- * `contract/rules/role-keys.json`: `place`, the place a measure is about, whose wire role is
- * `observationAbout`, and the two flow directions `origin` and `destination`, spelled alike in
- * both. A flow spec takes both directions whether it binds, opens or totals each, since a
- * direction absent from both lists reads as the total over it and binding it narrows the total
- * to its members.
+ * A flow spec takes both directions whether it binds, opens or totals each, since a direction
+ * absent from both lists reads as the total over it, and binding it narrows the total to its
+ * members.
  */
 import { FLOW_KEYS, ROLE_KEYS } from "../generated/role-keys.ts";
 import { clientError } from "./errors.ts";
@@ -18,7 +15,6 @@ const CALLER_KEYS: ReadonlyMap<string, string> = new Map(
   Object.entries(ROLE_KEYS).map(([key, wire]) => [wire, key]),
 );
 
-/** The caller key of a wire role; a role the rule does not list keeps its name. */
 const callerKey = (wire: string): string => CALLER_KEYS.get(wire) ?? wire;
 
 /**

@@ -1,5 +1,3 @@
-"""Tests for the cache directory: its size bound, and processes that share it."""
-
 import os
 import subprocess
 import sys

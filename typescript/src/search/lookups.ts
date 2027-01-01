@@ -2,13 +2,9 @@
  * Lookups: the nodes of DFO's graph by name and by id, its code registry and the StatVars it
  * serves.
  *
- * `resolve`, `node`, `members` and `errorCode` return the frozen objects of
- * `core/lookup-results.ts`. A body must hold the members the client acts on, which tell it from a
- * problem document. A body that does not, and is a problem document, raises the class
- * `errorClassFor` gives its code, or `ContractError` (`contract_violation`) for a code the contract
- * does not map; any other body raises `contract_violation`. The client reads no more of it. An
- * options key a lookup does not take raises `InvalidRequestError` (`invalid_argument`) before any
- * request. `statVars` reads a Parquet table through `stat-vars.ts`.
+ * A body must have the members the client acts on, which tell it from a problem document. A body
+ * that does not, and is a problem document, raises its error. Any other body raises
+ * `contract_violation`. The rest of a body is not checked.
  */
 
 import { capped, clientError, problemAt200, REFUSAL_CODE } from "../core/errors.ts";
@@ -93,16 +89,12 @@ const STAT_VARS_OPTIONS = declareOptions<StatVarsOptions>("client.lookup.statVar
 });
 
 const NODE_PATH = "/graph/node";
-/** The most names one lookup takes, and the most characters of a name. */
 const NAMES_MAX = 25;
 const NAME_MAX = 200;
-/** The most members the API lists on a page. */
 const MEMBERS_PAGE = 500;
 
-/** What went wrong with a body, and the pointer of the member at fault. */
 type Fault = { readonly detail: string; readonly pointer: string };
 
-/** The fault of a node at `pointer` that lacks a member the client reads, or null. */
 function nodeFault(
   value: unknown,
   pointer: string,
@@ -119,14 +111,12 @@ function nodeFault(
       };
 }
 
-/** The first fault among the nodes of an array at `pointer`, or null. */
 const nodesFault = (nodes: readonly unknown[], pointer: string, members?: readonly string[]) =>
   nodes.reduce<Fault | null>(
     (found, node, index) => found ?? nodeFault(node, `${pointer}/${index}`, members),
     null,
   );
 
-/** The fault of a name lookup's body for `count` names, or null. */
 function matchesFault(body: Readonly<Record<string, unknown>>, count: number): Fault | null {
   const items = body["items"];
   if (!Array.isArray(items)) {
@@ -153,8 +143,7 @@ function matchesFault(body: Readonly<Record<string, unknown>>, count: number): F
   return null;
 }
 
-/** The fault of a page of members, or null. A next token among those already `asked` would have
- *  the pages read without end. */
+/** A next token among those already `asked` would have the pages read without end. */
 function membersFault(
   body: Readonly<Record<string, unknown>>,
   asked: ReadonlySet<string>,
@@ -173,12 +162,6 @@ function membersFault(
   return nodesFault(items, "/items", ["id", "label"]);
 }
 
-/**
- * Refuses an id that is empty, holds a control character, `?` or `#`, or has a `.` or `..`
- * segment, percent-encoded or not.
- *
- * @throws {InvalidRequestError} (`invalid_argument`).
- */
 function checkNodeId(id: unknown): asserts id is string {
   if (typeof id !== "string") {
     throw clientError("invalid_argument", {
@@ -197,13 +180,6 @@ function checkNodeId(id: unknown): asserts id is string {
   });
 }
 
-/**
- * The registry entry a response body holds.
- *
- * @throws {ContractError} The body is not an object with a string `code` and an array `mappings`
- *   (`contract_violation`), with the pointer of the member at fault.
- * @throws {DfoError} The body is a problem document.
- */
 function codeEntryOf(body: unknown, traceId: string | null): CodeRegistryEntry {
   const fault = entryFault(body);
   // The rest of the entry is the server's, which the type describes and the client does not check.
@@ -211,7 +187,6 @@ function codeEntryOf(body: unknown, traceId: string | null): CodeRegistryEntry {
   throw problemAt200(body, traceId) ?? clientError("contract_violation", { ...fault, traceId });
 }
 
-/** The first member of a registry entry the client reads that `body` lacks, or null. */
 function entryFault(body: unknown): Fault | null {
   if (!isRecord(body)) {
     return { detail: "The CodeRegistryEntry at / is not an object.", pointer: "" };
@@ -235,7 +210,6 @@ function entryFault(body: unknown): Fault | null {
   return null;
 }
 
-/** A lookup's signal, and its deadline from its `timeout`, else the client's. */
 const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) => ({
   signal,
   deadline: transport.callDeadline(timeout),
@@ -245,7 +219,6 @@ const callOptions = (transport: Transport, { signal, timeout }: LookupOptions) =
  *  and the StatVars DFO serves. */
 export class Lookup {
   readonly #transport: Transport;
-  /** The newest StatVar table read, which a call that downloads the same bytes reuses. */
   readonly #statVarTables = new StatVarTableReader();
 
   /** @internal Lookups come from `client.lookup`. The client calls this constructor. */
@@ -258,15 +231,10 @@ export class Lookup {
     return "<Lookup: resolve(names), node(id), members(id), errorCode(code), statVars()>";
   }
 
-  /** Node's `console.log` and `util.inspect` show the lookups as `String(client.lookup)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
 
-  /** The body of `GET path`, once `faultOf` finds no fault in it.
-   *
-   *  @throws {ContractError} The body is not an object, or has a fault (`contract_violation`).
-   *  @throws {DfoError} The server refused the request, or the body is a problem document. */
   async #read(
     path: string,
     query: readonly (readonly [name: string, value: string | undefined])[],
@@ -304,7 +272,7 @@ export class Lookup {
    */
   async resolve(names: readonly string[], options: LookupOptions = {}): Promise<Match[]> {
     const call = checkOptions(RESOLVE_OPTIONS, options);
-    // Read as unknown: a JavaScript caller's names need not hold the declared types.
+    // Read as unknown: a JavaScript caller's names need not have the declared types.
     const given: unknown = names;
     if (!Array.isArray(given) || given.length < 1 || given.length > NAMES_MAX) {
       throw clientError("invalid_argument", {
@@ -347,7 +315,7 @@ export class Lookup {
       callOptions(this.#transport, call),
       (read) => nodeFault(read, ""),
     );
-    // The body holds the members `nodeFault` checks; the rest is the server's, as the type says.
+    // The body has the members `nodeFault` checks; the rest is the server's, as the type says.
     return new Node(body as NodeDetail);
   }
 

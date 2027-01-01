@@ -1,5 +1,3 @@
-"""Tests for what a card sends and how a share is named, without a server."""
-
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any
 
@@ -107,8 +105,8 @@ def _utc_text(moment: datetime) -> str:
     return written.replace("+00:00", "Z")
 
 
-# The text rows the TypeScript client's tests read too, so both read `as_of`
-# text by one grammar.
+# The TypeScript client's tests read these rows too, so both read `as_of` text by one
+# grammar.
 AS_OF_CASES = load("as-of-cases.json")
 
 

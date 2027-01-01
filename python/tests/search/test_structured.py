@@ -1,10 +1,6 @@
-"""Tests for a search by series codes: the body it posts, and the gap a reading
-that is not its code's series alone leaves.
-
-The answers come from `tests/data-v2/search-codes.json`: two IDS codes DFO holds
-exactly and one it does not hold. The inexact cases change only the first part's
-code names.
-"""
+"""The answers come from `tests/data-v2/search-codes.json`: two IDS codes DFO holds
+exactly and one it does not hold. The inexact cases change only the first part's code
+names."""
 
 import json
 from typing import Any
@@ -143,7 +139,6 @@ def test_an_empty_binding_is_refused_in_searchs_own_words() -> None:
 
 
 def read(names: list[dict[str, Any]], codes: list[str] = CODES) -> AsyncAnswer:
-    """The recorded answer with its first part's code names replaced."""
     body = json.loads((DATA.parent / "data-v2/search-codes.json").read_text())
     body["parts"][0]["names"] = [{"kind": "code", **name} for name in names]
     return answer_from_v2_body(body, question=None, source=no_session, codes=codes)

@@ -1,5 +1,3 @@
-"""Replay the contract's key-format and key-lookup vectors, and test `ApiKey`."""
-
 import copy
 import os
 import pickle

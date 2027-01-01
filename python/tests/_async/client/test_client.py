@@ -1,9 +1,3 @@
-"""Tests for the client: search to dataset, options, raw requests and lookups.
-
-`scripts/gen_sync.py` derives `tests/_sync/client/test_client.py` from this file,
-so the sync client passes the same tests.
-"""
-
 import warnings
 
 import httpx2

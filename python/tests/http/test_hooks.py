@@ -1,5 +1,3 @@
-"""Tests for `KeyedLock` across a fork, and for the handlers a caller gives."""
-
 import os
 import subprocess
 import sys
@@ -43,7 +41,6 @@ FORK_INSIDE_GUARD = textwrap.dedent(
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_child_forked_while_a_thread_holds_the_guard_can_hold_a_key() -> None:
-    # A fresh interpreter, since this one runs pyarrow's threads.
     result = subprocess.run(
         [sys.executable, "-c", FORK_INSIDE_GUARD],
         capture_output=True,

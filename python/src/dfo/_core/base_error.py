@@ -1,8 +1,7 @@
 """The base of every error a DFO client raises, and the bracket its message ends with.
 
-`dfo._core.errors` holds the classes that derive from it. The base lives apart so
-that `dfo._core.types`, whose `FormatError` derives from it, need not import the
-module that types `IncompleteAnswerError.gaps` with its `Gap`.
+It lives apart from `dfo._core.errors` because `dfo._core.types` derives `FormatError`
+from it, and `errors` imports `types` for `Gap`.
 """
 
 from collections.abc import Mapping
@@ -11,15 +10,14 @@ from typing import Any, override
 from dfo._core.text import printable, single_line
 from dfo._generated.error_map import ACTIONS, ClientErrorCode
 
-# An error's code is one the client raises itself, or any refusal code a server
-# sends, including one this client does not list.
+# One the client raises itself, or any refusal code a server sends, including one this
+# client does not list.
 type ErrorCode = ClientErrorCode | str
 
 
 def _retry_forbidden(code: str | None) -> bool:
-    """Whether an error with `code` is never retried, whatever its document and
-    status say: its code's action is `wait_for_reset`, an allowance that resets on
-    its own schedule, which a retry only spends."""
+    """Whether `code`'s action is `wait_for_reset`: an allowance that resets on a
+    schedule, which a retry only spends, whatever the document and status say."""
     return code is not None and ACTIONS.get(code) == "wait_for_reset"
 
 
@@ -88,7 +86,7 @@ class DfoError(Exception):
 
 
 def mark_landed(error: BaseException, landed: bool = True, /) -> None:
-    """Record on `error`, raised for one request, whether DFO may have done its work."""
+    """`landed` says whether DFO may have done the request's work."""
     error.__dict__["_may_have_landed"] = landed
 
 
@@ -99,14 +97,16 @@ def may_have_landed(error: BaseException, /) -> bool:
 
 
 def message_of(error: BaseException, /) -> str:
-    """The message without the bracket `str` adds."""
     return error.args[0] if error.args else ""
 
 
 def with_suffix(message: str, labels: list[str]) -> str:
-    """`message` with the bracket of `labels` after it: on its last line, or on a
-    line of its own when the message has several. Each label is shown on one line
-    without control characters, since a code or trace id can be server text."""
+    """`message` with the bracket of `labels` after it, on a line of its own when the
+    message has several.
+
+    Each label is shown on one line without control characters, since a code or trace id
+    can be server text.
+    """
     if not labels:
         return message
     shown = " ".join(single_line(label) for label in labels)

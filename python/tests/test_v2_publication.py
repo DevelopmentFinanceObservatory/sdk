@@ -1,5 +1,3 @@
-"""Cards, pages and citations over the `/v2` component routes."""
-
 import json
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
@@ -60,8 +58,6 @@ def card(revision: int = 1, **fields) -> dict:
 
 
 def created(sent: dict) -> dict:
-    """A create's body as the component's read shows it: the source's dataset as a
-    reference where the request named it by id."""
     source = sent.get("source")
     if not isinstance(source, dict) or not isinstance(source.get("dataset"), str):
         return sent
