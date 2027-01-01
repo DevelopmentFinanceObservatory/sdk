@@ -144,6 +144,8 @@ print(with_totals.to_pandas()["financingProvider_party_kind"].value_counts())
 
 ## Save the data and load it later
 
+The client keeps each version it fetches on disk, so `dfo.fetch(data.ref)` downloads nothing and works with no connection on the same machine. [The cache](docs/settings.md#the-cache) says where, and how to clear it.
+
 `data.save(path)` writes one Parquet file that carries the table, the citation, and the ref. `dfo.load(path)` reads it back offline:
 
 ```python
@@ -216,7 +218,7 @@ print(typo.status)
 data = dfo.fetch(dataset, entities={"recipient": [nigeria]})
 ```
 
-A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
+A name DFO matches to one node is `found`, and the match goes into `entities` as it is. A name that fits several is `ambiguous` and lists them in `choices`, and one DFO does not know is `not_held`, with the nodes of a similar name in `near_matches`. `dfo.lookup.members("EuropeanUnion")` lists the members of a group, and `dfo.lookup.node("country/NGA")` describes one node. [Look up a name](docs/datasets.md#look-up-a-name) covers all three.
 
 `dfo.lookup.error_code("dataset_unknown")` explains one of DFO's own error or warning codes. The result types live in `dfo.types`.
 
@@ -287,7 +289,7 @@ The TypeScript client follows the same contract. It spells "no limit" as `Infini
 - [Cards and shares](docs/shares.md): charts, tables and headline numbers, public share links, snapshots, and what a share showed on a date.
 - [Errors](docs/errors.md): every error class and code, by what you do next.
 - [Keys and credentials](docs/keys.md): the key lookup order, `dfo auth login`, and the credentials file.
-- [Settings](docs/settings.md): every option and environment variable, its default, which source wins, and working offline.
+- [Settings](docs/settings.md): every option and environment variable, its default, which source wins, the cache, and working offline.
 
 [llms.txt](llms.txt) summarises the package for language models.
 

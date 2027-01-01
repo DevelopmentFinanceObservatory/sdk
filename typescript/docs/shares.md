@@ -136,7 +136,7 @@ A URL takes down the page alone. Taking a share down again succeeds, so a retry 
 
 ## Keep or cite a version
 
-`client.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text and permanent URL. It needs an account key. `client.keep(data)` stores the version in an unpublished source card and returns the card:
+`client.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text, permanent URL and sources. It needs an account key. `client.keep(data)` stores the version in an unpublished source card and returns the card:
 
 <!-- docs-check: skip: needs an account key -->
 
@@ -211,7 +211,7 @@ Each takes a `Share` or the URL of its page or embed, as `https://developmentfin
 ### `client.keep`, `client.cite`
 
 - `client.keep(data)` returns `Promise<Card>`.
-- `client.cite(data)` returns `Promise<ComponentCitation>`, with `text` and `url`.
+- `client.cite(data)` returns `Promise<ComponentCitation>`, with `text`, `url` and `sources`.
 
 ### `Share`
 

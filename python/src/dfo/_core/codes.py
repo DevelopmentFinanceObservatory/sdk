@@ -22,6 +22,7 @@ from dfo._core.errors import (
     NetworkError,
     NotFoundError,
     ServerError,
+    VersionUnavailableError,
     WarningCode,
 )
 from dfo._generated.error_map import CLIENT_CODES, ClientCodeName, WarningCodeName
@@ -69,6 +70,7 @@ REF_UNAVAILABLE: Final = _client("ref_unavailable", InvalidRequestError)
 RESPONSE_TOO_LARGE: Final = _client("response_too_large", ServerError)
 SHARE_NOT_REPLACEABLE: Final = _client("share_not_replaceable", InvalidRequestError)
 UNEXPECTED_RESPONSE: Final = _client("unexpected_response", ContractError)
+VERSION_UNAVAILABLE: Final = _client("version_unavailable", VersionUnavailableError)
 KEY_CHECKSUM_MISMATCH: Final = _warning("key_checksum_mismatch", DfoWarning)
 KEY_NOT_BASE62: Final = _warning("key_not_base62", DfoWarning)
 KEY_UNKNOWN_PREFIX: Final = _warning("key_unknown_prefix", DfoWarning)

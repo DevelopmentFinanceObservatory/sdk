@@ -6,8 +6,11 @@ A dataset id fetches the latest version through `dfo._sync._datasets.v2.fetch_ve
 When the call narrows or converts it, the dataset is first edited in one request
 (`dfo._sync._datasets.edits`). A ref fetches the version each member names, or with
 `latest=True` each dataset's latest version, as one Dataset whose members follow
-the ref's order. A ref whose members were fetched from `/api/v1`, which DFO does
-not serve, is refused before any request.
+the ref's order. `latest="stored"` reads the version DFO stores as each dataset's
+latest, and builds one only where it stores none. A ref saved from `/api/v1` sends
+the ids it names, and the server answers with the version it kept for them. For the
+latest version of a reading saved without its group totals, the dataset is first
+edited to leave them out.
 
 A recipe is stored in one request, which answers a dataset id, and that dataset's
 latest version is fetched. A refusal that points at a step or an input of the recipe
@@ -24,17 +27,22 @@ from typing import Literal
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
-from dfo._core.refs import OPS_ID, DatasetRef, VersionRefMember
+from dfo._core.refs import OPS_ID, DatasetRef, RefMember, member_version
 from dfo._core.text import capped
 from dfo._core.timeouts import CLIENT_TIMEOUT, CallTimeout
 from dfo._core.types import SPEC_ID, PriceBasis, Spec, Window
 from dfo._datasets.analysis import Recipe, step_hint
 from dfo._datasets.build import Entities, check_strict
 from dfo._datasets.dataset import Dataset
+from dfo._datasets.progress import ProgressHandler
 from dfo._datasets.publication import Moment, ShareTarget, share_id_in
 from dfo._sync._datasets.components import shown_frame_v2
 from dfo._sync._datasets.edits import change_of, edited_datasets, stored_edit
-from dfo._sync._datasets.v2 import fetch_version, fetch_versions
+from dfo._sync._datasets.v2 import (
+    fetch_version,
+    fetch_versions,
+    kept_version,
+)
 from dfo._sync._http.transport import Transport
 
 
@@ -52,8 +60,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
-    latest: bool = False,
+    latest: bool | Literal["stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, the exact versions a ref names, the latest
@@ -81,21 +90,28 @@ def fetch(
             on each party role a dataset leaves open; None keeps what the
             dataset's definition says.
         latest: True reads the latest version of each of a ref's datasets in
-            place of the exact versions it names.
+            place of the exact versions it names. `"stored"` reads the version DFO
+            stores as the latest of a dataset, a ref's datasets or a recipe.
         strict: Raise the first dataset warning instead of issuing it.
+        on_progress: Called with the progress of a build the fetch waits on.
         timeout: The longest the fetch takes, in seconds, downloads included;
             None waits as long as the build takes, and `CLIENT_TIMEOUT` takes
             the transport's `timeout`, else None.
 
     Raises:
         InvalidRequestError: The target is none of these; an option is given that
-            its target does not take, or is malformed; or a ref names versions
-            of the API DFO no longer serves (`invalid_argument`). No request is
-            sent.
+            its target does not take, or is malformed (`invalid_argument`). No
+            request is sent.
         VersionUnavailableError: A version can no longer be fetched.
         ContractError: A reply or a file breaks the contract.
         DfoError: The server refused a request.
     """
+    if not isinstance(latest, bool) and latest != "stored":
+        raise client_error(
+            INVALID_ARGUMENT,
+            f'latest is True, False or "stored", not {capped(repr(latest))}.',
+        )
+    stored = latest == "stored"
     dataset_id = target.spec_id if isinstance(target, Spec) else target
     if isinstance(dataset_id, str) and (
         SPEC_ID.fullmatch(dataset_id) or OPS_ID.fullmatch(dataset_id)
@@ -106,7 +122,7 @@ def fetch(
                 (f"layout={layout!r}", layout not in (None, "frame")),
                 ("as_of", as_of is not None),
                 ("slot", slot is not None),
-                ("latest", latest is not False),
+                ("latest", latest is True),
             )
             if value
         ]
@@ -130,10 +146,13 @@ def fetch(
             (dataset_id,) = edited_datasets(
                 transport, [dataset_id], change, deadline=deadline
             )
-        return fetch_version(transport, dataset_id, strict=strict, deadline=deadline)
-    if not isinstance(latest, bool):
-        raise client_error(
-            INVALID_ARGUMENT, f"latest is True or False, not {capped(repr(latest))}."
+        return fetch_version(
+            transport,
+            dataset_id,
+            stored=stored,
+            strict=strict,
+            on_progress=on_progress,
+            deadline=deadline,
         )
     deadline = transport.deadline(transport.call_timeout(timeout))
     caller = transport.caller
@@ -151,7 +170,7 @@ def fetch(
         given += [
             name
             for name, value in (
-                ("latest", latest),
+                ("latest", latest is True),
                 ("as_of", as_of is not None),
                 ("slot", slot is not None),
             )
@@ -164,10 +183,17 @@ def fetch(
                 f"latest version of the result. Change what goes in first, with "
                 f"{caller}.edit or a filter step",
             )
-        return _computed(transport, target, strict=strict, deadline=deadline)
+        return _computed(
+            transport,
+            target,
+            stored=stored,
+            strict=strict,
+            on_progress=on_progress,
+            deadline=deadline,
+        )
     if share_id_in(target) is not None:
         if latest:
-            given.append("latest=True")
+            given.append(f"latest={latest!r}")
         if given:
             raise client_error(
                 INVALID_ARGUMENT,
@@ -176,7 +202,13 @@ def fetch(
                 "or pick another moment with as_of",
             )
         return _fetch_shown(
-            transport, target, as_of=as_of, slot=slot, strict=strict, deadline=deadline
+            transport,
+            target,
+            as_of=as_of,
+            slot=slot,
+            strict=strict,
+            on_progress=on_progress,
+            deadline=deadline,
         )
     if as_of is not None or slot is not None:
         raise client_error(
@@ -191,40 +223,48 @@ def fetch(
             "fetch takes a dataset id or a Spec of one, such as answer.datasets[0], "
             f"a DatasetRef, a Recipe, or a Share or its URL, not {_named(target)}",
         )
-    versions = _versions(target, caller)
     if given:
         raise client_error(
             INVALID_ARGUMENT,
-            "A ref of /v2 versions takes latest, strict and timeout alone, "
-            f"not {', '.join(given)}",
+            "A ref takes latest, strict, on_progress and timeout alone, not "
+            f"{', '.join(given)}",
         )
     return fetch_versions(
         transport,
-        [(each.dataset, None if latest else each.version) for each in versions],
+        _versions(transport, target, latest=latest is not False, deadline=deadline),
+        stored=stored,
         strict=strict,
+        on_progress=on_progress,
         deadline=deadline,
     )
 
 
-def _versions(ref: DatasetRef, caller: str) -> list[VersionRefMember]:
-    """The version members of `ref`.
-
-    Raises:
-        InvalidRequestError: A member was fetched from `/api/v1`
-            (`invalid_argument`).
-    """
-    versions = []
-    for member in ref.members:
-        if not isinstance(member, VersionRefMember):
-            raise client_error(
-                INVALID_ARGUMENT,
-                f"The ref names {member.spec.spec_id} at {member.content_version}, "
-                "fetched from /api/v1, an API DFO no longer serves. The file "
-                "data.save wrote still opens with dfo.load. For the newest version, "
-                f"fetch the member's id: {caller}.fetch({member.spec.spec_id!r})",
-            )
-        versions.append(member)
-    return versions
+def _versions(
+    transport: Transport,
+    ref: DatasetRef,
+    *,
+    latest: bool,
+    deadline: float | None,
+) -> list[tuple[str, str | None]]:
+    """The dataset and version each member of `ref` reads, None for the latest."""
+    versions = [member_version(member) for member in ref.members]
+    if not latest:
+        return [*versions]
+    # A reading saved from `/api/v1` left its totals out by its rendering, which the
+    # dataset its id moved to does not state.
+    cut = [
+        member.spec.spec_id
+        for member in ref.members
+        if isinstance(member, RefMember) and member.rendering.without_party_totals
+    ]
+    change = change_of(party_totals=False)
+    edited = (
+        edited_datasets(transport, cut, change, deadline=deadline)
+        if cut and change is not None
+        else []
+    )
+    moved = dict(zip(cut, edited, strict=True))
+    return [(moved.get(dataset, dataset), None) for dataset, _ in versions]
 
 
 def _named(target: object) -> str:
@@ -265,15 +305,35 @@ def _given(
 
 
 def _computed(
-    transport: Transport, recipe: Recipe, *, strict: bool, deadline: float | None
+    transport: Transport,
+    recipe: Recipe,
+    *,
+    stored: bool,
+    strict: bool,
+    on_progress: ProgressHandler | None,
+    deadline: float | None,
 ) -> Dataset:
-    """The latest version of the dataset DFO stores `recipe` as."""
+    """The latest version of the dataset DFO stores `recipe` as. A version an earlier
+    client saved is read at the one DFO kept for it, since a calculation takes only
+    the ids `/v2` gives."""
     check_strict(strict)
+    kept = {}
+    for read in recipe.saved_reads():
+        named = member_version(read)
+        kept[named] = kept_version(transport, *named, deadline)
+    recipe = recipe.with_kept(kept) if kept else recipe
     try:
         dataset_id = stored_edit(
             transport, {"derive": recipe.derive()}, deadline=deadline
         )
-        return fetch_version(transport, dataset_id, strict=strict, deadline=deadline)
+        return fetch_version(
+            transport,
+            dataset_id,
+            stored=stored,
+            strict=strict,
+            on_progress=on_progress,
+            deadline=deadline,
+        )
     except DfoError as error:
         hinted = step_hint(recipe, error)
         if hinted is error:
@@ -288,6 +348,7 @@ def _fetch_shown(
     as_of: object,
     slot: object,
     strict: bool,
+    on_progress: ProgressHandler | None,
     deadline: float | None,
 ) -> Dataset:
     """The exact version a share's slot shows, named in the Dataset's repr."""
@@ -298,6 +359,7 @@ def _fetch_shown(
         shown.spec_id,
         version=shown.content_version,
         strict=strict,
+        on_progress=on_progress,
         deadline=deadline,
     )
     return replace(dataset, _shown_by=shown.line())

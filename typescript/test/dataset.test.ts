@@ -605,6 +605,7 @@ describe("String(dataset)", () => {
     assert.deepEqual(lines, [
       "<Dataset A sentence.",
       "  Source: World Development Indicators",
+      "  Cite: WDI.",
       `  Version: cv_${"0".repeat(32)} (exact), held until 11 November 2026, not pinned`,
       '  Rows: 3, time_period as text, such as "2022" or "2021/2022"',
       "  Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>",

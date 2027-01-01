@@ -45,6 +45,7 @@ from dfo._datasets.publication import (
     chosen_slot,
     share_id_of,
 )
+from dfo._datasets.version_facts import facts_citation
 from dfo._sync._http.transport import Transport
 
 _ID = re.compile(r"comp_[0-9A-HJKMNP-TV-Z]{26}")
@@ -1160,12 +1161,13 @@ def cite_version(
         (("dataset", "object"), ("version", "string")),
         "/source",
     )
-    url = transport.origin_url(
-        f"{transport.base_url}/datasets/{quote(_dataset_id(source), safe='')}"
+    path = (
+        f"/datasets/{quote(_dataset_id(source), safe='')}"
         f"/versions/{quote(source['version'], safe='')}"
     )
+    address = transport.origin_url(transport.base_url + path)
     facts = require_members(
-        response_json(transport.request("GET", url, deadline=deadline)),
+        response_json(transport.request("GET", address, deadline=deadline)),
         "VersionFacts",
         (("id", "string"), ("cite_as", "string")),
     )
@@ -1173,15 +1175,17 @@ def cite_version(
         raise client_error(
             CONTRACT_VIOLATION, "The citation's facts named another version"
         )
+    cite_as = facts.get("cite_as")
+    url = cite_as if isinstance(cite_as, str) else address
+    citation = facts_citation(facts)
+    if citation.text:
+        return ComponentCitation(citation.text, url, citation.sources)
     # A version built before datasets had a title states its sentence alone.
     stated = facts.get("title") or facts.get("sentence")
     name = stated.removesuffix(".") if isinstance(stated, str) else dataset
-    sources = "; ".join(
-        source["source"]
-        for source in facts.get("citation", [])
-        if isinstance(source, Mapping) and isinstance(source.get("source"), str)
-    )
+    sources = "; ".join(source.label for source in citation.sources if source.label)
     return ComponentCitation(
-        f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{facts['cite_as']}",
-        facts["cite_as"],
+        f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{url}",
+        url,
+        citation.sources,
     )

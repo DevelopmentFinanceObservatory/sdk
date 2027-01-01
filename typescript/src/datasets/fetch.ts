@@ -11,8 +11,7 @@ import { capped, clientError, InvalidRequestError } from "../core/errors.ts";
 import type { ClientErrorCode } from "../core/errors.ts";
 import { manifestWarningsOf } from "../core/parse.ts";
 import { Match, Node, NodeMember } from "../core/lookup-results.ts";
-import { isVersionMember } from "../core/ref.ts";
-import type { DatasetRef, Spec, VersionRefMember } from "../core/ref.ts";
+import type { Spec } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 import { DataWarning } from "../core/warnings.ts";
 import { isRecord, present } from "../core/json.ts";
@@ -42,6 +41,15 @@ export type Narrowing = {
   facets?: Readonly<Record<string, string | null>> | null | undefined;
 };
 
+/** How far a build has got, as a fetch passes it to `onProgress`. */
+export type BuildProgress = {
+  /** The id of the dataset DFO is building. */
+  readonly dataset: string;
+  readonly rowsWritten: number;
+  /** The rows DFO expects, which the build can pass, or null when it cannot tell. */
+  readonly rowsEstimated: number | null;
+};
+
 export type CallOptions = {
   /** Aborts the fetch, rejecting with `signal.reason`. A build the server has started keeps
    *  running, and the same fetch joins it. */
@@ -55,6 +63,9 @@ export type CallOptions = {
   /** Raises the first dataset warning, a `DataWarning`, instead of passing it to the warning
    *  handler. */
   strict?: boolean;
+  /** Called with the progress of a build every few seconds while the fetch waits on it. The fetch
+   *  awaits a promise it returns. */
+  onProgress?: ((progress: BuildProgress) => unknown) | undefined;
   /** The frame layout, the one a fetch returns. */
   layout?: "frame";
   /** Keep the rows of parties the code index declares totals, such as the DAC total beside its
@@ -66,7 +77,13 @@ export type CallOptions = {
 
 /** The options a dataset takes, given as a spec or its id. A narrowing, a conversion or
  *  `partyTotals` first edits the dataset, as `client.edit` does. */
-export type SpecFetchOptions = CallOptions & Narrowing & Conversion;
+export type SpecFetchOptions = CallOptions &
+  Narrowing &
+  Conversion & {
+    /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
+     *  says whether a check for some is due. It builds only where DFO stores no version. */
+    latest?: "stored" | false | null;
+  };
 
 /** The options a dataset id takes, which are a spec's. */
 export type DatasetIdFetchOptions = SpecFetchOptions;
@@ -74,12 +91,20 @@ export type DatasetIdFetchOptions = SpecFetchOptions;
 /** The options a ref takes. */
 export type RefFetchOptions = Omit<CallOptions, "partyTotals"> & {
   /** `true` fetches the latest version of each member's dataset, in place of the exact versions
-   *  the ref names. */
-  latest?: boolean;
+   *  the ref names, and `"stored"` the version DFO stores as the latest, without waiting for
+   *  newer data. */
+  latest?: boolean | "stored" | null;
 };
 
 /** The options a recipe takes. */
-export type RecipeFetchOptions = Pick<CallOptions, "signal" | "timeout" | "strict">;
+export type RecipeFetchOptions = Pick<
+  CallOptions,
+  "signal" | "timeout" | "strict" | "onProgress"
+> & {
+  /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
+   *  says whether a check for some is due. It builds only where DFO stores no version. */
+  latest?: "stored" | false | null;
+};
 
 /** The options a share, or its URL, takes. */
 export type ShareFetchOptions = Omit<CallOptions, "partyTotals"> & {
@@ -94,7 +119,7 @@ export type ShareFetchOptions = Omit<CallOptions, "partyTotals"> & {
 
 /** Every option `client.fetch` takes for some target. Each target takes the subset its own
  *  options type names, and refuses the rest at run time. */
-export type FetchOptions = SpecFetchOptions &
+export type FetchOptions = Omit<SpecFetchOptions, "latest"> &
   Pick<RefFetchOptions, "latest"> &
   Pick<ShareFetchOptions, "asOf" | "slot">;
 
@@ -103,6 +128,7 @@ export const FETCH_OPTIONS = declareOptions<FetchOptions>("client.fetch", {
   signal: true,
   timeout: true,
   strict: true,
+  onProgress: true,
   layout: true,
   partyTotals: true,
   window: true,
@@ -222,23 +248,6 @@ export function dcidOf(value: unknown, argument: string): unknown {
     `${argument} holds a match that names no one node: ${JSON.stringify(value.name)} is ` +
       `${value.status.replaceAll("_", " ")}; ${fix}.`,
   );
-}
-
-/**
- * The version members of `ref`.
- *
- * @throws {InvalidRequestError} A member was fetched from `/api/v1` (`invalid_argument`).
- */
-export function versionsOf(ref: DatasetRef): VersionRefMember[] {
-  return ref.members.map((member) => {
-    if (isVersionMember(member)) return member;
-    const id = member.spec.spec_id;
-    throw invalid(
-      `The ref names ${id} at ${member.contentVersion}, fetched from /api/v1, an API DFO no ` +
-        "longer serves. The file data.save wrote still opens with load. For the newest version, " +
-        `fetch the member's id: client.fetch(${JSON.stringify(id)}).`,
-    );
-  });
 }
 
 /** The facets' `scope`, each axis bound to its reference.

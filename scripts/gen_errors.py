@@ -38,6 +38,10 @@ TARGET = ROOT / "python" / "src" / "dfo" / "_generated" / "error_map.py"
 
 BY_STATUS = "by_status"
 
+# The contract's codes for a file link to an unpinned version and for a computed
+# frame that left series out. `/v2` has neither.
+UNUSED_CODES = frozenset({"version_not_pinned", "series_left_out"})
+
 
 def _rows(document: dict, path: Path) -> list[dict]:
     """The `codes` rows of a contract file, refused unless it is format version 1
@@ -72,7 +76,11 @@ def _client_codes(client_codes: dict) -> tuple[str, list[str], str]:
                 f"{relative(CLIENT_CODES)}: {row['code']} has retryable "
                 f"{row['retryable']!r}"
             )
-    own = [row for row in rows if row["class"] != BY_STATUS]
+    own = [
+        row
+        for row in rows
+        if row["class"] != BY_STATUS and row["code"] not in UNUSED_CODES
+    ]
     lines = "".join(
         f"    {json.dumps(row['code'])}: ({json.dumps(row['class'])}, "
         f"{row['retryable']}),\n"
@@ -83,7 +91,11 @@ def _client_codes(client_codes: dict) -> tuple[str, list[str], str]:
 
 def _warning_codes(warning_codes: dict) -> tuple[list[str], str]:
     """The warning code names and their rows."""
-    rows = _rows(warning_codes, WARNING_CODES)
+    rows = [
+        row
+        for row in _rows(warning_codes, WARNING_CODES)
+        if row["code"] not in UNUSED_CODES
+    ]
     lines = "".join(
         f"    {json.dumps(row['code'])}: {json.dumps(row['class'])},\n" for row in rows
     )

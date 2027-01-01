@@ -374,6 +374,44 @@ def sourced(*parts: int, name: str = "probe-resubmit-candidate-chosen.json") -> 
     return wire
 
 
+async def test_a_source_names_the_other_measure_it_shows() -> None:
+    wire = sourced(0)
+    wire["parts"][0]["alternatives"][0]["about"] = "commitments"
+    answer, _ = await ask("q", wire)
+    assert [(r.measure_label, r.measure_differs) for r in answer.parts[0].sources] == [
+        ("commitments", True),
+        (None, False),
+        (None, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("parts", "lines"),
+    [
+        ((), []),
+        ((1,), [f'  Other sources: {CRS_LABEL} · answer.follow("{CRS}")']),
+        (
+            (0, 1),
+            [
+                f'  Other sources for "{words}": {CRS_LABEL}'
+                f' · answer.follow("{CRS}", part="{words}")'
+                for words in (
+                    "official development assistance",
+                    "gross national income",
+                )
+            ],
+        ),
+    ],
+    ids=["none", "one part", "two parts"],
+)
+async def test_the_printed_answer_lists_the_sources_to_follow(
+    parts: tuple[int, ...], lines: list[str]
+) -> None:
+    answer, _ = await ask("q", sourced(*parts))
+    printed = str(answer).splitlines()
+    assert [line for line in printed if "Other sources" in line] == lines
+
+
 @pytest.mark.parametrize("source", [0, CRS, CRS_LABEL], ids=["index", "key", "label"])
 async def test_follow_reads_another_source_in_the_part_that_lists_it(
     source: int | str,

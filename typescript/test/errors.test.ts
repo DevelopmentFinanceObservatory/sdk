@@ -122,12 +122,16 @@ for (const [status, expected] of [
   });
 }
 
+/** The contract's codes no `/v2` call gives. */
+const UNUSED = new Set(["version_not_pinned", "series_left_out"]);
+
 test("every code in contract/client-codes.json builds an error of its class and flag", async () => {
   const { codes } = await contractJson<{
     codes: { code: string; class: string; retryable: boolean | "by_status" }[];
   }>("client-codes.json");
   assert.ok(codes.length > 0);
   for (const { code, class: name, retryable } of codes) {
+    if (UNUSED.has(code)) continue;
     if (name === "by_status" || name === "FormatError" || name === "BundleError") continue;
     const error = clientError(code as Exclude<RaisedClientCode, "refusal_without_code">, {});
     assert.ok(error instanceof DfoError, code);
@@ -138,9 +142,10 @@ test("every code in contract/client-codes.json builds an error of its class and 
 });
 
 test("the client's warning codes are exactly contract/warning-codes.json's, each of its class", async () => {
-  const { codes } = await contractJson<{ codes: { code: string; class: string }[] }>(
+  const listed = await contractJson<{ codes: { code: string; class: string }[] }>(
     "warning-codes.json",
   );
+  const codes = listed.codes.filter(({ code }) => !UNUSED.has(code));
   assert.deepEqual(
     { ...CLIENT_WARNING_CODES },
     Object.fromEntries(codes.map(({ code, class: name }) => [code, name])),

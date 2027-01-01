@@ -6,12 +6,12 @@ import json
 import pickle
 import warnings
 from collections.abc import Callable
-from datetime import date
 from pathlib import Path
 from typing import TypeAliasType, get_args
 
 import httpx2
 import pytest
+from gen_errors import UNUSED_CODES
 
 import dfo
 from dfo._config.credentials import render_credentials
@@ -34,7 +34,6 @@ from dfo._core.errors import (
     QuotaExceededError,
     RateLimitError,
     ServerError,
-    VersionNotPinnedError,
     VersionUnavailableError,
     WarningCode,
     recast,
@@ -200,17 +199,6 @@ def test_an_error_pickles_with_its_fields() -> None:
     )
 
 
-def test_a_version_not_pinned_error_pickles_with_its_held_until() -> None:
-    error = VersionNotPinnedError("Pin it first.", code="version_not_pinned")
-    error.held_until = date(2026, 12, 17)
-    copy = pickle.loads(pickle.dumps(error))
-    assert (type(copy), copy.code, copy.held_until) == (
-        VersionNotPinnedError,
-        "version_not_pinned",
-        date(2026, 12, 17),
-    )
-
-
 # Each call that raised a builtin in 0.1.0, with the `DfoError` class it raises,
 # the builtin that class subclasses, and its code.
 _ONCE_BUILTIN = {
@@ -369,7 +357,7 @@ def test_the_map_holds_the_contract_client_codes_and_each_constant_is_its_row() 
     assert {
         row["code"]: (row["class"], row["retryable"])
         for row in _CLIENT_ROWS
-        if row["class"] != "by_status"
+        if row["class"] != "by_status" and row["code"] not in UNUSED_CODES
     } == CLIENT_CODES
     assert {
         name: (code.code, code.error_class.__name__, code.retryable)
@@ -385,7 +373,7 @@ def test_the_map_holds_the_contract_client_codes_and_each_constant_is_its_row() 
         for row in _CLIENT_ROWS
         if row["class"] not in {"by_status", *_REASON_CLASSES}
         and row["code"].upper() not in _CLIENT_CODES
-    } == {"match_unresolved", "version_not_pinned", "version_unavailable"}
+    } == {"match_unresolved", "version_not_pinned"}
 
 
 @pytest.mark.parametrize(
@@ -596,7 +584,11 @@ _BUILDERS = frozenset({"_core/errors.py", "_core/codes.py"})
 def test_the_map_holds_the_contract_warning_codes_and_each_constant_is_its_row() -> (
     None
 ):
-    assert {row["code"]: row["class"] for row in _WARNING_ROWS} == WARNING_CODES
+    assert {
+        row["code"]: row["class"]
+        for row in _WARNING_ROWS
+        if row["code"] not in UNUSED_CODES
+    } == WARNING_CODES
     assert {
         name: (code.code, code.warning_class.__name__)
         for name, code in _WARNING_CODES.items()
@@ -759,6 +751,11 @@ def test_the_errors_doc_lists_each_client_and_warning_code() -> None:
             {True: "yes", False: "no", "by_status": "by status"}[row["retryable"]],
         )
         for row in _CLIENT_ROWS
+        if row["code"] not in UNUSED_CODES
     }
     warnings_ = {code: cls for code, cls, _ in _doc_table("### Warnings")}
-    assert warnings_ == {row["code"]: row["class"] for row in _WARNING_ROWS}
+    assert warnings_ == {
+        row["code"]: row["class"]
+        for row in _WARNING_ROWS
+        if row["code"] not in UNUSED_CODES
+    }

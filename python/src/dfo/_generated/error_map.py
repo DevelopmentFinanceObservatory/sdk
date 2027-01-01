@@ -64,7 +64,6 @@ type ClientCodeName = Literal[
     "response_too_large",
     "share_not_replaceable",
     "unexpected_response",
-    "version_not_pinned",
     "version_unavailable",
 ]
 # Every code the client raises itself, the one whose class follows the status
@@ -239,7 +238,6 @@ CLIENT_CODES: Final[dict[ClientCodeName, tuple[str, bool]]] = {
     "response_too_large": ("ServerError", False),
     "share_not_replaceable": ("InvalidRequestError", False),
     "unexpected_response": ("ContractError", False),
-    "version_not_pinned": ("VersionNotPinnedError", False),
     "version_unavailable": ("VersionUnavailableError", False),
 }
 

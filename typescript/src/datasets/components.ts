@@ -34,6 +34,10 @@ import {
   today,
 } from "./publication.ts";
 import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
+import { citationOf } from "./dataset.ts";
+import type { CitationSource } from "./dataset.ts";
+import { citationManifest } from "./v2.ts";
+import type { V2Call } from "./v2.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const VERSION = /^cv_[0-9a-f]{32}$/;
@@ -43,7 +47,13 @@ const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
-export type ComponentCitation = { readonly text: string; readonly url: string };
+/** The citation text and the permanent URL of the cited version, and its sources, each with the
+ *  `attribution` its publisher asks for. */
+export type ComponentCitation = {
+  readonly text: string;
+  readonly url: string;
+  readonly sources: readonly CitationSource[];
+};
 
 function targetId(target: unknown): string {
   return typeof target === "string" && ID.test(target) ? target : shareIdOf(target);
@@ -80,16 +90,17 @@ function written(body: unknown): Component {
 async function get(
   transport: Transport,
   id: string,
-  options: { deadline: number; expand?: boolean; revision?: number },
+  options: V2Call & { expand?: boolean; revision?: number },
 ): Promise<{ body: Component; response: JsonResponse }> {
   const prefix = `${transport.baseUrl.href}/components/`;
-  const { deadline } = options;
+  const { deadline, signal } = options;
   let response = await transport.request({
     url: prefix + id,
     headers: EDITABLE,
     returnRedirect: true,
     query: { expand: options.expand ? "items" : undefined, revision: options.revision },
     deadline,
+    signal,
   });
   if (response.status === 0) {
     response = await transport.request({
@@ -98,6 +109,7 @@ async function get(
       follow: true,
       query: { expand: options.expand ? "items" : undefined, revision: options.revision },
       deadline,
+      signal,
     });
     if (
       !response.url.href.startsWith(prefix) ||
@@ -110,7 +122,7 @@ async function get(
     const moved = transport.originUrl(location);
     if (!moved.href.startsWith(prefix) || !ID.test(moved.pathname.split("/").at(-1) ?? ""))
       return invalid("An old component redirects outside the component route.");
-    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline });
+    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline, signal });
   }
   return { body: component(response.body), response };
 }
@@ -990,14 +1002,12 @@ export async function shownFrameV2(
   target: unknown,
   slot: unknown,
   asOf: unknown,
-  deadline: number,
+  { deadline, signal }: V2Call,
 ): Promise<ShownFrame> {
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
-  let { body: page } = await get(transport, targetId(target), {
-    expand: true,
-    deadline,
-  });
+  const call = { deadline, signal };
+  let { body: page } = await get(transport, targetId(target), { ...call, expand: true });
   // A live page can draw another frame later, whichever revision `asOf` reads.
   const live = asked !== null && isLive(page);
   if (asked !== null) {
@@ -1015,7 +1025,7 @@ export async function shownFrameV2(
       });
     const revision = Math.max(...eligible);
     if (revision !== page.revision)
-      ({ body: page } = await get(transport, page.id, { expand: true, revision, deadline }));
+      ({ body: page } = await get(transport, page.id, { ...call, expand: true, revision }));
   }
   let slotItems = items(page);
   const number = chosenSlot(slot ?? undefined, slotItems.length, page.id);
@@ -1035,7 +1045,7 @@ export async function shownFrameV2(
   const item = component(slotItems[number - 1]);
   const drawing =
     asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
-      ? (await get(transport, item.id, { revision: drawn.cardRevision, deadline })).body
+      ? (await get(transport, item.id, { ...call, revision: drawn.cardRevision })).body
       : item;
   return {
     shareId: page.id,
@@ -1063,25 +1073,22 @@ export async function citeVersion(
   const cited = isRecord(citation.source) ? citation.source.version : undefined;
   if (specId === undefined || typeof cited !== "string")
     return invalid("The citation reply names no dataset version.");
-  const url = transport.originUrl(
+  const address = transport.originUrl(
     `${transport.baseUrl.href}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
   ).href;
-  const facts = (await transport.request({ url, deadline })).body;
+  const facts = (await transport.request({ url: address, deadline })).body;
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
-  if (typeof facts.cite_as !== "string")
-    return invalid("The citation's facts state no link to cite the version by.");
+  const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
+  const { text, sources } = citationOf({ citation: citationManifest(facts) });
+  if (text !== "") return Object.freeze({ text, url, sources });
   // A version built before datasets had a title states its sentence alone.
   const stated = facts.title || facts.sentence;
   const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
-  const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
-  const publishers = sources
-    .flatMap((source) =>
-      isRecord(source) && typeof source.source === "string" ? [source.source] : [],
-    )
-    .join("; ");
+  const labels = sources.flatMap(({ label }) => label || []).join("; ");
   return Object.freeze({
-    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${facts.cite_as}`,
-    url: facts.cite_as,
+    text: `${name} (${cited}). Development Finance Observatory. ${labels ? `${labels}. ` : ""}${url}`,
+    url,
+    sources,
   });
 }

@@ -24,7 +24,7 @@ from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import client_error
 from dfo._core.refs import DatasetRef, member_version
 from dfo._core.text import single_line
-from dfo._core.types import clipped
+from dfo._core.types import CitationSource, clipped
 from dfo._datasets.dataset import Dataset, day_text
 
 type CardKind = Literal["line", "bar", "table", "stat", "source"]
@@ -66,10 +66,12 @@ type CardSelection = Mapping[str, str | Sequence[str]]
 
 @dataclass(frozen=True, slots=True)
 class ComponentCitation:
-    """The citation text and the permanent URL of the cited version."""
+    """The citation text and the permanent URL of the cited version, and its
+    sources, each with the `attribution` its publisher asks for."""
 
     text: str
     url: str
+    sources: tuple[CitationSource, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,7 @@ import pytest
 from dfo._client.client import AsyncClient
 from dfo._core.errors import ContractError, DfoError
 from dfo._core.periods import latest_year
+from dfo._core.types import CitationSource
 from dfo._http.transport import AsyncTransport, Session
 from tests._datasets import dataset
 from tests._v2_bodies import component_reply, etag, problem, version_facts
@@ -584,9 +585,42 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents(
         f"{name} ({version.content_version}). "
         f"Development Finance Observatory. World Bank. {citation.url}"
     )
+    assert citation.sources == (CitationSource(ref="", label="World Bank"),)
     assert [body.get("published") for body in bodies] == [False, None]
     assert [body["kind"] for body in bodies] == ["source", "citation"]
     assert "cite" not in bodies[1]
+
+
+async def test_cite_returns_the_citation_the_facts_state():
+    (version,) = dataset().members
+    text = "World Bank WDI (2026), via the Development Finance Observatory"
+    attribution = "World Bank, World Development Indicators."
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(
+                200,
+                json=version_facts(
+                    version.spec.spec_id,
+                    version.content_version,
+                    cite_text=text,
+                    citation=[
+                        {
+                            "source": "World Bank",
+                            "ref": "dc/WDI",
+                            "attribution": attribution,
+                        }
+                    ],
+                ),
+            )
+        return component_reply({**card(), **created(json.loads(request.read()))}, 201)
+
+    async with client(reply) as api:
+        citation = await api.cite(dataset())
+    assert citation.text == text
+    assert citation.sources == (
+        CitationSource(ref="dc/WDI", label="World Bank", attribution=attribution),
+    )
 
 
 async def test_chart_controls_use_the_baked_intent():

@@ -17,7 +17,6 @@ import sys
 import warnings
 from collections.abc import Hashable
 from dataclasses import dataclass
-from datetime import date
 from typing import Any, override
 
 from dfo._core.base_error import DfoError, message_of, with_suffix
@@ -31,17 +30,6 @@ _PACKAGE_PREFIX = os.path.dirname(os.path.dirname(__file__)) + os.sep
 
 class InvalidRequestError(DfoError):
     """The request is malformed. The caller fixes it."""
-
-
-class VersionNotPinnedError(InvalidRequestError):
-    """A link to a version DFO keeps for a limited time. The caller pins it first.
-
-    Attributes:
-        held_until: The date DFO stops guaranteeing the unpinned version, or
-            None when DFO named none.
-    """
-
-    held_until: date | None = None
 
 
 class NotFoundError(DfoError):

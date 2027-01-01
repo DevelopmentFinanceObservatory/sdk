@@ -28,10 +28,11 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from itertools import accumulate
 from os import PathLike
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Never, override
 
 from dfo._core.codes import (
@@ -99,6 +100,11 @@ type _ArrowTable = pa.Table
 _NOT_A_FRAME = (
     "A Dataset is a table with its provenance. Use data.to_pandas(), "
     "data.to_polars(), or pd.DataFrame.from_arrow(data)."
+)
+
+# The conversions of a Dataset, which an Answer and a Recipe name when asked for one.
+DATA_METHODS = frozenset(
+    {"to_pandas", "to_polars", "to_arrow", "to_rows", "save", "__arrow_c_stream__"}
 )
 
 # The column that labels each row's member in a dataset of several members.
@@ -183,6 +189,7 @@ class FetchedMember:
         moved_from: The exact versions the fetch asked for that the server moved
             to this one.
         parts: The words of the answer parts the version answers, in query order.
+        stale: Whether DFO marks the version as due a check for newer data.
     """
 
     spec: Spec
@@ -194,6 +201,7 @@ class FetchedMember:
     fetched_at: datetime
     moved_from: tuple[VersionRefMember, ...] = ()
     parts: tuple[str, ...] = ()
+    stale: bool = False
 
 
 def fetch_time() -> datetime:
@@ -324,18 +332,19 @@ class KeptSeries:
 
 @dataclass(frozen=True, slots=True)
 class PartyTotalsLeftOut:
-    """Group totals on one party role that a saved file's fetch left out of one
-    member's rows.
+    """Group totals left out of one member's rows.
 
-    There is one entry per party role, provenance and set of kept series and
-    periods, in member order. Two entries can share a role and a provenance. The
-    entries of a frame DFO computed describe each reading its recipe ran on, in
-    the order of its roots.
+    A `/v2` version has one entry, which names no role. A file saved from
+    `/api/v1` has one per party role, provenance and set of kept series and
+    periods, in member order. Two of its entries can share a role and a
+    provenance. The entries of a frame DFO computed describe each reading its
+    recipe ran on, in the order of its roots.
 
     Attributes:
         spec_id: The spec of the member whose rows lost the totals, or for a
             derived Dataset the reading's.
         role: The party role, by DFO's column name, such as `financingProvider`.
+            None for a `/v2` version, which does not name it.
         entities: The dcids of the totals left out, such as `DACCountriesTotal`.
         provenance: The dataset whose rows lost the totals, or None for rows with
             no provenance, or when `every_provenance` is true.
@@ -344,20 +353,23 @@ class PartyTotalsLeftOut:
         kept_in: The series whose rows kept these totals, each with the
             periods in which they stayed, in the contract's order; empty when
             the totals left every series in every period.
+        labels: The name of each total by its dcid, such as `{"DACCountriesTotal":
+            "DAC countries"}`; empty for a file saved from `/api/v1`.
     """
 
     spec_id: str
-    role: str
+    role: str | None
     entities: tuple[str, ...]
     provenance: str | None = None
     every_provenance: bool = False
     kept_in: tuple[KeptSeries, ...] = ()
+    labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
     @property
     def role_key(self) -> str | None:
         """The key a caller names the role by in `entities`, `origin` or
         `destination`, or None for a column the client does not know."""
-        return COLUMN_ROLE_KEYS.get(self.role)
+        return None if self.role is None else COLUMN_ROLE_KEYS.get(self.role)
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,7 +488,8 @@ class Provenance:
         The keys are `format_version`, `sentence`, `citation`, `fetched_at`,
         `question`, `ref`, `pinned`, `held_until`, `warnings`, `complete`,
         `missing`, and `members`, each member's `spec_id`, `content_version`,
-        `digest`, `parts`, `sentence`, `citation`, `pinned` and `held_until`.
+        `digest`, `parts`, `sentence`, `citation`, `pinned` and `held_until`, with
+        `cite_as`, `inputs` and `resolved_periods` where the member has them.
         `ref` is the object `DatasetRef.to_json` writes, or null with no
         members. Each `missing` entry is the part's `part_index`, `part`,
         `kind`, `message` and `options`, as the saved file holds it.
@@ -590,6 +603,7 @@ def provenance_object(provenance: Provenance) -> dict[str, Any]:
                 "sentence": member.sentence,
                 "citation": _citation_object(member.citation),
                 **_retention_object(member),
+                **_statements_object(member),
             }
             for member in provenance.members
         ],
@@ -599,6 +613,19 @@ def provenance_object(provenance: Provenance) -> dict[str, Any]:
 def _retention_object(member: Member | DerivedMember) -> dict[str, Any]:
     """A member's retention as the provenance record and `dfo.retention` hold it."""
     return {"pinned": member.pinned, "held_until": _day_text(member.held_until)}
+
+
+def _statements_object(member: Member | DerivedMember) -> dict[str, Any]:
+    """The link a version is cited by and what it was computed from, where the
+    member holds them."""
+    if not isinstance(member, Member):
+        return {}
+    held = {
+        "cite_as": member.cite_as,
+        "inputs": member.inputs,
+        "resolved_periods": member.resolved_periods,
+    }
+    return {key: value for key, value in held.items() if value is not None}
 
 
 def _day_text(day: date | None) -> str | None:
@@ -666,6 +693,7 @@ def _provenance_member(
         _load_retention(entry, pointer),
         version_file,
         parts,
+        facts=entry,
     )
 
 
@@ -844,8 +872,9 @@ class Dataset:
             without being pinned. None when every member is pinned or the server
             does not say.
         pinned: Whether every member's version is kept without a time limit.
-        stale: Whether a saved file's data came from a cache without asking the
-            server for a newer version. False for every fetch.
+        stale: Whether `latest="stored"` read a version DFO marks as due a check
+            for newer data, or a file an earlier client saved came from its cache.
+            False for every other fetch.
         fetched_at: When the data left the server, in UTC to the second: the
             earliest member's time. None for a file saved without one, and for a
             website bundle.
@@ -857,12 +886,11 @@ class Dataset:
             computed dropped for missing data, at any step, each naming its step.
             Empty for a Dataset of dataset versions. DFO lists at most 2,000; the repr
             says "at least" when it dropped more.
-        party_totals_left_out: The group totals a saved file says its fetch left
-            out of each member's rows, one entry per member, party role,
-            provenance and set of kept series and periods. For a frame DFO
-            computed, the totals each reading's read left out, named by the
-            reading's spec. Empty for every fetch, whose definition states
-            whether its totals are left out.
+        party_totals_left_out: The group totals, such as the DAC total, that each
+            member's rows leave out, or that the inputs of a calculation were read
+            without. One entry per member that leaves any out. A file saved from
+            `/api/v1` has one per member or reading, party role, provenance and
+            set of kept series and periods.
     """
 
     sentence: str
@@ -929,6 +957,16 @@ class Dataset:
         return self._retention_of_members[1]
 
     @property
+    def cite_as(self) -> str | None:
+        """The permanent link to cite the data by, such as
+        `https://developmentfinance.org/v/cv_…`. None for a dataset of several
+        members, each of which has its own `cite_as`, and for one whose version
+        states none."""
+        if len(self.members) != 1 or not isinstance(self.members[0], Member):
+            return None
+        return self.members[0].cite_as
+
+    @property
     def ref(self) -> DatasetRef:
         """The exact versions the dataset holds, to fetch them again later.
 
@@ -966,8 +1004,8 @@ class Dataset:
 
     @property
     def sources(self) -> tuple[str, ...]:
-        """The names of the sources the data comes from."""
-        return tuple(source.label for source in self.citation.sources)
+        """The names of the sources the data comes from, each once."""
+        return tuple(_labels(self.citation.sources))
 
     @property
     def licence(self) -> str:
@@ -1081,6 +1119,9 @@ class Dataset:
         lines: list[str] = []
         if self.sources:
             lines.append("Source: " + "; ".join(self.sources))
+        # The text of a bundle's citation is its title, which is its sentence.
+        if self.citation.text not in {"", self.sentence}:
+            lines.append(f"Cite: {self.citation.text}")
         lines.extend(self._derived_summary())
         if totals := _party_totals_line(
             self.party_totals_left_out,
@@ -1109,7 +1150,10 @@ class Dataset:
         return lines
 
     def _stale_line(self) -> str:
-        """The repr's line for data read from a cache, with its fetch time."""
+        """The repr's line for data that can lag DFO's newest: a version due a check,
+        or data an earlier client read from its cache, with its fetch time."""
+        if any(isinstance(member, Member) and member._v2 for member in self.members):
+            return "Stale: DFO is due to check this version for newer data"
         fetched = (
             "fetch time unknown"
             if self.fetched_at is None
@@ -1164,6 +1208,11 @@ class Dataset:
             "sentence": self.sentence,
             "citation": self.citation.text,
             "sources": list(self.sources),
+            "attributions": _unique(
+                source.attribution
+                for source in self.citation.sources
+                if source.attribution is not None
+            ),
             "licence": self.licence,
             "ref": ref.to_json() if ref is not None else None,
             "complete": self.complete,
@@ -1190,13 +1239,14 @@ class Dataset:
         metadata = {
             "dfo.format_version": str(version),
             "dfo.sentence": record["sentence"],
-            "dfo.citation": _dumps(record["citation"]),
+            "dfo.citation": _dumps(_closed_citation_object(self.citation)),
             "dfo.sources": _dumps(list(self.sources)),
             "dfo.licence": self.licence,
             "dfo.dataset": _dumps(
                 {
                     "member_citations": [
-                        member["citation"] for member in record["members"]
+                        _closed_citation_object(member.citation)
+                        for member in self.members
                     ],
                     "warnings": record["warnings"],
                     "departures": [asdict(item) for item in self.departures],
@@ -1214,6 +1264,13 @@ class Dataset:
                 }
             ),
         }
+        citations = [self.citation, *(member.citation for member in self.members)]
+        if any(s.publisher or s.attribution for c in citations for s in c.sources):
+            # A key of its own, since the sources of a saved citation are closed.
+            first, *rest = map(_attributions_object, citations)
+            metadata["dfo.attributions"] = _dumps(
+                {"citation": first, "member_citations": rest}
+            )
         if record["ref"] is not None:
             metadata["dfo.ref"] = _dumps(record["ref"])
             metadata["dfo.retention"] = _dumps(
@@ -1227,6 +1284,24 @@ class Dataset:
             # reader ignores a `dfo.*` key it does not name.
             if any(m.parts for m in v2):
                 metadata["dfo.version_parts"] = _dumps([list(m.parts) for m in v2])
+            totals = {
+                entry.spec_id: [
+                    {"id": dcid, "label": entry.labels.get(dcid, dcid)}
+                    for dcid in entry.entities
+                ]
+                for entry in self.party_totals_left_out
+            }
+            facts = [
+                _statements_object(m)
+                | (
+                    {"party_totals_left_out": totals[m.spec.spec_id]}
+                    if m.spec.spec_id in totals
+                    else {}
+                )
+                for m in v2
+            ]
+            if any(facts):
+                metadata["dfo.version_facts"] = _dumps(facts)
         # Keys of their own, as for the party totals below.
         if record["question"] is not None:
             metadata["dfo.question"] = _dumps(record["question"])
@@ -1240,7 +1315,7 @@ class Dataset:
                 }
             )
             metadata["dfo.steps"] = _dumps([_step_object(step) for step in self._steps])
-        if self.party_totals_left_out:
+        if self.party_totals_left_out and not v2:
             # A key of its own, since the 0.1.0 loader refuses any key in
             # `dfo.dataset` it does not know, and reads only the `dfo.*` keys it names.
             metadata["dfo.party_totals_left_out"] = _dumps(
@@ -1265,15 +1340,17 @@ def _party_totals_line(
     caller names it by where the client knows it, as `Party totals left out: 15
     on financingProvider (origin) · data.party_totals_left_out`, or None when
     none were. A derived Dataset's line counts the totals its readings left out."""
-    by_role: dict[str, set[str]] = {}
-    keys: dict[str, str | None] = {}
+    by_role: dict[str | None, set[str]] = {}
+    keys: dict[str | None, str | None] = {}
     for entry in entries:
         by_role.setdefault(entry.role, set()).update(entry.entities)
         keys[entry.role] = entry.role_key
     if not by_role:
         return None
     counts = ", ".join(
-        f"{len(dcids):,} on {role}" + (f" ({key})" if (key := keys[role]) else "")
+        f"{len(dcids):,}"
+        + (f" on {role}" if role else "")
+        + (f" ({key})" if (key := keys[role]) else "")
         for role, dcids in by_role.items()
     )
     label = (
@@ -1502,6 +1579,9 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
                 pinned=pinned,
                 held_until=held_until,
                 retention=served_retention_state(fetched.manifest),
+                cite_as=fetched.manifest.get("cite_as"),
+                inputs=fetched.manifest.get("inputs"),
+                resolved_periods=fetched.manifest.get("resolved_periods"),
                 _v2=True,
                 _moved_from=fetched.moved_from,
             )
@@ -1545,8 +1625,11 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
         requested_operations=(),
         complete=True,
         missing=(),
-        stale=False,
+        stale=any(fetched.stale for fetched in members),
         layout_version="frame",
+        party_totals_left_out=version_totals(
+            (fetched.spec.spec_id, fetched.manifest) for fetched in members
+        ),
         _table=table.replace_schema_metadata(None),
         _member_rows=member_rows,
         _caller=caller,
@@ -1662,6 +1745,51 @@ def _series_order(
                     "format_invalid", f"{pointer}/{column}", str(error)
                 ) from None
     return tuple(order)
+
+
+def version_statements(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What a version's facts, or a saved file's record of them, state of where the
+    version is cited, what it was computed from and which group totals it left out.
+    A member of another shape is left out."""
+    stated: dict[str, Any] = {}
+    if isinstance(link := facts.get("cite_as"), str):
+        stated["cite_as"] = link
+    inputs = facts.get("inputs")
+    if isinstance(inputs, Mapping) and all(
+        isinstance(version, str) for version in inputs.values()
+    ):
+        stated["inputs"] = dict(inputs)
+    if isinstance(periods := facts.get("resolved_periods"), Mapping):
+        stated["resolved_periods"] = dict(periods)
+    served = facts.get("party_totals_left_out")
+    totals = [
+        {"id": entry["id"], "label": entry["label"]}
+        for entry in (served if isinstance(served, list) else ())
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("id"), str)
+        and isinstance(entry.get("label"), str)
+    ]
+    if totals:
+        stated["party_totals_left_out"] = totals
+    return stated
+
+
+def version_totals(
+    versions: Iterable[tuple[str, Mapping[str, Any]]],
+) -> tuple[PartyTotalsLeftOut, ...]:
+    """The group totals `/v2` versions left out, one entry for each that left any,
+    from its dataset id and what `version_statements` reads of it."""
+    return tuple(
+        PartyTotalsLeftOut(
+            spec_id=dataset,
+            role=None,
+            entities=tuple(total["id"] for total in totals),
+            every_provenance=True,
+            labels={total["id"]: total["label"] for total in totals},
+        )
+        for dataset, stated in versions
+        if (totals := stated.get("party_totals_left_out"))
+    )
 
 
 def _party_totals_object(entry: PartyTotalsLeftOut) -> dict[str, Any]:
@@ -1861,23 +1989,28 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     )
     version_files = _load_version_files(values.get("dfo.version_files"), ref_members)
     version_parts = _load_version_parts(values.get("dfo.version_parts"), ref_members)
+    version_facts = _load_version_facts(values.get("dfo.version_facts"), ref_members)
+    citation, member_citations = _load_attributions(
+        values.get("dfo.attributions"),
+        _load_citation(
+            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
+            "/dfo.citation",
+        ),
+        [
+            _load_citation(stored, f"/dfo.dataset/member_citations/{index}")
+            for index, stored in enumerate(citations)
+        ],
+    )
     members = tuple(
-        _saved_member(
-            stored,
-            _load_citation(citation, f"/dfo.dataset/member_citations/{index}"),
-            retention,
-            version_file,
-            parts,
-        )
-        for index, (stored, citation, retention, version_file, parts) in enumerate(
-            zip(
-                ref_members,
-                citations,
-                retentions,
-                version_files,
-                version_parts,
-                strict=True,
-            )
+        _saved_member(stored, cited, retention, version_file, parts, facts=facts)
+        for stored, cited, retention, version_file, parts, facts in zip(
+            ref_members,
+            member_citations,
+            retentions,
+            version_files,
+            version_parts,
+            version_facts,
+            strict=True,
         )
     )
     check_retention(pinned, held_until, members, "/dfo.dataset")
@@ -1910,15 +2043,15 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     party_totals = (
         _load_party_totals(text, ref_members)
         if (text := values.get("dfo.party_totals_left_out")) is not None
-        else ()
+        else version_totals(
+            (member_version(member)[0], facts)
+            for member, facts in zip(ref_members, version_facts, strict=True)
+        )
     )
     return Dataset(
         sentence=_saved_value(values, "dfo.sentence"),
         members=members,
-        citation=_load_citation(
-            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
-            "/dfo.citation",
-        ),
+        citation=citation,
         warnings=tuple(
             Notice(
                 **_strings(item, pointer, ("code", "severity", "message"), ("spec_id",))
@@ -2021,6 +2154,32 @@ def _load_version_parts(
     ]
 
 
+def _load_version_facts(
+    text: str | None, members: Sequence[AnyRefMember]
+) -> list[Mapping[str, Any]]:
+    """A saved file's `dfo.version_facts`, what each version member's facts state
+    (`version_statements`), empty for every other member and where the file has none."""
+    if text is None:
+        return [{}] * len(members)
+    pointer = "/dfo.version_facts"
+    entries = _array(decode_value(text, pointer), pointer)
+    count = sum(isinstance(member, VersionRefMember) for member in members)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid",
+            pointer,
+            f"holds {len(entries)} entries for the {count} /v2 versions dfo.ref names",
+        )
+    facts = iter(
+        version_statements(object_at(entry, f"{pointer}/{index}"))
+        for index, entry in enumerate(entries)
+    )
+    return [
+        next(facts) if isinstance(member, VersionRefMember) else {}
+        for member in members
+    ]
+
+
 def _load_saved_retention(
     text: str | None, members: int, *, pinned: bool, held_until: date | None
 ) -> list[_Retention]:
@@ -2074,10 +2233,12 @@ def _saved_member(
     retention: _Retention = (None, None),
     version_file: tuple[str, str] | None = None,
     parts: tuple[str, ...] = (),
+    *,
+    facts: Mapping[str, Any] = MappingProxyType({}),
 ) -> Member | DerivedMember:
     """A saved ref's member as the dataset holds it, with its citation and
     retention, and for a version member the digest and sentence in
-    `version_file` and the answer `parts` it answers."""
+    `version_file`, the answer `parts` it answers and what its `facts` state."""
     pinned, held_until = retention
     if isinstance(stored, VersionRefMember):
         if version_file is None:
@@ -2085,6 +2246,7 @@ def _saved_member(
                 "format_invalid", "/dfo.version_files", "missing for a /v2 version"
             )
         digest, sentence = version_file
+        stated = version_statements(facts)
         return Member(
             parts=parts,
             spec=Spec(stored.dataset, {}, sentence or None),
@@ -2095,6 +2257,9 @@ def _saved_member(
             rendering=V2_RENDERING,
             pinned=pinned,
             held_until=held_until,
+            cite_as=stated.get("cite_as"),
+            inputs=stated.get("inputs"),
+            resolved_periods=stated.get("resolved_periods"),
             _v2=True,
         )
     if isinstance(stored, RefMember):
@@ -2457,18 +2622,51 @@ def served_retention(manifest: Mapping[str, Any]) -> _Retention:
 
 
 def _merge_citations(citations: Iterable[Citation]) -> Citation:
-    """One citation of every source, each once by its `ref`. A `/v2` version's
-    sources have no `ref`, and are one source where every field agrees."""
-    texts: list[str] = []
-    sources: dict[str | CitationSource, CitationSource] = {}
-    for citation in citations:
-        texts.append(citation.text)
-        for source in citation.sources:
-            sources.setdefault(source.ref or source, source)
-    return Citation(
-        text="; ".join(_unique(text for text in texts if text)),
-        sources=tuple(sources.values()),
+    """One citation of every source and every text. Two sources are one when they
+    share a `ref`, or a label where either has no `ref`, and no other member both
+    state differs. The one kept has every member either states."""
+    cited = list(citations)
+    sources: list[CitationSource] = []
+    for source in (source for citation in cited for source in citation.sources):
+        for index, held in enumerate(sources):
+            if _is_one_source(held, source):
+                sources[index] = _filled_source(held, source)
+                break
+        else:
+            sources.append(source)
+    # A version built before `cite_text` was recorded is cited by its sources' labels.
+    texts = (
+        citation.text or "; ".join(_labels(citation.sources)) for citation in cited
     )
+    stated = any(citation.text for citation in cited)
+    return Citation(
+        text="; ".join(_unique(text for text in texts if text)) if stated else "",
+        sources=tuple(sources),
+    )
+
+
+_SOURCE_KEYS = ("ref", "licence", "licence_url", "url", "publisher", "attribution")
+
+
+def _is_one_source(held: CitationSource, source: CitationSource) -> bool:
+    if not (held.ref and source.ref) and held.label != source.label:
+        return False
+    pairs = ((getattr(held, key), getattr(source, key)) for key in _SOURCE_KEYS)
+    return all(not a or not b or a == b for a, b in pairs)
+
+
+def _filled_source(held: CitationSource, source: CitationSource) -> CitationSource:
+    missing = {
+        key: getattr(source, key)
+        for key in ("label", *_SOURCE_KEYS)
+        if not getattr(held, key)
+    }
+    return replace(held, **missing)
+
+
+def _labels(sources: Iterable[CitationSource]) -> list[str]:
+    """The sources' labels, each once."""
+    return _unique(source.label for source in sources if source.label)
 
 
 def _unique[T](items: Iterable[T]) -> list[T]:
@@ -2491,11 +2689,95 @@ def _dumps(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+# The members of a source that a saved citation, whose sources are closed, leaves to
+# `dfo.attributions`.
+_ATTRIBUTION_KEYS = ("publisher", "attribution")
+
+
 def _citation_object(citation: Citation) -> dict[str, Any]:
+    """A citation as the provenance record holds it, each source with its
+    publisher and attribution where it has them."""
+    closed = _closed_citation_object(citation)
+    return closed | {
+        "sources": [
+            source | stated
+            for source, stated in zip(
+                closed["sources"], _attributions_object(citation), strict=True
+            )
+        ]
+    }
+
+
+def _closed_citation_object(citation: Citation) -> dict[str, Any]:
+    """A citation as a saved file holds it, in the keys every reader accepts."""
     return {
         "text": citation.text,
-        "sources": [asdict(source) for source in citation.sources],
+        "sources": [
+            {
+                key: value
+                for key, value in asdict(source).items()
+                if key not in _ATTRIBUTION_KEYS
+            }
+            for source in citation.sources
+        ],
     }
+
+
+def _attributions_object(citation: Citation) -> list[dict[str, str]]:
+    """The publisher and attribution each source of a citation has, in its order."""
+    return [
+        {
+            key: value
+            for key in _ATTRIBUTION_KEYS
+            if (value := getattr(source, key)) is not None
+        }
+        for source in citation.sources
+    ]
+
+
+def _load_attributions(
+    text: str | None, citation: Citation, members: Sequence[Citation]
+) -> tuple[Citation, list[Citation]]:
+    """A saved file's citations, with what its `dfo.attributions` states of their
+    sources. They are unchanged where the file has none."""
+    if text is None:
+        return citation, list(members)
+    at = "/dfo.attributions"
+    obj = object_at(decode_value(text, at), at)
+    _require(obj, at, ("citation", "member_citations"))
+    entries = _entries(obj["member_citations"], f"{at}/member_citations", len(members))
+    return _attributed(citation, obj["citation"], f"{at}/citation"), [
+        _attributed(member, entry, f"{at}/member_citations/{index}")
+        for index, (member, entry) in enumerate(zip(members, entries, strict=True))
+    ]
+
+
+def _attributed(citation: Citation, value: object, pointer: str) -> Citation:
+    entries = _entries(value, pointer, len(citation.sources))
+    return replace(
+        citation,
+        sources=tuple(
+            replace(
+                source,
+                **_strings(
+                    entry, f"{pointer}/{index}", (), _ATTRIBUTION_KEYS, closed=False
+                ),
+            )
+            for index, (source, entry) in enumerate(
+                zip(citation.sources, entries, strict=True)
+            )
+        ),
+    )
+
+
+def _entries(value: object, pointer: str, count: int) -> Sequence[Any]:
+    """A stored array of `count` entries."""
+    entries = _array(value, pointer)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid", pointer, f"holds {len(entries)} entries for {count}"
+        )
+    return entries
 
 
 def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citation:
@@ -2515,7 +2797,12 @@ def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citat
                     source,
                     f"{pointer}/sources/{index}",
                     ("ref", "label"),
-                    ("licence", "licence_url", "url"),
+                    (
+                        "licence",
+                        "licence_url",
+                        "url",
+                        *(() if closed else _ATTRIBUTION_KEYS),
+                    ),
                     closed=closed,
                 )
             )

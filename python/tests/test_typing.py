@@ -130,11 +130,13 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch("spec_1", window="latest", currency="EUR", party_totals=False)
         client.fetch("spec_1", entities={"place": None}, layout="frame")
         dfo.fetch(ref, latest=True, timeout=30)
+        dfo.fetch(ref, latest="stored", on_progress=print)
+        dfo.fetch(spec, latest="stored", on_progress=print)
         dfo.fetch(share, slot=1, as_of="2026-10-28")
         dfo.fetch(SHARE_URL, slot=1)
         dfo.fetch(either, strict=True)
         recipe = dfo.analysis.rank(ref, period=(2018, dfo.latest_year())).growth()
-        dfo.fetch(recipe, strict=True, timeout=30)
+        dfo.fetch(recipe, latest="stored", strict=True, timeout=30)
         client.fetch(dfo.analysis.share_of(recipe, by=["provider"]))
         dfo.fetch(spec, entities={"recipient": dfo.lookup.resolve("Kenya")})
         dfo.file_url(ref.members[0])
@@ -150,7 +152,7 @@ FETCH_TARGETS = textwrap.dedent(
         dfo.fetch(ref, window="latest")  # error
         dfo.fetch(ref, entities={"recipient": ["country/NGA"]})  # error
         dfo.fetch(ref, layout="frame")  # error
-        dfo.fetch(ref, latest="stored")  # error
+        dfo.fetch(ref, latest="newest")  # error
         dfo.fetch(share, latest=True)  # error
         dfo.fetch(dfo.analysis.rank(spec), latest=True)  # error
         dfo.fetch(dfo.analysis.rank(spec), window="latest")  # error

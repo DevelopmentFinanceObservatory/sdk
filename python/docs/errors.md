@@ -129,7 +129,7 @@ asyncio.run(main())
 
 ## Retrying
 
-The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent daily allowance (`allowance_exhausted`) raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
+The client retries a failure that can clear before it raises: a dropped connection, a 408, 429, 500, 502, 503, or 504, and any refusal whose body says it is retryable. A spent allowance (`allowance_exhausted`), of the day or of model spend in the hour, raises at once. The client makes `max_retries` further attempts, 2 by default, and waits for the response's `Retry-After`, else 0.5 seconds doubling to 8. A `Retry-After` past 60 seconds, or one that would pass the call's deadline, raises at once with `retry_after` set. To retry more on every call, build the client with more attempts:
 
 ```python
 import dfo
@@ -198,10 +198,10 @@ print(dfo.lookup.error_code("rate_coverage_gap"))
 | `AuthenticationError`     | A key is missing, unknown, revoked, expired, or malformed, or the credentials file is bad | Run `dfo auth login`, or fix the file the message names                  |
 | `PermissionDeniedError`   | The key lacks a scope the call needs, or did not make the card or share                   | Ask for the scope, or use the key that made it                           |
 | `RateLimitError`          | Over the rate limit after the client's retries                                            | Wait `retry_after` seconds                                               |
-| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent (`allowance_exhausted`)            | Wait `retry_after` seconds, until the allowance resets                   |
+| `QuotaExceededError`      | The day's allowance of pins, cards, or shares is spent, or the hour's or day's model spend for new questions (`allowance_exhausted`) | Wait `retry_after` seconds, until the allowance resets                   |
 | `ServerError`             | The server failed after the client's retries, or a download failed its check              | Report the trace id                                                      |
 | `ContractError`           | A response lacks a member the client acts on, or has a form it does not know              | Upgrade `development-finance`, and report it if the newest release fails |
-| `NetworkError`            | The connection failed, or `DFO_OFFLINE=1` blocks a call that needs the server             | Retry later, or load a saved file with `dfo.load`                        |
+| `NetworkError`            | The connection failed, or `DFO_OFFLINE=1` blocks a call that needs the server             | Retry later, fetch the ref of data fetched before, or load a saved file with `dfo.load` |
 | `DfoTimeoutError`         | The call's `timeout` passed                                                               | Call again to join the build, or raise `timeout`                         |
 
 `NetworkError` is also a `ConnectionError`, and `DfoTimeoutError` a `TimeoutError`, so code that catches those keeps working.
@@ -298,7 +298,7 @@ A server refusal carries a code from the platform's registry, and the client rai
 
 ### Client codes
 
-The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved`, `version_not_pinned` or `version_unavailable`.
+The client raises these codes itself, for a fault it finds before a request or in a response. Every DFO client shares the same codes. No call of this release raises `match_unresolved`.
 
 | Code                          | Class                     | Retryable | Raised when                                                                                                                                                                                                         |
 | ----------------------------- | ------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -327,18 +327,17 @@ The client raises these codes itself, for a fault it finds before a request or i
 | `no_descriptor`               | `BundleError`             | no        | A bundle holds data with no datapackage.json                                                                                                                                                                        |
 | `not_a_bundle`                | `BundleError`             | no        | A path holds neither a saved dataset nor part of a bundle, or a Parquet file or ZIP too damaged to read                                                                                                             |
 | `node_not_held`               | `NotFoundError`           | no        | `lookup.stat_vars` is given a `source` or `dataset` the StatVar table does not hold                                                                                                                                 |
-| `offline`                     | `NetworkError`            | no        | `DFO_OFFLINE=1` is set, and the call needs the server                                                                                                                                                               |
+| `offline`                     | `NetworkError`            | no        | `DFO_OFFLINE=1` is set, and the call needs the server or a version the cache does not hold                                                                                                                                                               |
 | `profile_not_found`           | `AuthenticationError`     | no        | `DFO_PROFILE` names a profile the credentials file lacks                                                                                                                                                            |
 | `profile_without_key`         | `AuthenticationError`     | no        | The chosen profile in the credentials file has no key                                                                                                                                                               |
 | `proxy_invalid`               | `InvalidRequestError`     | no        | A proxy URL read from the environment has a scheme other than http, https, socks5 or socks5h                                                                                                                        |
-| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from a bundle folder, which names no version, is asked for its ref                                                                                                                                   |
+| `ref_unavailable`             | `InvalidRequestError`     | no        | A dataset read from the folder of an `/api/v1` bundle, which names no version, is asked for its ref                                                                                                                                   |
 | `refusal_without_code`        | by status                 | by status | A refusal whose body has no problem document, or a problem document without a code                                                                                                                                  |
 | `repeated_spec_id`            | `FormatError`             | no        | A stored DatasetRef holds one spec_id in two members                                                                                                                                                                |
 | `resource_limit`              | `BundleError`             | no        | A bundle passes a bound its reader sets on its descriptor, entries, resources, bytes or workbooks                                                                                                                   |
 | `response_too_large`          | `ServerError`             | no        | A decoded response body passes its size cap                                                                                                                                                                         |
 | `share_not_replaceable`       | `InvalidRequestError`     | no        | The page `replace` names is not live; the client finds this before it writes                                                                                                                                        |
 | `unexpected_response`         | `ContractError`           | no        | A response the call does not act on, such as a redirect it does not follow, a body that is not JSON, or a status the route does not answer                                                                          |
-| `version_not_pinned`          | `VersionNotPinnedError`   | no        | A file URL is asked for a stored version that is not pinned                                                                                                                                                         |
 | `version_unavailable`         | `VersionUnavailableError` | no        | A stored version can no longer be fetched, and no refusal names why                                                                                                                                                 |
 
 ### Errors about your files

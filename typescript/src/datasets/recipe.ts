@@ -17,7 +17,7 @@
 
 import { Dataset } from "./dataset.ts";
 import { v2Role } from "./edits.ts";
-import { checkedSpec, dcidsOf, invalid, mapOf, versionsOf } from "./fetch.ts";
+import { checkedSpec, dcidsOf, invalid, mapOf } from "./fetch.ts";
 import type { Dcid } from "./fetch.ts";
 import { shareIdIn } from "./publication.ts";
 import { capped } from "../core/errors.ts";
@@ -25,13 +25,12 @@ import { canonicalJson, isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { LatestYear, periodObject } from "../core/periods.ts";
 import type { Year } from "../core/periods.ts";
-import { DatasetRef, OPS_ID, SPEC_ID } from "../core/ref.ts";
-import type { Spec } from "../core/ref.ts";
+import { DatasetRef, isVersionMember, memberVersion, OPS_ID, SPEC_ID } from "../core/ref.ts";
+import type { Spec, VersionRefMember } from "../core/ref.ts";
 import { inline, quoted } from "../core/text.ts";
 
-/** What a calculation reads: a dataset id, a spec or a `Dataset` of one member, each read at its
- *  latest version; a `DatasetRef` of one member, read at the exact version it names; or another
- *  recipe. */
+/** What a calculation reads: a dataset id or a spec, read at its latest version; a `Dataset` or a
+ *  `DatasetRef` of one member, read at the exact version it holds; or another recipe. */
 export type RecipeInput = `spec_${string}` | `ops_${string}` | Spec | Dataset | DatasetRef | Recipe;
 
 /** A column, such as `"provider"`, `"recipient"`, `"place"`, `"period"` or `"crsPurpose"`, or
@@ -151,7 +150,12 @@ export type Derive = {
   readonly steps: readonly Readonly<Record<string, unknown>>[];
 };
 
-type InputNode = { readonly kind: "input"; readonly input: DeriveInput };
+type InputNode = {
+  readonly kind: "input";
+  readonly input: DeriveInput;
+  /** Whether an earlier client saved the version, whose ids a calculation does not take. */
+  readonly saved?: boolean;
+};
 
 type StepNode = {
   readonly kind: "step";
@@ -429,27 +433,24 @@ export class Recipe {
 /** The reading a chain starts from, for its first step to be added to: a recipe as it is, or an
  *  input. Only `analysis.ts` calls it, and each of its functions adds a step.
  *
- * @throws {InvalidRequestError} `data` is no `RecipeInput`, names several members, or names a
- *   version of an API DFO does not serve (`invalid_argument`). */
+ * @throws {InvalidRequestError} `data` is no `RecipeInput`, or names several members
+ *   (`invalid_argument`). */
 export const startingAt = (data: RecipeInput): Recipe =>
   data instanceof Recipe ? data : makeRecipe(nodeOf(data));
 
 function nodeOf(data: unknown): TreeNode {
   if (data instanceof Recipe) return treeOf(data);
   if (data instanceof Dataset || data instanceof DatasetRef) {
-    const [version, ...others] = versionsOf(data instanceof Dataset ? data.ref : data);
-    if (version === undefined || others.length > 0) {
+    const [member, ...others] = (data instanceof Dataset ? data.ref : data).members;
+    if (member === undefined || others.length > 0) {
       throw invalid(
         `A calculation reads one dataset per input, and this one names ` +
-          `${version === undefined ? "none" : others.length + 1}; pass one member's id, such as ` +
+          `${member === undefined ? "none" : others.length + 1}; pass one member's id, such as ` +
           "data.ref.members[0].dataset.",
       );
     }
-    const { dataset } = version;
-    return {
-      kind: "input",
-      input: data instanceof Dataset ? dataset : { dataset, version: version.version },
-    };
+    const [dataset, version] = memberVersion(member);
+    return { kind: "input", input: { dataset, version }, saved: !isVersionMember(member) };
   }
   const id =
     typeof data === "string"
@@ -462,6 +463,35 @@ function nodeOf(data: unknown): TreeNode {
     "A calculation reads a dataset id, a spec, a Dataset, a DatasetRef or a Recipe, not " +
       `${shareIdIn(data) === null ? capped(described(data)) : "a share; fetch the share first"}.`,
   );
+}
+
+/**
+ * `recipe` with each version an earlier client saved read at the one `keptFor` gives for it, since a
+ * calculation takes only the ids `/v2` gives.
+ */
+export async function withKeptVersions(
+  recipe: Recipe,
+  keptFor: (saved: VersionRefMember) => Promise<VersionRefMember>,
+): Promise<Recipe> {
+  const kept = new Map<string, InputNode>();
+  for (const { input, saved } of named(treeOf(recipe)).inputs.values()) {
+    if (saved !== true || typeof input === "string") continue;
+    const { dataset, version } = await keptFor(input);
+    kept.set(canonicalJson(input), { kind: "input", input: { dataset, version } });
+  }
+  if (kept.size === 0) return recipe;
+  const swapped = new Map<TreeNode, TreeNode>();
+  const swap = (node: TreeNode): TreeNode => {
+    const done = swapped.get(node);
+    if (done !== undefined) return done;
+    const next =
+      node.kind === "input"
+        ? (kept.get(canonicalJson(node.input)) ?? node)
+        : { ...node, data: swap(node.data), other: node.other && swap(node.other) };
+    swapped.set(node, next);
+    return next;
+  };
+  return makeRecipe(swap(treeOf(recipe)));
 }
 
 /** What an input that is none of these is, for a refusal. */

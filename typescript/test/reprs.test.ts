@@ -107,6 +107,12 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
     "Germny -> not held",
     true,
   ],
+  [
+    "match-not-held-with-near-matches",
+    () => new Match({ name: "Kenyaa", status: "not_held", near_matches: [KENYA] }),
+    "Kenyaa -> not held; nearest: Kenya  country/KEN",
+    true,
+  ],
   ["node-member", () => HEALTH, "Basic health care  purpose/12220  code 12220", true],
   [
     "members",

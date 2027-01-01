@@ -31,7 +31,7 @@ from typing import IO, TYPE_CHECKING, Any, Literal, override
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
-from dfo._core.refs import Member
+from dfo._core.refs import OPS_ID, Member
 from dfo._core.types import (
     CONTENT_VERSION,
     DIGEST,
@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 DESCRIPTOR = "datapackage.json"
+_DEFINITION = "definition.json"
 
 type BundleErrorReason = Literal[
     "not_a_bundle",
@@ -336,7 +337,7 @@ def _open_descriptor(
     budget = _ByteBudget(limits)
     package = _read_descriptor(open_file, where, budget)
     files = _files(_resources(package, where, limits), where, escapes)
-    spec = _bundle_spec(package)
+    version = _bundle_version(package, open_file, budget)
     data = next(
         (
             (index, resource)
@@ -357,7 +358,9 @@ def _open_descriptor(
     content = _checked(open_file, data_resource, where, budget, keep=True)
     assert content is not None
     table = _read_table(content, data_resource, f"/resources/{data_index}", limits)
-    return _bundle_dataset(package, data_resource, table, spec=spec, digest=digest)
+    return _bundle_dataset(
+        package, data_resource, table, version=version, digest=digest
+    )
 
 
 def _files(
@@ -801,8 +804,23 @@ def _cells(values: list[Any], kind: pa.DataType) -> list[Any]:
     return values
 
 
-def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
-    """The spec and content version a website bundle's `dfo` member names.
+@dataclass(frozen=True, slots=True)
+class _BundleVersion:
+    """The version a bundle's `dfo` member names. `v2` marks one from `/v2`, whose
+    ids alone name it."""
+
+    spec: Spec
+    content_version: str
+    v2: bool
+    cite_as: str | None = None
+
+
+def _bundle_version(
+    package: Mapping[str, Any],
+    open_file: Callable[[str], IO[bytes] | None],
+    budget: _ByteBudget,
+) -> _BundleVersion | None:
+    """The version a website bundle's `dfo` member names.
 
     Raises:
         FormatError: `dfo` is not an object, or its `spec` or `content_version`
@@ -813,7 +831,12 @@ def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
     dfo = object_at(package["dfo"], "/dfo")
     if "spec" not in dfo:
         return None
-    spec = _named_spec(dfo["spec"])
+    named = object_at(dfo["spec"], "/dfo/spec")
+    v2 = "identity" not in named
+    if v2:
+        spec = _version_spec(named, open_file, budget)
+    else:
+        spec = load_definition(named, "/dfo/spec")
     content_version = dfo.get("content_version")
     if not isinstance(content_version, str) or not matches(
         CONTENT_VERSION, content_version
@@ -821,19 +844,32 @@ def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
         raise FormatError(
             "format_invalid", "/dfo/content_version", "not a content version"
         )
-    return spec, content_version
+    links = dfo.get("links")
+    return _BundleVersion(
+        spec,
+        content_version,
+        v2,
+        _text(links.get("version")) if v2 and isinstance(links, Mapping) else None,
+    )
 
 
-def _named_spec(value: object) -> Spec:
-    """The spec of a bundle, which a `/v2` bundle names by its id alone and a version 1
-    bundle states with its definition."""
-    stated = object_at(value, "/dfo/spec")
-    if "identity" in stated or "schema_version" in stated:
-        return load_definition(stated, "/dfo/spec")
-    spec_id = stated.get("spec_id")
-    if not isinstance(spec_id, str) or not matches(SPEC_ID, spec_id):
-        raise FormatError("format_invalid", "/dfo/spec/spec_id", "not a spec id")
-    return Spec(spec_id, {})
+def _version_spec(
+    named: Mapping[str, Any],
+    open_file: Callable[[str], IO[bytes] | None],
+    budget: _ByteBudget,
+) -> Spec:
+    """The spec of a bundle from `/v2`, whose definition is a file of its own."""
+    spec_id = named.get("spec_id")
+    if not isinstance(spec_id, str) or not (
+        SPEC_ID.fullmatch(spec_id) or OPS_ID.fullmatch(spec_id)
+    ):
+        raise FormatError("format_invalid", "/dfo/spec/spec_id", "not a dataset id")
+    file = open_file(_DEFINITION)
+    if file is None:
+        return Spec(spec_id, {})
+    with file:
+        identity = _decoded(file, _DEFINITION, budget)
+    return Spec(spec_id, {"spec_id": spec_id, "identity": identity})
 
 
 def _bundle_dataset(
@@ -841,24 +877,26 @@ def _bundle_dataset(
     data: Mapping[str, Any],
     table: pa.Table,
     *,
-    spec: tuple[Spec, str] | None,
+    version: _BundleVersion | None,
     digest: str | None,
 ) -> Dataset:
     title = str(package.get("title") or data.get("title") or package.get("name"))
     citation = Citation(text=title, sources=_bundle_sources(package))
     members: tuple[Member, ...] = ()
-    if digest is not None and spec is not None:
-        definition, content_version = spec
+    if version is not None and version.v2:
+        digest = str(data["hash"])
+    if digest is not None and version is not None:
         members = (
             Member(
                 parts=(),
-                spec=definition,
-                content_version=content_version,
+                spec=version.spec,
+                content_version=version.content_version,
                 sentence=title,
                 citation=citation,
                 digest=digest,
                 rendering=Rendering(str(data.get("format", "csv")), True),
-                _v2=not definition.definition,
+                cite_as=version.cite_as,
+                _v2=version.v2,
             ),
         )
     return Dataset(

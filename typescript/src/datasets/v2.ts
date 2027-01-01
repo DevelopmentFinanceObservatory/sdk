@@ -66,16 +66,28 @@ import {
   withHint,
 } from "../core/errors.ts";
 import { isRecord, list, text } from "../core/json.ts";
-import { CONTENT_VERSION, FormatError, OPS_ID, FRAME_RENDERING, SPEC_ID } from "../core/ref.ts";
+import {
+  CONTENT_VERSION,
+  DERIVED_VERSION,
+  FormatError,
+  OPS_ID,
+  FRAME_RENDERING,
+  SPEC_ID,
+} from "../core/ref.ts";
 import type { Rendering, VersionRefMember } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { RawResponse, Transport } from "../http/transport.ts";
 import type { Gap } from "../search/answer.ts";
 import { Dataset, type AnswerStatements, type FetchedMember } from "./dataset.ts";
 import { DIGEST_MISMATCH, digestOf, DOWNLOAD_STALL_MS, noteWarnings } from "./fetch.ts";
+import type { BuildProgress } from "./fetch.ts";
+import { versionStatements } from "./version-statements.ts";
 
 /** The longest `Prefer: wait` the contract takes, in seconds. */
 export const WAIT_MAX_S = 60;
+/** The longest a request waits on a build whose progress the caller follows, since a held request
+ *  reports nothing until it answers. */
+const PROGRESS_WAIT_S = 5;
 /** The most datasets a stored-versions check reads at once. */
 const CHECKS_AT_ONCE = 8;
 /** The most 308 moves one request follows. */
@@ -145,13 +157,18 @@ export function v2Error(error: DfoError): DfoError {
 /** A response and the URL it came from, after every move the request followed. */
 export type Sent = { response: RawResponse; url: URL };
 
-export type V2Call = { deadline: number; signal?: AbortSignal | undefined };
+export type V2Call = {
+  deadline: number;
+  signal?: AbortSignal | undefined;
+  onProgress?: ((progress: BuildProgress) => unknown) | undefined;
+};
 
-/** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or the whole seconds left before
- *  the deadline when fewer. */
-function waitSeconds(transport: Transport, deadline: number): number {
-  if (deadline === Infinity) return WAIT_MAX_S;
-  return Math.max(0, Math.min(WAIT_MAX_S, Math.floor((deadline - transport.now()) / 1000)));
+/** The `Prefer: wait` seconds a request sends: `WAIT_MAX_S`, or `PROGRESS_WAIT_S` when the call
+ *  follows the progress, or the whole seconds left before the deadline when fewer. */
+function waitSeconds(transport: Transport, { deadline, onProgress }: V2Call): number {
+  const longest = onProgress === undefined ? WAIT_MAX_S : PROGRESS_WAIT_S;
+  if (deadline === Infinity) return longest;
+  return Math.max(0, Math.min(longest, Math.floor((deadline - transport.now()) / 1000)));
 }
 
 /** A redirect's `Location`, resolved against the request's URL. */
@@ -180,13 +197,20 @@ export async function send(
     wait = false,
     attemptTimeout,
     keepOpaque = false,
-  }: { json?: unknown; wait?: boolean; attemptTimeout?: number; keepOpaque?: boolean } = {},
+    maxRetries = transport.maxRetries,
+  }: {
+    json?: unknown;
+    wait?: boolean;
+    attemptTimeout?: number;
+    keepOpaque?: boolean;
+    maxRetries?: number;
+  } = {},
 ): Promise<Sent> {
   let attempt = 0;
   let moves = 0;
   let follow = false;
   for (;;) {
-    const seconds = wait ? waitSeconds(transport, call.deadline) : undefined;
+    const seconds = wait ? waitSeconds(transport, call) : undefined;
     let response: RawResponse;
     try {
       response = await transport.requestRaw({
@@ -210,7 +234,7 @@ export async function send(
       if (!(failure instanceof DfoError)) throw failure;
       const error = v2Error(failure);
       const pause =
-        error.retryable && attempt < transport.maxRetries
+        error.retryable && attempt < maxRetries
           ? transport.refusalWait(error, attempt, call.deadline)
           : undefined;
       if (pause === undefined) throw error;
@@ -350,6 +374,18 @@ function jobProblem(transport: Transport, job: Record<string, unknown>, sent: Se
   );
 }
 
+/** The progress a job reports, or null when it reports none. */
+function progressOf(job: Record<string, unknown>): BuildProgress | null {
+  const { rows_written: written, rows_estimated: estimated } = objectAt(job["progress"]);
+  const dataset = datasetIdOf(job);
+  if (typeof dataset !== "string" || typeof written !== "number") return null;
+  return {
+    dataset,
+    rowsWritten: written,
+    rowsEstimated: typeof estimated === "number" ? estimated : null,
+  };
+}
+
 /** Reads a job until it ends, and returns the href of the version it built. */
 async function finishedJob(
   transport: Transport,
@@ -359,6 +395,8 @@ async function finishedJob(
 ): Promise<string> {
   for (let reads = 0; ; reads += 1) {
     const status = job["status"];
+    const progress = progressOf(job);
+    if (progress !== null) await call.onProgress?.(progress);
     if (status === "succeeded") {
       const href = objectAt(job["result"])["href"];
       if (typeof href !== "string") {
@@ -411,14 +449,36 @@ async function finishedJob(
   }
 }
 
-/** Downloads a file through its rows URL, which answers 302 to a signed URL. In a browser, which
- *  hides the 302's `Location`, the rows URL is asked again and the browser follows the redirect. */
+/** Downloads a file through its rows URL. A failure of the request for the signed URL or of the
+ *  download that can clear is tried again through a new signed URL. Both share the `maxRetries` of
+ *  one call. */
 async function rows(
   transport: Transport,
   url: URL,
   call: V2Call,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const sent = await send(transport, "GET", url, call, { keepOpaque: true });
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await signedFile(transport, url, call);
+    } catch (error) {
+      const pause =
+        error instanceof DfoError && error.retryable && attempt < transport.maxRetries
+          ? transport.refusalWait(error, attempt, call.deadline)
+          : undefined;
+      if (pause === undefined) throw error;
+      await transport.sleep(pause, call.signal);
+    }
+  }
+}
+
+/** Downloads the signed URL a rows URL's 302 names, once. In a browser, which hides the 302's
+ *  `Location`, it asks the rows URL again and the browser follows the redirect. */
+async function signedFile(
+  transport: Transport,
+  url: URL,
+  call: V2Call,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const sent = await send(transport, "GET", url, call, { keepOpaque: true, maxRetries: 0 });
   const download = {
     deadline: call.deadline,
     signal: call.signal,
@@ -432,20 +492,26 @@ async function rows(
   return transport.fetchSigned(new URL(locationOf(sent, "GET")), download);
 }
 
-/** The manifest `Dataset.create` reads, from a version's facts:
- *  `citation`, `warnings`, `retention` and `coverage.rows`. */
-export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const sources = list(facts["citation"]).map((entry) => {
-    const cited = objectAt(entry);
-    const licence = text(cited["licence"]);
-    const url = text(cited["url"]);
+/** The `citation` of a manifest, from a version's facts. */
+export const citationManifest = (facts: Readonly<Record<string, unknown>>) => ({
+  text: text(facts["cite_text"]) ?? "",
+  sources: list(facts["citation"]).map((entry) => {
+    const { source, ref, licence, licence_url, url, publisher, attribution } = objectAt(entry);
     return {
-      ref: "",
-      label: text(cited["source"]) ?? "",
-      ...(licence === null ? {} : { licence }),
-      ...(url === null ? {} : { url }),
+      ref: text(ref) ?? "",
+      label: text(source) ?? "",
+      licence,
+      licence_url,
+      url,
+      publisher,
+      attribution,
     };
-  });
+  }),
+});
+
+/** The manifest `Dataset.create` reads, from a version's facts: `citation`, `warnings`,
+ *  `retention`, `coverage.rows` and what `versionStatements` reads. */
+export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const warnings = list(facts["warnings"]).map((entry) => {
     const warning = objectAt(entry);
     const about = text(objectAt(warning["dataset"])["id"]);
@@ -459,9 +525,10 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
   });
   const retention = facts["retention"];
   return {
-    citation: { text: "", sources },
+    citation: citationManifest(facts),
     warnings,
     coverage: { rows: objectAt(facts["coverage"])["rows"] },
+    ...versionStatements(facts),
     // `permanent` pins the version, and `expires_at` is present exactly when it is `temporary`.
     // Any other value, `kept` included, is neither pinned nor timed.
     ...(typeof retention === "string"
@@ -484,8 +551,9 @@ export function factsManifest(facts: Readonly<Record<string, unknown>>): Record<
  * `dcid:` prefix.
  *
  * The member's spec is the facts' `dataset` with an empty definition, since the facts carry
- * none, and its sentence the facts' `sentence`. Each `citation` entry becomes a source labelled
- * by its `source`, with its `licence` and `url`, and the citation text is empty. Each warning
+ * none, and its sentence the facts' `sentence`. `cite_text` is the citation text, and each
+ * `citation` entry a source labelled by its `source`, with its other members. A version built
+ * before they were recorded has an empty text, and sources with an empty `ref`. Each warning
  * becomes a notice whose message is its `detail`, whose `params` are its own, and whose `spec_id`
  * is the id of the `dataset` it is about, absent when it names none. `retention` becomes `state`, and with `expires_at` the
  * `pinned` flag (true for `permanent` only) and `heldUntil` (the date a `temporary` version
@@ -568,6 +636,10 @@ export function fetchVersion(
 /** The options of `fetchVersion` and `fetchVersions`. */
 export type FetchVersionsOptions = {
   strict?: boolean | undefined;
+  /** Reads the version DFO stores as each dataset's latest, where none is named, and builds one
+   *  only where DFO stores none. */
+  stored?: boolean | undefined;
+  onProgress?: V2Call["onProgress"];
   /** The longest the whole fetch takes, in milliseconds, every version included. */
   timeout?: number | undefined;
   /** The existing call deadline when another read selected these versions. */
@@ -594,6 +666,8 @@ export async function fetchVersions(
   versions: readonly { dataset: string; version?: string | undefined }[],
   {
     strict = false,
+    stored = false,
+    onProgress,
     timeout,
     deadline,
     signal,
@@ -607,13 +681,21 @@ export async function fetchVersions(
     throw clientError("invalid_argument", { detail: "A /v2 fetch names at least one version." });
   }
   for (const { dataset, version } of versions) checkIds(dataset, version);
-  const call: V2Call = { deadline: deadline ?? transport.callDeadline(timeout), signal };
+  const call: V2Call = {
+    deadline: deadline ?? transport.callDeadline(timeout),
+    signal,
+    onProgress,
+  };
   // Members keyed by the version the server served, so requests it moved to one version make one
   // member, which answers each and downloads its file once.
   const members = new Map<string, { member: FetchedMember; requested: RequestedVersion }>();
   let fetchedAt: Date | undefined;
   for (const [index, requested] of versions.entries()) {
-    const read = await versionFacts(transport, requested, call);
+    const latest =
+      stored && requested.version === undefined
+        ? await latestVersion(transport, requested.dataset, call)
+        : null;
+    const read = await versionFacts(transport, latest ?? requested, call);
     const { dataset, version } = read.served;
     const moves = movesOf(requested, read.served);
     const answered = parts?.[index] ?? [];
@@ -637,7 +719,10 @@ export async function fetchVersions(
     }
     const member = await memberOf(transport, read.facts, read.sent, moves, { strict, call });
     fetchedAt ??= new Date();
-    members.set(`${dataset} ${version}`, { member: { ...member, parts: answered }, requested });
+    members.set(`${dataset} ${version}`, {
+      member: { ...member, parts: answered, stale: latest?.stale === true },
+      requested,
+    });
   }
   return Dataset.create(
     [...members.values()].map(({ member }) => member),
@@ -680,14 +765,17 @@ function withMoves(member: FetchedMember, moves: readonly VersionRefMember[]): F
 }
 
 /** Refuses a dataset id that is not a `spec_` or `ops_` id, or a version that is neither
- *  undefined nor a `cv_` id (`invalid_argument`). */
+ *  undefined nor a `cv_` id, or under an `ops_` id an `ocv_` id (`invalid_argument`). */
 export function checkIds(datasetId: unknown, version: unknown): void {
   if (typeof datasetId !== "string" || !(SPEC_ID.test(datasetId) || OPS_ID.test(datasetId))) {
     throw clientError("invalid_argument", {
       detail: `A /v2 fetch takes a spec_ or ops_ id, not ${JSON.stringify(datasetId)}.`,
     });
   }
-  if (version !== undefined && !(typeof version === "string" && CONTENT_VERSION.test(version))) {
+  const named =
+    typeof version === "string" &&
+    (CONTENT_VERSION.test(version) || (OPS_ID.test(datasetId) && DERIVED_VERSION.test(version)));
+  if (version !== undefined && !named) {
     throw clientError("invalid_argument", {
       detail: `A /v2 version is a cv_ id, not ${JSON.stringify(version)}.`,
     });
@@ -734,17 +822,50 @@ function servedFacts(sent: Sent): ServedFacts {
   return { facts, sent, served: servedIdentity(sent, facts) };
 }
 
-/** The facts of a stored version. It builds nothing. */
+/**
+ * The facts of a stored version. It builds nothing.
+ *
+ * @throws {VersionUnavailableError} DFO moved the version's dataset and kept no version for it
+ *   (`version_unavailable`).
+ * @throws {NotFoundError} DFO holds no such version (`version_unknown`).
+ */
 async function storedFacts(
   transport: Transport,
   { dataset, version }: VersionRefMember,
   call: V2Call,
 ): Promise<ServedFacts> {
   const url = new URL(`${transport.baseUrl.href}/datasets/${dataset}/versions/${version}`);
-  const sent = await send(transport, "GET", url, call);
+  const newest = "client.fetch(ref, { latest: true }) reads the newest version.";
+  let sent: Sent;
+  try {
+    sent = await send(transport, "GET", url, call);
+  } catch (error) {
+    throw error instanceof DfoError && error.code === "version_unknown"
+      ? withHint(error, `DFO kept no such version. ${newest}`, { cause: error })
+      : error;
+  }
   if (sent.response.status !== 200) throw unexpected(sent, "GET");
+  const moved = DATASET_PATH.exec(sent.url.pathname);
+  if (moved !== null) {
+    throw clientError("version_unavailable", {
+      detail: `DFO kept no version for ${version}. Its dataset is now ${moved[1]}, and ${newest}`,
+      traceId: traceIdOf(sent.response.headers),
+    });
+  }
   return servedFacts(sent);
 }
+
+/**
+ * The version DFO keeps for one an earlier client saved, which may have other ids. Nothing is
+ * built.
+ *
+ * @throws {DfoError} DFO keeps no such version.
+ */
+export const keptVersion = async (
+  transport: Transport,
+  saved: VersionRefMember,
+  call: V2Call,
+): Promise<VersionRefMember> => (await storedFacts(transport, saved, call)).served;
 
 /** The dataset id a dataset route's path names: `.../datasets/{id}`. */
 const DATASET_PATH = /\/datasets\/([^/]+)$/;
@@ -775,7 +896,8 @@ export async function latestVersions(
   const work = async (): Promise<void> => {
     for (const datasetId of pending) {
       try {
-        versions[datasetId] = await latestVersion(transport, datasetId, call);
+        const latest = await latestVersion(transport, datasetId, call);
+        versions[datasetId] = latest?.version ?? null;
       } catch (error) {
         throw error instanceof DfoError
           ? withHint(error, `The check was reading the latest version of ${datasetId}.`, {
@@ -826,13 +948,15 @@ const datasetViolation = (sent: Sent, fault: string): DfoError =>
     traceId: traceIdOf(sent.response.headers),
   });
 
+/** The version DFO stores as a dataset's latest, under the dataset's own id, and whether DFO marks
+ *  it as due a check for newer data; null for a dataset with no version yet. */
 async function latestVersion(
   transport: Transport,
   datasetId: string,
   call: V2Call,
-): Promise<string | null> {
+): Promise<(VersionRefMember & { readonly stale: boolean }) | null> {
   const sent = await datasetObject(transport, datasetId, call);
-  const latest = objectOf(sent)["latest_version"];
+  const { id: dataset, latest_version: latest } = objectOf(sent);
   if (latest === null) return null;
   const version = objectAt(latest)["id"];
   if (typeof version !== "string" || !CONTENT_VERSION.test(version)) {
@@ -841,7 +965,7 @@ async function latestVersion(
       "a latest_version that is neither null nor a version with a cv_ id",
     );
   }
-  return version;
+  return { dataset: dataset as string, version, stale: objectAt(latest)["stale"] === true };
 }
 
 /**

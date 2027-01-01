@@ -50,6 +50,15 @@ def no_limits_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DFO_MAX_RETRIES", raising=False)
 
 
+@pytest.fixture(autouse=True)
+def a_cache_of_its_own(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep each test's copies of versions out of the user's cache and the other
+    tests'."""
+    monkeypatch.setenv("DFO_CACHE_DIR", str(tmp_path_factory.mktemp("cache")))
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers",

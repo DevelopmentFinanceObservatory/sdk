@@ -54,7 +54,8 @@ from dfo._datasets.build import (
     check_strict,
     unit_request,
 )
-from dfo._datasets.dataset import Dataset
+from dfo._datasets.dataset import DATA_METHODS, Dataset
+from dfo._datasets.progress import ProgressHandler
 from dfo._generated.error_map import GAP_KINDS
 from dfo._search import display as _display
 from dfo._search.answer_json import read_answer_json
@@ -65,10 +66,6 @@ from dfo._sync._http.transport import SessionSource
 if TYPE_CHECKING:
     # The client module reads answers, so the import is for types only.
     from dfo._sync._client.client import Client
-
-_DATA_METHODS = frozenset(
-    {"to_pandas", "to_polars", "to_arrow", "to_rows", "save", "__arrow_c_stream__"}
-)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
@@ -140,7 +137,7 @@ class Answer:
         return _display.answer_html(self, codes=self._codes)
 
     def __getattr__(self, name: str) -> NoReturn:
-        if name in _DATA_METHODS:
+        if name in DATA_METHODS:
             raise AttributeError(
                 "an Answer holds readings, not data; call answer.fetch()", name=name
             )
@@ -339,6 +336,7 @@ class Answer:
         strict: bool = False,
         layout: Literal["frame"] | None = None,
         party_totals: bool | None = None,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset:
         """Fetch the latest version of each of the answer's datasets.
@@ -385,6 +383,8 @@ class Answer:
                 choice: one that names a recipient and says nothing of the
                 provider, or the reverse, can hold the totals, and False then
                 gives a row for each party it said nothing of.
+            on_progress: Called with a `BuildProgress` every few seconds while DFO
+                builds a dataset.
             timeout: The longest the whole build waits, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,
@@ -475,6 +475,7 @@ class Answer:
             [(dataset_id, None) for dataset_id in answered],
             parts=[tuple(words) for words in answered.values()],
             strict=strict,
+            on_progress=on_progress,
             deadline=deadline,
         )
         return replace(

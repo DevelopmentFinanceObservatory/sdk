@@ -41,6 +41,7 @@ export type {
   PartyTotalsLeftOut,
   ProvenanceJson,
 } from "./datasets/dataset.ts";
+export type { VersionPeriods } from "./datasets/version-statements.ts";
 export type {
   StoredTarget,
   StoredVersionsJson,
@@ -73,6 +74,7 @@ export type {
 export { LatestYear } from "./core/periods.ts";
 export type { Year } from "./core/periods.ts";
 export type {
+  BuildProgress,
   CallOptions,
   DatasetIdFetchOptions,
   Dcid,

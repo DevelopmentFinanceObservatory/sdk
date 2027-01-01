@@ -27,7 +27,6 @@ from dfo._core.errors import (
     RateLimitError,
     SearchWarning,
     ServerError,
-    VersionNotPinnedError,
     VersionUnavailableError,
 )
 from dfo._core.types import FormatError
@@ -56,6 +55,5 @@ __all__ = [
     "RateLimitError",
     "SearchWarning",
     "ServerError",
-    "VersionNotPinnedError",
     "VersionUnavailableError",
 ]

@@ -98,6 +98,26 @@ const reads = (version: string): string[] => [
 const refused = { name: "InvalidRequestError", code: "invalid_argument" };
 
 describe("a share fetch", () => {
+  test("stops at the signal while the page is read", async () => {
+    const controller = new AbortController();
+    const reason = new Error("stop");
+    const transport = new Transport({
+      baseUrl: `${ORIGIN}/v2`,
+      apiKey: false,
+      env: envFrom({}),
+      readCredentialsFile: () => null,
+      fetch: (_input, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(init.signal?.reason);
+          });
+          controller.abort(reason);
+        }),
+    });
+    const call = fetchDataset(transport, share, { signal: controller.signal, timeout: 1000 });
+    await assert.rejects(call, (error: unknown) => error === reason);
+  });
+
   for (const [name, target] of [
     ["share", share],
     ["url", SHARE_URL],

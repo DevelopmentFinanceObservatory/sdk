@@ -53,7 +53,7 @@ const READS: Readonly<Record<string, readonly string[]>> = {
     "datasets/components.ts:get",
     "datasets/v2.ts:locationOf",
     "datasets/v2.ts:send",
-    "datasets/v2.ts:rows",
+    "datasets/v2.ts:signedFile",
     "http/transport.ts:locate",
   ],
   "retry-after": [

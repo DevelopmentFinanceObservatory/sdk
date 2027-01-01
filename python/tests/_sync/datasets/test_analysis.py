@@ -4,6 +4,7 @@ refusal names. `scripts/gen_sync.py` derives the sync twin of this file."""
 
 import json
 import warnings
+from collections.abc import Mapping
 from typing import Any
 
 import httpx2
@@ -11,8 +12,10 @@ import pytest
 
 from dfo import analysis
 from dfo._core.errors import DataWarning, DfoError, InvalidRequestError
+from dfo._core.refs import member_version
 from dfo._sync._client.client import Client
 from dfo._sync._http.transport import Session, Transport
+from tests._datasets import v1_ref
 from tests._fetch_support import BASE, json_response
 from tests._v2_bodies import problem
 from tests._versions import DATASET, VERSION, VersionServer
@@ -41,8 +44,13 @@ class DeriveServer(VersionServer):
     """A `VersionServer` that stores every calculation as `RESULT`, and states
     `stated` as the warnings of its versions."""
 
-    def __init__(self, *stated: dict[str, Any], status: int = 201) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        *stated: dict[str, Any],
+        status: int = 201,
+        moved: Mapping[tuple[str, str], tuple[str, str]] | None = None,
+    ) -> None:
+        super().__init__(moved=moved)
         self.stated = list(stated)
         self.status = status
         self.derives: list[Any] = []
@@ -102,6 +110,23 @@ def test_a_recipe_is_stored_and_its_dataset_fetched(status: int) -> None:
         server.requests.clear()
         api.fetch(data.ref, latest=True)
         assert server.calls()[0] == f"POST /v2/datasets/{RESULT}/versions"
+
+
+def test_a_version_an_earlier_client_saved_is_read_at_the_one_kept_for_it() -> None:
+    old = v1_ref()
+    kept = (OTHER, "cv_" + "7" * 32)
+    server = DeriveServer(moved={member_version(old.members[0]): kept})
+    recipe = analysis.rank(old).share_of(old)
+    with client(server) as api:
+        api.fetch(recipe)
+    ((sent,),) = [body["derive"]["inputs"].values() for body in server.derives]
+    assert sent == {"dataset": OTHER, "version": kept[1]}
+    # The old version is looked up once, before the calculation is stored.
+    assert server.calls()[:3] == [
+        "GET /v2/datasets/{}/versions/{}".format(*member_version(old.members[0])),
+        "GET /v2/datasets/{}/versions/{}".format(*kept),
+        "POST /v2/datasets",
+    ]
 
 
 def test_what_a_step_left_out_is_on_the_warnings() -> None:

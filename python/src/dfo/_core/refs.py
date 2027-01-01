@@ -140,6 +140,14 @@ class Member:
             `temporary` with no known expiry, so it is not pinned and has no
             `held_until`. None when the facts state none; a saved file does not
             keep it.
+        cite_as: The permanent link to cite the version by, or None when the
+            facts give none.
+        inputs: For a dataset DFO computed, the version each of its inputs was
+            read at, by input name. None for any other.
+        resolved_periods: For a dataset DFO computed over relative periods, the
+            `period` they count from, the `rule` that chose it and the series it
+            `left_out`, and the year each growth starts `from`, as `/v2` states
+            them. None for any other.
     """
 
     parts: tuple[str, ...]
@@ -152,6 +160,9 @@ class Member:
     pinned: bool | None = None
     held_until: date | None = None
     retention: str | None = field(default=None, compare=False)
+    cite_as: str | None = None
+    inputs: Mapping[str, str] | None = field(default=None, hash=False)
+    resolved_periods: Mapping[str, Any] | None = field(default=None, hash=False)
     # Whether the version came through the `/v2` data path, so its ref member
     # is a `VersionRefMember`.
     _v2: bool = field(default=False, repr=False)
@@ -414,9 +425,9 @@ class DatasetRef:
     A ref holds members of one kind. A ref of version members names one or more
     dataset versions. `dfo.fetch(ref)` fetches them into one Dataset, a member each
     in the ref's order, and `dfo.fetch(ref, latest=True)` fetches the latest
-    versions of their datasets. A ref of dataset or derived members was fetched
-    from DFO's `/api/v1`, which DFO does not serve. It says what a saved file
-    holds, and `dfo.fetch` refuses it.
+    versions of their datasets. A ref of dataset or derived members was saved from
+    DFO's `/api/v1`. `dfo.fetch` reads each version DFO kept, one that was pinned or
+    cited, whose ref names it by its own ids, and raises for any other.
 
     Two refs are equal when they name the same specs at the same versions in the
     same renderings, in order, a derived member the same recipe, and a version
@@ -486,9 +497,9 @@ class DatasetRef:
 
         The refs hold as many members, and at each position both members are
         derived members with the same output digest, both are dataset members
-        with the same version and the same party-totals cut, or both are version
-        members of the same version, or of a version the server moved to the
-        other, as `moved_from` records it. Recipes, roots,
+        with the same version and the same party-totals cut, or one is a version
+        member and the other names its version, or a version the server moved to
+        it, as `moved_from` records it. Recipes, roots,
         execution identities, layouts and file formats stay out, so an engine
         release or an upstream rebuild that moves no number keeps it true.
 
@@ -601,17 +612,18 @@ def _identity(member: AnyRefMember) -> tuple[object, ...]:
     return versions
 
 
-def _moved_to(source: VersionRefMember, target: VersionRefMember) -> bool:
-    """Whether version member `source` is `target`, or one the server moved to
-    `target`."""
-    return source.version == target.version or any(
-        (move.dataset, move.version) == (source.dataset, source.version)
-        for move in target.moved_from
+def _moved_to(source: AnyRefMember, target: AnyRefMember) -> bool:
+    """Whether `source` is version member `target`, or one the server moved to it."""
+    if not isinstance(target, VersionRefMember):
+        return False
+    dataset, version = member_version(source)
+    return version == target.version or any(
+        (move.dataset, move.version) == (dataset, version) for move in target.moved_from
     )
 
 
 def _same_output(mine: AnyRefMember, theirs: AnyRefMember) -> bool:
-    if isinstance(mine, VersionRefMember) and isinstance(theirs, VersionRefMember):
+    if isinstance(mine, VersionRefMember) or isinstance(theirs, VersionRefMember):
         return _moved_to(mine, theirs) or _moved_to(theirs, mine)
     if isinstance(mine, DerivedRefMember) and isinstance(theirs, DerivedRefMember):
         return mine.output_digest == theirs.output_digest

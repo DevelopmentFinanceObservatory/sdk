@@ -3,7 +3,7 @@
  * message, which lists every gap and the call that settles it.
  */
 import type { Answer, Gap } from "./answer.ts";
-import { isAnswered, optionLine, waitingGaps } from "./choices.ts";
+import { isAnswered, optionLine, otherSources, waitingGaps } from "./choices.ts";
 import { partFacts } from "../core/parse.ts";
 import { definiteParts, partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
@@ -86,6 +86,7 @@ export function answerText(answer: Answer, codes: readonly (string | null)[] | n
     return [
       answer.sentence ?? "",
       ...hints.map((hint) => `  ${hint.line}`),
+      ...followLines(answer),
       "  Fetch: answer.fetch()",
     ]
       .map(inline)
@@ -153,12 +154,30 @@ function gapText(answer: Answer, lead: string, codes: readonly (string | null)[]
     const call = chooseCall(answer, gap, several);
     if (call !== null) lines.push(`  Choose: (await ${call}).fetch()`);
   }
+  lines.push(...followLines(answer));
   if (count > 0) {
     lines.push(
       `  Or take the answered ${count === 1 ? "part" : "parts"}: answer.fetch({ partial: true })`,
     );
   }
   return lines.map(inline).join("\n");
+}
+
+/** One line per part with another source to read: their names and the call that follows the first,
+ *  naming the part when several have one. */
+function followLines(answer: Answer): string[] {
+  const offered = answer.parts.flatMap((part, index) => {
+    const sources = otherSources(answer, index);
+    return sources.length === 0 ? [] : [{ part, index, sources }];
+  });
+  return offered.map(({ part, index, sources }) => {
+    const first = quote(sources[0]!.node ?? sources[0]!.label);
+    const names = sources.map(({ label, node }) => label || node).join(", ");
+    return offered.length === 1
+      ? `  Other sources: ${names} · await answer.follow(${first})`
+      : `  Other sources for ${quote(partText(part))}: ${names} · ` +
+          `await answer.follow(${first}, { part: ${namedPart(answer, index)} })`;
+  });
 }
 
 /** The call that settles a gap with its first choice, or null when none can. A place option is

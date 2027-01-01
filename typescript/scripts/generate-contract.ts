@@ -47,6 +47,10 @@ export function renderActions(actionsText: string, schemaText: string): Record<s
   };
 }
 
+/** The contract's codes for a file link to an unpinned version and for a computed frame that
+ *  left series out. `/v2` has neither. */
+const UNUSED_CODES: ReadonlySet<string> = new Set(["version_not_pinned", "series_left_out"]);
+
 export function renderClientCodes(codesText: string): Record<string, unknown> {
   const { codes } = JSON.parse(codesText) as {
     codes: { code: string; class: string; retryable: unknown }[];
@@ -59,6 +63,7 @@ export function renderClientCodes(codesText: string): Record<string, unknown> {
     if (typeof row.retryable !== "boolean" && row.retryable !== "by_status") {
       throw new Error(`client-codes.json gives ${row.code} no retryable flag`);
     }
+    if (UNUSED_CODES.has(row.code)) continue;
     classes.set(row.code, row.class);
     retryable.set(row.code, row.retryable);
   }
@@ -74,6 +79,7 @@ export function renderWarningCodes(codesText: string): Record<string, unknown> {
   const classes = new Map<string, string>();
   for (const row of codes) {
     if (classes.has(row.code)) throw new Error(`warning-codes.json lists ${row.code} twice`);
+    if (UNUSED_CODES.has(row.code)) continue;
     classes.set(row.code, row.class);
   }
   return { CLIENT_WARNING_CODES: Object.fromEntries(classes) };
