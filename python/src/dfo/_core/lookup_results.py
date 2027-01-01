@@ -72,6 +72,14 @@ def _named(node: Node, width: int = _LABEL_MAX) -> str:
     return f"{clipped(node.label, width)}  {node.id}"
 
 
+def _listed(nodes: tuple[Node, ...]) -> str:
+    """The first nodes, and the count of the rest."""
+    shown = [_named(node) for node in nodes[:_SHOWN_MAX]]
+    if (rest := len(nodes) - _SHOWN_MAX) > 0:
+        shown.append(f"+{rest} more")
+    return " | ".join(shown)
+
+
 @dataclass(frozen=True, slots=True)
 class Match:
     """What one name resolved to.
@@ -83,6 +91,8 @@ class Match:
         node: The node the name means, set for `found`. A `not_held` name can
             carry the node DFO knows and holds no data on.
         choices: The nodes an `ambiguous` name could mean, in the server's order.
+        near_matches: The nodes with a name similar to a `not_held` one, in the
+            server's order.
         raw: The server's result for the name, as decoded.
     """
 
@@ -90,6 +100,7 @@ class Match:
     status: str
     node: Node | None = None
     choices: tuple[Node, ...] = ()
+    near_matches: tuple[Node, ...] = ()
     raw: Wire = field(default_factory=dict, compare=False)
 
     @override
@@ -100,12 +111,11 @@ class Match:
         status = self.status.replace("_", " ")
         if self.node is not None:
             return _line(f"{name} -> {status}: {self.node}")
-        if not self.choices:
-            return _line(f"{name} -> {status}")
-        shown = [_named(node) for node in self.choices[:_SHOWN_MAX]]
-        if (rest := len(self.choices) - _SHOWN_MAX) > 0:
-            shown.append(f"+{rest} more")
-        return _line(f"{name} -> {status}: {' | '.join(shown)}")
+        if self.choices:
+            return _line(f"{name} -> {status}: {_listed(self.choices)}")
+        if self.near_matches:
+            return _line(f"{name} -> {status}; nearest: {_listed(self.near_matches)}")
+        return _line(f"{name} -> {status}")
 
     @override
     def __repr__(self) -> str:
@@ -253,9 +263,12 @@ def read_matches(body: Wire, count: int) -> list[Match]:
             value, "NameLookup", (("name", "string"), ("status", "string")), pointer
         )
         node = result.get("node")
-        choices = tuple(
-            read_node(choice, f"{pointer}/choices/{position}")
-            for position, choice in _objects(result.get("choices"))
+        choices, near = (
+            tuple(
+                read_node(each, f"{pointer}/{key}/{position}")
+                for position, each in _objects(result.get(key))
+            )
+            for key in ("choices", "near_matches")
         )
         found.append(
             Match(
@@ -263,6 +276,7 @@ def read_matches(body: Wire, count: int) -> list[Match]:
                 result["status"],
                 None if node is None else read_node(node, f"{pointer}/node"),
                 choices,
+                near,
                 result,
             )
         )

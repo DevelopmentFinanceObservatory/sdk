@@ -62,7 +62,7 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | `client.pin` refusing a computed Dataset | Pin it as any other Dataset. |
 | `lookup.resolve` with one name as text, or with `kinds`, `codeSystem` or `expandMembers` | Pass an array of names alone. `client.lookup.members` lists the members of a group or the codes of a code list. |
 | `match.text`, `match.entity`, `match.candidates` or the status `resolved` | Use `match.name`, `match.node`, `match.choices` and the status `found`. |
-| `match.nearMatches`, or the status `not_found` | Compare `match.status` with `not_held`. DFO suggests no other names. |
+| The status `not_found`                         | Compare `match.status` with `not_held`.                              |
 | `node.dcid`, `node.name` or `node.types` | Use `node.id` and `node.label`. `node.raw` holds the rest. |
 | `asOf` on `lookup.node` | Pass it to `client.lookup.members(id, { asOf })`. |
 | `lookup.catalogue`                                                                                          | Use `client.lookup.statVars()`, which lists every indicator.                                                                                                              |

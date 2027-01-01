@@ -56,7 +56,7 @@ Read each match by its `status`:
 
 - `found` has its `node`, with the `id`, `kind` and `label`. A found match goes into `entities` as it is, in `dfo.fetch`, `dfo.edit` and `answer.fetch`.
 - `ambiguous` lists the nodes the name could mean in `choices`. Pass the one you mean.
-- `not_held` says that DFO holds no data under the name.
+- `not_held` says that DFO holds no data under the name. `near_matches` lists the nodes with a similar name, such as Germany for `Germny`. Pass the one you mean.
 
 ```python
 (aid,) = dfo.search("ODA from Germany to Nigeria, 2015 to 2022").datasets
