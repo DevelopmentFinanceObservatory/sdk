@@ -973,7 +973,7 @@ export async function shownFrameV2(
   const hidden = slotItems[number - 1];
   if (typeof hidden === "string") {
     // The page shows an item that it cannot draw, or that is too large for it, as its id.
-    slotItems = slotItems.with(number - 1, (await get(transport, hidden, { deadline })).body);
+    slotItems = slotItems.with(number - 1, (await get(transport, hidden, call)).body);
     page = { ...page, items: slotItems };
   }
   const drawn = itemFrames(page).find(
