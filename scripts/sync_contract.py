@@ -42,6 +42,7 @@ REQUIRED = (
     "refs/ref-without-party-totals.json",
     "route-tombstones.json",
     "rules/base-url.json",
+    "rules/cache-dir.json",
     "rules/client-identity.json",
     "rules/credentials-file.json",
     "rules/credentials-path.json",

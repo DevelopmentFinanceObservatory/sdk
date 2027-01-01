@@ -20,8 +20,6 @@ def test_credentials_path(vector: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("vector", vectors("cache-dir"), ids=ids("cache-dir"))
 def test_cache_root(vector: dict[str, Any]) -> None:
-    if "cache_dir" in vector:
-        pytest.skip("the client takes no cache_dir argument")
     root = cache_root(
         env=vector["env"], platform=vector["platform"], home=vector["home"]
     )
