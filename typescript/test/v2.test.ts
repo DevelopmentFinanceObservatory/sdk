@@ -34,7 +34,8 @@ import {
 import type { Spec } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
-import { Dataset, Provenance } from "../src/datasets/dataset.ts";
+import { Dataset, mergeCitations, Provenance } from "../src/datasets/dataset.ts";
+import type { CitationSource } from "../src/datasets/dataset.ts";
 import type { EditOptions } from "../src/datasets/edits.ts";
 import type { BuildProgress } from "../src/datasets/fetch.ts";
 import { fetchDataset } from "../src/datasets/resolve.ts";
@@ -1323,20 +1324,83 @@ describe("a citation the facts state", () => {
     });
   });
 
-  test("names a source once over a version that states it and one built before", async () => {
-    const old = await fetched(facts());
-    assert.equal((await metadataOf(old)).has("dfo.attributions"), false);
-    const other = `cv_${"9".repeat(32)}`;
-    const members = [
-      memberFromFacts(facts(), FILE, `sha256:${sha256(FILE)}`),
-      memberFromFacts(
-        { ...facts(), id: other, cite_text: text, citation: [entry] },
-        FILE,
-        `sha256:${sha256(FILE)}`,
-      ),
-    ];
-    assert.deepEqual((await Dataset.create(members)).citation, (await cited()).citation);
+  test("is no saved key for a version that states no attribution", async () => {
+    assert.equal((await metadataOf(await fetched(facts()))).has("dfo.attributions"), false);
   });
+});
+
+describe("a joined citation keeps what every version states", () => {
+  const source = (members: Partial<CitationSource>): CitationSource => ({
+    ref: "",
+    label: "CRS",
+    licence: null,
+    licenceUrl: null,
+    url: "u",
+    ...members,
+  });
+  const recent = { ref: "dc/CRS", attribution: "OECD (2026)." };
+  const wdi = source({ label: "WDI", url: null });
+  // Python's `test_v2.py` holds the same table.
+  const cases: [
+    string,
+    [string, CitationSource[]],
+    [string, CitationSource[]],
+    string,
+    CitationSource[],
+  ][] = [
+    [
+      "old and new",
+      ["", [source({ licence: "L" }), wdi]],
+      ["CRS (2026)", [source(recent)]],
+      "CRS; WDI; CRS (2026)",
+      [source({ ...recent, licence: "L" }), wdi],
+    ],
+    ["two old", ["", [source({})]], ["", [source({})]], "", [source({})]],
+    [
+      "attributions differ",
+      ["A", [source(recent)]],
+      ["B", [source({ ...recent, attribution: "OECD (2025)." })]],
+      "A; B",
+      [source(recent), source({ ...recent, attribution: "OECD (2025)." })],
+    ],
+    [
+      "licences differ",
+      ["", [source({ licence: "Old" })]],
+      ["A", [source({ ...recent, licence: "New" })]],
+      "CRS; A",
+      [source({ licence: "Old" }), source({ ...recent, licence: "New" })],
+    ],
+    [
+      "licence filled",
+      ["A", [source({ ref: "dc/CRS", licence: "L" })]],
+      ["A", [source(recent)]],
+      "A",
+      [source({ ...recent, licence: "L" })],
+    ],
+    [
+      "refs differ",
+      ["A", [source(recent)]],
+      ["B", [source({ ...recent, ref: "dc/CRS2" })]],
+      "A; B",
+      [source(recent), source({ ...recent, ref: "dc/CRS2" })],
+    ],
+  ];
+  for (const [name, first, second, text, sources] of cases)
+    test(name, async () => {
+      const merged = mergeCitations([first, second].map(([text, sources]) => ({ text, sources })));
+      assert.deepEqual(merged, { text, sources });
+      const manifest = {
+        citation: {
+          text,
+          sources: sources.map(({ licenceUrl, ...rest }) => ({ ...rest, licence_url: licenceUrl })),
+        },
+      };
+      const data = await Dataset.create([
+        { ...memberFromFacts(facts(), FILE, `sha256:${sha256(FILE)}`), manifest },
+      ]);
+      const labels = [...new Set(sources.map(({ label }) => label))].join("; ");
+      assert.ok(String(data).includes(`\n  Source: ${labels}\n`));
+    });
 });
 
 describe("a ref of a /v2 version", () => {

@@ -313,31 +313,37 @@ const unique = <T>(items: readonly T[]): T[] => [
 const warningsOf = (manifests: readonly Readonly<Record<string, unknown>>[]): Notice[] =>
   unique(manifests.flatMap((manifest) => manifestWarningsOf(manifest["warnings"])));
 
-/** One citation of every source, each once by its `ref`, with an attribution where any version
- *  states one. The sources of a version built before `ref` was recorded have none. They are one
- *  source where every field agrees, and the source with a `ref` of the same label and URL where
- *  there is one. */
-function mergeCitations(citations: readonly Citation[]): Citation {
-  const texts = new Set<string>();
-  const sources = new Map<string, CitationSource>();
-  for (const citation of citations) {
-    if (citation.text !== "") texts.add(citation.text);
-    for (const source of citation.sources) {
-      const key = source.ref || JSON.stringify(source);
-      const held = sources.get(key);
-      if (!held || (held.attribution === undefined && source.attribution !== undefined)) {
-        sources.set(key, source);
-      }
-    }
+/** One citation of every source and every text. Two sources are one when they share a `ref`, or a
+ *  label where either has no `ref`, and no other member both state differs. The one kept has every
+ *  member either states. */
+export function mergeCitations(citations: readonly Citation[]): Citation {
+  const sources: CitationSource[] = [];
+  for (const source of citations.flatMap((citation) => citation.sources)) {
+    const index = sources.findIndex((held) => isOneSource(held, source));
+    if (index === -1) sources.push(source);
+    else sources[index] = filledSource(sources[index]!, source);
   }
-  const nameOf = ({ label, url }: CitationSource) => JSON.stringify([label, url]);
-  const all = [...sources.values()];
-  const named = new Set(all.filter(({ ref }) => ref !== "").map(nameOf));
-  return {
-    text: [...texts].join("; "),
-    sources: all.filter((source) => source.ref !== "" || !named.has(nameOf(source))),
-  };
+  // A version built before `cite_text` was recorded is cited by its sources' labels.
+  const texts = citations.map((each) => each.text || labelsOf(each.sources).join("; "));
+  const stated = citations.some((each) => each.text !== "");
+  return { text: stated ? unique(texts.filter(Boolean)).join("; ") : "", sources };
 }
+
+const SOURCE_KEYS = ["ref", "licence", "licenceUrl", "url", "publisher", "attribution"] as const;
+
+const isOneSource = (held: CitationSource, source: CitationSource): boolean =>
+  ((held.ref !== "" && source.ref !== "") || held.label === source.label) &&
+  SOURCE_KEYS.every((key) => !held[key] || !source[key] || held[key] === source[key]);
+
+const filledSource = (held: CitationSource, source: CitationSource): CitationSource =>
+  Object.freeze({
+    ...source,
+    ...Object.fromEntries(Object.entries(held).filter(([, value]) => Boolean(value))),
+  });
+
+/** The sources' labels, each once. */
+const labelsOf = (sources: readonly CitationSource[]): string[] =>
+  unique(sources.map(({ label }) => label).filter(Boolean));
 
 /** The forms `heldUntilOf` reads: a date, `2026-11-18`, or a date-time with seconds, an optional
  *  fraction and an optional `Z` or `±HH:MM` offset, `2026-11-18T23:30:00.5-05:00`. */
@@ -804,7 +810,7 @@ export class Dataset {
    */
   toString(): string {
     const lines = [this.sentence];
-    const sources = this.citation.sources.map((source) => source.label);
+    const sources = labelsOf(this.citation.sources);
     if (sources.length > 0) lines.push(`Source: ${sources.join("; ")}`);
     // The text of a bundle's citation is its title, which is its sentence.
     if (!["", this.sentence].includes(this.citation.text)) {
@@ -978,7 +984,7 @@ export class Dataset {
       ),
       "dfo.sentence": record.sentence,
       "dfo.citation": JSON.stringify(closedCitation(this.citation)),
-      "dfo.sources": JSON.stringify(sources.map((source) => source.label)),
+      "dfo.sources": JSON.stringify(labelsOf(sources)),
       "dfo.licence": this.licence,
       "dfo.dataset": JSON.stringify({
         member_citations: this.members.map((member) => closedCitation(member.citation)),

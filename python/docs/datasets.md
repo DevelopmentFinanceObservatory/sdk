@@ -275,8 +275,8 @@ The saved file keeps the provenance in the Parquet key-value metadata, under the
 - `dfo.fetched_at`: optional, when the data left the server, as a JSON string `YYYY-MM-DDTHH:MM:SSZ`. Added in 0.2.0.
 - `dfo.retention`: written with `dfo.ref`, each member's retention, as a JSON array of `{"pinned", "held_until"}`, one per member in order. A file without it reads every member as pinned when `pinned` is true, and with both None otherwise. Added in 0.3.0.
 - `dfo.version_parts`: optional, the words of the question each member answers, as a JSON array of one array of strings per member, in order. A file without it reads every member's `parts` as empty.
-- `dfo.version_facts`: optional, what DFO states of each member's version, as a JSON array of one object per member with `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` where they apply. A client before this release ignores it.
-- `dfo.attributions`: optional, the `publisher` and `attribution` of each source, as a JSON object of `citation`, one object per source, and `member_citations`, one such array per member. A client before this release ignores it.
+- `dfo.version_facts`: optional, what DFO states of each member's version, as a JSON array of one object per member with `cite_as`, `inputs`, `resolved_periods` and `party_totals_left_out` where they apply.
+- `dfo.attributions`: optional, the `publisher` and `attribution` of each source, as a JSON object of `citation`, one object per source, and `member_citations`, one such array per member.
 - `dfo.left_out`: a derived dataset only, the series its steps left out, as a JSON object of `series` and `complete`.
 - `dfo.steps`: a derived dataset only, its steps, as a JSON array of `verb`, `by` and `limit`. A step of a ranking split by `per` also holds `per`, a list of columns, and only a format 3 file may hold it.
 - `dfo.party_totals_left_out`: a file of `/api/v1` data only, the party totals the fetch left out, as a JSON array of entries with `spec_id`, `role`, `entities`, and `provenance` and `kept_in` where they apply. A derived dataset's entries name its readings' spec ids, in the order of its readings. Added in 0.2.0.

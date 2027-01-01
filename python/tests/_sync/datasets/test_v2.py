@@ -12,6 +12,7 @@ import json
 import pickle
 import warnings
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -1199,11 +1200,72 @@ def test_a_version_keeps_and_shows_the_citation_its_facts_state(
     }
 
 
-def test_a_citation_names_a_source_once_over_old_and_new_versions() -> None:
-    old, new = _v2_dataset(), _cited()
-    assert b"dfo.attributions" not in old.to_arrow().schema.metadata
-    merged = _merge_citations([old.citation, new.citation])
-    assert merged == new.citation
+_BARE = CitationSource("", "CRS", url="u")
+_NEW = CitationSource("dc/CRS", "CRS", url="u", attribution="OECD (2026).")
+
+
+# TypeScript's `test/v2.test.ts` holds the same table.
+@pytest.mark.parametrize(
+    ("first", "second", "merged"),
+    [
+        (
+            Citation("", (replace(_BARE, licence="L"), CitationSource("", "WDI"))),
+            Citation("CRS (2026)", (_NEW,)),
+            Citation(
+                "CRS; WDI; CRS (2026)",
+                (replace(_NEW, licence="L"), CitationSource("", "WDI")),
+            ),
+        ),
+        (
+            Citation("", (_BARE,)),
+            Citation("", (_BARE,)),
+            Citation("", (_BARE,)),
+        ),
+        (
+            Citation("A", (_NEW,)),
+            Citation("B", (replace(_NEW, attribution="OECD (2025)."),)),
+            Citation("A; B", (_NEW, replace(_NEW, attribution="OECD (2025)."))),
+        ),
+        (
+            Citation("", (replace(_BARE, licence="Old"),)),
+            Citation("A", (replace(_NEW, licence="New"),)),
+            Citation(
+                "CRS; A",
+                (replace(_BARE, licence="Old"), replace(_NEW, licence="New")),
+            ),
+        ),
+        (
+            Citation("A", (replace(_NEW, attribution=None, licence="L"),)),
+            Citation("A", (_NEW,)),
+            Citation("A", (replace(_NEW, licence="L"),)),
+        ),
+        (
+            Citation("A", (_NEW,)),
+            Citation("B", (replace(_NEW, ref="dc/CRS2"),)),
+            Citation("A; B", (_NEW, replace(_NEW, ref="dc/CRS2"))),
+        ),
+    ],
+    ids=[
+        "old-and-new",
+        "two-old",
+        "attributions-differ",
+        "licences-differ",
+        "licence-filled",
+        "refs-differ",
+    ],
+)
+def test_a_joined_citation_keeps_what_every_version_states(
+    first: Citation, second: Citation, merged: Citation
+) -> None:
+    assert _merge_citations([first, second]) == merged
+    data = replace(_v2_dataset(), citation=merged)
+    labels = "; ".join(dict.fromkeys(source.label for source in merged.sources))
+    assert f"  Source: {labels}\n" in repr(data)
+
+
+def test_a_version_without_attributions_saves_no_key_for_them() -> None:
+    metadata = (_v2_dataset()).to_arrow().schema.metadata
+    assert b"dfo.attributions" not in metadata
 
 
 @pytest.mark.parametrize(

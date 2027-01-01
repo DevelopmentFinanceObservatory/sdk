@@ -1004,8 +1004,8 @@ class Dataset:
 
     @property
     def sources(self) -> tuple[str, ...]:
-        """The names of the sources the data comes from."""
-        return tuple(source.label for source in self.citation.sources)
+        """The names of the sources the data comes from, each once."""
+        return tuple(_labels(self.citation.sources))
 
     @property
     def licence(self) -> str:
@@ -2622,28 +2622,51 @@ def served_retention(manifest: Mapping[str, Any]) -> _Retention:
 
 
 def _merge_citations(citations: Iterable[Citation]) -> Citation:
-    """One citation of every source, each once by its `ref`, with an attribution
-    where any version states one. The sources of a version built before `ref` was
-    recorded have none. They are one source where every field agrees, and the
-    source with a `ref` of the same label and URL where there is one."""
-    texts: list[str] = []
-    sources: dict[str | CitationSource, CitationSource] = {}
-    for citation in citations:
-        texts.append(citation.text)
-        for source in citation.sources:
-            key = source.ref or source
-            held = sources.setdefault(key, source)
-            if held.attribution is None and source.attribution is not None:
-                sources[key] = source
-    named = {(source.label, source.url) for source in sources.values() if source.ref}
-    return Citation(
-        text="; ".join(_unique(text for text in texts if text)),
-        sources=tuple(
-            source
-            for source in sources.values()
-            if source.ref or (source.label, source.url) not in named
-        ),
+    """One citation of every source and every text. Two sources are one when they
+    share a `ref`, or a label where either has no `ref`, and no other member both
+    state differs. The one kept has every member either states."""
+    cited = list(citations)
+    sources: list[CitationSource] = []
+    for source in (source for citation in cited for source in citation.sources):
+        for index, held in enumerate(sources):
+            if _is_one_source(held, source):
+                sources[index] = _filled_source(held, source)
+                break
+        else:
+            sources.append(source)
+    # A version built before `cite_text` was recorded is cited by its sources' labels.
+    texts = (
+        citation.text or "; ".join(_labels(citation.sources)) for citation in cited
     )
+    stated = any(citation.text for citation in cited)
+    return Citation(
+        text="; ".join(_unique(text for text in texts if text)) if stated else "",
+        sources=tuple(sources),
+    )
+
+
+_SOURCE_KEYS = ("ref", "licence", "licence_url", "url", "publisher", "attribution")
+
+
+def _is_one_source(held: CitationSource, source: CitationSource) -> bool:
+    if not (held.ref and source.ref) and held.label != source.label:
+        return False
+    pairs = ((getattr(held, key), getattr(source, key)) for key in _SOURCE_KEYS)
+    return all(not a or not b or a == b for a, b in pairs)
+
+
+def _filled_source(held: CitationSource, source: CitationSource) -> CitationSource:
+    missing = {
+        key: getattr(source, key)
+        for key in ("label", *_SOURCE_KEYS)
+        if not getattr(held, key)
+    }
+    return replace(held, **missing)
+
+
+def _labels(sources: Iterable[CitationSource]) -> list[str]:
+    """The sources' labels, each once."""
+    return _unique(source.label for source in sources if source.label)
 
 
 def _unique[T](items: Iterable[T]) -> list[T]:
