@@ -1109,19 +1109,19 @@ async def shown_frame_v2(
     number = chosen_slot(
         slot if isinstance(slot, int) else None, len(items), page["id"]
     )
+    if isinstance(hidden := items[number - 1], str):
+        # The page shows an item that it cannot draw, or that is too large for it, as its id.
+        item, _ = await _get(transport, hidden, deadline=deadline)
+        items = [*items[: number - 1], item, *items[number:]]
     selected = next(
         (
             row
-            for row in _item_frames(page)
+            for row in _item_frames({**page, "items": items})
             if row.slot == number and (asked is None or row.first_served <= asked[0])
         ),
         None,
     )
     if selected is None or selected.spec_id is None or selected.content_version is None:
-        hidden = items[number - 1]
-        if isinstance(hidden, str):
-            # The page shows an item it cannot draw as its id. The item's own read says why.
-            await _get(transport, hidden, deadline=deadline)
         raise client_error(
             INVALID_ARGUMENT, "The selected slot has no drawn version at that date"
         )

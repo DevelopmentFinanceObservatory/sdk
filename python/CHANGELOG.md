@@ -30,7 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `cite` and `pin` read the stored version from the reply to the citation.
 - `dfo.load` opens a bundle downloaded from `/v2`, which names its spec by id alone. It raised `FormatError`.
 - `cite` gives the lasting link to the version's page, such as `/v/cv_...`, in its text and `url`. It gave the address of the version's JSON.
-- A `fetch` of a page whose card was withdrawn raises `NotFoundError` with the code `component_withdrawn`. It raised `InvalidRequestError` about a date.
+- `fetch` and `shown_frame` read a card that is too large for its page by itself. They raised `InvalidRequestError` about a date.
+- `fetch` and `shown_frame` of a page whose card was withdrawn raise `NotFoundError` with the code `component_withdrawn`. They raised `InvalidRequestError` about a date.
 - A search under way finishes when `dfo.configure` replaces the default client. It failed with a closed connection before.
 - `stored_versions` reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once from `AsyncClient` and one after another from `Client`. It takes a stored calculation by its own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id.
 

@@ -1077,6 +1077,16 @@ async def test_a_fetch_of_a_page_whose_card_was_withdrawn_says_so(latest: bool) 
     assert server.calls == ["GET expand", "GET card"]
 
 
+@pytest.mark.parametrize("latest", [False, True])
+async def test_a_card_too_large_for_its_page_is_read_by_itself(latest: bool) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        page = await api.share(await api.cards.line(dataset()), latest=latest)
+        whole = await api.shown_frame(page)
+        server.oversized.update(server.bodies[page.id]["items"])
+        assert await api.shown_frame(page) == whole
+
+
 async def test_file_url_links_the_file_a_refs_member_names() -> None:
     data = dataset()
     (member,), (named,) = data.members, data.ref.members

@@ -33,7 +33,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
 - `cite` and `pin` read the stored version from the reply to the citation.
 - `cite` gives the lasting link to the version's page, such as `/v/cv_...`, in its text and `url`. It gave the address of the version's JSON.
-- A `fetch` of a page whose card was withdrawn raises `NotFoundError` with the code `component_withdrawn`. It raised `InvalidRequestError` about a date.
+- `fetch` and `shownFrame` read a card that is too large for its page by itself. They raised `InvalidRequestError` about a date.
+- `fetch` and `shownFrame` of a page whose card was withdrawn raise `NotFoundError` with the code `component_withdrawn`. They raised `InvalidRequestError` about a date.
 - `storedVersions` reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes a stored calculation by its own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id.
 
 ### Changed

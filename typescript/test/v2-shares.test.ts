@@ -939,6 +939,16 @@ for (const live of [false, true])
     assert.deepEqual(server.calls, ["GET expand", "GET card"]);
   });
 
+for (const live of [false, true])
+  test(`a card too large for its ${live ? "live page" : "snapshot"} is read by itself`, async () => {
+    const server = new PageServer();
+    const client = server.client();
+    const page = await client.share(await client.cards.line(stored), { latest: live });
+    const whole = await client.shownFrame(page);
+    for (const item of server.bodies.get(page.id)!.items!) server.oversized.add(item);
+    assert.deepEqual(await client.shownFrame(page), whole);
+  });
+
 const moves = (location: string) => () =>
   new Response(null, { status: 308, headers: { location } });
 

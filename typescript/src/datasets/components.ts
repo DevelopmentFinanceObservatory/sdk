@@ -1017,19 +1017,21 @@ export async function shownFrameV2(
     if (revision !== page.revision)
       ({ body: page } = await get(transport, page.id, { expand: true, revision, deadline }));
   }
-  const slotItems = items(page);
+  let slotItems = items(page);
   const number = chosenSlot(slot ?? undefined, slotItems.length, page.id);
+  const hidden = slotItems[number - 1];
+  if (typeof hidden === "string") {
+    // The page shows an item that it cannot draw, or that is too large for it, as its id.
+    slotItems = slotItems.with(number - 1, (await get(transport, hidden, { deadline })).body);
+    page = { ...page, items: slotItems };
+  }
   const drawn = itemFrames(page).find(
     (row) => row.slot === number && (asked === null || row.firstServed <= asked.moment),
   );
-  if (drawn === undefined || drawn.specId === null || drawn.contentVersion === null) {
-    const hidden = slotItems[number - 1];
-    // The page shows an item it cannot draw as its id. The item's own read says why.
-    if (typeof hidden === "string") await get(transport, hidden, { deadline });
+  if (drawn === undefined || drawn.specId === null || drawn.contentVersion === null)
     throw clientError("invalid_argument", {
       detail: "The selected slot has no drawn version at that date.",
     });
-  }
   const item = component(slotItems[number - 1]);
   const drawing =
     asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
