@@ -2,19 +2,10 @@
  * Fetching a target: a dataset's latest version, a ref's exact versions, the dataset a recipe
  * computes, or the version a share's slot shows.
  *
- * A spec, or a dataset id, fetches the latest version through `fetchVersion` in `v2.ts`. When
- * the call narrows or converts it, the dataset is first edited in one request (`edits.ts`). A ref
- * fetches the version each member names, or with `latest` each dataset's latest version, as one
- * Dataset whose members follow the ref's order. `latest: "stored"` reads the version DFO stores as
- * each dataset's latest, and builds one only where it stores none. A ref saved from `/api/v1` sends
- * the ids it names, and the server answers with the version it kept for them. For the latest version
- * of a reading saved without its group totals, the dataset is first edited to leave them out.
- *
- * A recipe is stored as a dataset in one request, and its id is fetched as any other. A problem that
- * points at a step or an input of it says which call that is.
- *
- * A share fetch finds the version a slot shows (`shownFrameV2` in `components.ts`) and reads that
- * exact version. The dataset's text form names the share, slot, card title and day.
+ * `latest: "stored"` reads the version DFO stores as each dataset's latest, and builds one only
+ * where it stores none. A ref saved from `/api/v1` sends the ids it names, and the server answers
+ * with the version it kept for them. For the latest version of a reading saved without its group
+ * totals, the dataset is first edited to leave them out.
  */
 
 import { shownFrameV2 } from "./components.ts";
@@ -39,19 +30,6 @@ import { isRecord } from "../core/json.ts";
 
 const LATEST: readonly unknown[] = [undefined, false, true, "stored"];
 
-/**
- * Fetches a dataset's latest version, in another unit when `currency` is given, the exact
- * versions a ref names, or with `latest` the latest version of each of a ref's datasets. A share,
- * or its URL, reads the exact version its slot shows, or with `asOf` showed then.
- *
- * @throws {InvalidRequestError} The target is neither a dataset id, a ref, a recipe, a share nor a
- *   spec `checkedSpec` accepts, or an option is given that its target does not take, or is
- *   malformed, all before any request; a share of
- *   several slots is given no `slot`, or one past its last; or `asOf` is before the slot first
- *   served data.
- * @throws {VersionUnavailableError} A version can no longer be fetched.
- * @throws {DfoError} The server refused a request.
- */
 export async function fetchDataset(
   transport: Transport,
   target: Spec | DatasetRef | Share | Recipe | string,
@@ -162,7 +140,6 @@ export async function fetchDataset(
   return fetchVersions(transport, versions, { ...call, stored, strict });
 }
 
-/** The dataset whose latest version each member of `ref` reads. */
 async function latestDatasets(
   transport: Transport,
   ref: DatasetRef,
@@ -185,12 +162,8 @@ async function latestDatasets(
   });
 }
 
-/**
- * Stores `recipe` as a dataset and fetches its latest version.
- *
- * @throws {DfoError} The server refused to store it or to build it. The message ends by naming the
- *   call of the step, or the id of the input, that the problem points at.
- */
+/** Stores `recipe` as a dataset and fetches its latest version. A refusal's message ends by
+ *  naming the call of the step, or the id of the input, that the problem points at. */
 async function fetchRecipe(
   transport: Transport,
   recipe: Recipe,
@@ -206,11 +179,9 @@ async function fetchRecipe(
   }
 }
 
-/**
- * The options a call names that convert, narrow or render a dataset, which a share and a ref
- * refuse, since each reads exact versions. An empty `entities` or `facets` names nothing, and
- * `layout: "frame"` is what every fetch returns.
- */
+/** The options a call names that convert, narrow or render a dataset, which a share and a ref
+ *  refuse, since each reads exact versions. An empty `entities` or `facets` names nothing, and
+ *  `layout: "frame"` is what every fetch returns. */
 function givenOptions(
   narrowing: Narrowing,
   options: CallOptions,

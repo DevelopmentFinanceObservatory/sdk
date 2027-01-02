@@ -1,6 +1,3 @@
-"""`scripts/release_preflight.py` sends its ID token to the API's origin only,
-and each check fails on the answers it exists to catch."""
-
 import dataclasses
 import sys
 from types import SimpleNamespace
@@ -91,7 +88,6 @@ def test_every_request_names_the_release_check_and_the_sdk_version() -> None:
 
 
 def frame(totals: dict[str, dict[str, float]]) -> pa.Table:
-    """Unranked rows with the 2023 value each donor gave each recipient."""
     rows = [
         (recipient, donor, value)
         for recipient, donors in totals.items()
@@ -108,8 +104,6 @@ def frame(totals: dict[str, dict[str, float]]) -> pa.Table:
 
 
 class Result:
-    """A dataset of `table`, named by an exact version as a fetched one is."""
-
     ref = DatasetRef((VersionRefMember("spec_" + "a" * 32, "cv_" + "1" * 32),))
 
     def __init__(self, table: pa.Table) -> None:
@@ -123,9 +117,6 @@ class Result:
 
 
 def ranking(data: pa.Table, *, partitioned: pa.Table) -> SimpleNamespace:
-    """A client whose control rank returns two rows and whose partitioned rank
-    returns `partitioned`."""
-
     def fetch(recipe: Recipe) -> Result:
         *_, rank = recipe.derive()["steps"]
         assert (rank["op"], rank["period"], rank["limit"]) == ("rank", 2023, 2)
@@ -206,8 +197,6 @@ def _answer(trace: str, parts: tuple[Part, ...]) -> SimpleNamespace:
 
 
 def _following(parts: str) -> SimpleNamespace:
-    """A client whose search offers source `b` on part 0. `parts` names what
-    following `b` answers: `definite`, `no_data` or `none`."""
     definite = DefinitePart(status="definite", spec=Spec("spec_" + "a" * 32, {}))
     was_a = (_row("a", current=True), _row("b", current=False))
     now_b = (_row("a", current=False), _row("b", current=True))
@@ -234,9 +223,6 @@ def test_a_followed_answer_without_a_reading_fails(parts: str, says: str) -> Non
 
 
 def _totalled(kinds: dict[str, str], *, left_out: set[str]) -> SimpleNamespace:
-    """A client that serves `kinds`, a kind per donor, and the donors but `left_out`
-    under `party_totals=False`."""
-
     def fetch(*, party_totals: bool) -> Result:
         donors = [d for d in kinds if party_totals or d not in left_out]
         return Result(

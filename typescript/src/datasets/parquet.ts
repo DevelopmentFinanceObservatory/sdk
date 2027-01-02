@@ -1,14 +1,12 @@
 /**
- * Reading the bare Parquet files a dataset holds with hyparquet, and writing a stacked dataset
- * as one Parquet file with hyparquet-writer. Several files stack into one table: a `part`
- * column first, then every file's columns, gathered in file order, with a column one file
- * lacks null in that file's rows. Every table the client returns presents the stacked table's
- * columns and rows in reading order, which `presentedOrder` reads from its values. A column
- * whose type differs between files widens as pyarrow's permissive promotion widens it, so a table either client stacks has the same types. A DECIMAL column
- * keeps its precision and scale. Its values are read as the unscaled integers the file stores,
- * so `toBytes()` writes them exact, and `toRows()` and `toArrow()` give each the nearest 64-bit
- * float. A LIST column, in the standard three-level layout, reads as arrays of its items, and a
- * struct group as objects keyed by its fields.
+ * Reading the bare Parquet files a dataset has with hyparquet, and writing a stacked dataset as one
+ * Parquet file with hyparquet-writer.
+ *
+ * Several files stack into one table: a `part` column first, then every file's columns, gathered in
+ * file order, with null where a file lacks a column. A column whose type differs between files
+ * widens as pyarrow's permissive promotion widens it, so a table either client stacks has the same
+ * types. DECIMAL values are read as the unscaled integers the file stores, so `toBytes()` writes
+ * them exact, and `toRows()` and `toArrow()` give each the nearest 64-bit float.
  */
 
 import { Decompress } from "fzstd";
@@ -20,12 +18,12 @@ import type { ReadingOrder } from "./reading-order.ts";
 import { capped, clientError } from "../core/errors.ts";
 import type { ContractError } from "../core/errors.ts";
 
-/** The most bytes one Zstandard page may hold, 256 MiB. Parquet writers cut pages near 1 MiB. */
+/** The most bytes one Zstandard page may have. Parquet writers cut pages near 1 MiB. */
 export const ZSTD_PAGE_MAX_BYTES = 256 * 2 ** 20;
 
-/** One Zstandard page of `length` bytes, as its page header declares. Decoding stops at the first
- *  block past that length, so a page expands no further. A shorter page returns short, which
- *  hyparquet refuses. */
+/** One Zstandard page of `length` bytes, as its page header declares. Decoding stops at the
+ *  first block past that length, so a page expands no further. A shorter page returns short,
+ *  which hyparquet refuses. */
 function zstandardPage(bytes: Uint8Array, length: number): Uint8Array {
   if (length > ZSTD_PAGE_MAX_BYTES) {
     throw new Error(`a Zstandard page declares ${length} bytes, past ${ZSTD_PAGE_MAX_BYTES}`);
@@ -42,7 +40,6 @@ function zstandardPage(bytes: Uint8Array, length: number): Uint8Array {
   return page.subarray(0, filled);
 }
 
-/** The decompressors beyond hyparquet's own Snappy, for the Zstandard pages the API writes. */
 export const PARQUET_COMPRESSORS: Compressors = { ZSTD: zstandardPage };
 
 /**
@@ -64,13 +61,11 @@ export type Value =
 /** One row of `toRows()`, keyed by column name in reading order. */
 export type Row = Record<string, Value>;
 
-/** A column's type, read from the Parquet schema, independent of any table library. */
 export type ColumnType =
   | { readonly kind: "null" }
   | { readonly kind: "bool" }
   | { readonly kind: "int"; readonly bits: 8 | 16 | 32 | 64; readonly signed: boolean }
   | { readonly kind: "float"; readonly bits: 32 | 64 }
-  /** A DECIMAL column, whose values `toRows()` and `toArrow()` read as 64-bit floats. */
   | { readonly kind: "decimal"; readonly precision: number; readonly scale: number }
   | { readonly kind: "date" }
   | {
@@ -80,14 +75,11 @@ export type ColumnType =
     }
   | { readonly kind: "string" }
   | { readonly kind: "binary" }
-  /** A LIST column, whose cells are arrays of its item type. */
   | { readonly kind: "list"; readonly item: ColumnType }
-  /** A struct group, whose cells are objects keyed by its fields. */
   | { readonly kind: "struct"; readonly fields: readonly Column[] };
 
 export type Column = { readonly name: string; readonly type: ColumnType };
 
-/** One decoded Parquet file's shape, read from its footer. */
 export type ParquetFile = {
   readonly buffer: ArrayBuffer;
   readonly metadata: FileMetaData;
@@ -95,10 +87,8 @@ export type ParquetFile = {
   readonly rows: number;
 };
 
-/** A file in a stacked table, with the label its `part` column holds when there are several. */
 export type TablePart = { readonly file: ParquetFile; readonly label: string };
 
-/** A stacked table's files and the reading order it presents them in. */
 export type Table = { readonly parts: readonly TablePart[]; readonly order: ReadingOrder };
 
 const PART_COLUMN = "part";
@@ -119,7 +109,7 @@ const decoder = new TextDecoder();
 
 const text = (bytes: Uint8Array | undefined): string | undefined => bytes && decoder.decode(bytes);
 
-/** Parsers for stored values: timestamps and dates as their stored integers, JSON as text. */
+/** Timestamps and dates stay stored integers, and JSON stays text. */
 const RAW_PARSERS: Partial<ParquetParsers> = {
   timestampFromMilliseconds: (value) => value,
   timestampFromMicroseconds: (value) => value,
@@ -129,15 +119,13 @@ const RAW_PARSERS: Partial<ParquetParsers> = {
 };
 
 /**
- * Reads a Parquet file's footer and column types.
- *
  * @throws {ContractError} The bytes are not a Parquet file the client can read
- *   (`unexpected_response`), or two columns share a name, or a column is of a type or a nesting
- *   the client cannot read, such as a MAP (`contract_violation`).
+ *   (`unexpected_response`), or two columns share a name, or a column is of a type or a nesting the
+ *   client cannot read, such as a MAP (`contract_violation`).
  */
 export function readParquet(bytes: Uint8Array): ParquetFile {
-  // Dataset has already copied each public input into an owned, full-span ArrayBuffer. Keep that
-  // one copy; callers of this standalone reader can still pass a view or shared backing store.
+  // Dataset has already copied each public input into a full-span ArrayBuffer, so that copy is used
+  // as it is. Other callers can pass a view or a shared backing store.
   const buffer =
     bytes.buffer instanceof ArrayBuffer &&
     bytes.byteOffset === 0 &&
@@ -168,7 +156,6 @@ export function readParquet(bytes: Uint8Array): ParquetFile {
   return { buffer, metadata, columns, rows: Number(metadata.num_rows) };
 }
 
-/** The error for bytes hyparquet cannot read as Parquet, keeping what it raised as the cause. */
 function unreadable(error: unknown): ContractError {
   const reason = error instanceof Error ? `: ${error.message}` : "";
   return clientError("unexpected_response", {
@@ -190,8 +177,6 @@ function intType(bits: number, signed: boolean, element: SchemaElement): ColumnT
   return { kind: "int", bits, signed };
 }
 
-/** The `count` columns a flattened schema describes from `at`, each read whole, and the index
- *  of the element after them. */
 function schemaColumns(
   schema: readonly SchemaElement[],
   at: number,
@@ -213,14 +198,14 @@ function schemaColumns(
   return [columns, next];
 }
 
-/** The type of the column the schema element at `at` starts, and the index after its elements:
- *  a leaf by `columnType`, a LIST in the standard three levels by its item, and any other
- *  unannotated group as a struct of its fields.
+/**
+ * The type of the column the schema element at `at` starts, and the index after its elements.
  *
- *  Parquet's backward-compatibility rules read a LIST group's repeated field as the element
- *  itself when it is a leaf, holds several fields, or is named `array` or `<list>_tuple`.
- *  hyparquet assembles those layouts otherwise than pyarrow, such as a one-field `array` group as
- *  its field's values, so they are refused. */
+ * Parquet's backward-compatibility rules read a LIST group's repeated field as the element itself
+ * when it is a leaf, has several fields, or is named `array` or `<list>_tuple`. hyparquet assembles
+ * those layouts otherwise than pyarrow, such as a one-field `array` group as its field's values, so
+ * they are refused.
+ */
 function schemaType(schema: readonly SchemaElement[], at: number): [ColumnType, number] {
   const element = schema[at]!;
   if (element.repetition_type === "REPEATED") throw unsupported(element, "repeated");
@@ -249,7 +234,6 @@ function schemaType(schema: readonly SchemaElement[], at: number): [ColumnType, 
   return [{ kind: "struct", fields }, after];
 }
 
-/** A leaf column's type from its schema element. */
 function columnType(element: SchemaElement): ColumnType {
   const logical = element.logical_type;
   const converted = element.converted_type;
@@ -304,29 +288,26 @@ const sameType = (left: ColumnType, right: ColumnType): boolean =>
 
 type Bits = 8 | 16 | 32 | 64;
 
-/** The decimal digits of each integer width's largest magnitude, which a decimal must hold in
+/** The decimal digits of each integer width's largest magnitude, which a decimal must have in
  *  its integer digits for the integer column to stack with it. */
 const INT_DIGITS = {
   signed: { 8: 3, 16: 5, 32: 10, 64: 19 },
   unsigned: { 8: 3, 16: 5, 32: 10, 64: 20 },
 } as const;
-/** The widest decimal pyarrow holds, in digits. */
 const MAX_DECIMAL_PRECISION = 76;
 
-/** Each timestamp unit's ticks per millisecond. */
 const TICKS_PER_MS = { MILLIS: 1n, MICROS: 1_000n, NANOS: 1_000_000n } as const;
 
 /**
  * The type two files' columns stack as, widened as pyarrow's permissive promotion widens it, or
- * undefined for a pair it refuses. Null takes the other type; integers take the wider width, a
- * signed and an unsigned one a signed type that holds both, up to 64 bits; an integer and a
- * float take the float, 64 bits unless a 32-bit float meets an integer of at most 16 bits;
- * timestamps in one time zone take the finer unit; a string and a binary column take binary;
- * lists widen by their items, and structs unify by field name, in the order the left one names
- * them, then the right one's new fields, each field widened and a field one side lacks null.
- * Decimals take the larger scale and the most integer digits, up to 76 digits; a decimal and a
- * float take the float; a decimal and an integer take the decimal when its integer digits hold
- * every value of the integer's width, and are refused otherwise, as pyarrow's cast refuses them.
+ * undefined for a pair it refuses.
+ *
+ * Integers take the wider width, a signed and an unsigned one a signed type that fits both, up to
+ * 64 bits. An integer and a float take the float, 64 bits unless a 32-bit float meets an integer of
+ * at most 16 bits. Structs unify by field name, the left one's order first. Decimals take the
+ * larger scale and the most integer digits, up to 76 digits. A decimal and an integer take the
+ * decimal when its integer digits fit every value of the integer's width, and are refused
+ * otherwise, as pyarrow's cast refuses them.
  */
 export function widen(left: ColumnType, right: ColumnType): ColumnType | undefined {
   if (left.kind === "null") return right;
@@ -351,8 +332,6 @@ export function widen(left: ColumnType, right: ColumnType): ColumnType | undefin
       return { kind: "int", bits: Math.max(left.bits, right.bits) as Bits, signed: left.signed };
     }
     const [signed, unsigned] = left.signed ? [left, right] : [right, left];
-    // A signed N-bit integer reaches 2**(N - 1) - 1, so it needs one more bit than the unsigned
-    // member. There is no signed Parquet integer that holds both an UINT64 and any signed type.
     const required = Math.max(signed.bits, unsigned.bits + 1);
     const bits = ([8, 16, 32, 64] as const).find((width) => width >= required);
     if (bits === undefined) return undefined;
@@ -372,7 +351,6 @@ export function widen(left: ColumnType, right: ColumnType): ColumnType | undefin
   return undefined;
 }
 
-/** The type a decimal column stacks with another as, or undefined for a pair pyarrow refuses. */
 function widenDecimal(left: ColumnType, right: ColumnType): ColumnType | undefined {
   const [decimal, other] = left.kind === "decimal" ? [left, right] : [right, left];
   if (decimal.kind !== "decimal") return undefined;
@@ -388,13 +366,12 @@ function widenDecimal(left: ColumnType, right: ColumnType): ColumnType | undefin
   return precision > MAX_DECIMAL_PRECISION ? undefined : { kind: "decimal", precision, scale };
 }
 
-/** The stacked table's columns: `part` first when there are several files, then every
- *  file's columns, gathered in file order with each once, each of the
- *  type `widen` gives its files' types. A file with no
- *  rows adds no columns unless every file is empty, when the first file gives them. The server
- *  writes every column of an empty file as a string, which would not widen to a number.
+/**
+ * The stacked table's columns. A file with no rows adds no columns unless every file is empty, when
+ * the first file gives them: the server writes every column of an empty file as a string, which
+ * would not widen to a number.
  *
- * @throws {ContractError} A member's file has its own `part` column, or a column's types in two
+ * @throws {ContractError} A member's file already has a `part` column, or a column's types in two
  *   files do not widen to one (`contract_violation`).
  */
 export function stackedColumns(parts: readonly TablePart[]): Column[] {
@@ -428,8 +405,6 @@ const encoder = new TextEncoder();
 
 const DAY_MS = 86_400_000;
 
-/** A DECIMAL's stored value as its unscaled integer: an INT32 or INT64 as read, a byte array
- *  as the big-endian two's complement it holds. */
 function unscaledOf(value: unknown): bigint {
   if (typeof value === "bigint") return value;
   if (typeof value === "number") return BigInt(value);
@@ -440,13 +415,11 @@ function unscaledOf(value: unknown): bigint {
   return negative ? unscaled - (1n << BigInt(bytes.length * 8)) : unscaled;
 }
 
-/** The 64-bit float nearest a decimal of `scale` holding `unscaled`. */
 export const decimalNumber = (unscaled: bigint, scale: number): number =>
   Number(`${unscaled}e-${scale}`);
 
-/** A file's metadata with its DECIMAL columns stripped of their annotations, so hyparquet reads
- *  their physical values and leaves the unscaled integers whole, where it would otherwise scale
- *  each through a 64-bit float. */
+/** A file's metadata with its DECIMAL columns stripped of their annotations, so hyparquet leaves
+ *  the unscaled integers whole, where it would otherwise scale each through a 64-bit float. */
 function physicalDecimals(metadata: FileMetaData): FileMetaData {
   const schema = metadata.schema.map((element) => {
     if (element.converted_type !== "DECIMAL" && element.logical_type?.type !== "DECIMAL") {
@@ -460,22 +433,12 @@ function physicalDecimals(metadata: FileMetaData): FileMetaData {
   return { ...metadata, schema };
 }
 
-/** A stacked table's columns, each with its values as stored: integers for dates and
- *  timestamps, in the column's unit, `bigint` for INT64, the unscaled `bigint` at the column's
- *  scale for a DECIMAL, a number for a float, text for strings, null where a file lacks the
- *  column. */
 export type StoredColumn = Column & { readonly values: unknown[] };
 
-/**
- * The reading order of the stacked table: `part` first when several files stack, then the
- * reading order of the other columns over the stacked rows, each file's rows sorted as one
- * member. A single file's own `part` column is data, ordered as any other column. The order
- * needs every value, since which columns vary and how the rows sort depend on them, so it
- * decodes every member.
- *
- * @throws {ContractError} The members do not stack (`contract_violation`), or a file's pages
- *   cannot be decoded (`unexpected_response`).
- */
+/** The reading order of the stacked table: `part` first when several files stack, then the other
+ *  columns in reading order over the stacked rows, each file's rows sorted as one member. A
+ *  single file's `part` column is data, ordered as any other column. Which columns vary and how
+ *  the rows sort depend on the values, so this decodes every member. */
 export async function presentedOrder(parts: readonly TablePart[]): Promise<ReadingOrder> {
   const stacked = await decodeStacked(parts);
   const part = parts.length > 1 ? stacked.find(({ name }) => name === PART_COLUMN) : undefined;
@@ -492,14 +455,9 @@ export async function presentedOrder(parts: readonly TablePart[]): Promise<Readi
   return { columns: Object.freeze(part ? [PART_COLUMN, ...columns] : [...columns]), rows };
 }
 
-/** Each member's row count, in member order: one member per file. */
 export const memberRows = (parts: readonly TablePart[]): number[] =>
   parts.map(({ file }) => file.rows);
 
-/** Every column of the table with its stored values, columns and rows in reading order.
- *
- * @throws {ContractError} A file's pages cannot be decoded (`unexpected_response`).
- */
 export async function decodeStored({ parts, order }: Table): Promise<StoredColumn[]> {
   const stacked = new Map((await decodeStacked(parts)).map((column) => [column.name, column]));
   const { rows } = order;
@@ -511,8 +469,6 @@ export async function decodeStored({ parts, order }: Table): Promise<StoredColum
   });
 }
 
-/** Every column of the stacked table with its stored values, in the order `stackedColumns`
- *  gives, the members' rows one after another. */
 async function decodeStacked(parts: readonly TablePart[]): Promise<StoredColumn[]> {
   const decoded = await Promise.all(parts.map(({ file }) => storedRows(file)));
   return stackedColumns(parts).map(({ name, type }) => {
@@ -530,9 +486,8 @@ async function decodeStacked(parts: readonly TablePart[]): Promise<StoredColumn[
   });
 }
 
-/** A file's rows as stored, each an array of `columns`' values, every column of the file by
- *  default, in the file's column order, so a column named like an `Object.prototype` member
- *  reads as any other. */
+/** Each row is an array of `columns`' values, so a column named like an `Object.prototype`
+ *  member reads as any other. */
 async function storedRows(
   file: ParquetFile,
   columns: readonly Column[] = file.columns,
@@ -556,7 +511,6 @@ async function storedRows(
   return rows;
 }
 
-/** A stored value of a file's column type as the stacked column's type stores it. */
 function storedValue(value: unknown, own: ColumnType, type: ColumnType): unknown {
   if (value === null || value === undefined) return null;
   if (type.kind === "list") {
@@ -566,7 +520,6 @@ function storedValue(value: unknown, own: ColumnType, type: ColumnType): unknown
   if (type.kind === "struct") {
     const cell = value as Record<string, unknown>;
     const fields = own.kind === "struct" ? own.fields : [];
-    // fromEntries defines each field as an own property, `__proto__` included.
     return Object.fromEntries(
       type.fields.map(({ name, type: field }) => [
         name,
@@ -593,7 +546,6 @@ function storedValue(value: unknown, own: ColumnType, type: ColumnType): unknown
   return value;
 }
 
-/** A stored value as `toRows()` gives it. */
 function rowValue(value: unknown, column: Column): Value {
   if (value === null) return null;
   const { type } = column;
@@ -636,14 +588,13 @@ function rowValue(value: unknown, column: Column): Value {
   return value as Value;
 }
 
-/** Every row of the table, in reading order. */
 export async function decodeRows(table: Table): Promise<Row[]> {
   const columns = await decodeStored(table);
   const count = table.order.rows.length;
   const rows: Row[] = [];
   for (let index = 0; index < count; index += 1) {
-    // fromEntries defines each column as an own property, `__proto__` included.
     rows.push(
+      // fromEntries defines each column as an own property, `__proto__` included.
       Object.fromEntries(
         columns.map((column) => [column.name, rowValue(column.values[index], column)]),
       ),
@@ -652,9 +603,6 @@ export async function decodeRows(table: Table): Promise<Row[]> {
   return rows;
 }
 
-/** The Parquet schema elements a column type is written as: one for a leaf, a group and its
- *  children for a list in the standard three levels or a struct. Every column, item and field is
- *  nullable, since a column one member lacks is null in its rows. */
 function schemaElements(column: Column): SchemaElement[] {
   const { name, type } = column;
   const optional = { name, repetition_type: "OPTIONAL" } as const;
@@ -674,7 +622,6 @@ function schemaElements(column: Column): SchemaElement[] {
   return [schemaElement(column)];
 }
 
-/** The Parquet schema element a leaf column type is written as. */
 function schemaElement({ name, type }: Column): SchemaElement {
   const optional = { name, repetition_type: "OPTIONAL" } as const;
   switch (type.kind) {
@@ -683,8 +630,8 @@ function schemaElement({ name, type }: Column): SchemaElement {
     case "bool":
       return { ...optional, type: "BOOLEAN" };
     case "int": {
-      // The legacy converted type, since hyparquet-writer 0.16.10 writes the INTEGER logical
-      // type's bit width as a thrift i32 where the format has an i8, which pyarrow refuses.
+      // The legacy converted type, since hyparquet-writer writes the INTEGER logical type's bit
+      // width as a thrift i32 where the format has an i8, which pyarrow refuses.
       const physical = type.bits === 64 ? "INT64" : "INT32";
       if (type.signed && type.bits >= 32) return { ...optional, type: physical };
       return {
@@ -706,7 +653,6 @@ function schemaElement({ name, type }: Column): SchemaElement {
       } as const;
       if (precision <= 9) return { ...decimal, type: "INT32" };
       if (precision <= 18) return { ...decimal, type: "INT64" };
-      // The fewest bytes whose two's complement holds every value of `precision` digits.
       const length = Math.ceil((precision * Math.log2(10) + 1) / 8);
       return { ...decimal, type: "FIXED_LEN_BYTE_ARRAY", type_length: length };
     }
@@ -733,9 +679,8 @@ function schemaElement({ name, type }: Column): SchemaElement {
   }
 }
 
-/** A stored value as hyparquet-writer takes it: INT64 and timestamp values as bigints, a value
- *  decoded as a number written as one, and lists and structs item by item. A DECIMAL holds
- *  unscaled bigints, which hyparquet-writer writes unchanged. */
+/** A stored value as hyparquet-writer takes it: INT64 and timestamp values as bigints, and a
+ *  DECIMAL as its unscaled bigint, which hyparquet-writer writes unchanged. */
 function writtenValue(value: unknown, type: ColumnType): unknown {
   if (value === null || value === undefined) return null;
   if (type.kind === "list")
@@ -750,8 +695,6 @@ function writtenValue(value: unknown, type: ColumnType): unknown {
   return wide && typeof value === "number" ? BigInt(value) : value;
 }
 
-/** The table in reading order as one snappy Parquet file, with `metadata` as its key-value
- *  metadata. */
 export async function encodeStacked(
   table: Table,
   metadata: Readonly<Record<string, string>>,

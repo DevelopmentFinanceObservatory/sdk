@@ -1,8 +1,7 @@
-"""StatVar tables built in the tests, in the shape `GET /v2/graph/node` links to,
-and the two responses that serve one.
+"""StatVar tables built in the tests, in the shape `GET /v2/graph/node` links to.
 
-Nothing here awaits, so the async tests and the sync tests generated from them
-use the same helpers.
+Nothing here awaits, so the async tests and the generated sync tests use the same
+helpers.
 """
 
 import json
@@ -72,8 +71,6 @@ DATASETS_HELD = [
 def table_bytes(
     rows: Sequence[Row] = ROWS, *, metadata: Mapping[str, object | None] | None = None
 ) -> bytes:
-    """A StatVar table of `rows` as Parquet bytes. `metadata` overrides the
-    default key-value metadata, each value JSON-encoded, and None drops a key."""
     held: dict[str, object | None] = {
         "built_from": BUILT_FROM,
         "gaps": ["labels_not_held"],
@@ -98,8 +95,6 @@ def table_bytes(
 
 
 def served(data: bytes) -> tuple[httpx2.Response, httpx2.Response]:
-    """The 302 `GET /v2/graph/node` answers for the StatVar table, and the file
-    `data` at the signed URL it names."""
     return redirect(), httpx2.Response(200, content=data)
 
 
@@ -111,10 +106,6 @@ _SOURCES = [f"source/Publisher{n:03d}" for n in range(120)]
 
 
 def synthetic_table_bytes(rows: int = FULL_ROWS) -> bytes:
-    """A StatVar table of `rows` rows in the shape the server writes: dcids in
-    order, names of about 60 characters with every 250th null, one or two
-    origins, none to three of 2,000 datasets and one or two of 120 sources,
-    dictionary-encoded and snappy-compressed, as the server writes it."""
     import numpy as np  # noqa: PLC0415 - only the timing tests need it
 
     index = np.arange(rows)
@@ -156,8 +147,8 @@ def synthetic_table_bytes(rows: int = FULL_ROWS) -> bytes:
 def _lists(
     rows: int, values: list[str], *, widths: tuple[int, ...], stride: int
 ) -> pa.Array:
-    """A list column: row i holds `widths[i % len(widths)]` of `values`, picked
-    by `stride`, so the column repeats values as a served one does."""
+    """A list column: row i has `widths[i % len(widths)]` of `values`, picked by
+    `stride`, so the column repeats values as a served one does."""
     import numpy as np  # noqa: PLC0415 - only the timing tests need it
 
     sizes = np.resize(np.array(widths, np.int32), rows)

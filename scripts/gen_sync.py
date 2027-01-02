@@ -4,25 +4,10 @@
     scripts/gen_sync.py           write python/src/dfo/_sync/ and python/tests/_sync/
     scripts/gen_sync.py --check   exit 1 when a generated file differs or is stale
 
-Each async module in `ASYNC_MODULES`, such as `dfo/_http/transport.py`, becomes
-`dfo/_sync/_http/transport.py`, and each `tests/_async/<layer>/test_*.py` becomes
-`tests/_sync/<layer>/test_*.py`, by replacing the tokens in `SUBS` line by line and
-then sorting imports and formatting with ruff. The generator refuses, naming the
-file and line:
-
-- an async source that imports asyncio, anyio or trio, since concurrency and
-  timeouts have no sync form (members download one after another, and deadlines
-  come from the transport's clock);
-- an import of an async module from its package, such as
-  `from dfo._datasets import fetch`, since no module name in that line points
-  at the sync twin;
-- a token in `SUBS` that no source uses, so a renamed async name in httpx2 or in
-  this package fails here;
-- an async name left in the output (a name holding `async` or `Async`, such
-  as `handle_async_request`, `await`, `AnyIOBackend`, `__aenter__`, `aclose`,
-  ...), which means `SUBS` lacks a token;
-- a sync directory without its hand-written `__init__.py`, without which the
-  sync tests collide with the async ones of the same name.
+The tokens in `SUBS` are replaced line by line. CONTRIBUTING.md ("Async source rules")
+lists what an async module may not do. The generator also refuses a sync directory
+without its hand-written `__init__.py`, without which the sync tests collide with the
+async ones of the same name.
 """
 
 import argparse
@@ -41,8 +26,7 @@ SYNC_PACKAGE = PACKAGE / "_sync"
 ASYNC_TESTS = ROOT / "python" / "tests" / "_async"
 SYNC_TESTS = ROOT / "python" / "tests" / "_sync"
 
-# Async modules of the package by dotted name below `dfo`, each generating
-# `dfo/_sync/<layer>/<module>.py`.
+# Dotted names below `dfo`.
 ASYNC_MODULES = (
     "_http.transport",
     "_search.answer",
@@ -59,11 +43,9 @@ ASYNC_MODULES = (
 )
 ASYNC_NAMES = frozenset(f"dfo.{name}" for name in ASYNC_MODULES)
 
-# Hand-written files the sync directories hold beside the generated ones.
 KEPT_NAMES = frozenset({"__init__.py", "conftest.py"})
 
-# (async token, sync token), matched on word boundaries. Add a token when a
-# source first uses it. An unused token fails the run.
+# (async token, sync token), matched on word boundaries. An unused token fails the run.
 SUBS: tuple[tuple[str, str], ...] = (
     ("async def", "def"),
     ("async with", "with"),
@@ -71,7 +53,8 @@ SUBS: tuple[tuple[str, str], ...] = (
     ("await ", ""),
     ("AsyncTransport", "Transport"),
     ("AsyncAnswer", "Answer"),
-    # The default client is synchronous, so only `Answer.from_json` defaults it.
+    # The default client is synchronous, so only the sync `Answer.from_json` defaults
+    # it.
     ("*, client: AsyncClient)", "*, client: Client | None = None)"),
     ("AsyncClient", "Client"),
     ("AsyncLookup", "Lookup"),
@@ -106,8 +89,7 @@ SUBS: tuple[tuple[str, str], ...] = (
 
 FORBIDDEN_IMPORTS = frozenset({"asyncio", "anyio", "trio"})
 
-# A name left in the output that only async code uses: one holding `async` or
-# `Async`, `await`, an anyio backend, or an async dunder or method.
+# A match left in the output means `SUBS` lacks a token.
 ASYNC_NAME = re.compile(
     r"\w*async\w*|await|\w*Async[A-Z]\w*|AnyIO\w*|__a(enter|exit|iter|next)__"
     r"|a(close|read|send|iter\w*)"
@@ -115,7 +97,6 @@ ASYNC_NAME = re.compile(
 
 
 def _compile(token: str) -> re.Pattern[str]:
-    """Match `token` where its word characters do not run into a longer name."""
     before = r"(?<!\w)" if re.match(r"\w", token) else ""
     after = r"(?!\w)" if re.search(r"\w$", token) else ""
     return re.compile(before + re.escape(token) + after)
@@ -123,8 +104,6 @@ def _compile(token: str) -> re.Pattern[str]:
 
 @dataclass
 class Generator:
-    """Applies `subs` to sources and collects what it refuses."""
-
     subs: tuple[tuple[str, str], ...] = SUBS
     module_subs: tuple[tuple[str, str], ...] = tuple(
         (f"dfo.{name}", f"dfo._sync.{name}") for name in ASYNC_MODULES
@@ -137,7 +116,6 @@ class Generator:
         self._module_compiled = [(_compile(a), b) for a, b in self.module_subs]
 
     def convert(self, source: str, name: str) -> str:
-        """Return the sync form of `source`, recording refusals under `name`."""
         self._check_imports(source, name)
         lines = []
         for original in source.splitlines(keepends=True):
@@ -188,7 +166,6 @@ class Generator:
                 )
 
     def unused(self) -> list[str]:
-        """Return a refusal for each token in `subs` no source used."""
         return [
             f"SUBS token {token!r} is unused; remove it or fix the renamed name"
             for index, (token, _) in enumerate(self.subs)
@@ -197,7 +174,6 @@ class Generator:
 
 
 def pairs() -> list[tuple[Path, Path]]:
-    """Return each async source and the sync file it generates."""
     found = []
     for name in ASYNC_MODULES:
         path = Path(*name.split(".")).with_suffix(".py")
@@ -210,7 +186,6 @@ def pairs() -> list[tuple[Path, Path]]:
 
 
 def stale(generated: set[Path]) -> list[Path]:
-    """Return files in the sync directories that nothing generates."""
     return [
         path
         for directory in (SYNC_PACKAGE, SYNC_TESTS)
@@ -220,7 +195,6 @@ def stale(generated: set[Path]) -> list[Path]:
 
 
 def missing_inits(targets: set[Path]) -> list[Path]:
-    """Return the `__init__.py` each sync directory holding a target lacks."""
     directories = set()
     for target in targets:
         root = SYNC_PACKAGE if target.is_relative_to(SYNC_PACKAGE) else SYNC_TESTS
@@ -235,7 +209,6 @@ def missing_inits(targets: set[Path]) -> list[Path]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write or check the sync files and return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="exit 1 on a difference")
     args = parser.parse_args(argv)

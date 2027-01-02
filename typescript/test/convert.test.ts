@@ -1,5 +1,3 @@
-// A dataset fetched in another currency and price basis: the arguments refused before
-// any request. `v2.test.ts` checks the edit a conversion posts.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -28,7 +26,6 @@ describe("conversion arguments", async () => {
   const client = clientOver(transport);
   const answer = answerFromV2Body(await recordedV2("search-1.json"), { transport }, null);
 
-  /** The detail of the refusal `call` rejects with, having sent nothing. */
   async function refusal(call: () => Promise<unknown>): Promise<string> {
     let detail = "";
     await assert.rejects(Promise.resolve().then(call), (error: unknown) => {

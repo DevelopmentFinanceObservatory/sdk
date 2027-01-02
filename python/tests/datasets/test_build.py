@@ -1,5 +1,3 @@
-"""Tests for the window, entities and facets a call takes, and the roles a spec holds."""
-
 from typing import Any
 
 import pytest

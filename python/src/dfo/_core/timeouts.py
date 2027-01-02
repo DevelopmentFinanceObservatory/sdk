@@ -1,17 +1,11 @@
 """The value a call's `timeout` takes when the caller leaves it out.
 
-A client's `timeout` bounds each whole call, retries, waits and downloads
-included, unless the call passes its own. A call's own `timeout` overrides it,
-and None there means no bound. A client built with `timeout=None` leaves each
-call its own default: `search` waits `SEARCH_TIMEOUT`, and `fetch`
-waits as long as the server takes.
+A client's `timeout` bounds each whole call, retries, waits and downloads included,
+unless the call passes one, where None means no bound. With `timeout=None` on the
+client, `search` waits `SEARCH_TIMEOUT` and `fetch` as long as the server takes.
 
-A client's `timeout` and `max_retries` left out read `DFO_TIMEOUT` and
-`DFO_MAX_RETRIES`, and `FROM_ENVIRONMENT` stands for an argument left out.
-
-`AsyncTransport.call_timeout` returns a client's bound as `ClientSeconds`, and
-`AsyncTransport.deadline` turns it into a `ClientDeadline`, so a message about
-either names the client's `timeout`.
+`ClientSeconds` and `ClientDeadline` mark a bound that came from the client, so a
+message about it names the client's `timeout`.
 """
 
 from enum import Enum
@@ -19,8 +13,6 @@ from typing import Final, Literal, override
 
 
 class ClientTimeout(Enum):
-    """The type of `CLIENT_TIMEOUT`, a call's `timeout` left out."""
-
     CLIENT_TIMEOUT = "client timeout"
 
     @override
@@ -41,9 +33,6 @@ longer than Search's 45-second soft deadline, so a slow answer arrives whole."""
 
 
 class FromEnvironment(Enum):
-    """The type of `FROM_ENVIRONMENT`, a client's `timeout` or `max_retries`
-    left out."""
-
     FROM_ENVIRONMENT = "from environment"
 
     @override
@@ -71,15 +60,11 @@ class ClientDeadline(float):
 
 
 def passed(deadline: float) -> str:
-    """`the client's timeout passed` for a deadline the client's `timeout` set,
-    else `the call's timeout passed`."""
     whose = "client's" if isinstance(deadline, ClientDeadline) else "call's"
     return f"the {whose} timeout passed"
 
 
 def ran_out(timeout: float | None) -> str:
-    """` after 25 s, the call's timeout` for a call's 25-second timeout, with
-    `the client's timeout` for a client's, or nothing when it is unknown."""
     if timeout is None:
         return ""
     whose = "client's" if isinstance(timeout, ClientSeconds) else "call's"

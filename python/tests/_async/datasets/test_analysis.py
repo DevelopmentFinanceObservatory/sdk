@@ -1,6 +1,3 @@
-"""Fetching a recipe: the calculation it stores, the dataset it reads, and what a
-refusal names. `scripts/gen_sync.py` derives the sync twin of this file."""
-
 import json
 import warnings
 from collections.abc import Mapping
@@ -42,9 +39,6 @@ SUMMED = {
 
 
 class DeriveServer(VersionServer):
-    """A `VersionServer` that stores every calculation as `RESULT`, and states
-    `stated` as the warnings of its versions."""
-
     def __init__(
         self,
         *stated: dict[str, Any],
@@ -124,7 +118,6 @@ async def test_a_version_an_earlier_client_saved_is_read_at_the_one_kept_for_it(
         await api.fetch(recipe)
     ((sent,),) = [body["derive"]["inputs"].values() for body in server.derives]
     assert sent == {"dataset": OTHER, "version": kept[1]}
-    # The old version is looked up once, before the calculation is stored.
     assert server.calls()[:3] == [
         "GET /v2/datasets/{}/versions/{}".format(*member_version(old.members[0])),
         "GET /v2/datasets/{}/versions/{}".format(*kept),
@@ -196,8 +189,8 @@ async def test_a_refusal_names_the_call_it_points_at(
 async def test_an_error_keeps_the_cause_it_was_raised_with(
     pointer: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hinted copy names the refusal as its cause. Any other error is raised as it
-    was, with its own cause."""
+    """A hinted copy names the refusal as its cause. Any other error keeps the cause it
+    had."""
     cause = OSError("reset")
     refused = DfoError(
         "refused", code="derive_step_invalid", problem={"pointer": pointer}

@@ -1,12 +1,6 @@
-/**
- * What the lookups return: a `Match` per name resolved, a `Node`, the `Members` of a node, and a
- * `Code`.
- *
- * Each is a frozen object read from a decoded response body. `raw`, on all but the members, holds
- * the wire object untouched. Each prints as one line of at most `LINE_MAX` characters, such as
- * `Kenya -> Kenya  country/KEN  (place)`, through `toString` and Node's `util.inspect`, with the
- * server's text passed through `inline`.
- */
+/** The frozen objects the lookups return. `raw`, on all but the members, is the wire object
+ *  untouched. Each prints as one line of at most `LINE_MAX` characters, with the server's text
+ *  passed through `inline`. */
 
 import type { NameLookup, Node as WireNode, NodeDetail } from "../wire.ts";
 import { inline } from "./text.ts";
@@ -24,16 +18,12 @@ export type CodeRegistryEntry = {
 
 const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
-/** The most characters a result's line holds. */
 const LINE_MAX = 180;
 
-/** The most characters a match's name and a listed node's label take in a line, and the most
- *  nodes a line lists before it counts the rest. */
 const TEXT_MAX = 40;
 const LABEL_MAX = 30;
 const SHOWN_MAX = 3;
 
-/** `text` cut to `width` characters, counted as code points, the last one `…`. */
 function clipped(text: string, width: number): string {
   const characters = Array.from(text);
   if (characters.length <= width) return text;
@@ -43,16 +33,13 @@ function clipped(text: string, width: number): string {
     .trimEnd()}…`;
 }
 
-/** `text` on one line, cut to `LINE_MAX` characters. */
 export const clippedLine = (text: string): string => clipped(inline(text), LINE_MAX);
 
-/** `Kenya  country/KEN`, or the id alone when there is no label. */
 const named = (
   { id, label }: { readonly id: string; readonly label: string },
   width = LINE_MAX,
 ): string => (label === "" ? id : `${clipped(label, width)}  ${id}`);
 
-/** Up to `SHOWN_MAX` nodes as `label  id`, joined by ` | `, then `+N more`. */
 function listed(nodes: readonly Node[]): string {
   const shown = nodes.slice(0, SHOWN_MAX).map((node) => named(node, LABEL_MAX));
   const rest = nodes.length - shown.length;
@@ -116,7 +103,7 @@ export class Match {
 
   /** @internal Matches come from `client.lookup.resolve`. */
   constructor(item: NameLookup["items"][number]) {
-    // The result of a status this release does not know can hold either.
+    // The result of a status this release does not know can have either.
     const {
       node,
       choices,

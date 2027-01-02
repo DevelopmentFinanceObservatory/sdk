@@ -1,9 +1,5 @@
-"""The async `lookup.stat_vars` raises at its deadline while the decode or the
-filter still runs on a worker thread.
-
-The sync client runs those steps on the calling thread, which nothing can
-interrupt, and raises once the step ends, so this test has no sync twin.
-"""
+"""The sync client decodes and filters on the calling thread, which nothing can
+interrupt, and raises once the step ends, so this test has no sync twin."""
 
 import threading
 import time
@@ -35,8 +31,8 @@ def online(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_the_async_client_raises_at_the_deadline_while_a_step_runs(
     monkeypatch: pytest.MonkeyPatch, step: str
 ) -> None:
-    """The slow step blocks until released, which the test does once the call
-    has raised, so the call raising first shows it stopped waiting."""
+    """The slow step blocks until the test releases it, once the call has raised, so the
+    call raising first shows it stopped waiting."""
     release = threading.Event()
     if step == "read_stat_var_table":
 

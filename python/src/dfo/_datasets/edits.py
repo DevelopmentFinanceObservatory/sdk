@@ -1,18 +1,10 @@
-"""Editing a dataset through `POST /v2/datasets`, which stores the edited
-definition and answers its dataset id.
+"""Editing a dataset through `POST /v2/datasets`, which stores the edited definition and
+answers its dataset id.
 
-`change_of` reads a fetch's `window`, `entities`, `facets`, `currency`,
-`price_basis`, `base_year` and `party_totals` into a `Change`, checked before any
-request, and `edited_datasets` applies one to each dataset. The server checks
-what only it can: whether a dataset takes a role, whether a dcid is a node, and
-whether it has the rates of a conversion.
-
-A role bound to dcids is closed in the same edit, since a definition binds a
-role or leaves it open. `party_totals` speaks of the open roles alone: a
-definition of aid to Kenya that says nothing of the provider holds the group
-totals, such as DAC countries, beside their members whatever it states. So a
-dropped `provider` or `recipient` is opened, and `party_totals=False` opens each
-party the dataset takes and says nothing of, which gives it a row for each one.
+A definition binds a role or leaves it open. Aid to Kenya whose definition says nothing
+of the provider has the group totals, such as DAC countries, beside their members,
+whatever `party_totals` states. So a dropped `provider` or `recipient` is opened, and
+`party_totals=False` opens each party the dataset takes and says nothing of.
 `open_roles` is replaced whole, so both first read the dataset's definition.
 """
 
@@ -46,11 +38,8 @@ from dfo._datasets.v2 import (
 )
 from dfo._http.transport import AsyncTransport
 
-# Route 5, which stores a definition or applies an edit.
 DATASETS_PATH = "/datasets"
-# The roles a definition can leave open.
 _PARTIES = frozenset(V2_ROLES.values())
-# The `/v2` facet axis each axis key names.
 _V2_FACETS = {"measurementMethod": "measurement_method"}
 
 
@@ -58,9 +47,7 @@ _V2_FACETS = {"measurementMethod": "measurement_method"}
 class Change:
     """What an edit changes, in the names `/v2` takes.
 
-    Attributes:
-        members: The members of the edit's `set`, without `open_roles`.
-        dropped: The roles to drop.
+    `members` is the edit's `set`, without `open_roles`.
     """
 
     members: Mapping[str, Any] = field(default_factory=dict)
@@ -77,15 +64,8 @@ def change_of(
     base_year: int | None = None,
     party_totals: bool | None = None,
 ) -> Change | None:
-    """The change a fetch's narrowing and conversion ask for, or None when they
-    ask for none. An empty `entities` or `facets` asks for none.
-
-    Raises:
-        InvalidRequestError: An argument is malformed, as `scope`,
-            `listed_entities` and `unit_request` refuse it; `entities` names one
-            role by two keys; or `party_totals` is not a bool
-            (`invalid_argument`).
-    """
+    """The change a fetch's narrowing and conversion ask for, or None when they ask for
+    none, as an empty `entities` or `facets` does."""
     unit = unit_request(
         currency=currency, price_basis=price_basis, base_year=base_year, facets=facets
     )
@@ -139,17 +119,6 @@ async def edited_datasets(
     *,
     deadline: float | None,
 ) -> list[str]:
-    """The id of each dataset with `change` applied, in order. Two datasets the
-    change makes one share an id.
-
-    Raises:
-        InvalidRequestError: A malformed id (`invalid_argument`); no request is
-            sent.
-        DfoError: The server refused an edit, or `party_totals=False` asks for
-            what a dataset of one variable cannot leave out. The message names
-            the dataset.
-        ContractError: A response the contract does not give.
-    """
     for dataset in datasets:
         _check_ids(dataset, None)
     edited: list[str] = []
@@ -166,7 +135,6 @@ async def edited_datasets(
 async def _edit(
     transport: AsyncTransport, dataset: str, change: Change, deadline: float | None
 ) -> dict[str, Any]:
-    """The body of `change` as an edit of `dataset`."""
     members = dict(change.members)
     bound = _PARTIES.intersection(members.get("roles", {}))
     clear = [f"roles.{role}" for role in change.dropped]
@@ -184,8 +152,8 @@ async def _edit(
             )
         held = definition.get("open_roles")
         held = set(held) if isinstance(held, list) else set[str]()
-        # A definition of one variable takes no open role, and its options cannot
-        # be read, so what the dataset states of its columns names its parties.
+        # A definition of one variable takes no open role, and its options cannot be
+        # read, so what the dataset states of its columns names its parties.
         one_variable = "variable" in _object_at(definition.get("shape"))
         if without_totals:
             named = {*_object_at(definition.get("roles")), *bound} - set(change.dropped)
@@ -219,7 +187,6 @@ async def _edit(
 
 
 def _columns(body: Mapping[str, Any]) -> list[Any]:
-    """The names of the columns a dataset states, at `as_input.columns`."""
     columns = _object_at(body.get("as_input")).get("columns")
     if not isinstance(columns, list):
         return []
@@ -229,8 +196,8 @@ def _columns(body: Mapping[str, Any]) -> list[Any]:
 async def _takes(
     transport: AsyncTransport, dataset: str, role: str, deadline: float | None
 ) -> bool:
-    """Whether the rows of `dataset` have the party `role`. Germany's total ODA
-    has no recipient, and a build of it with one open is refused."""
+    """Whether the rows of `dataset` have the party `role`. Germany's total ODA has no
+    recipient, and a build of it with one open is refused."""
     try:
         await _send(
             transport,
@@ -249,14 +216,6 @@ async def _takes(
 async def stored_edit(
     transport: AsyncTransport, edit: Mapping[str, Any], /, *, deadline: float | None
 ) -> str:
-    """Post an edit to `POST /v2/datasets` and return the stored dataset's id.
-
-    Raises:
-        DfoError: The server answered a problem, mapped by its `action`.
-        ContractError: The answer is not a dataset with a `spec_` id
-            (`contract_violation`), or has a status the contract does not give
-            (`unexpected_response`).
-    """
     response = await _send(
         transport,
         "POST",

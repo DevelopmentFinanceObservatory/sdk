@@ -20,8 +20,6 @@ const tag = etag("editable-revision");
 const notStrong = (response: Response): Response =>
   offContract("an ETag other than the strong validator, which the client refuses", response);
 
-/** A create's body as the component's read shows it: the source's dataset as a reference where
- *  the request named it by id. */
 function created(sent: Record<string, unknown>): Record<string, unknown> {
   const source = sent["source"] as Record<string, unknown> | undefined;
   const dataset = source?.["dataset"];

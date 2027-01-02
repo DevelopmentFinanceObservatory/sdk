@@ -1,4 +1,3 @@
-// What a card, a share and a dated read refuse or read before any request.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -18,7 +17,6 @@ const SPEC_ID = `spec_${"a".repeat(32)}`;
 const member = { dataset: SPEC_ID, version: `cv_${"b".repeat(32)}` };
 const loose = (value: unknown): never => value as never;
 
-/** A transport that answers nothing: a request fails the test. */
 function silent() {
   const { fetch, seen } = mockFetch();
   const transport = new Transport({
@@ -154,8 +152,8 @@ describe("a share's URL", () => {
 });
 
 type AsOfCase = { text: string; moment: string | null; day: string | null };
-/** The text rows python/tests/datasets/test_publication.py reads too, so both clients read
- *  `asOf` text by one grammar. */
+/** python/tests/datasets/test_publication.py reads these rows too, so both clients read `asOf`
+ *  text by one grammar. */
 const AS_OF_CASES = await recordedJson<AsOfCase[]>("as-of-cases.json");
 
 describe("asOf", () => {

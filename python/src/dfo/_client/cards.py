@@ -1,9 +1,3 @@
-"""The functions of `dfo.cards` over the default client.
-
-Each stores one card DFO draws from a Dataset, as `client.cards` does on a
-client the caller builds. `dfo.configure` sets the client they use.
-"""
-
 from dfo._client.default import default_client
 from dfo._core.periods import Year
 from dfo._datasets.publication import Card, CardSelection, Source, StatChange

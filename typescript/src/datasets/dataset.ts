@@ -68,7 +68,6 @@ import {
 
 export type { KeptSeries, PartyTotalsLeftOut } from "./party-totals.ts";
 
-/** The format of the record `Provenance.toJSON()` returns. */
 const PROVENANCE_FORMAT_VERSION = 1;
 
 /** One source a dataset cites. */
@@ -136,8 +135,6 @@ export type Member = {
   readonly movedFrom?: readonly VersionRefMember[];
 };
 
-/** How long DFO keeps a member's version: whether it is pinned, and when it stops being
- *  guaranteed. */
 type Retention = Pick<Member, "pinned" | "heldUntil">;
 
 /** One derived frame inside a dataset: the frame an analysis recipe computed, with its
@@ -229,7 +226,6 @@ export class LeftOutSeries {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show the series as `String(series)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -245,15 +241,12 @@ export type DerivedStep = {
   readonly per: readonly string[];
 };
 
-/** A step as `rank by origin per destination, limit 10`. */
 const stepText = ({ verb, by, limit, per }: DerivedStep): string =>
   verb +
   (by.length > 0 ? ` by ${by.join(", ")}` : "") +
   (per.length > 0 ? ` per ${per.join(", ")}` : "") +
   (limit === null ? "" : `, limit ${limit}`);
 
-/** Steps in the order they run and what they start from, as
- *  `growth by origin, then rank by origin, limit 10, from 1 reading`. */
 export function stepsText(steps: readonly DerivedStep[], source: string): string {
   const done = steps.map(stepText).join(", then ");
   return done === "" ? `from ${source}` : `${done}, from ${source}`;
@@ -278,13 +271,11 @@ export type FetchedMember = {
   readonly stale?: boolean;
 };
 
-/** A cited source as the server sent it, with the two members every source carries. */
 const isServedSource = (
   value: unknown,
 ): value is Record<string, unknown> & { ref: string; label: string } =>
   isRecord(value) && typeof value["ref"] === "string" && typeof value["label"] === "string";
 
-/** The citation of a version's manifest. */
 export function citationOf(manifest: Readonly<Record<string, unknown>>): Citation {
   const citation = manifest["citation"];
   if (!isRecord(citation)) return { text: "", sources: [] };
@@ -309,13 +300,12 @@ const unique = <T>(items: readonly T[]): T[] => [
   ...new Map(items.map((item) => [JSON.stringify(item), item])).values(),
 ];
 
-/** The datasets surface's warnings in the manifests, each with the members every warning has. */
 const warningsOf = (manifests: readonly Readonly<Record<string, unknown>>[]): Notice[] =>
   unique(manifests.flatMap((manifest) => manifestWarningsOf(manifest["warnings"])));
 
-/** One citation of every source and every text. Two sources are one when they share a `ref`, or a
- *  label where either has no `ref`, and no other member both state differs. The one kept has every
- *  member either states. */
+/** One citation of every source and every text. Two sources are one when they share a `ref`, or
+ *  a label where either has no `ref`, and no other member both state differs. The one kept has
+ *  every member either states. */
 export function mergeCitations(citations: readonly Citation[]): Citation {
   const sources: CitationSource[] = [];
   for (const source of citations.flatMap((citation) => citation.sources)) {
@@ -341,28 +331,19 @@ const filledSource = (held: CitationSource, source: CitationSource): CitationSou
     ...Object.fromEntries(Object.entries(held).filter(([, value]) => Boolean(value))),
   });
 
-/** The sources' labels, each once. */
 const labelsOf = (sources: readonly CitationSource[]): string[] =>
   unique(sources.map(({ label }) => label).filter(Boolean));
 
-/** The forms `heldUntilOf` reads: a date, `2026-11-18`, or a date-time with seconds, an optional
- *  fraction and an optional `Z` or `±HH:MM` offset, `2026-11-18T23:30:00.5-05:00`. */
 const HELD_UNTIL =
   /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|[+-](\d{2}):(\d{2}))?)?$/;
 
-/**
- * A retention's `held_until` as the UTC midnight of the date it names, or null when it is no
- * string, is in another form, or names a date or time that does not exist, as `2026-02-30` or
- * `T25:00:00`. It reads `2026-11-18` and `2026-11-18T23:30:00Z`, with an optional fraction of a
- * second and `Z` or `±HH:MM` for the offset or none, the forms the server writes. The date is the
- * one the text writes, in its own offset. Python's `read_held_until` reads the same forms with
- * the same pattern, and its year 1 is the first either reads.
- */
+/** A retention's `held_until` as the UTC midnight of the date the text writes, in the text's
+ *  offset, or null when it has another form or names a date or time that does not exist.
+ *  Python's `read_held_until` reads the same forms with the same pattern. */
 export function heldUntilOf(value: unknown): Date | null {
   if (typeof value !== "string") return null;
   const found = HELD_UNTIL.exec(value);
   if (found === null) return null;
-  // An absent time or offset reads as 0, which is in range.
   const [year, month, day, hour, minute, second, offsetHour, offsetMinute] = found
     .slice(1)
     .map((part: string | undefined) => Number(part ?? 0)) as [
@@ -375,7 +356,7 @@ export function heldUntilOf(value: unknown): Date | null {
     number,
     number,
   ];
-  // `Date.UTC` reads a year below 100 as 1900 plus it, so the year is set on its own.
+  // `Date.UTC` reads a year below 100 as 1900 plus it, so the year is set separately.
   const date = new Date(0);
   date.setUTCFullYear(year, month - 1, day);
   const exists =
@@ -387,16 +368,15 @@ export function heldUntilOf(value: unknown): Date | null {
   return exists && inRange ? date : null;
 }
 
-/** The retention value a manifest serves, as given, or undefined. */
 function servedRetentionState(manifest: Readonly<Record<string, unknown>>): string | undefined {
   const retention = manifest["retention"];
   const state = isRecord(retention) ? retention["state"] : undefined;
   return typeof state === "string" ? state : undefined;
 }
 
-/** A version's retention as its manifest serves it: pinned with no day, or not pinned and held
- *  until the day the server gives, null when it gives none. A manifest without `retention`
- *  leaves both unknown, and a `pinned` that is not a boolean leaves it unknown. */
+/** Pinned with no day, or not pinned and held until the day the server gives, null when it gives
+ *  none. A manifest without `retention` leaves both unknown, and a `pinned` that is not a
+ *  boolean leaves it unknown. */
 function servedRetention(manifest: Readonly<Record<string, unknown>>): Retention {
   const retention = manifest["retention"];
   if (!isRecord(retention)) return { pinned: null, heldUntil: null };
@@ -424,7 +404,6 @@ type DatasetOptions = Partial<AnswerStatements> & {
   readonly fetchedAt?: Date;
 };
 
-/** A member a dataset is made from, without its bytes, which the dataset holds itself. */
 type MemberInput = Omit<FetchedMember, "data">;
 
 /**
@@ -457,7 +436,6 @@ export type DatasetState = {
   readonly shownBy?: string;
 };
 
-/** What a dataset reads from its members' manifests and the fetch's options. */
 function stateOf(members: readonly MemberInput[], options: DatasetOptions): DatasetState {
   const built = members.map((member): Member => {
     const retention = servedRetentionState(member.manifest);
@@ -502,33 +480,24 @@ function stateOf(members: readonly MemberInput[], options: DatasetOptions): Data
   };
 }
 
-/** Copies a dataset as pinned; Dataset's static block assigns it. */
 let pinnedCopy: (dataset: Dataset) => Dataset;
 
 /** `dataset` with every member's version kept without a time limit, as a pin leaves it. */
 export const pinnedDataset = (dataset: Dataset): Dataset => pinnedCopy(dataset);
 
-/** Reads a saved file's bytes as a dataset; Dataset's static block assigns it. */
 let savedDataset: (bytes: unknown, path?: string) => Promise<Dataset>;
 
-/** The dataset in the saved file `load(path)` read from `path`, as `Dataset.fromBytes` reads its
- *  bytes, with a refusal of bytes that are no Parquet file naming `path`. */
 export const datasetAt = (bytes: Uint8Array, path: string): Promise<Dataset> =>
   savedDataset(bytes, path);
 
-/** Copies a dataset with the share slot it was read from; Dataset's static block assigns it. */
 let shownCopy: (dataset: Dataset, shownBy: string) => Dataset;
 
-/** `dataset` naming the share slot a share fetch read it from, as `shownBy` words it. */
 export const shownDataset = (dataset: Dataset, shownBy: string): Dataset =>
   shownCopy(dataset, shownBy);
 
-/** The years a recipe's latest years settled on, and the newest year they count back from, as
- *  `Period: 2020 to 2024, counted back from 2024, ...`, or undefined when none settled. */
 function periodLine(periods: readonly ResolvedPeriod[]): string | undefined {
   const [first] = periods;
   if (first === undefined) return undefined;
-  // Each period is a year, and its offset counts years back from the newest.
   const newest = Number(first.period) - first.offset;
   const years = [...new Set(periods.map((period) => Number(period.period)))].sort((a, b) => a - b);
   const [earliest, latest] = [years[0]!, years[years.length - 1]!];
@@ -538,7 +507,6 @@ function periodLine(periods: readonly ResolvedPeriod[]): string | undefined {
   return `Period: ${span}, counted back from ${newest}, ${rule}`;
 }
 
-/** Reads a dataset's private table; Dataset's static block assigns it. */
 let readTable: (dataset: Dataset) => Table;
 
 /**
@@ -586,14 +554,10 @@ export class Dataset {
   /** When the data left the server, to the second, or null when a saved file does not say, as
    *  one Python wrote for a dataset read from a website bundle does not. */
   readonly fetchedAt: Date | null;
-  /** Each member's file as the server built it, in member order, or null for a dataset read
-   *  from a saved file, which holds one table for every member. */
+  /** Each member's file as the server built it, in member order, or null for a dataset read from
+   *  a saved file, which has one table for every member. */
   readonly #data: readonly Uint8Array[] | null;
-  /** Each member's file, one per member in member order, labelled as its `part` column holds
-   *  it when several stack, in reading order; or a saved file's one table, as the file holds
-   *  it. */
   readonly #table: Table;
-  /** Each member's row count in member order, which splits the table's rows by member. */
   readonly #memberRows: readonly number[];
   /** Every series a step of the recipe behind a derived dataset dropped for missing data, at
    *  any step, each naming its step. Empty for a dataset of dataset versions. DFO lists at most
@@ -607,7 +571,6 @@ export class Dataset {
   /** Whether `latest: "stored"` read a version DFO marks as due a check for newer data, or a file an
    *  earlier client saved came from its cache. False for every other fetch. */
   readonly stale: boolean;
-  /** What the dataset holds beside its rows, for a copy. */
   readonly #state: DatasetState;
 
   static {
@@ -657,8 +620,8 @@ export class Dataset {
       file: readParquet(bytes),
       label: labels[index]!,
     }));
-    // Stacking the columns checks the members stack before any value is decoded. A pair of
-    // column types that does not widen raises ContractError.
+    // Stacking the columns checks the members stack before any value is decoded. A pair of column
+    // types that does not widen raises ContractError.
     stackedColumns(parts);
     const table = { parts: Object.freeze(parts), order: await presentedOrder(parts) };
     // The dataset holds the bytes itself, once.
@@ -708,7 +671,6 @@ export class Dataset {
     this.layout = state.layout;
     this.layoutVersion = state.layoutVersion;
     this.question = state.question;
-    // Seconds precision, as the saved file's `dfo.fetched_at` holds it.
     this.fetchedAt =
       state.fetchedAt === null
         ? null
@@ -812,7 +774,6 @@ export class Dataset {
     const lines = [this.sentence];
     const sources = labelsOf(this.citation.sources);
     if (sources.length > 0) lines.push(`Source: ${sources.join("; ")}`);
-    // The text of a bundle's citation is its title, which is its sentence.
     if (!["", this.sentence].includes(this.citation.text)) {
       lines.push(`Cite: ${this.citation.text}`);
     }
@@ -828,7 +789,6 @@ export class Dataset {
       const label = versions.length === 1 ? "Version" : "Versions";
       lines.push(`${label}: ${versions.join(", ")} (exact)${retention}`);
     } else if (retention !== "") {
-      // Without versions, the retention stands alone, as `Held until 27 November 2026, not pinned`.
       const alone = retention.slice(2);
       lines.push(alone.charAt(0).toUpperCase() + alone.slice(1));
     }
@@ -843,13 +803,12 @@ export class Dataset {
     return `<Dataset ${lines.map(inline).join("\n  ")}>`;
   }
 
-  /** Node's `console.log` and `util.inspect` show the dataset as `String(data)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
 
-  /** The line for data that can lag DFO's newest: a version due a check, or data an earlier client
-   *  read from its cache, with its fetch time. */
+  /** The line for data that can lag DFO's newest: a version due a check, or data an earlier
+   *  client read from its cache, with its fetch time. */
   #staleLine(): string {
     if (this.members.some((member) => !isDerived(member) && member.v2 === true)) {
       return "Stale: DFO is due to check this version for newer data";
@@ -859,7 +818,6 @@ export class Dataset {
     return `Stale: read from a cache without asking for a newer version, ${fetched}`;
   }
 
-  /** The type `time_period` holds, as the Rows line names it. */
   #periodType(): string {
     const column = stackedColumns(this.#table.parts).find(({ name }) => name === "time_period");
     if (column === undefined) return "";
@@ -869,8 +827,6 @@ export class Dataset {
     return `, time_period as ${column.type.kind}`;
   }
 
-  /** The lines of a derived dataset: its steps, the period its latest years settled on, and
-   *  the series it left out. Empty for dataset versions. */
   #derivedSummary(): string[] {
     const derived = this.members.filter((member): member is DerivedMember => isDerived(member));
     if (derived.length === 0) return [];
@@ -921,7 +877,6 @@ export class Dataset {
     return decodeRows(this.#table);
   }
 
-  /** What each version states, under a key of its own as `dfo.version_parts` has, when any does. */
   #versionFacts(versions: readonly Member[]): Record<string, string> {
     const stated = versions.map((member): VersionStatements => {
       const totals = this.partyTotalsLeftOut.find(({ specId }) => specId === member.spec.spec_id);
@@ -942,9 +897,9 @@ export class Dataset {
       : {};
   }
 
-  /** The provenance as the file's key-value metadata, in the shape Python's
-   *  `Dataset.save` writes, so `dfo.load` reads the file back. The values
-   *  `Provenance.toJSON()` gives come from it, so the file and the record agree. */
+  /** The provenance as the file's key-value metadata, in the shape Python's `Dataset.save`
+   *  writes, so `dfo.load` reads the file back. `Provenance.toJSON()` reads its values from
+   *  here, so the file and the record agree. */
   #metadata(): Record<string, string> {
     const record = this.provenance.toJSON();
     const sources = this.citation.sources;
@@ -966,7 +921,8 @@ export class Dataset {
             complete: this.#state.leftOutComplete,
           }),
           "dfo.steps": JSON.stringify(
-            // Write `per` only where a step has one, since format 2 steps are the closed `{verb, by, limit}`.
+            // Write `per` only where a step has one, since format 2 steps are the closed
+            // `{verb, by, limit}`.
             this.#state.steps.map(({ verb, by, limit, per }) =>
               per.length > 0 ? { verb, by, limit, per } : { verb, by, limit },
             ),
@@ -1032,15 +988,15 @@ export class Dataset {
             "dfo.version_files": JSON.stringify(
               v2.map(({ digest, sentence }) => ({ digest, sentence })),
             ),
-            // A key of its own, since `dfo.version_files` entries are closed and a reader ignores
-            // a `dfo.*` key it does not name.
+            // A separate key, since `dfo.version_files` entries are closed and a reader ignores a
+            // `dfo.*` key it does not name.
             ...(v2.some(({ parts }) => parts.length > 0)
               ? { "dfo.version_parts": JSON.stringify(v2.map(({ parts }) => parts)) }
               : {}),
             ...this.#versionFacts(v2),
           }),
-      // Keys of their own, as `dfo.retention` above, since Python 0.1.0's loader refuses any key
-      // in `dfo.dataset` it does not know and reads only the `dfo.*` keys it names.
+      // Separate keys, since Python 0.1.0's loader refuses any key in `dfo.dataset` it does not
+      // know and reads only the `dfo.*` keys it names.
       ...(record.question === null ? {} : { "dfo.question": JSON.stringify(record.question) }),
       ...(record.fetched_at === null
         ? {}
@@ -1107,10 +1063,8 @@ export type ProvenanceJson = {
   }[];
 };
 
-/** Builds a `Provenance` from what it holds; its constructor is the class's own. */
 let provenanceOf: (fields: ProvenanceFields) => Provenance;
 
-/** What a `Provenance` holds. */
 type ProvenanceFields = Pick<
   Provenance,
   | "sentence"
@@ -1295,14 +1249,12 @@ export class Provenance {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show the record as `String(provenance)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
 }
 
-/** The keys of a provenance record, and of one member in it. A reader requires these and
- *  ignores any other. */
+/** A reader requires these keys and ignores any other. */
 const PROVENANCE_KEYS = [
   "format_version",
   "sentence",
@@ -1328,17 +1280,12 @@ const PROVENANCE_MEMBER_KEYS = [
   "held_until",
 ] as const;
 
-/** A UTC time as the record writes it, to the second, such as `2026-11-27T09:14:05Z`. */
 const isoTime = (date: Date): string => `${date.toISOString().slice(0, 19)}Z`;
 
-/** A day as the record writes it, `YYYY-MM-DD`, or null. */
 const isoDay = (date: Date | null): string | null => date?.toISOString().slice(0, 10) ?? null;
 
-/** A UTC time as `toString` prints it, such as `27 November 2026 09:14 UTC`. */
 const timeText = (date: Date): string => `${dayText(date)} ${date.toISOString().slice(11, 16)} UTC`;
 
-/** A provenance member, which names the ref member at its position, with its citation and
- *  retention. */
 function provenanceMember(
   value: unknown,
   stored: AnyRefMember,
@@ -1371,11 +1318,9 @@ function provenanceMember(
   return versionMember(stored, loadVersionFile(entry, pointer), citation, retention, parts, entry);
 }
 
-/**
- * The `part` value of each member's rows: the words of the question it answers. Members that
- * answer the same words, as in "aid to Kenya and aid to Ghana", take their sentences, which tell
- * their rows apart.
- */
+/** The `part` value of each member's rows: the words of the question it answers. Members that
+ *  answer the same words, as in "aid to Kenya and aid to Ghana", take their sentences, which
+ *  tell their rows apart. */
 function partLabels(members: readonly FetchedMember[]): string[] {
   const words = members.map((member) => member.parts.join("; "));
   return words.map((text, index) =>
@@ -1385,8 +1330,6 @@ function partLabels(members: readonly FetchedMember[]): string[] {
   );
 }
 
-/** The ref to a dataset's members: a version member's ids for a version fetched through
- *  `/v2`. */
 function refOf(members: readonly (Member | DerivedMember)[]): DatasetRef {
   return new DatasetRef(
     members.map((member) =>
@@ -1410,7 +1353,6 @@ function refOf(members: readonly (Member | DerivedMember)[]): DatasetRef {
   );
 }
 
-/** A derived member as a ref stores it, without what the dataset adds. */
 const derivedRefMember = (member: DerivedRefMember): DerivedRefMember => ({
   parts: member.parts,
   sentence: member.sentence,
@@ -1424,14 +1366,12 @@ const derivedRefMember = (member: DerivedRefMember): DerivedRefMember => ({
   rendering: member.rendering,
 });
 
-/** How long the server keeps a dataset's versions, as `toString` shows it after the versions. */
 function retentionText({ pinned, heldUntil }: Pick<Dataset, "pinned" | "heldUntil">): string {
   if (pinned) return ", pinned";
   if (heldUntil === null) return "";
   return `, held until ${dayText(heldUntil)}, not pinned`;
 }
 
-/** A date's UTC day as a dataset's text form prints it, such as `27 November 2026`. */
 export const dayText = (date: Date): string =>
   date.toLocaleDateString("en-GB", {
     day: "numeric",
@@ -1440,7 +1380,6 @@ export const dayText = (date: Date): string =>
     timeZone: "UTC",
   });
 
-/** A dataset's table, for the `arrow` entry point. */
 export function datasetTable(dataset: Dataset): Table {
   return readTable(dataset);
 }
@@ -1455,8 +1394,8 @@ const savedCitation = (citation: Citation) => ({
   })),
 });
 
-/** The key a saved file states publishers and attributions under, when any source has one. It is
- *  a key of its own, since the sources of a saved citation are closed. */
+/** The publishers and attributions have a separate key, since the sources of a saved citation
+ *  are closed. */
 function attributionsKey(citation: Citation, members: readonly Citation[]): Record<string, string> {
   const stated = ({ sources }: Citation) => sources.map(attributionOf);
   return [citation, ...members].some((each) =>
@@ -1471,7 +1410,6 @@ function attributionsKey(citation: Citation, members: readonly Citation[]): Reco
     : {};
 }
 
-/** A citation as Python's `Dataset.save` writes it, in the keys every reader accepts. */
 const closedCitation = ({ text, sources }: Citation) => ({
   text,
   sources: sources.map((source) => ({

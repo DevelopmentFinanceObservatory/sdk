@@ -1,16 +1,8 @@
 """Stored versions: the version DFO holds of each dataset now.
 
-`spec_ids(targets)` gives the ids a check names, each once, sorted by code point: a
-Spec's own; and for a ref, or a Dataset by its ref, each member's. A frame DFO
-computed is a dataset with versions of its own, and its `ops_` id is asked about
-directly.
-
-`dfo._datasets.v2.latest_versions` reads each dataset at `GET /v2/datasets/{id}`
-and makes a `StoredVersions`, whose `to_json` writes the saved form and
-`StoredVersions.from_json` reads it back. A format 1 record holds the versions of
-`/api/v1`, which do not compare with those of `/v2`, so the reader refuses it.
-
-This module is sync and shared by both clients.
+A frame DFO computed is a dataset with versions, and its `ops_` id is asked about
+directly. A format 1 record has the versions of `/api/v1`, which do not compare with
+those of `/v2`, so the reader refuses it.
 """
 
 import json
@@ -225,19 +217,12 @@ class StoredVersions:
 
 
 def _is_dataset_id(value: object) -> bool:
-    """Whether a check can name `value`: a spec id or a computed frame's id."""
     return matches(SPEC_ID, value) or matches(OPS_ID, value)
 
 
 def spec_ids(targets: object) -> list[str]:
-    """The ids a check of `targets` names, each once, sorted by code point.
-
-    Raises:
-        InvalidRequestError: `targets` is not a list of Specs, DatasetRefs and
-            Datasets, or names no spec or more than `MAX_SPECS`
-            (`invalid_argument`); a Dataset names no version, as a website bundle
-            opened from a folder does not (`ref_unavailable`).
-    """
+    """The ids a check of `targets` names, each once, sorted by code point. A Dataset
+    that names no version, as a website bundle opened from a folder, is refused."""
     if isinstance(targets, Spec | DatasetRef | Dataset):
         raise _refusal(
             f"stored_versions takes a list of targets, as [{type(targets).__name__}]"
@@ -259,7 +244,6 @@ def spec_ids(targets: object) -> list[str]:
 
 
 def _read_ids(target: object) -> Iterator[str]:
-    """The ids one target reads."""
     if isinstance(target, Spec):
         if not _is_dataset_id(target.spec_id):
             raise _refusal(

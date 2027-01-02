@@ -1,9 +1,7 @@
 name: Python newest
 
-# The package sets no upper bound on its dependencies, so a release of httpx2,
-# pyarrow, pandas or polars can break users with no change in this repository.
-# This runs the suite against the newest of every dependency, on every pull
-# request through ci.yml and once a week on the default branch.
+# The package sets no upper bound on its dependencies, so a new release of one can break
+# users with no change in this repository. ci.yml also calls this on pull requests.
 on:
   schedule:
     - cron: "17 5 * * 1"
@@ -31,9 +29,7 @@ jobs:
       - name: Set up Python 3.14
         run: uv python install 3.14
 
-      # Without --frozen, the resolution ignores uv.lock and takes the newest of all.
-      # pyproject.toml sets exclude-newer = "7 days". Passing the current UTC time
-      # lifts that gate here, so releases younger than 7 days are tested.
+      # The current UTC time as exclude-newer lifts the 7-day gate of pyproject.toml.
       - name: Install the newest versions of every dependency
         run: |
           uv sync --upgrade --all-extras --python 3.14 \

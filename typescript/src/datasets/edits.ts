@@ -1,18 +1,14 @@
 /**
- * Editing a dataset through `POST /v2/datasets`, which stores the edited definition and answers
- * its dataset id, as the Python client's `dfo._datasets.edits` does.
- *
- * `changeOf` reads a fetch's narrowing, conversion and `partyTotals` into a `Change`, checked
- * before any request, and `editedDatasets` applies one to each dataset. The server checks what
- * only it can: whether a dataset takes a role, whether a dcid is a node, and whether it has the
- * rates of a conversion.
+ * Editing a dataset through `POST /v2/datasets`, which stores the edited definition and answers its
+ * dataset id. The server checks what only it can: whether a dataset takes a role, whether a dcid is
+ * a node, and whether it has the rates of a conversion.
  *
  * A role bound to dcids is closed in the same edit, since a definition binds a role or leaves it
- * open. `party_totals` speaks of the open roles alone: a definition of aid to Kenya that says
- * nothing of the provider holds the group totals, such as DAC countries, beside their members
- * whatever it states. So a dropped `provider` or `recipient` is opened, and `partyTotals: false`
- * opens each party the dataset takes and says nothing of, which gives it a row for each one. `open_roles` is replaced whole, so both
- * first read the dataset's definition.
+ * open. A definition that says nothing of a party, such as aid to Kenya with no provider, includes
+ * the group totals, such as DAC countries, beside their members, whatever its `party_totals`
+ * states. So a dropped `provider` or `recipient` is opened, and `partyTotals: false` opens each
+ * party the dataset takes and says nothing of, which gives it a row for each one. `open_roles` is
+ * replaced whole, so both first read the dataset's definition.
  */
 
 import { checkedConversion } from "./convert.ts";
@@ -28,18 +24,14 @@ import { SPEC_ID } from "../core/ref.ts";
 import { traceIdOf } from "../core/trace.ts";
 import type { Transport } from "../http/transport.ts";
 
-/** Route 5, which stores a definition or applies an edit. */
 const DATASETS_V2_PATH = "/datasets";
-/** The roles a definition can leave open. */
 const PARTIES = ["provider", "recipient"];
-/** The `/v2` facet axis each axis key names. Any other key is sent as given. */
 const V2_FACETS = new Map([["measurementMethod", "measurement_method"]]);
 const V2_ROLES = new Map([
   ["origin", "provider"],
   ["destination", "recipient"],
 ]);
 
-/** The `/v2` role a role key of a search or an edit names. Any other key is sent as given. */
 export const v2Role = (role: string): string => V2_ROLES.get(role) ?? role;
 
 /** What `client.edit` changes in a dataset, and how it is sent. */
@@ -54,7 +46,6 @@ export type EditOptions = Narrowing &
     signal?: AbortSignal;
   };
 
-/** The keys `client.edit` takes. */
 export const EDIT_OPTIONS = declareOptions<EditOptions>("client.edit", {
   window: true,
   entities: true,
@@ -67,22 +58,14 @@ export const EDIT_OPTIONS = declareOptions<EditOptions>("client.edit", {
   signal: true,
 });
 
-/** What an edit changes, in the names `/v2` takes. */
 export type Change = {
-  /** The members of the edit's `set`, without `open_roles`. */
   readonly members: Readonly<Record<string, unknown>>;
   readonly roles: Readonly<Record<string, readonly string[]>>;
-  /** The roles to drop. */
   readonly dropped: readonly string[];
 };
 
-/**
- * The change a fetch's options ask for, or null when they ask for none. `{}` as `entities` or
- * `facets` asks for none.
- *
- * @throws {InvalidRequestError} An option breaks its rule, `entities` names one role by two keys,
- *   or `partyTotals` is not a boolean (`invalid_argument`).
- */
+/** The change a fetch's options ask for, or null when they ask for none. `{}` as `entities` or
+ *  `facets` asks for none. */
 export function changeOf(
   options: ConversionArgs & {
     readonly [K in keyof Narrowing]?: unknown;
@@ -140,10 +123,8 @@ export function changeOf(
  * The id of each dataset with `change` applied, in order. Two datasets the change makes one share
  * an id.
  *
- * @throws {InvalidRequestError} A malformed id (`invalid_argument`); no request is sent.
  * @throws {DfoError} The server refused an edit, or `partyTotals: false` asks for what a dataset
  *   of one variable cannot leave out. The message names the dataset.
- * @throws {ContractError} A response the contract does not give.
  */
 export async function editedDatasets(
   transport: Transport,
@@ -166,7 +147,6 @@ export async function editedDatasets(
   return edited;
 }
 
-/** The body of `change` as an edit of `dataset`. */
 async function editOf(
   transport: Transport,
   dataset: string,
@@ -228,14 +208,13 @@ async function editOf(
   };
 }
 
-/** The names of the columns a dataset states, at `as_input.columns`. */
 function columnsOf(body: Readonly<Record<string, unknown>>): unknown[] {
   const columns = objectAt(body["as_input"])["columns"];
   return Array.isArray(columns) ? columns.map((column) => objectAt(column)["name"]) : [];
 }
 
-/** Whether the rows of `dataset` have the party `role`. Germany's total ODA has no recipient, and
- *  a build of it with one open is refused. */
+/** Whether the rows of `dataset` have the party `role`. Germany's total ODA has no recipient,
+ *  and a build of it with one open is refused. */
 async function takes(
   transport: Transport,
   dataset: string,
@@ -253,13 +232,6 @@ async function takes(
   return true;
 }
 
-/**
- * Posts an edit to `POST /v2/datasets` and returns the stored dataset's id.
- *
- * @throws {DfoError} The server answered a problem, mapped by its `action`.
- * @throws {ContractError} The answer is not a dataset with a `spec_` id (`contract_violation`),
- *   or has a status the contract does not give (`unexpected_response`).
- */
 export async function storedEdit(
   transport: Transport,
   edit: Readonly<Record<string, unknown>>,

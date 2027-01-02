@@ -1,4 +1,3 @@
-/** The checks of the live compute run, on small tables. */
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -47,7 +46,6 @@ const TABLES = {
     flow("DEU", "ETH", LAST, 15),
   ],
   people: [people(FIRST, 5), people(LAST, 3)],
-  // Two variables of one flow, and a group total beside its member.
   purposes: [
     flow("DEU", "KEN", FIRST, 1, { financingProvider_party_kind: "party" }),
     flow("DEU", "KEN", FIRST, 2, { stat_var: "more" }),
@@ -58,7 +56,7 @@ const TABLES = {
 const inYear = (year: number): Row[] =>
   TABLES.donors.filter((row) => row["time_period"] === String(year));
 
-// The figures of each case, worked by hand.
+// Worked by hand.
 const ANSWERS: Readonly<Record<string, Row[]>> = {
   aggregate: [flow("", "ETH", RANKED, 200), flow("", "ETH", LAST, 20)],
   aggregate_variables: [flow("", "KEN", FIRST, 3)],
@@ -69,11 +67,9 @@ const ANSWERS: Readonly<Record<string, Row[]>> = {
     flow("JPN", "", SPAN, 20),
     flow("USA", "", SPAN, 105),
   ],
-  // Three share the third place, so five rows come back.
   rank_year: inYear(RANKED),
   rank_latest: inYear(LAST),
   rank_span: [flow("USA", "ETH", SPAN, 105), flow("DEU", "ETH", SPAN, 55)],
-  // Nigeria has no first year, so it has no growth.
   growth: [flow("DEU", "KEN", SPAN, 0.5), flow("DEU", "GHA", SPAN, -0.5)],
   growth_difference: [flow("DEU", "KEN", SPAN, 5), flow("DEU", "GHA", SPAN, -4)],
   share_pooled: [
@@ -87,7 +83,6 @@ const ANSWERS: Readonly<Record<string, Row[]>> = {
   ],
   share_of_total: [amount(RANKED, 20), amount(LAST, 75)],
   quotient: [amount(FIRST, 2), amount(LAST, 5)],
-  // Ghana has no amount in 2022.
   compare: [amount(FIRST, 2), amount(LAST, 11)],
   sum_of: [amount(FIRST, 18), amount(LAST, 19)],
   join: [...TABLES.people, flow("DEU", "KEN", FIRST, 10), flow("DEU", "KEN", LAST, 15)],
@@ -105,7 +100,6 @@ for (const [name, { recipe, check }] of Object.entries(CASES)) {
   describe(name, () => {
     const answer = ANSWERS[name]!;
     const read = new Set<unknown>(Object.values(recipe(IDS).derive().inputs));
-    // The rows of the inputs the recipe names, and no other.
     const inputs: Tables = Object.fromEntries(
       Object.entries(TABLES).filter(([each]) => read.has(IDS[each as InputName])),
     );

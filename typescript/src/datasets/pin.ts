@@ -1,15 +1,12 @@
 /**
  * Pinning: making a dataset's exact versions permanent, and linking to their files.
  *
- * `pin` cites each member's version, one after another, which makes the version permanent. It
+ * `pin` cites each member's version, one after another, which makes the version permanent and
  * cannot be undone. A call that fails part-way leaves the members before the failing one pinned,
- * and its error names their versions in `pinned` and in its message. A frame DFO computed for an
- * analysis is refused before any request.
+ * and its error names their versions in `pinned` and in its message.
  *
- * `fileUrl` gives a member's file as a link a pipeline can commit and read with any HTTP client,
- * `GET /v2/datasets/{id}/versions/{cv}/data`. It reads the version's facts once and changes
- * nothing. The facts do not say how long DFO holds the version, so the link is given whether or
- * not the version is permanent.
+ * `fileUrl` changes nothing. A version's facts do not say how long DFO holds it, so the link is
+ * given whether or not the version is permanent.
  */
 
 import { citeVersion } from "./components.ts";
@@ -26,11 +23,7 @@ import type { Transport } from "../http/transport.ts";
 /**
  * Keeps `data`'s versions fetchable with no time limit, and returns it pinned.
  *
- * @throws {InvalidRequestError} `data` is not a Dataset, names no version, or holds frames DFO
- *   computed (`invalid_argument`); no request is sent.
- * @throws {QuotaExceededError} The caller's daily pin allowance is spent
- *   (`allowance_exhausted`).
- * @throws {ContractError} DFO answered for another version (`contract_violation`).
+ * @throws {QuotaExceededError} The caller's daily pin allowance is spent (`allowance_exhausted`).
  * @throws {DfoError} Whatever the failing pin threw, with `pinned` naming the versions pinned
  *   before it, which stay pinned.
  */
@@ -48,7 +41,6 @@ export async function pin(transport: Transport, data: Dataset): Promise<Dataset>
   return pinnedDataset(data);
 }
 
-/** `error`, of its own class, naming the members a pin pinned before it failed. */
 function partWay(error: DfoError, pinned: readonly Member[]): DfoError {
   const named = pinned.map((member) => `${member.spec.spec_id} at ${member.contentVersion}`);
   return withHint(error, `Pinned before it failed, and still pinned: ${named.join(", ")}.`, {
@@ -79,17 +71,9 @@ function datasetMembers(data: unknown): readonly Member[] {
 const typeName = (value: unknown): string =>
   value === null ? "null" : Array.isArray(value) ? "an array" : typeof value;
 
-/**
- * The URL of a version's file in the member's format, for as long as DFO holds the version. A
- * Parquet member in the frame layout, as every ref of a `/v2` version is, links the Parquet file
- * a fetch reads.
- *
- * @throws {VersionUnavailableError} The version expired or was withdrawn.
- * @throws {InvalidRequestError} `member` is not a member of a dataset or its ref, or names a
- *   frame DFO computed (`invalid_argument`), and no request is sent.
- * @throws {NotFoundError} DFO never stored the version, or it has no file in the member's format.
- * @throws {DfoError} Whatever else reading the version's facts threw.
- */
+/** The URL of a version's file in the member's format, which works for as long as DFO holds the
+ *  version. A Parquet member in the frame layout, as every ref of a `/v2` version is, links the
+ *  Parquet file a fetch reads. */
 export async function fileUrl(
   transport: Transport,
   member: Member | VersionRefMember | RefMember | DerivedMember | DerivedRefMember,
@@ -98,12 +82,9 @@ export async function fileUrl(
   return versionFileUrl(transport, version, rendering, { deadline: transport.callDeadline() });
 }
 
-/** Whether a value is a string `pattern` matches, so it can stand as a URL path segment. */
 const matches = (pattern: RegExp, value: unknown): value is string =>
   typeof value === "string" && pattern.test(value);
 
-/** The version and rendering `member`'s link is built from, refused unless it is a dataset
- *  version's member. */
 function readingOf(member: unknown): { version: VersionRefMember; rendering: Rendering } {
   const notMember = () =>
     invalid(

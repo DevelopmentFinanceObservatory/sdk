@@ -1,15 +1,12 @@
 /**
- * The answer format: an answer as JSON, which `answer.toJSON()` writes and `Answer.fromJSON`
- * reads, the same in every DFO client.
+ * The answer format, the same in every DFO client:
+ * `{"format_version": 4, "question": …, "answer": …}`. `answer` is Search's response whole, with
+ * the answer's trace id as its `trace_id`, which the reader takes off again. An answer that carries
+ * codes adds `"codes": […]`, the series code each part's reading is checked against, one per part
+ * in part order, or null for a part checked against none.
  *
- * The format is `{"format_version": 4, "question": …, "answer": …}`. `question` is the question
- * asked, or null. `answer` is Search's response whole, with the answer's trace id as its
- * `trace_id` when it has one, which the reader takes off again. An answer that carries codes
- * holds `"codes": […]` beside the same members: the series code each part's reading is checked
- * against, one per part in part order, each trimmed, or null for a part checked against none.
- *
- * Formats 1 to 3 hold answers from `/api/v1`. They name no `/v2` dataset, so the reader refuses
- * them and asks for the question again.
+ * Formats 1 to 3 are answers from `/api/v1`. They name no `/v2` dataset, so the reader refuses them
+ * and asks for the question again.
  */
 import { FormatError } from "../core/ref.ts";
 import { isRecord, parseJson } from "../core/json.ts";
@@ -17,7 +14,6 @@ import { traceIdFrom } from "../core/trace.ts";
 import { shown } from "./structured.ts";
 
 const FORMAT_VERSION = 4;
-/** The formats of an answer from `/api/v1`. */
 const V1_FORMATS: readonly unknown[] = [1, 2, 3];
 
 /** An answer as JSON, in the answer format: Search's response whole, with the series code each
@@ -29,8 +25,6 @@ export type AnswerJson = {
   codes?: (string | null)[];
 };
 
-/** An answer in the answer format: its body whole, as a copy, its trace id as `trace_id` when it
- *  has one, and its codes when it carries them. */
 export function answerJson(
   question: string | null,
   body: Readonly<Record<string, unknown>>,
@@ -49,16 +43,6 @@ const invalid = (pointer: string, detail: string): FormatError =>
 
 const CODES = "codes";
 
-/**
- * The question, the body without its trace id, the trace id and the codes its parts were asked
- * by, from JSON in the answer format, its text or the parsed value. The codes are null when the
- * JSON holds none. The caller checks the body as it checks a Search response.
- *
- * @throws {FormatError} The value is not JSON, not an object, has a member the format does not
- *   name or lacks one, its `format_version` is not 4, its `question` is not a string or null, its
- *   `answer` is not an object, or its `codes` do not hold one non-blank string or null per part of
- *   the answer (`format_invalid`).
- */
 export function readAnswerJson(value: unknown): {
   question: string | null;
   body: Record<string, unknown>;
@@ -108,8 +92,6 @@ export function readAnswerJson(value: unknown): {
   };
 }
 
-/** The `codes` member, one per part of `body`: each code trimmed as `client.search({ codes })`
- *  trims it, or null. */
 function readPartCodes(
   value: unknown,
   body: Readonly<Record<string, unknown>>,

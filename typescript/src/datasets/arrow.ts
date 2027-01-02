@@ -1,9 +1,6 @@
-/**
- * `toArrow(dataset)` returns a dataset as an apache-arrow table, decoded with hyparquet and built
- * column by column. It is the one module that needs the optional apache-arrow package, and only
- * the `@developmentfinance/client/arrow` entry point, `src/arrow.ts`, imports it, so the main entry
- * point's types and code do not name that package.
- */
+/** The one module that needs the optional apache-arrow package. Only the
+ *  `@developmentfinance/client/arrow` entry point imports it, so the main entry point's types
+ *  and code do not name that package. */
 
 import * as arrow from "apache-arrow";
 
@@ -76,7 +73,6 @@ function fixedArray(type: ColumnType, length: number): FixedArray {
   return new arrays[type.bits](length);
 }
 
-/** The validity bitmap of `values`, a bit set for each that is not null, and the null count. */
 function validityOf(values: readonly unknown[]): { nullBitmap: Uint8Array; nullCount: number } {
   const nullBitmap = new Uint8Array(Math.ceil(values.length / 8));
   let nullCount = 0;
@@ -87,9 +83,8 @@ function validityOf(values: readonly unknown[]): { nullBitmap: Uint8Array; nullC
   return { nullBitmap, nullCount };
 }
 
-/** A column's values as one apache-arrow `Data` of its type. A list's items and a struct's
- *  fields are built as columns of their own, so a nested timestamp keeps its stored unit and a
- *  nested INT64 every bit, as a top-level one does. */
+/** A list's items and a struct's fields are built as separate columns, so a nested timestamp
+ *  keeps its stored unit and a nested INT64 every bit, as a top-level one does. */
 function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
   const length = values.length;
   if (type.kind === "null") return arrow.makeData({ type: new arrow.Null(), length });
@@ -127,8 +122,7 @@ function arrowData(type: ColumnType, values: readonly unknown[]): arrow.Data {
     });
   }
 
-  // Fixed-width values are written straight into the column buffer with a validity bitmap,
-  // so int64 and timestamp values keep every bit.
+  // Written straight into the column buffer, so int64 and timestamp values keep every bit.
   const data = fixedArray(type, length);
   for (const [index, value] of values.entries()) {
     if (value === null || value === undefined) continue;

@@ -1,5 +1,3 @@
-"""Replay the contract's credentials-file vectors, and test writing the file."""
-
 import os
 import stat
 import sys

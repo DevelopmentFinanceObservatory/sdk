@@ -5,28 +5,8 @@
     uv run --directory python ../scripts/gen_wire.py           write the modules
     uv run --directory python ../scripts/gen_wire.py --check   exit 1 on any drift
 
-`python/src/dfo/_generated/wire.py` declares a closed `Literal` alias for each enum
-of `contract/v2/openapi.strict.json` in `NAMED_ENUMS`, which the public classes read
-as `Name | str`. The generator refuses a path that holds no string enum.
-
-`python/src/dfo/_generated/reading_order.py` holds the `reading_columns` slots of
-`contract/rules/reading-order.json`, which `dfo._datasets.dataset` orders every
-table by. The generator refuses a file that is not format version 1 of the
-`reading-order` rule, a slot that is empty or holds other than strings, a name
-listed twice, and `stat_var` or `part` in a slot.
-
-`python/src/dfo/_generated/role_keys.py` holds the `keys`, `flow_keys` and
-`columns` of `contract/rules/role-keys.json`: the caller key `entities=` takes for
-each role, with the wire role a build posts it as, the flow keys, and the caller
-key each frame role column belongs to. The generator refuses a file that is not
-format version 1 of the `role-keys` rule, a key or wire role that is not a name,
-two keys for one wire role, a wire role spelled as another role's key, flow keys
-that are empty or name a key the rule does not map to itself, and columns that
-are empty, hold a name that is blank or a non-string, or map a column to anything
-but a caller key.
-
-Run it with the package's environment, which provides ruff. The modules come out
-formatted with the package's ruff settings.
+Run it with the package's environment, which provides ruff. The generator refuses a
+contract file whose format version or shape it does not know.
 """
 
 import argparse
@@ -46,8 +26,6 @@ READING_ORDER = PACKAGE / "src" / "dfo" / "_generated" / "reading_order.py"
 ROLE_KEYS_RULE = ROOT / "contract" / "rules" / "role-keys.json"
 ROLE_KEYS = PACKAGE / "src" / "dfo" / "_generated" / "role_keys.py"
 
-# The enums declared as named closed aliases: each one's schema path and the line
-# that documents it.
 NAMED_ENUMS: dict[str, tuple[tuple[str, ...], str]] = {
     "Severity": (
         ("Warning", "properties", "severity"),
@@ -105,12 +83,6 @@ COLUMN_ROLE_KEYS: Final[Mapping[str, str]] = {{
 
 
 def render_wire(schemas: Mapping[str, Any]) -> str:
-    """The source of `_generated/wire.py`, before formatting.
-
-    Args:
-        schemas: The contract's component schemas, which hold every enum in
-            `NAMED_ENUMS`.
-    """
     aliases = []
     for name, (path, doc) in NAMED_ENUMS.items():
         node: Any = schemas
@@ -129,7 +101,6 @@ def render_wire(schemas: Mapping[str, Any]) -> str:
 
 
 def render_reading_order(rule: Mapping[str, Any]) -> str:
-    """The source of `_generated/reading_order.py`, before formatting."""
     where = relative(READING_ORDER_RULE)
     if rule.get("format_version") != 1 or rule.get("rule") != "reading-order":
         raise SystemExit(f"{where}: not format version 1 of the reading-order rule")
@@ -155,7 +126,6 @@ def render_reading_order(rule: Mapping[str, Any]) -> str:
 
 
 def render_role_keys(rule: Mapping[str, Any]) -> str:
-    """The source of `_generated/role_keys.py`, before formatting."""
     where = relative(ROLE_KEYS_RULE)
     if rule.get("format_version") != 1 or rule.get("rule") != "role-keys":
         raise SystemExit(f"{where}: not format version 1 of the role-keys rule")
@@ -203,7 +173,6 @@ def render_role_keys(rule: Mapping[str, Any]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write or check the modules and return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--check",

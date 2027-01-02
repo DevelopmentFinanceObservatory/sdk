@@ -1,5 +1,5 @@
-"""The arguments that change a dataset, checked before any request, and the readers
-of a reply's body and dates. It does no I/O, and both clients share it."""
+"""The arguments that change a dataset, checked before any request, and the readers of a
+reply's body and dates."""
 
 import hashlib
 import inspect
@@ -26,27 +26,19 @@ from dfo._core.types import (
     Wire,
 )
 
-# The years a window range may name. The server takes any integer JSON carries
-# exactly, and a year outside these builds an identity Search cannot resolve back.
+# The server takes any integer JSON carries exactly, and a year outside these builds an
+# identity Search cannot resolve back.
 WINDOW_FIRST_YEAR = 1000
 WINDOW_LAST_YEAR = 2200
 
-# A currency `fetch(currency=...)` takes: an ISO 4217 code, as the server reads it.
 _CURRENCY = re.compile(r"[A-Z]{3}")
 
-# The `/v2` role each role key of a search, an edit or a calculation names. Any other
-# key is sent as given.
 V2_ROLES = {"origin": "provider", "destination": "recipient"}
 
 _PRICE_BASES: tuple[PriceBasis, ...] = ("current", "constant")
 
 
 def check_strict(strict: object) -> None:
-    """Refuse a `strict` that is not a bool.
-
-    Raises:
-        InvalidRequestError: It is not (`invalid_argument`).
-    """
     if not isinstance(strict, bool):
         raise client_error(INVALID_ARGUMENT, f"strict is True or False, not {strict!r}")
 
@@ -57,25 +49,8 @@ def scope(
     entities: Mapping[str, Sequence[str]] | None = None,
     facets: Mapping[str, str | None] | None = None,
 ) -> dict[str, Any] | None:
-    """The build request's `scope` for the narrowing a fetch asks for.
-
-    Args:
-        window: `"all"`, `"latest"` or `(start_year, end_year)`.
-        entities: Role names bound to dcids, such as `{"destination": ["country/NGA"]}`.
-        facets: Facet axes (`provenance`, `measurementMethod`, `unit`) bound to a
-            ref; None binds the facets that declare no value on the axis. An
-            empty map names no axis.
-
-    Returns:
-        The scope object, or None when the fetch narrows nothing.
-
-    Raises:
-        InvalidRequestError: The window is neither a known kind nor a pair of
-            years from `WINDOW_FIRST_YEAR` to `WINDOW_LAST_YEAR`, start first;
-            `entities` is not a map of role names to non-empty sequences of
-            dcids; or `facets` is not a map of axis names to refs or None
-            (`invalid_argument`).
-    """
+    """The build request's `scope`, or None when the fetch narrows nothing. A facet axis
+    bound to None binds the facets that declare no value on the axis."""
     result: dict[str, Any] = {}
     if window is not None:
         result["window"] = _window(window)
@@ -107,19 +82,11 @@ since a `list[Match]` is no `list[EntityId]` to a type checker."""
 
 
 def dcid_of(bound: object, where: str) -> Any:
-    """The dcid `bound` names when it is a `Node`, a `NodeMember` or a found
-    `Match`; any other value as it is, for the caller to check.
+    """The dcid `bound` names when it is a `Node`, a `NodeMember` or a found `Match`.
+    Any other value comes back as it is, for the caller to check.
 
-    Args:
-        bound: One value a role or column is bound to.
-        where: What holds it, as a refusal names it, such as
-            `entities['recipient']`.
-
-    Raises:
-        InvalidRequestError: A match was not found, and the message names the ids
-            of its choices; or `bound` is an awaitable, such as
-            `AsyncClient.lookup.resolve(...)` without its `await`
-            (`invalid_argument`).
+    `where` names what has the value in a refusal. An awaitable, such as
+    `AsyncClient.lookup.resolve(...)` without its `await`, is refused.
     """
     if isinstance(bound, Node | NodeMember):
         return bound.id
@@ -148,17 +115,12 @@ def dcid_of(bound: object, where: str) -> Any:
 
 
 def listed_entities(entities: Entities | None) -> Mapping[str, list[str] | None] | None:
-    """`entities` with each role's sequence or one-shot iterator, such as a
-    generator, read into a list once, so the role can be read more than once, and
-    each node, member and found match replaced by its dcid (`dcid_of`). Text, bytes,
-    values that are not iterable and a value that is not a map pass through, for
-    `scope` to refuse.
+    """`entities` with each role's values read into a list once, since an iterator can
+    be read only once, and each node, member and found match replaced by its dcid.
 
-    Raises:
-        InvalidRequestError: A role is bound to a set, a map, a map's view or
-            another collection with no fixed order, whose entities would post in
-            an order that changes between runs, or holds what `dcid_of` refuses
-            (`invalid_argument`).
+    A collection with no fixed order is refused, because its entities would post in an
+    order that changes between runs. Any other malformed value passes through, for
+    `scope` to refuse.
     """
     if not isinstance(entities, Mapping):
         return entities
@@ -206,13 +168,12 @@ def _window(window: Window) -> dict[str, Any]:
 
 
 def _is_year(value: object) -> TypeGuard[int]:
-    """Whether `value` is an integer, which a bool is not."""
     return isinstance(value, int) and not isinstance(value, bool)
 
 
 def _one_year(window: object) -> int | None:
-    """The year a window names on its own: an integer, a string of up to four
-    digits, or a list or tuple of one."""
+    """The year a window names by itself: an integer, a string of up to four digits, or
+    a list or tuple of one."""
     only = (
         window[0] if isinstance(window, list | tuple) and len(window) == 1 else window
     )
@@ -224,11 +185,6 @@ def _one_year(window: object) -> int | None:
 
 
 def _names(argument: str, value: object) -> Mapping[str, object]:
-    """`value` when it is a map keyed by non-empty names, such as role names.
-
-    Raises:
-        InvalidRequestError: It is not (`invalid_argument`).
-    """
     if not isinstance(value, Mapping):
         raise client_error(
             INVALID_ARGUMENT,
@@ -264,9 +220,8 @@ def _entities(entities: Mapping[str, Sequence[str]]) -> dict[str, list[str]]:
 
 
 def dcids_of(value: object) -> list[str] | None:
-    """A role's dcids, each without surrounding white space, which no dcid holds;
-    None unless `value` is a non-empty sequence of strings that are not empty once
-    stripped."""
+    """A role's dcids, each without surrounding white space, or None unless `value` is a
+    non-empty sequence of strings that are not blank."""
     if isinstance(value, str) or not isinstance(value, Iterable):
         return None
     dcids = [dcid.strip() if isinstance(dcid, str) else "" for dcid in value]
@@ -284,21 +239,13 @@ def _ref(axis: str, ref: object) -> str | None:
 
 @dataclass(frozen=True, slots=True)
 class UnitRequest:
-    """The currency and price basis a fetch converts its readings to.
-
-    Attributes:
-        currency: The ISO 4217 code, such as `EUR`.
-        price_basis: `current` or `constant`.
-        base_year: The base year of constant prices, or None for current prices.
-    """
-
     currency: str
     price_basis: PriceBasis
     base_year: int | None = None
 
     def to_wire(self) -> dict[str, Any]:
-        """The request as the unit facet of an identity holds it, with
-        `price_basis` under its wire name `prices`."""
+        """The request as the unit facet of an identity has it, with `price_basis` under
+        its wire name `prices`."""
         wire: dict[str, Any] = {"currency": self.currency, "prices": self.price_basis}
         if self.base_year is not None:
             wire["base_year"] = self.base_year
@@ -312,16 +259,8 @@ def unit_request(
     base_year: object,
     facets: object = None,
 ) -> UnitRequest | None:
-    """The conversion a fetch's `currency`, `price_basis` and `base_year` ask
-    for, or None when `currency` is None and so are the other two.
-
-    Raises:
-        InvalidRequestError: `price_basis` or `base_year` is given without
-            `currency`; `currency` is not three capital letters; `price_basis`
-            is neither `current` nor `constant`; `base_year` is not an int, is
-            missing for constant prices or is given for current ones; or
-            `facets` binds the unit as well (`invalid_argument`).
-    """
+    """The conversion a fetch's `currency`, `price_basis` and `base_year` ask for, or
+    None when all three are None."""
     if currency is None:
         if price_basis is not None or base_year is not None:
             raise client_error(
@@ -374,14 +313,12 @@ def unit_request(
 
 
 def _shown(value: object, /) -> str:
-    """A caller's value as a refusal quotes it, cut to `MESSAGE_TEXT_MAX`
-    characters."""
     return cited(capped(value)) if isinstance(value, str) else capped(cited(value))
 
 
-# The forms `read_held_until` reads, as the TypeScript client's `heldUntilOf`
-# reads them: a date, `2026-11-18`, or a date-time with seconds, an optional
-# fraction and an optional `Z` or `±HH:MM` offset, `2026-11-18T23:30:00.5-05:00`.
+# The forms the TypeScript client's `heldUntilOf` also reads: a date, `2026-11-18`, or a
+# date-time with seconds, an optional fraction and an optional `Z` or `±HH:MM` offset,
+# `2026-11-18T23:30:00.5-05:00`.
 _HELD_UNTIL = re.compile(
     r"([0-9]{4})-([0-9]{2})-([0-9]{2})"
     r"(?:T([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.[0-9]+)?"
@@ -390,12 +327,10 @@ _HELD_UNTIL = re.compile(
 
 
 def read_held_until(value: object) -> date | None:
-    """A retention's `held_until` as the date it writes, in its own offset, or
-    None when it is no string, is in another form than `_HELD_UNTIL`, or names
-    a date or time that does not exist, as `2026-02-30` or `T25:00:00`."""
+    """A retention's `held_until` as the date it writes, in its offset, or None when it
+    is no such date."""
     if not isinstance(value, str) or (found := _HELD_UNTIL.fullmatch(value)) is None:
         return None
-    # An absent time or offset reads as 0, which is in range.
     year, month, day, hour, minute, second, offset_hour, offset_minute = (
         int(group or 0) for group in found.groups()
     )
@@ -414,25 +349,16 @@ def read_held_until(value: object) -> date | None:
 
 
 def counted_rows(manifest: Wire) -> int:
-    """The rows a manifest's coverage counts, or 0 when it counts none or says no
-    count."""
     coverage = manifest.get("coverage")
     rows = coverage.get("rows") if isinstance(coverage, Mapping) else None
     return rows if type(rows) is int and rows > 0 else 0
 
 
 def sha256_digest(data: bytes, /) -> str:
-    """The digest of `data` as the server writes it, `sha256:<hex>`."""
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def response_json(response: httpx2.Response) -> Any:
-    """The decoded JSON body of a response the client acts on, with the key its
-    request carried redacted in every string and member name.
-
-    Raises:
-        ContractError: The body is not JSON.
-    """
     try:
         body = loads(response.content)
     except ValueError as error:  # not JSON, or nested past JSON_MAX_DEPTH

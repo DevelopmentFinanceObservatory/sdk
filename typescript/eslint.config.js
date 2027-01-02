@@ -2,13 +2,11 @@ import js from "@eslint/js";
 import globals from "globals";
 import tseslint from "typescript-eslint";
 
-// The src/ layers, lowest first, above src/generated/. A module imports at runtime only from its
-// own layer and the layers below it. `import type` may name any layer. The root files
-// (client.ts, index.ts, index.node.ts, types.ts, errors.ts, wire.ts and arrow.ts) sit above
-// every layer, and version.ts, a constant, below them all. Each pattern is a regex on the
-// specifier, a run of `../` segments followed by a higher layer directory or a root file, so a
-// nested module is checked as well. `./arrow.ts` inside src/datasets/ is a sibling of the root
-// arrow.ts and stays allowed.
+// The src/ layers, lowest first, above src/generated/. A module imports at runtime only from the
+// same layer and the layers below it. `import type` may name any layer. The root files sit above
+// every layer, and version.ts, a constant, below them all. Each pattern matches a run of `../`
+// segments, so a nested module is checked as well. `./arrow.ts` inside src/datasets/ is a sibling
+// of the root arrow.ts and stays allowed.
 const LAYERS = ["core", "config", "http", "datasets", "search"];
 const ROOT_FILES = ["client", "index", "index\\.node", "types", "errors", "wire", "arrow"];
 
@@ -57,11 +55,9 @@ export default tseslint.config(
   },
   ...layerRules,
   {
-    // The layer rule reads static imports, so a dynamic import() would pass it unseen. One
-    // source module has one: encodeStacked in src/datasets/parquet.ts loads the external
-    // hyparquet-writer package when a dataset is written, so a page that only reads a dataset
-    // does not load the writer. apache-arrow loads through a static import in
-    // src/datasets/arrow.ts, reached only from the separate arrow entry point.
+    // The layer rule reads static imports, so a dynamic import() would pass it unseen. The one
+    // exception is `encodeStacked` in src/datasets/parquet.ts, which loads the external
+    // hyparquet-writer package only when a dataset is written.
     files: ["src/**/*.ts"],
     rules: {
       "no-restricted-syntax": [

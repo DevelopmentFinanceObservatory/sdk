@@ -1,21 +1,15 @@
-"""The module functions `dfo.search`, `dfo.fetch`, `dfo.pin`, `dfo.file_url`,
-`dfo.share`, `dfo.snapshot`, `dfo.unshare`, `dfo.history`,
-`dfo.stored_versions` and `dfo.configure`,
-and the lookups of `dfo.lookup`, over a default client.
+"""The module functions, such as `dfo.search` and `dfo.fetch`, and the lookups of
+`dfo.lookup`, over a default client.
 
-The default client is built on first use, under a lock, so importing `dfo` reads
-neither the environment nor the network, and an invalid `DFO_TIMEOUT` raises at
-the first call. `configure` replaces it. An answer from `dfo.search` reads the
-default client when each of its requests runs, so it stays usable after
-`configure`. A replaced client closes once nothing uses it, since another thread
-may still be in a call on it, and the default client closes at exit.
+The default client is built on first use, so importing `dfo` reads neither the
+environment nor the network, and an invalid `DFO_TIMEOUT` raises at the first call. An
+answer from `dfo.search` reads the default client when each of its requests runs, so it
+stays usable after `configure`. A replaced client closes once nothing uses it, since
+another thread may still be in a call on it.
 
-A forked child keeps the default client, and with it the options `configure`
-set. Its transport builds a fresh connection pool on the child's first request
-and leaves the parent's connections untouched. The child takes a fresh lock,
-since another thread may have held the parent's as the process forked. That
-pool routes through the proxy settings the parent resolved. A client the child
-builds for itself looks the platform's proxy settings up in the child.
+A forked child keeps the default client, its `configure` options and the proxy settings
+the parent resolved. It takes a fresh lock, since another thread may have held the
+parent's as the process forked.
 """
 
 import os
@@ -83,7 +77,6 @@ _client: Client | None = None
 
 
 def default_client() -> Client:
-    """The default client, built with no options on first use."""
     client = _client
     if client is not None:
         return client
@@ -373,7 +366,6 @@ def fetch(
             keeps running on the server, and the same fetch joins it.
         DfoError: The server refused a request.
     """
-    # The session holds the default client open until the fetch returns.
     session = _session()
     return _fetch(
         session.transport,

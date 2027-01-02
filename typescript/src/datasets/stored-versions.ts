@@ -1,11 +1,3 @@
-/**
- * Stored versions: the version DFO holds of each dataset now.
- *
- * `specIds` gives the ids a check names, each once, sorted by code point: a spec's own, and for a
- * ref, or a Dataset by its ref, each member's. `latestVersions` reads each dataset at
- * `GET /v2/datasets/{id}` and makes a `StoredVersions`, whose `toJSON()` writes the saved form and
- * `StoredVersions.fromJSON` reads it back.
- */
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
 import { compareCodePoints, isRecord, parseJson } from "../core/json.ts";
@@ -24,10 +16,8 @@ import { Dataset } from "./dataset.ts";
 import { latestVersions } from "./v2.ts";
 import type { V2Call } from "./v2.ts";
 
-/** The most specs one check names. */
 export const MAX_SPECS = 64;
 
-/** The format of the record `StoredVersions.toJSON()` returns. */
 const FORMAT_VERSION = 2;
 /** The format of a check of `/api/v1`, whose versions no `/v2` check compares with. */
 const RETIRED_FORMAT_VERSION = 1;
@@ -186,13 +176,11 @@ export class StoredVersions {
     return `StoredVersions(${versions.length} ${noun}, ${stored} with a stored version)`;
   }
 
-  /** Node's `console.log` and `util.inspect` show the check as `String(check)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
 }
 
-/** Refuses an object without each key of `keys`, or with any other key. */
 function closedKeys(value: Record<string, unknown>, pointer: string, keys: readonly string[]) {
   for (const key of keys) {
     if (!Object.hasOwn(value, key)) throw invalid(`${pointer}/${key}`, "missing");
@@ -202,16 +190,9 @@ function closedKeys(value: Record<string, unknown>, pointer: string, keys: reado
   }
 }
 
-/** Whether a check can name `value`: a spec id, or a computed frame's id. */
 const isDatasetId = (value: unknown): value is string =>
   typeof value === "string" && (SPEC_ID.test(value) || OPS_ID.test(value));
 
-/**
- * Asks DFO for the latest version of each dataset `targets` names, one request a dataset.
- *
- * @throws {InvalidRequestError} As `specIds` throws; no request is sent.
- * @throws {DfoError} As `latestVersions` throws.
- */
 export async function storedVersions(
   transport: Transport,
   targets: unknown,
@@ -251,19 +232,12 @@ export function specIds(targets: unknown): string[] {
   return [...found].sort(compareCodePoints);
 }
 
-/** Whether `value` stands for a spec: an object with a `spec_id`, which `idsOf` checks. */
 const isSpec = (value: unknown): value is Spec =>
   isRecord(value) && Object.hasOwn(value, "spec_id");
 
 const shown = (value: unknown): string =>
   value === null ? "null" : typeof value === "object" ? value.constructor.name : typeof value;
 
-/**
- * The ids one target reads.
- *
- * @throws {InvalidRequestError} The target is not a spec, a ref or a Dataset, or a spec's id is
- *   not a dataset's (`invalid_argument`).
- */
 function idsOf(target: unknown): string[] {
   if (target instanceof DatasetRef) return refIds(target);
   if (target instanceof Dataset) return refIds(target.ref);

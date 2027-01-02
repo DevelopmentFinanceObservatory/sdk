@@ -1,4 +1,3 @@
-// The answer format, which both clients write and read: `answer.toJSON()` and `Answer.fromJSON`.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -18,7 +17,6 @@ const SAVED = JSON.stringify({
   answer: { ...body, trace_id: TRACE },
 });
 
-/** A client that answers `replies` alone. */
 const clientOf = (...replies: Parameters<typeof mockFetch>): Client =>
   new Client({ apiKey: false, fetch: mockFetch(...replies).fetch });
 
@@ -59,7 +57,6 @@ describe("the answer format", () => {
   });
 
   const parsed = (): Record<string, unknown> => JSON.parse(SAVED) as Record<string, unknown>;
-  /** The saved answer as an answer to a search by codes. */
   const withCodes = (codes: unknown): Record<string, unknown> => ({ ...parsed(), codes });
 
   for (const [name, codes, read] of [

@@ -1,9 +1,8 @@
 """The StatVar table at full size: decoding and filtering stay within budget.
 
-Building the 207,678-row table takes about a second, so the module builds it
-once. The budgets are 200 ms to decode and a few tens of milliseconds to
-filter on a laptop; each assertion allows five times that, so a slow CI runner
-passes and a Python loop over the rows, about a hundred times slower, fails.
+The budgets are 200 ms to decode and a few tens of milliseconds to filter on a laptop.
+Each assertion allows five times that, so a slow CI runner passes and a Python loop over
+the rows, about a hundred times slower, fails.
 """
 
 import subprocess
@@ -83,8 +82,8 @@ def test_a_filter_matches_a_ref_outside_ascii() -> None:
 
 
 def test_a_filter_leaves_pandas_unimported(tmp_path: Path) -> None:
-    """`pa.scalar` imports pandas to look for its types, a quarter of a second
-    on the first filtered call; the filter builds its value without it."""
+    """`pa.scalar` imports pandas to look for its types, a quarter of a second on the
+    first filtered call."""
     table = tmp_path / "table.parquet"
     table.write_bytes(table_bytes())
     script = (
@@ -103,9 +102,6 @@ def test_a_filter_leaves_pandas_unimported(tmp_path: Path) -> None:
 def _rewritten(
     data: bytes, *, metadata: dict[str, str | None] | None = None, **columns: object
 ) -> bytes:
-    """`data` with raw metadata values set (None drops a key) and columns
-    replaced by Arrow arrays, each field nullable. A name ending in `+` appends
-    a second column of that name."""
     table = pq.read_table(pa.BufferReader(data))
     held = {
         key.decode(): value.decode() for key, value in table.schema.metadata.items()

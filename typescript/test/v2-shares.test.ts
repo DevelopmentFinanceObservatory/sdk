@@ -1,8 +1,3 @@
-/**
- * What a share leaves behind on a server that keeps its pages, answers a repeated
- * `Idempotency-Key` with the component it made, and drops or refuses a request on cue.
- */
-
 import { strict as assert } from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { test } from "node:test";
@@ -71,7 +66,6 @@ const REFUSALS = {
 const unknown = "under an id the client does not know";
 const ownership =
   /that takes the account's key\. One made without either has no owner and cannot be withdrawn\./g;
-/** How many times a message states who can withdraw a component. */
 const rules = (message: string): number => [...message.matchAll(ownership)].length;
 
 const problem = (status: number, code: string): Response => v2Problem(code, { status });
@@ -79,16 +73,20 @@ const unreadable = (response: Response): Response =>
   offContract("a write answered with a body the client cannot read", response);
 
 /**
- * The `/v2` component routes over components held in memory, and what each path in `versions`
+ * The `/v2` component routes over components kept in memory, and what each path in `versions`
  * answers.
  *
  * `faults` maps a request (`POST page`, `POST card`, `GET page`, `GET expand`, `GET card`,
- * `PATCH page`, `FIX page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none` answers,
- * `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer what the
- * client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in `REFUSALS` does no work. A plain read of
- * a component in `undrawable` answers a problem whose `current` a withdrawal takes, and an
- * expanded page shows one in `oversized` as its id alone. A page create
- * that saves a card in `foreign`, another owner's, puts a copy of it at `copyRevision` on the page, of `copyDataset` when set, and the same copy at every place with `oneCopy`. Each request takes `delay` milliseconds.
+ * `PATCH page`, `FIX page`, `DELETE page`, `DELETE card`) to what happens to the next ones: `none`
+ * answers, `lost` does the work and drops the reply, `garbled` and `shapeless` do it and answer
+ * what the client cannot read, `full` and `undrawn` do it and then refuse, and a refusal in
+ * `REFUSALS` does no work.
+ *
+ * A plain read of a component in `undrawable` answers a problem whose `current` a withdrawal takes,
+ * and an expanded page shows one in `oversized` as its id alone. A page create that saves a card in
+ * `foreign`, another owner's, puts a copy of it at `copyRevision` on the page, of `copyDataset`
+ * when set, and the same copy at every place with `oneCopy`. Each request takes `delay`
+ * milliseconds.
  */
 class PageServer {
   readonly bodies = new Map<string, Body>();
@@ -98,7 +96,6 @@ class PageServer {
   copyRevision = 1;
   copyDataset: string | undefined;
   oneCopy = false;
-  /** Whether each page states a `share_code`, whose component route redirects to the page. */
   coded = false;
   readonly undrawable = new Set<string>();
   readonly oversized = new Set<string>();
@@ -110,7 +107,6 @@ class PageServer {
   now = 0;
   delay = 0;
   beforePatch: ((id: string) => void) | undefined;
-  /** The request refused every time, and the code that refuses it. */
   refusal: { call: string; code: string } | undefined;
 
   client(options: Partial<TransportOptions> = {}): Client {
@@ -137,7 +133,6 @@ class PageServer {
       .map(({ id }) => id);
   }
 
-  /** The published cards that follow new data. */
   get liveCards(): string[] {
     return [...this.bodies.values()]
       .filter(({ id, source }) => source && !source.version && !this.withdrawn.has(id))
@@ -182,7 +177,6 @@ class PageServer {
     if (fault === "undrawn")
       return v2Problem("version_withdrawn", { current: etag("withdraw-it") });
     if (fault === "garbled" || fault === "shapeless")
-      // The write's own status, with a body the client cannot read.
       return unreadable(
         new Response(fault === "garbled" ? "<p>" : "{}", { status: answer.status }),
       );
@@ -198,7 +192,6 @@ class PageServer {
       replay.headers.set("location", `/v2/components/${held.id}`);
       return replay;
     }
-    // A page holds ids, however its create stated each item.
     const stated: (string | { from: string })[] | undefined = sent.items;
     const placed = stated?.map((item) => this.#placed(item));
     const items = this.oneCopy ? placed?.map(() => placed[0]!) : placed;
@@ -209,7 +202,6 @@ class PageServer {
     return componentReply(this.#stored(id), { status: 201 });
   }
 
-  /** The id a new page holds for `item`. */
   #placed(item: string | { from: string }): string {
     if (typeof item === "string") return item;
     if (!this.foreign.has(item.from)) return item.from;
@@ -245,7 +237,6 @@ class PageServer {
     return componentReply(this.#stored(id));
   }
 
-  /** The component as a write answers it, without the members a read adds. */
   #stored(id: string): Record<string, unknown> {
     const shown = this.#plain(id);
     delete shown.links;
@@ -263,12 +254,10 @@ class PageServer {
       };
     const { dataset, version = latest } = body.source!;
     const links = { version: `/v2/datasets/${dataset}/versions/${version}` };
-    // A response names the dataset as a reference, a request by its id.
     const source = { ...body.source!, dataset: { id: dataset, href: `/v2/datasets/${dataset}` } };
     return { ...shown, source, drawn_on: { version: latest }, links };
   }
 
-  /** A card as an expanded page shows it: an unpublished one is its id alone. */
   #drawn(id: string, page: string): unknown {
     if (this.oversized.has(id) || this.withdrawn.has(id)) return id;
     if (this.bodies.get(id)!.published === false) return id;
@@ -286,7 +275,6 @@ const refused =
     return true;
   };
 
-/** The DfoError `call` rejects with. */
 async function failure(call: Promise<unknown>): Promise<DfoError> {
   const error: unknown = await call.then(
     () => undefined,
@@ -307,7 +295,6 @@ test("a lost reply leaves one page and a second share makes another", async () =
   assert.deepEqual(server.pages, [first.id, second.id]);
 });
 
-/** A card another owner holds, at its second revision. */
 async function theirCard(server: PageServer, client: Client): Promise<Card> {
   const card = await client.cards.line(stored);
   server.foreign.add(card.id);
@@ -690,7 +677,6 @@ for (const fault of ["inactive", "forbidden", "badKey", "missing"] as const) {
     const line = await client.cards.line(stored);
     const share = await client.share([line, line, line], { latest: true });
     const [first, second, third] = server.liveCards as [string, string, string];
-    // Three tries of the first copy, then one each of the others.
     server.faults["DELETE card"] = ["busy", "busy", "busy", fault];
     const error = await failure(client.unshare(share));
     assert.equal(error.code, code);
@@ -788,7 +774,6 @@ test("each concurrent share tells of its own create", async () => {
       const name = request.headers.get("authorization") ?? "";
       tries.push(name);
       if (name !== "" && tries.filter((one) => one === name).length === 1) {
-        // The guest's create is lost while the anonymous one is refused.
         await refusal;
         throw new TypeError("the connection closed");
       }

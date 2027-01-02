@@ -1,5 +1,3 @@
-"""Tests for the `dfo` command and `login()`."""
-
 import io
 from pathlib import Path
 

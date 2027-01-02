@@ -1,18 +1,16 @@
-// The dashboard journey against the dfo-apis local stack at `DFO_BASE_URL`, shorter than the
-// Python one where that one covers the server's behaviour, plus the ref crossing between the
-// two languages. `pnpm test:e2e:local` brings the stack up, seeds it, runs this journey and
-// brings the stack down (`DFO_APIS_DIR` names the dfo-apis checkout);
+// The dashboard journey against the dfo-apis local stack at `DFO_BASE_URL`, plus the ref crossing
+// between the two languages. `pnpm test:e2e:local` brings the stack up, seeds it, runs this journey
+// and brings the stack down (`DFO_APIS_DIR` names the dfo-apis checkout).
 // `scripts/local-stack-journeys.sh both` in the repository root runs the Python journey first and
 // the Python crossing back after.
 //
-// The journey reads two settings the script makes. `DFO_E2E_SEEDED` names the file the stack's seed
-// writes, which lists each reading by name with its dataset id. `DFO_E2E_OWNER_TOKEN` is an account
-// token the stack accepts, since DFO gives a pin, a card and a page an owner who can change them
-// only when an account makes them.
+// The script sets `DFO_E2E_SEEDED`, the file the stack's seed writes, which lists each reading by
+// name with its dataset id, and `DFO_E2E_OWNER_TOKEN`, an account token the stack accepts, since
+// DFO gives a pin, a card and a page an owner who can change them only when an account makes them.
 //
-// `DFO_E2E_DIR` names a directory both journeys share: this one reads `derived-python.json`,
-// which the Python journey writes, and writes `derived-typescript.json`. Without it, or before
-// the Python journey has run, the crossing steps skip.
+// `DFO_E2E_DIR` names a directory both journeys share: this one reads `derived-python.json` and
+// writes `derived-typescript.json`. Without it, or before the Python journey has run, the crossing
+// steps skip.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
@@ -39,7 +37,6 @@ const readings = JSON.parse(await readFile(setting("DFO_E2E_SEEDED"), "utf8")) a
   rows: number;
 }[];
 
-// The names the stack's seed gives the readings the journey uses.
 const ODA = "oda_germany_to_kenya_ghana_nigeria";
 const POPULATION = "kenya_population";
 const GNI = "kenya_gni";
@@ -47,8 +44,8 @@ const PAIRING = { recipient: "place" };
 const KENYA = { recipient: ["country/KEN"] };
 const ROW_COLUMNS = ["time_period", "financingRecipient", "value"] as const;
 
-// A direct call names its caller from the rightmost X-Forwarded-For entry, which Cloud Run
-// appends in production.
+// A direct call names its caller from the rightmost X-Forwarded-For entry, which Cloud Run appends
+// in production.
 const CALLER = { "X-Forwarded-For": "127.0.0.1" };
 const anonymous = new Client({ baseUrl, apiKey: false, headers: CALLER, onWarning: () => {} });
 const client = new Client({
@@ -58,14 +55,12 @@ const client = new Client({
   onWarning: () => {},
 });
 
-/** The dataset and version ids the one member of `data.ref` names. */
 function versionOf(data: Dataset): [dataset: string, version: string] {
   const [member] = data.ref.members;
   assert.ok(member && isVersionMember(member) && data.ref.members.length === 1);
   return [member.dataset, member.version];
 }
 
-/** The reading the stack's seed registered under `name`, built when it is new. */
 async function seeded(name: string): Promise<Dataset> {
   const reading = readings.find((entry) => entry.name === name);
   assert.ok(reading, `the seed registered no ${name}`);
@@ -75,7 +70,6 @@ async function seeded(name: string): Promise<Dataset> {
   return data;
 }
 
-/** The journey's columns of every row, by recipient and year, the order Python writes. */
 const rowsOf = async (data: Dataset): Promise<Row[]> =>
   (await data.toRows())
     .map((row) => Object.fromEntries(ROW_COLUMNS.map((key) => [key, row[key] ?? null])))
@@ -88,7 +82,6 @@ const rowsOf = async (data: Dataset): Promise<Row[]> =>
 
 const IDS: ReadonlySet<string> = new Set(["id", "component_id", "created_at", "generated_at"]);
 
-/** A card's payload without what differs between two creates of one card. */
 const withoutIds = (value: unknown): unknown => {
   if (Array.isArray(value)) return value.map(withoutIds);
   if (value === null || typeof value !== "object") return value;
@@ -102,7 +95,6 @@ const withoutIds = (value: unknown): unknown => {
 const payloadOf = async (card: Card): Promise<unknown> =>
   ((await client.request("GET", `/components/${card.id}`)).json() as { payload: unknown }).payload;
 
-/** The error a promise rejects with; the step fails when it resolves. */
 async function rejection(promise: Promise<unknown>): Promise<unknown> {
   try {
     await promise;
@@ -112,7 +104,6 @@ async function rejection(promise: Promise<unknown>): Promise<unknown> {
   return assert.fail("the call resolved");
 }
 
-/** The bytes a plain GET of `url` answers, with no key and no header. */
 async function linked(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   assert.equal(response.status, 200);
@@ -129,7 +120,6 @@ type FromPython = {
   join_card: unknown;
 };
 
-/** What the Python journey wrote, or the reason a crossing step skips. */
 async function fromPython(): Promise<FromPython | string> {
   if (e2eDir === undefined) return "DFO_E2E_DIR is unset";
   const path = join(e2eDir, "derived-python.json");
@@ -140,7 +130,6 @@ async function fromPython(): Promise<FromPython | string> {
   }
 }
 
-// State the later steps read from the earlier ones.
 let quotient: Dataset;
 let chained: Dataset;
 
@@ -156,7 +145,6 @@ describe(`the local-stack journey against ${baseUrl}`, { concurrency: false }, (
     });
     assert.match(dataset, /^spec_/);
     assert.equal(quotient.rowCount, 6);
-    // Ghana and Nigeria have no population beside them.
     assert.ok(quotient.warnings.some((notice) => notice.code === "members_left_out"));
     assert.ok(DatasetRef.fromJSON(quotient.ref.toJSON()).equals(quotient.ref));
 
@@ -193,7 +181,6 @@ describe(`the local-stack journey against ${baseUrl}`, { concurrency: false }, (
 
     const replaced = await client.share([cards[1], cards[0]], { latest: true, replace: share });
     assert.deepEqual([replaced.id, replaced.revision], [share.id, 2]);
-    // Anyone reads the page, and only its owner takes it down.
     const read = await anonymous.fetch(share, { slot: 2 });
     assert.deepEqual(await rowsOf(read), await rowsOf(quotient));
     const refused = await rejection(anonymous.unshare(share.url));

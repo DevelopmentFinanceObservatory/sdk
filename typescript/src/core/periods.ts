@@ -10,10 +10,8 @@
 import { clientError } from "./errors.ts";
 import { quoted } from "./text.ts";
 
-/** The furthest back an offset reaches. */
 const MIN_OFFSET = -9999;
 
-/** The years a card takes as a calendar year. */
 const FIRST_YEAR = 1000;
 const LAST_YEAR = 9999;
 
@@ -34,7 +32,6 @@ export class LatestYear {
     return this.offset === 0 ? "latestYear()" : `latestYear(${this.offset})`;
   }
 
-  /** Node's `console.log` and `util.inspect` show it as `String(year)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -64,16 +61,8 @@ export function latestYear(offset: number = 0): LatestYear {
   return new LatestYear(offset === 0 ? 0 : offset);
 }
 
-/** A latest year as a card's window names it. */
 type RollingYear = { readonly anchor: "latest"; readonly offset: number };
 
-/**
- * `year` as a card's window names it: a four-digit year as text, or a latest year as its rolling
- * reference.
- *
- * @throws {InvalidRequestError} `year` is neither an integer from 1000 to 9999 nor a
- *   `latestYear(...)` (`invalid_argument`). `name` names the argument.
- */
 export function periodObject(year: unknown, name: string): string | RollingYear {
   if (year instanceof LatestYear) {
     // Typed apart from the string the function also returns, whose prototype has an `anchor`.
@@ -88,6 +77,5 @@ export function periodObject(year: unknown, name: string): string | RollingYear 
   });
 }
 
-/** A value as a refusal quotes it. */
 const shown = (value: unknown): string =>
   value instanceof LatestYear ? String(value) : quoted(value);

@@ -14,8 +14,8 @@ from sync_contract import (
     tracked_files,
 )
 
-# Rules and examples belong to the pinned revision. The integration
-# branch must still carry the contract even if it has replaced those fixtures.
+# A pin may use rules and examples the integration branch has since replaced, so only
+# these files must still be there.
 CORE_FILES = (
     "v2/openapi.strict.json",
     "actions.json",
@@ -27,7 +27,6 @@ CORE_FILES = (
 
 
 def check_pin(checkout: Path, target: str = "HEAD") -> None:
-    """Reject missing history, an unrelated revision or a reverted contract."""
     source = source_rev()
     for ref in (source, target):
         try:

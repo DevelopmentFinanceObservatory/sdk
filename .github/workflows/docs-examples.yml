@@ -1,12 +1,7 @@
 name: Docs examples
 
-# scripts/check_docs_examples.py runs every python block in README.md,
-# python/README.md and python/docs/*.md, and every ts block in
-# typescript/README.md and typescript/docs/*.md, against the dev API through the
-# dev website's /v2 proxy, which needs no ID token. One job per language. The
-# Markdown report lists each block's outcome, the warnings each passed Python
-# block showed, and each failure; the job writes it to the run summary and
-# uploads it.
+# The dev website's /v2 proxy needs no ID token. CONTRIBUTING.md ("Docs examples")
+# describes the script.
 
 on:
   schedule:
@@ -37,7 +32,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The script runs under the python project's environment for both languages.
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
 
@@ -48,7 +42,6 @@ jobs:
         working-directory: python
         run: uv sync --frozen --python 3.12
 
-      # Reads the pnpm version from typescript/package.json's packageManager.
       - name: Install pnpm
         if: matrix.language == 'typescript'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

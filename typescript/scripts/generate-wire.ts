@@ -1,15 +1,14 @@
-// Generates src/generated/openapi.ts, the wire types, from contract/v2/openapi.strict.json with
-// openapi-typescript.
+// Generates src/generated/openapi.ts, the wire types, from contract/v2/openapi.strict.json.
 //
 //   node scripts/generate-wire.ts           rewrite src/generated/openapi.ts
 //   node scripts/generate-wire.ts --check   exit 1 when the committed file differs
 //
-// The paths under /internal/, which the client does not call, are left out, with every component
+// The client does not call the paths under /internal/, so they are left out, with every component
 // only they reach. Every string `enum` becomes an open union, so a value added by the server still
-// typechecks. `const` members stay closed, since they discriminate unions, and so does an enum
-// holding any value other than a string or null, as the Python client's `Literal` does. Every union
-// of parts discriminated on `status` gains the hand-written `UnknownPart`, so a part status added
-// by the server narrows to it.
+// typechecks. `const` members stay closed, since they discriminate unions, and so does an enum with
+// any value other than a string or null, as the Python client's `Literal` does. Every union of
+// parts discriminated on `status` gains the hand-written `UnknownPart`, so a part status added by
+// the server narrows to it.
 import { readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -32,9 +31,9 @@ type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** The components, as `kind/name`, that `node` refers to, followed through each one's own
- *  references into `found`. A reference into a component, such as one of a schema's properties,
- *  counts as one to the component. */
+/** The components, as `kind/name`, that `node` refers to, directly or through other components.
+ *  A reference into a component, such as one of a schema's properties, counts as one to the
+ *  component. */
 function reach(node: unknown, components: Json, found: Set<string>): void {
   if (Array.isArray(node)) {
     for (const child of node) reach(child, components, found);
@@ -49,7 +48,6 @@ function reach(node: unknown, components: Json, found: Set<string>): void {
   }
 }
 
-/** The document without the paths under /internal/ and every component only they reach. */
 function withoutInternal(document: Json): Json {
   const paths = Object.entries(document["paths"] as Json);
   const components = document["components"] as Record<string, Json>;
@@ -93,8 +91,7 @@ function partMapping(schema: unknown): string[] | undefined {
   return known.every((ref) => targets.includes(ref)) ? targets.map(String) : undefined;
 }
 
-/** A union of parts typed as the known parts or `UnknownPart`, or undefined for any other
- *  schema. */
+/** Undefined for a schema that is no union of parts. */
 function openPart(schema: SchemaObject): ts.TypeNode | undefined {
   const mapping = partMapping(schema);
   if (mapping === undefined) return undefined;
@@ -107,12 +104,9 @@ function openPart(schema: SchemaObject): ts.TypeNode | undefined {
 /** The vendor key on the schema that stands for "any other string". */
 const OTHER_STRING = "x-dfo-other-string";
 
-/** Rewrites every string `enum` in the document as the union of that enum and any other
- *  string, in place, and returns how many it rewrote. openapi-typescript replaces the property a
- *  union discriminates on with an `enum` of its own after this runs, so discriminators stay
- *  closed. An enum holding a
- *  value other than a string or null is left for openapi-typescript to write as its closed
- *  literal union. */
+/** Opens every string `enum` in place, and returns how many it opened. openapi-typescript
+ *  replaces the property a union discriminates on with a separate `enum` after this runs, so
+ *  discriminators stay closed. */
 function openEnums(node: unknown): number {
   if (Array.isArray(node))
     return node.reduce((count: number, child) => count + openEnums(child), 0);
@@ -141,9 +135,8 @@ const OTHER_STRING_TYPE = ts.factory.createIntersectionTypeNode([
   ts.factory.createTypeLiteralNode([]),
 ]);
 
-/** A component schema's public alias: its name in PascalCase, with the prefix `Field` on a name
- *  that starts with an underscore, as the Python client's wire types name it, so `_ExportFrame`
- *  is `FieldExportFrame` beside `ExportFrame`. */
+/** The alias is named as in the Python client's wire types, so `_ExportFrame` is
+ *  `FieldExportFrame` beside `ExportFrame`. */
 const aliasName = (schema: string): string =>
   (schema.startsWith("_") ? "Field" : "") +
   schema
@@ -152,9 +145,9 @@ const aliasName = (schema: string): string =>
     .map((word) => word[0]!.toUpperCase() + word.slice(1))
     .join("");
 
-/** The component schemas with no properties of their own that refer to themselves, such as a
- *  JSON-like value. Their `components` entry would refer to itself, which TypeScript refuses, so
- *  each becomes a recursive type alias that the entry names. */
+/** The component schemas without `properties` that refer to themselves, such as a JSON-like
+ *  value. Their `components` entry would refer to itself, which TypeScript refuses, so each
+ *  becomes a recursive type alias that the entry names. */
 function selfReferring(schemas: Record<string, unknown>): Set<string> {
   return new Set(
     Object.entries(schemas)
@@ -167,8 +160,8 @@ function selfReferring(schemas: Record<string, unknown>): Set<string> {
   );
 }
 
-/** One exported alias per component schema, failing when two schemas share an alias. A
- *  self-referring schema's alias is declared with its own type. */
+/** Fails when two schemas share an alias. A self-referring schema's alias is declared with its
+ *  full type. */
 function aliases(schemas: string[], recursive: Map<string, string>): string {
   const seen = new Map<string, string>();
   for (const schema of schemas) {

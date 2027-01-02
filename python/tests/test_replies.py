@@ -1,6 +1,3 @@
-"""The reply check (`tests/_replies.py`) and the hook on the client's transport
-that applies it to every reply the client receives from a double."""
-
 import ast
 import asyncio
 import json
@@ -24,10 +21,7 @@ VERSION = "cv_" + "3" * 32
 JSON = {"content-type": "application/json"}
 
 
-# The hook on the client's transport, which checks every reply it receives.
 def _served(method: str, path: str, response: httpx2.Response) -> list[str]:
-    """The kinds of violation `response` to `method path` gives, through the
-    client's transport, as a test's double would serve it."""
     collector = _replies.COLLECTOR
     saved = list(collector.violations), set(collector.exempt)
     collector.reset()
@@ -49,7 +43,6 @@ def _nodes(**members: object) -> dict[str, object]:
 
 
 _READ = f"/v2/components/{COMPONENT}"
-# A component create and patch the contract takes.
 _BODIES = {"POST": {"kind": "note", "text": "Read me"}, "PATCH": {}}
 
 
@@ -76,8 +69,6 @@ _BODIES = {"POST": {"kind": "note", "text": "Read me"}, "PATCH": {}}
                 json=_component(source={"dataset": DATASET}),
                 headers={"ETag": etag(1)},
             ),
-            # The source's own fault, then the members its `allOf` leaves
-            # unevaluated once that branch fails.
             ["body_schema"] * 2,
         ),
         (
@@ -230,11 +221,10 @@ def test_a_served_reply_is_checked_against_its_operation(
     assert _served(method, path, response) == kinds
 
 
-# The functions that read one of these headers for their callers.
 READERS = {"_location": "location", "retry_after": "retry-after"}
-# Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a
-# `/v2` route each reads it only at the statuses `SDK_READ_HEADERS` gives it. A read
-# at an exempt status takes the header off `UNREAD_HEADERS`.
+# Where the client reads a header `UNREAD_HEADERS` exempts at some statuses. On a `/v2`
+# route each reads it only at the statuses `SDK_READ_HEADERS` gives it. A read at an
+# exempt status takes the header off `UNREAD_HEADERS`.
 READS = {
     "location": [
         "_datasets/components.py:_get",
@@ -252,9 +242,8 @@ READS = {
 
 
 def _named_in_source(names: set[str]) -> dict[str, list[str]]:
-    """The functions of the source that hold each header name as a string, whatever
-    its case, or call its reader. `_sync` is left out, since it is generated from
-    the async source."""
+    """The functions of the source that have each header name as a string, whatever its
+    case, or call its reader. `_sync` is left out, since it is generated."""
     root = Path(dfo.__file__).parent
     found: dict[str, list[str]] = {}
 
@@ -287,8 +276,6 @@ def test_the_source_reads_no_header_a_double_may_leave_out() -> None:
 
 
 class _Handwritten(httpx2.BaseTransport):
-    """A double built without `MockTransport`, as any test may write one."""
-
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         body = json.dumps(_component(cite={})).encode()
         headers = {**JSON, "ETag": etag(1)}
@@ -336,8 +323,6 @@ def test_the_client_checks_a_reply_however_the_double_was_made() -> None:
 
 
 class _Pieces(httpx2.SyncByteStream):
-    """A body read from the connection, which the response does not hold whole."""
-
     def __init__(self, stream: httpx2.ByteStream) -> None:
         self._stream = stream
 
@@ -346,8 +331,6 @@ class _Pieces(httpx2.SyncByteStream):
 
 
 class _Breaking(httpx2.SyncByteStream, httpx2.AsyncByteStream):
-    """A body that sends one piece and then loses its connection."""
-
     def __iter__(self) -> Iterator[bytes]:
         yield b"{"
         raise httpx2.ReadError("the connection closed")
@@ -361,7 +344,6 @@ def _off_schema() -> httpx2.Response:
     return httpx2.Response(201, json=_component(cite={}), headers={"ETag": etag(1)})
 
 
-# Each reply makes `_send` raise the code given, before it returns the reply.
 @pytest.mark.parametrize(
     ("reply", "limit", "code", "kinds"),
     [

@@ -1,5 +1,3 @@
-"""`StoredVersions`, its saved form, and the spec ids of a check."""
-
 import asyncio
 import json
 from pathlib import Path
@@ -25,8 +23,8 @@ V1 = "cv_" + "1" * 32
 V2 = "cv_" + "2" * 32
 OPS = "ops_" + "a" * 32
 
-# The text both clients write for `{A: V1, B: None}`, byte for byte; the
-# TypeScript test pins the same string.
+# The text both clients write for `{A: V1, B: None}`, byte for byte. The TypeScript test
+# pins the same string.
 SAVED_TEXT = (
     '{"format_version":2,"heads":['
     '{"spec_id":"spec_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",'

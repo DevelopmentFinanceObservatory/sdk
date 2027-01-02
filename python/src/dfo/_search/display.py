@@ -1,9 +1,7 @@
 """How an answer reads: its text, its notebook HTML and its incomplete-answer message.
 
-The functions read an answer's public members, so the async and sync answers share
-them. Each line of the text is shown without control characters, so server text
-cannot break a line or steer a terminal, and every server string in the HTML is
-escaped.
+Each line is shown without control characters, so server text cannot break a line or
+steer a terminal, and every server string in the HTML is escaped.
 """
 
 import html
@@ -39,7 +37,6 @@ _DECLINED_REASONS = {
         "to show."
     ),
 }
-# The refusal code of a question about the catalogue.
 _CATALOGUE_QUESTION = "catalogue_question"
 _FETCH_LINE = "  Fetch: answer.fetch()"
 _CATALOGUE = (
@@ -54,8 +51,6 @@ _DECLINED_NEXT = (
 
 
 class AnswerView(Protocol):
-    """The members of an answer the display reads."""
-
     @property
     def kind(self) -> str: ...
     @property
@@ -75,8 +70,7 @@ class AnswerView(Protocol):
 
 
 def answered(parts: Sequence[Part], gaps: Iterable[Gap]) -> frozenset[int]:
-    """The indices of the parts with a reading `fetch` builds: the parts that
-    leave no gap."""
+    """The indices of the parts that leave no gap, whose readings `fetch` builds."""
     gapped = {gap.part_index for gap in gaps}
     return frozenset(index for index in range(len(parts)) if index not in gapped)
 
@@ -84,10 +78,8 @@ def answered(parts: Sequence[Part], gaps: Iterable[Gap]) -> frozenset[int]:
 def hints(answer: AnswerView, /, *, departures: bool) -> list[tuple[str, str]]:
     """How the answered parts differ from the question, as `(code, line)` pairs.
 
-    Lists each computation Search did not run, each warning above `info`
-    of the answer and its answered parts and each departure. Search's sentence
-    closes with the departures it words, so without `departures` only those it
-    gives no words are listed. `info` warnings stay hidden.
+    Search's sentence closes with the departures it words, so without `departures` only
+    those it gives no words are listed. `info` warnings stay hidden.
     """
     found: dict[str, str] = {}
     read = answered(answer.parts, answer.gaps)
@@ -113,9 +105,8 @@ def answer_text(
     *,
     codes: Sequence[str | None] | None,
 ) -> str:
-    """The answer as a reader sees it: the sentence, or what is missing. `codes`
-    are the series codes its parts are checked against, None for a question in
-    words."""
+    """The answer as a reader sees it. `codes` are the series codes its parts are
+    checked against, None for a question in words."""
     if answer.kind != "resolution":
         return declined_text(answer.reason)
     if answer.complete:
@@ -137,7 +128,6 @@ def answer_html(
     *,
     codes: Sequence[str | None] | None,
 ) -> str:
-    """The answer for a notebook, with every server string escaped."""
     head, _, rest = answer_text(answer, codes=codes).partition("\n")
     body = f"<pre>{html.escape(rest)}</pre>" if rest else ""
     return f'<div class="dfo-answer"><p>{html.escape(head)}</p>{body}</div>'
@@ -161,8 +151,6 @@ def incomplete_message(
     *,
     codes: Sequence[str | None] | None,
 ) -> str:
-    """The `IncompleteAnswerError` message: every gap and the line that settles it.
-    `codes` are as `answer_text` takes them."""
     return _incomplete(answer, lead="Search answered", codes=codes)
 
 
@@ -186,7 +174,6 @@ def search_status(question: str, /) -> Generator[None]:
 
 
 def _notebook_display() -> Any:
-    """IPython's `display` in a notebook, unless `DFO_PROGRESS=0` silences it."""
     if os.environ.get("DFO_PROGRESS") == "0" or not _in_notebook():
         return None
     return importlib.import_module("IPython.display").display
@@ -202,7 +189,7 @@ def _in_notebook() -> bool:
 
 def _departure_line(departure: Departure) -> str:
     """The line that shows a departure: its text, else what the question asked for and
-    what the reading shows where the server names them, with the code."""
+    what the reading shows."""
     if departure.text:
         return departure.text
     named = []
@@ -222,8 +209,8 @@ def _add_notices(found: dict[str, str], notices: Sequence[Notice]) -> None:
 
 
 def _note(notice: Notice) -> str | None:
-    """The line that shows a warning, None for an `info` one. A severity this
-    client does not know reads as `warn`."""
+    """The line that shows a warning, None for an `info` one. A severity this client
+    does not know reads as `warn`."""
     if notice.severity != "info" and notice.message:
         return f"Note: {notice.message}"
     return None
@@ -243,7 +230,6 @@ def _incomplete(
     lead: str,
     codes: Sequence[str | None] | None,
 ) -> str:
-    """What is answered and what is missing, with the calls that settle each gap."""
     gaps = {gap.part_index: gap for gap in answer.gaps}
     count = len(answered(answer.parts, answer.gaps))
     lines = [f"{lead} {count} of {_asked(answer.parts, codes)}."]
@@ -273,8 +259,6 @@ def _incomplete(
 
 
 def followable(alternative: Alternative, /) -> bool:
-    """Whether an alternative names a dataset, carries an edit, or carries an
-    ask to follow."""
     raw = alternative.raw
     return (
         isinstance(raw.get("edit"), Mapping)
@@ -284,13 +268,11 @@ def followable(alternative: Alternative, /) -> bool:
 
 
 def source_rows(part: Part, /) -> list[tuple[PartSource, Alternative]]:
-    """A part's source rows, each with the `scope` alternative it reads."""
     by_raw = {id(each.raw): each for each in part.alternatives}
     return [(row, by_raw[id(row.raw)]) for row in part.sources]
 
 
 def other_sources(part: Part, /) -> list[PartSource]:
-    """The sources `follow` can read a part from in place of its own."""
     return [
         row
         for row, alternative in source_rows(part)
@@ -299,8 +281,6 @@ def other_sources(part: Part, /) -> list[PartSource]:
 
 
 def _follow_lines(answer: AnswerView) -> list[str]:
-    """One line per part with another source to read: their names and the call that
-    follows the first, naming the part when several have one."""
     offered = [
         (index, rows)
         for index, part in enumerate(answer.parts)
@@ -325,28 +305,22 @@ def _named_part(answer: AnswerView, index: int) -> str:
 
 
 def _asked(parts: Sequence[Part], codes: Sequence[str | None] | None) -> str:
-    """What the parts ask for: series codes when each part is checked against one,
-    else parts of the question."""
     if codes and all(code is not None for code in codes):
         return _plural(len(parts), "series code")
     return f"{_plural(len(parts), 'part')} of your question"
 
 
 def _text_lines(lines: Sequence[str]) -> str:
-    """`lines` joined, each on one line without control characters."""
     return "\n".join(single_line(line) for line in lines)
 
 
 def waiting(gaps: Sequence[Gap], /) -> list[Gap]:
-    """The gaps that await a choice, which `choose` without `part` picks among."""
     return [gap for gap in gaps if gap.kind == "choice" or gap.options]
 
 
 def _choose_call(answer: AnswerView, gap: Gap, *, several: bool) -> str | None:
-    """The call that settles a gap with its first choice, or None when none can.
-
-    The call names the part only when `several` gaps await a choice.
-    """
+    """The call that settles a gap with its first choice, or None when none can. It
+    names the part only when `several` gaps await a choice."""
     if not gap.options:
         return None
     first = gap.options[0]

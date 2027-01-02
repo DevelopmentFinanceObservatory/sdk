@@ -1,11 +1,8 @@
 """The results of the lookups: a name's match, a graph node, a node's members and a
 code's registry entry.
 
-Each class is a frozen, slotted dataclass read from a decoded response. `Match`,
-`Node` and `Code` keep what they were read from untouched as `raw`, out of equality
-and hashing. `str()` gives the one line a person reads, such as
-`Kenya -> Kenya  country/KEN  (place)`, and `repr()` wraps that line in the class's
-name. A line holds at most `LINE_MAX` characters.
+`raw` keeps what a result was read from, out of equality and hashing. `str()` gives the
+one line a person reads, such as `Kenya -> Kenya  country/KEN  (place)`.
 """
 
 from dataclasses import dataclass, field
@@ -15,12 +12,10 @@ from dfo._core.parse import require_members, violation
 from dfo._core.text import single_line
 from dfo._core.types import Wire, clipped, counted
 
-# The most characters `str()` gives, which leaves room for the class name and
-# its parentheses within the 200 characters of a repr line.
+# Leaves room for the class name and its parentheses within the 200 characters of a repr
+# line.
 LINE_MAX = 180
 
-# The most characters a match's name and a node's label take in a line, and the most
-# choices a match's line names before it counts the rest.
 _TEXT_MAX = 40
 _LABEL_MAX = 30
 _SHOWN_MAX = 3
@@ -68,12 +63,10 @@ class Node:
 
 
 def _named(node: Node, width: int = _LABEL_MAX) -> str:
-    """`Kenya  country/KEN`, the label cut to `width`."""
     return f"{clipped(node.label, width)}  {node.id}"
 
 
 def _listed(nodes: tuple[Node, ...]) -> str:
-    """The first nodes, and the count of the rest."""
     shown = [_named(node) for node in nodes[:_SHOWN_MAX]]
     if (rest := len(nodes) - _SHOWN_MAX) > 0:
         shown.append(f"+{rest} more")
@@ -206,7 +199,6 @@ class Code:
 
 
 def read_code(body: Wire) -> Code:
-    """The registry entry a code response holds."""
     return Code(body["code"], _text(body.get("definition")), body)
 
 
@@ -215,12 +207,6 @@ def _objects(value: object) -> list[tuple[int, Any]]:
 
 
 def read_node(value: object, pointer: str = "") -> Node:
-    """The node an object of the response holds.
-
-    Raises:
-        ContractError: It lacks its `id`, `kind`, `label` or `origin` string
-            (`contract_violation`).
-    """
     node = require_members(
         value,
         "Node",
@@ -245,10 +231,8 @@ def read_node(value: object, pointer: str = "") -> Node:
 def read_matches(body: Wire, count: int) -> list[Match]:
     """One match for each of the `count` names a lookup asked, in their order.
 
-    Raises:
-        ContractError: The response holds another number of results, a result lacks
-            its `name` or `status` string, or a node lacks what `read_node` reads
-            (`contract_violation`).
+    Raises `ContractError` when the response has another number of results, or a result
+    or node lacks a string it must have.
     """
     if len(body["items"]) != count:
         raise violation(
@@ -284,12 +268,6 @@ def read_matches(body: Wire, count: int) -> list[Match]:
 
 
 def read_members(body: Wire) -> Members:
-    """One page of members.
-
-    Raises:
-        ContractError: A member lacks its `id` or `label` string
-            (`contract_violation`).
-    """
     items = []
     for index, value in _objects(body["items"]):
         item = require_members(

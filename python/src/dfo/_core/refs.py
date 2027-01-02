@@ -1,11 +1,9 @@
 """The DatasetRef format: a dataset's members and the exact versions a ref names.
 
-The format is fixed, so a ref saved by one client or language loads in another.
-Format 3 holds version members, each a dataset version named by its dataset and
-version ids alone, and every fetch gives one. A file saved from DFO's `/api/v1` holds
-one of the other two: format 1 holds dataset members, each a version of a built spec,
-and format 2 derived members, each the frame a recipe of steps computed.
-`Spec` and the JSON helpers this format uses live in `dfo._core.types`.
+The format is fixed, so a ref saved by one client or language loads in another. Every
+fetch gives format 3, whose version members each name a dataset version by its ids
+alone. A file saved from DFO's `/api/v1` has format 1, versions of built specs, or
+format 2, frames a recipe of steps computed.
 """
 
 import json
@@ -40,7 +38,6 @@ from dfo._core.types import (
     spec_object,
 )
 
-# The ref format of dataset members, of derived members, and of version members.
 DATASET_FORMAT = 1
 DERIVED_FORMAT = 2
 VERSION_FORMAT = 3
@@ -53,7 +50,6 @@ NORMAL_FORM_HASH = re.compile(r"rnf_[0-9a-f]{32}")
 REPLAY_KEY = re.compile(r"rpk_[0-9a-f]{32}")
 EXECUTION_IDENTITY = re.compile(r"[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+\|[0-9A-Za-z.+-]+")
 PERIOD = re.compile(r"[0-9]{4}")
-# The deepest level a root's groupby rolls a hierarchical axis up to.
 MAX_GROUPBY_LEVEL = 99
 
 
@@ -163,11 +159,11 @@ class Member:
     cite_as: str | None = None
     inputs: Mapping[str, str] | None = field(default=None, hash=False)
     resolved_periods: Mapping[str, Any] | None = field(default=None, hash=False)
-    # Whether the version came through the `/v2` data path, so its ref member
-    # is a `VersionRefMember`.
+    # Whether the version came through the `/v2` data path, so its ref member is a
+    # `VersionRefMember`.
     _v2: bool = field(default=False, repr=False)
-    # The exact versions a `/v2` fetch asked for that the server moved to this
-    # one. A saved file keeps the served ids alone.
+    # The exact versions a `/v2` fetch asked for that the server moved to this one. A
+    # saved file keeps the served ids alone.
     _moved_from: tuple[VersionRefMember, ...] = field(
         default=(), repr=False, compare=False
     )
@@ -400,8 +396,6 @@ def derived_member(
     pinned: bool | None = None,
     held_until: date | None = None,
 ) -> DerivedMember:
-    """A derived ref member as a dataset holds it, with its citation and
-    retention."""
     return DerivedMember(
         **_derived_fields(member),
         citation=citation,
@@ -411,7 +405,6 @@ def derived_member(
 
 
 def _derived_fields(member: DerivedRefMember | DerivedMember) -> dict[str, Any]:
-    """Every field a derived ref member holds, by name."""
     return {
         field.name: getattr(member, field.name) for field in fields(DerivedRefMember)
     }
@@ -538,9 +531,6 @@ class DatasetRef:
 
 
 def ref_object(ref: DatasetRef) -> dict[str, Any]:
-    """The ref as the JSON object `DatasetRef.to_json` writes: format 1 for
-    dataset members, format 2 for derived members, format 3 for version
-    members."""
     match ref.members:
         case (DerivedRefMember(), *_):
             version = DERIVED_FORMAT
@@ -555,18 +545,12 @@ def ref_object(ref: DatasetRef) -> dict[str, Any]:
 
 
 def member_version(member: AnyRefMember) -> tuple[str, str]:
-    """The spec or dataset id and the version id a ref member names."""
     if isinstance(member, VersionRefMember):
         return member.dataset, member.version
     return member.spec.spec_id, member.content_version
 
 
 def load_ref(value: object, pointer: str) -> DatasetRef:
-    """A ref stored as a decoded JSON object at `pointer` in a larger document.
-
-    Raises:
-        FormatError: As `DatasetRef.from_json` raises, its pointer under `pointer`.
-    """
     return DatasetRef(_load_ref_members(object_at(value, pointer), pointer))
 
 
@@ -602,8 +586,6 @@ def _load_ref_members(obj: Mapping[str, Any], pointer: str) -> tuple[AnyRefMembe
 
 
 def _identity(member: AnyRefMember) -> tuple[object, ...]:
-    """What `==` compares a member on: its spec, version and rendering, a
-    derived member's recipe, and a version member's ids."""
     if isinstance(member, VersionRefMember):
         return (VersionRefMember, member.dataset, member.version)
     versions = (member.spec.spec_id, member.content_version, member.rendering)
@@ -715,7 +697,6 @@ def _load_rendering(value: object, pointer: str) -> Rendering:
 
 
 def _matching(pattern: re.Pattern[str], value: object, pointer: str, what: str) -> str:
-    """`value` when it is a string `pattern` matches in full."""
     if not matches(pattern, value):
         raise FormatError("format_invalid", pointer, f"not {what}")
     assert isinstance(value, str)
@@ -723,7 +704,6 @@ def _matching(pattern: re.Pattern[str], value: object, pointer: str, what: str) 
 
 
 def _load_text(obj: Mapping[str, Any], pointer: str) -> tuple[tuple[str, ...], str]:
-    """A member's `parts` and `sentence`."""
     parts = obj["parts"]
     if not isinstance(parts, list) or not all(is_text(part) for part in parts):
         raise FormatError(
@@ -737,7 +717,6 @@ def _load_text(obj: Mapping[str, Any], pointer: str) -> tuple[tuple[str, ...], s
 
 
 def _load_artifact(value: object, pointer: str) -> tuple[str, Rendering]:
-    """A member's artifact digest and rendering."""
     artifact = object_at(value, pointer)
     check_keys(artifact, pointer, required=("digest", "rendering"))
     digest = _matching(DIGEST, artifact["digest"], f"{pointer}/digest", "a digest")
@@ -838,7 +817,6 @@ def _load_version_member(value: object, pointer: str) -> VersionRefMember:
     )
 
 
-# The loader of one member, by the ref's format version.
 _MEMBER_LOADERS: dict[int, Callable[[object, str], AnyRefMember]] = {
     DATASET_FORMAT: _load_member,
     DERIVED_FORMAT: _load_derived_member,
@@ -875,7 +853,6 @@ def _unique_items[T](
     *,
     non_empty: bool,
 ) -> tuple[T, ...]:
-    """The items of a stored array, each loaded and none repeated."""
     if not isinstance(value, list) or (non_empty and not value):
         noun = "a non-empty array" if non_empty else "an array"
         raise FormatError("format_invalid", pointer, f"not {noun}")

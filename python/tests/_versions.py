@@ -1,6 +1,3 @@
-"""A `/v2` dataset version as the tests serve it: its facts, its canonical Parquet
-file, and a server of any version a request names."""
-
 import hashlib
 import io
 import re
@@ -23,7 +20,6 @@ SENTENCE = (
 
 
 def canonical_parquet() -> bytes:
-    """A canonical frame of four rows: one column per axis, node ids, no label."""
     table = pa.table(
         {
             "time_period": ["2020", "2021", "2022", "2023"],
@@ -49,8 +45,6 @@ def facts(
     dataset: str = DATASET,
     severity: str = "info",
 ) -> dict[str, Any]:
-    """The facts of `VERSION`, as a build and a stored read answer them. Their
-    warning is at `severity`, and only one above `info` is issued."""
     parquet_file: dict[str, Any] = {
         "href": f"/v2/datasets/{dataset}/versions/{VERSION}/data?format=parquet",
         "bytes": len(data),
@@ -92,8 +86,8 @@ def facts(
 
 
 def member_parquet(dataset: str) -> bytes:
-    """A canonical frame of two rows whose `stat_var` names `dataset`, so each
-    version's rows differ."""
+    """A canonical frame of two rows whose `stat_var` names `dataset`, so each version's
+    rows differ."""
     table = pa.table(
         {
             "time_period": ["2022", "2023"],
@@ -112,7 +106,6 @@ _VERSION_PATH = re.compile(
 
 
 def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
-    """The dataset `GET /v2/datasets/{id}` answers, at its latest `version`."""
     href = f"/v2/datasets/{dataset}/versions"
     latest = version and {
         "id": version,
@@ -129,10 +122,11 @@ def dataset_body(dataset: str, version: str | None) -> dict[str, Any]:
 
 
 class VersionServer:
-    """Serves the facts and canonical Parquet of any version a request names, at
-    its exact id or through the version request, which answers `latest`. A version
-    in `moved` is answered with a 308 to the one it maps to, and an `ocv_` one, as the
-    API does, with a 308 to the dataset alone. Any other request gets a 404 problem."""
+    """Serves the facts and canonical Parquet of any version a request names, or
+    `latest` through the version request.
+
+    An `ocv_` version is answered, as the API does, with a 308 to the dataset alone.
+    """
 
     def __init__(
         self,

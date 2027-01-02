@@ -1,10 +1,8 @@
 name: Release
 
-# A tag publishes only when its commit is on main, production accepts what the
-# clients call, and the full CI passes on that commit. The build jobs run the
-# repository's and its dependencies' code with a read-only token and no cache.
-# The publish jobs hold id-token: write, check nothing out and run only the
-# publisher on the built artifact.
+# The build jobs run the repository's and its dependencies' code with a read-only token
+# and no cache. The publish jobs hold id-token: write, check nothing out and run only
+# the publisher on the built artifact.
 
 on:
   push:
@@ -12,7 +10,6 @@ on:
       - 'python-v*'
       - 'typescript-v*'
 
-# One release per tag at a time, and a running release runs to completion.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -21,8 +18,7 @@ permissions:
   contents: read
 
 jobs:
-  # Both clients call `/v2` in production, so production must serve what this release
-  # calls before either publishes.
+  # Production must serve what this release calls before either client publishes.
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -30,7 +26,6 @@ jobs:
       run:
         working-directory: python
     steps:
-      # Full history, so origin/main is there to compare against.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -63,9 +58,9 @@ jobs:
       - name: Check that production serves what this release calls
         run: uv run --python 3.12 python ../scripts/release_preflight.py --apis ../apis
 
-  # The full CI on the tagged commit, path filters off. ci.yml's changes job
-  # asks for pull-requests: read, and a called workflow gets no more than this.
-  # It and the build jobs wait for preflight, so a tag off main runs no code.
+  # ci.yml's changes job asks for pull-requests: read, and a called workflow gets no
+  # more than its caller grants. This and the build jobs wait for preflight, so a tag
+  # off main runs no code.
   ci:
     needs: preflight
     # actionlint 1.7.12 rejects the $/ self-repository form, and a job-level
@@ -108,8 +103,8 @@ jobs:
       - name: Build package
         run: uv build
 
-      # Artifact names are immutable within a run, so the attempt number lets
-      # "Re-run all jobs" upload again. The publish job downloads by ID.
+      # Artifact names are immutable within a run, so the attempt number lets "Re-run
+      # all jobs" upload again.
       - name: Upload the distributions
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -118,8 +113,8 @@ jobs:
           path: python/dist/
           if-no-files-found: error
 
-  # pypa/gh-action-pypi-publish signs PEP 740 attestations by default, which
-  # uv publish does not make.
+  # pypa/gh-action-pypi-publish signs PEP 740 attestations, which uv publish does not
+  # make.
   python-publish:
     needs: [preflight, ci, python-build]
     if: startsWith(github.ref_name, 'python-v')
@@ -142,8 +137,8 @@ jobs:
         with:
           packages-dir: dist/
 
-  # Node 24 here and in typescript-publish, so the npm that packs is the npm
-  # that publishes.
+  # Node 24 here and in typescript-publish, so the npm that packs is the npm that
+  # publishes.
   typescript-build:
     needs: preflight
     if: startsWith(github.ref_name, 'typescript-v')
@@ -181,9 +176,8 @@ jobs:
       - name: Build package
         run: pnpm build
 
-      # npm pack applies the same `files` list and ignore rules as npm publish
-      # from the directory. The check fails if a path package.json points at
-      # is missing from the tarball.
+      # npm pack applies the same `files` list and ignore rules as npm publish from the
+      # directory.
       - name: Pack the package
         run: |
           mkdir "$RUNNER_TEMP/npm"
@@ -199,7 +193,6 @@ jobs:
             exit 1
           fi
 
-      # Named per attempt for the same reason as the Python distributions.
       - name: Upload the tarball
         id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -233,8 +226,8 @@ jobs:
           artifact-ids: ${{ needs.typescript-build.outputs.artifact-id }}
           path: npm
 
-      # --ignore-scripts keeps the tarball's lifecycle scripts from running in
-      # the job that holds the token.
+      # --ignore-scripts keeps the tarball's lifecycle scripts from running in the job
+      # that holds the token.
       - name: Publish to npm
         run: |
           shopt -s nullglob

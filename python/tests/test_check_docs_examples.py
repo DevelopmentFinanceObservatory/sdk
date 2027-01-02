@@ -1,5 +1,3 @@
-"""`scripts/check_docs_examples.py` reads blocks and markers, and plans programs."""
-
 import warnings
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -297,7 +295,6 @@ def test_a_named_file_that_matches_nothing_is_a_usage_error(
 def test_the_python_worker_points_clients_at_the_base_url_and_refuses_production(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A proxy that resolves no production name, so only the send guard can refuse.
     monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
     production = "https://developmentfinance.org/v2"
     blocks = [

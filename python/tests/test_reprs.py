@@ -1,5 +1,3 @@
-"""Every public value object prints one or two short lines that name it."""
-
 import json
 import unicodedata
 from collections.abc import Callable
@@ -82,7 +80,6 @@ def _lookup() -> object:
 
 
 def _async_lookup() -> object:
-    # The repr reads no state, so the lookup needs no transport.
     return object.__new__(AsyncLookup)
 
 
@@ -113,8 +110,8 @@ def _hostile_stat_vars() -> StatVars:
 
 _EDUCATION = Notice("empty_result", "warn", "The frame holds zero observations.")
 
-# Each row builds the object and names what its repr must hold: the whole repr
-# when the row builds it from literals, else the identity it must name.
+# Each row names what its repr must have: the whole repr when the row builds it from
+# literals, else the identity it must name.
 ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
     ("spec", lambda: Spec(SPEC_ID, {}), f"Spec({SPEC_ID})", True),
     (
@@ -166,7 +163,6 @@ ROWS: list[tuple[str, Callable[[], object], str, bool]] = [
         True,
     ),
     (
-        # The widest a gap prints: long labels, a long kind, more than three options.
         "gap-widest",
         lambda: Gap(
             999,
@@ -482,8 +478,8 @@ def test_a_value_object_prints_a_short_summary(
         assert expected in text
 
 
-# Server text that would clear a terminal (ESC [2J), open a C1 control sequence
-# (CSI) and break the line.
+# Server text that would clear a terminal (ESC [2J), open a C1 control sequence (CSI)
+# and break the line.
 HOSTILE = "a\u001b[2Jb\u009bc\nd"
 _RENDERING = Rendering("parquet", bundle=False)
 
@@ -524,8 +520,8 @@ def _revived_answer() -> Answer:
 
 _HOSTILE_PART = NoDataPart(status="no_data", variable_text=HOSTILE, reason=HOSTILE)
 
-# Each row shows server text through one display path. The multi-line rows show
-# several lines by design, so only the server's own line break must go.
+# Each row shows server text through one display path. The multi-line rows show several
+# lines by design, so only the server's line break must go.
 HOSTILE_ROWS: list[tuple[str, Callable[[], str], bool]] = [
     ("spec", lambda: repr(Spec(SPEC_ID, {}, HOSTILE)), False),
     ("part", lambda: repr(_HOSTILE_PART), False),
@@ -603,5 +599,4 @@ def test_server_text_reaches_a_display_without_control_characters(
         if unicodedata.category(char) == "Cc" and char not in allowed
     }
     assert controls == set()
-    # The server's text shows, its line break a space.
     assert "a[2Jbc d" in text

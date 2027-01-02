@@ -1,11 +1,5 @@
-"""The parts of the HTTP transport that name no async or sync flavour.
-
-`dfo._http.transport` is the async source that `scripts/gen_sync.py` copies into
-its sync twin, and both import this module, so none of it is copied. It holds the
-pool limits, the mapping from httpcore2's errors to httpx2's, the conversion of
-an httpx2 URL to an httpcore2 one, and the reading of the proxy environment
-into httpx2 mount patterns.
-"""
+"""The parts of the HTTP transport that name no async or sync flavour, so both
+transports import them: pool limits, error mapping and the proxy environment."""
 
 import ipaddress
 from collections.abc import Generator, Mapping
@@ -15,14 +9,11 @@ from urllib.request import getproxies
 import httpcore2
 import httpx2
 
-# The pool limits httpx2 gives its own transport: 100 connections, 20 kept
-# alive for 5 s each.
 MAX_CONNECTIONS = 100
 MAX_KEEPALIVE_CONNECTIONS = 20
 KEEPALIVE_EXPIRY_S = 5.0
 
-# Each httpcore2 error and the httpx2 error it raises as, the more specific
-# class before the one it derives from.
+# The more specific class comes before the one it derives from.
 HTTPCORE_ERRORS: tuple[tuple[type[Exception], type[httpx2.HTTPError]], ...] = (
     (httpcore2.ConnectTimeout, httpx2.ConnectTimeout),
     (httpcore2.ReadTimeout, httpx2.ReadTimeout),
@@ -64,15 +55,11 @@ def core_url(url: httpx2.URL) -> httpcore2.URL:
 
 def no_proxy_pattern(host: str) -> str | None:
     """The httpx2 mount pattern that exempts the `NO_PROXY` entry `host` from the
-    proxies, or None for an entry with no pattern, following httpx2's `NO_PROXY`
-    mapping.
+    proxies, or None, following httpx2's `NO_PROXY` mapping.
 
-    `.example.org` maps to `all://*.example.org`, which matches the names under
-    example.org but not example.org itself, and `example.org` to
-    `all://*example.org`. An IPv4 or IPv6 address or network maps to itself and
-    a URL pattern to itself. An entry that maps to no pattern, such as
-    `example.org/path`, is skipped. An entry that maps to a pattern httpx2
-    cannot read, such as `10.0.0.0/99`, is dropped by `environment_proxies`.
+    `.example.org` matches the names under example.org but not example.org itself. An
+    entry may map to a pattern httpx2 cannot read, such as `10.0.0.0/99`, which
+    `environment_proxies` drops.
     """
     address, slash, prefix = host.partition("/")
     try:
@@ -91,8 +78,8 @@ def no_proxy_pattern(host: str) -> str | None:
 def _mountable(patterns: list[str]) -> list[str]:
     """The patterns httpx2 takes as mount patterns.
 
-    One client built over all of them answers in the usual case. When it
-    refuses, the patterns are tried one by one to find the unreadable ones.
+    One client built over all of them answers in the usual case. When it refuses, the
+    patterns are tried one by one to find the unreadable ones.
     """
 
     def accepted(group: list[str]) -> bool:
@@ -114,15 +101,11 @@ def _mountable(patterns: list[str]) -> list[str]:
 def environment_proxies(
     proxies: Mapping[str, str] | None = None,
 ) -> dict[str, str | None]:
-    """The proxy URL for each httpx2 mount pattern, None for a host `NO_PROXY`
-    exempts.
+    """The proxy URL for each httpx2 mount pattern, None for a host `NO_PROXY` exempts.
 
-    The proxies come from `proxies`, by default `urllib.request.getproxies()`:
-    the `*_PROXY` variables, or on macOS and Windows the system settings. The
-    http, https and all proxies mount on their scheme, with `http://` before a
-    URL that names no scheme. `NO_PROXY=*` turns every proxy off, and each
-    other entry mounts as `no_proxy_pattern` says. An entry httpx2 cannot read
-    as a pattern is skipped, as curl and Go skip it.
+    `proxies` defaults to `urllib.request.getproxies()`: the `*_PROXY` variables, or on
+    macOS and Windows the system settings. `NO_PROXY=*` turns every proxy off. An entry
+    httpx2 cannot read as a pattern is skipped, as curl and Go skip it.
     """
     found = getproxies() if proxies is None else proxies
     mounts: dict[str, str | None] = {}

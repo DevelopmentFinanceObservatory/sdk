@@ -1,6 +1,5 @@
-// The entry point under the `node` export condition. It has the same surface as index.ts, with
-// the credentials file read from the file system, `data.save(path)` writing to it and
-// `load(path)` reading from it. Other platforms have no file to read or write.
+// The entry point under the `node` export condition: index.ts with the file system installed for
+// the credentials file, `data.save(path)` and `load(path)`.
 import { readCredentialsFile } from "./config/credentials-node.ts";
 import { installCredentialsFileReader } from "./config/credentials.ts";
 import { installFileReader } from "./datasets/load.ts";

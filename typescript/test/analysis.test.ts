@@ -1,5 +1,4 @@
-/** The recipes of `analysis`: the body each sends, which `tests/rules/derive.json` fixes for both
- *  clients, the refusals before any request, and `client.fetch(recipe)`. */
+/** `tests/rules/derive.json` fixes the body each recipe sends for both clients. */
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -35,7 +34,6 @@ const fixed = new DatasetRef([{ dataset: A, version: CV }]);
 const aid = analysis.aggregate(A, { by: ["recipient", "period"] });
 const byProvider = analysis.aggregate(A, { by: ["provider", "period"] });
 
-/** The recipe of each case in the shared file, by its name. */
 const RECIPES: Readonly<Record<string, Recipe>> = {
   "filter keep": analysis.filter(A, { keep: { recipient: ["country/KEN"] } }),
   "filter keep of two ids": analysis.filter(A, {
@@ -120,7 +118,6 @@ const RECIPES: Readonly<Record<string, Recipe>> = {
   }),
   "one recipe read twice": byProvider
     .rank({ limit: 5 })
-    // An equal recipe, built apart, is the same step.
     .shareOf({ total: analysis.aggregate(A, { by: ["origin", "period"] }), by: "provider" }),
   "a recipe as a share of its own total": byProvider.shareOf({ by: "provider" }),
   "three inputs": analysis.sumOf(A, B).quotientOf(C),
@@ -228,8 +225,6 @@ const FILE = new Uint8Array(
   }),
 );
 
-/** The facts of `CV` of the stored calculation `C`, with a warning at `severity` that a step left
- *  members out. */
 const facts = (severity = "info") => ({
   id: CV,
   dataset: { id: C, href: `/v2/datasets/${C}` },
@@ -314,7 +309,6 @@ describe("refusals before any request", () => {
   const { client, seen } = clientOf();
   const step = RECIPES["rank defaults"]!;
   const as = (value: unknown) => value as never;
-  // Each call, and what the message names.
   const rows: [string, () => unknown, RegExp][] = [
     ["filter with no entry", () => analysis.filter(A, {}), /keep, where or level/],
     ["filter with empty entries", () => step.filter({ keep: {}, where: [] }), /keep, where/],
@@ -471,7 +465,6 @@ describe("client.fetch(recipe)", () => {
     });
   });
 
-  // Where the server points, whether it refuses to store or to build, and what the message names.
   for (const [pointer, stores, named] of [
     ["/derive/steps/1/period", true, /step1 is rank\(\{ period: 2023, limit: 5 \}\)\./],
     ["/derive/steps/0", false, /step0 is growth\(\)\./],

@@ -1,5 +1,3 @@
-/** The client: one connection to the DFO API, with its key, and every call made through it. */
-
 import type { ShownFrame } from "./datasets/publication.ts";
 import { historyV2, shownFrameV2, snapshotV2, withdrawV2 } from "./datasets/components.ts";
 import type { ComponentCitation } from "./datasets/components.ts";
@@ -133,7 +131,6 @@ const REQUEST_OPTIONS = declareOptions<RawRequestOptions>("client.request", {
   json: true,
 });
 
-/** The transport `clientOver` hands the next constructor call. */
 let adopting: Transport | undefined;
 
 /**
@@ -196,7 +193,6 @@ export class Client {
     return `<Client ${this.baseUrl}${from}>`;
   }
 
-  /** Node's `console.log` and `util.inspect` show the client as `String(client)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -549,13 +545,10 @@ export class Client {
   }
 }
 
-/** The code of a refusal of the request's method. The contract maps it to `upgrade`, which
- *  holds for a route the client wraps; on a raw request the caller chose the method. */
+/** The contract maps this code to `upgrade`, which is right for a route the client wraps. On a
+ *  raw request the caller chose the method, so it is the caller's to fix. */
 const METHOD_NOT_ALLOWED = "method_not_allowed";
 
-/** The error a raw request raises for `error`: a refused method is the caller's to fix, an
- *  `InvalidRequestError` keeping the refusal's code and members, and any other error stays as
- *  it is. */
 function callerRefusal(error: unknown): unknown {
   if (
     !(error instanceof DfoError) ||
@@ -567,7 +560,6 @@ function callerRefusal(error: unknown): unknown {
   return new InvalidRequestError({ ...optionsOf(error), message: messageOf(error) });
 }
 
-/** A client over an existing transport, for tests. */
 export function clientOver(transport: Transport): Client {
   adopting = transport;
   try {

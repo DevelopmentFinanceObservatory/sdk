@@ -12,7 +12,6 @@ import { contractJson, json, mockFetch, problem, recordingSleep } from "./suppor
 
 const BASE = "https://api.example.org/service";
 
-/** The least of a code's entry its schema requires. */
 const ENTRY = { code: "dataset_unknown", mappings: [] };
 
 function client(fetch: typeof globalThis.fetch, options: ClientOptions = {}): Client {
@@ -45,7 +44,6 @@ describe("lookups", () => {
     // eslint-disable-next-line @typescript-eslint/no-deprecated -- the alias is the thing under test
     await lookup.code("dataset_unknown");
     assert.deepEqual(old, await lookup.errorCode("dataset_unknown"));
-    // The test key also draws a `key_checksum_mismatch` warning.
     assert.deepEqual(
       warnings
         .filter((warning) => warning.name === "DfoDeprecationWarning")
@@ -194,8 +192,8 @@ describe("request", () => {
     });
   }
 
-  /** Headers from another fetch implementation, such as npm undici's, which are not instances
-   *  of the global Headers. */
+  /** Headers from another fetch implementation, such as npm undici's, which are not instances of
+   *  the global Headers. */
   class ForeignHeaders {
     readonly #values = new Map([["content-type", "application/json"]]);
     get(name: string): string | null {
@@ -292,7 +290,6 @@ describe("limits", () => {
     const env = envFrom({ DFO_TIMEOUT: "300", DFO_MAX_RETRIES: "5" });
     const transport = new Transport({ baseUrl: BASE, apiKey: false, timeout: null, env });
     assert.equal(transport.timeout, undefined);
-    // A copy reads no variable, so a limit it leaves out keeps the parent's.
     const copy = transport.withOptions({ attemptTimeout: 1000 });
     assert.deepEqual([copy.timeout, copy.maxRetries], [undefined, 5]);
     assert.equal(
@@ -338,8 +335,7 @@ describe("limits", () => {
     assert.ok(dfo instanceof Client);
   });
 
-  /** A request that answers nothing until its signal aborts. The timer stands in for the socket
-   *  a real hung request holds open. */
+  /** The timer stands in for the socket a real hung request holds open. */
   const hang = (_request: unknown, init: RequestInit): Promise<Response> =>
     new Promise((_resolve, reject) => {
       const socket = setTimeout(() => undefined, 5_000);
@@ -382,7 +378,7 @@ describe("limits", () => {
   ] as const) {
     test(`withOptions ${name}`, async () => {
       // The client's 10 ms bound ends the call during its first 20 ms attempt. Without it, the
-      // attempt times out on its own and the retry answers.
+      // attempt times out and the retry answers.
       const { fetch, seen } = mockFetch(hang, json(ENTRY));
       const { sleep } = recordingSleep();
       const dfo = clientOver(

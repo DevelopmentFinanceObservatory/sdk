@@ -33,30 +33,22 @@ import {
   trimTrailingSlashes,
 } from "../core/text.ts";
 
-/** The public API's base URL. */
 export const DEFAULT_BASE_URL = "https://developmentfinance.org/v2";
 /** The environment variable that sets the base URL when the caller passes none. */
 const BASE_URL_VARIABLE = "DFO_BASE_URL";
 /** Where a transport's base URL came from: the `baseUrl` option, `DFO_BASE_URL`, or the public
  *  API's by default. */
 export type BaseUrlSource = "argument" | typeof BASE_URL_VARIABLE | "default";
-/** The longest one request attempt waits, in milliseconds, unless the client sets
- *  `attemptTimeout`. */
 const DEFAULT_ATTEMPT_TIMEOUT_MS = 30_000;
-/** The bound on a Search request a call's `timeout` leaves open, in milliseconds: longer than
+/** The bound on a Search request when a call's `timeout` leaves it open. It is longer than
  *  Search's 45-second soft deadline, so a slow answer arrives whole. */
 export const SEARCH_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_RETRIES = 2;
-/** The variables a client's `timeout` and `maxRetries` left out read, and the ASCII text each
- *  takes: seconds such as `300` or `2.5`, and a count such as `5`. */
 const TIMEOUT_VARIABLE = "DFO_TIMEOUT";
 const MAX_RETRIES_VARIABLE = "DFO_MAX_RETRIES";
 const SECONDS_TEXT = /^[0-9]+(?:\.[0-9]+)?$/;
 const COUNT_TEXT = /^[0-9]+$/;
-/** Where a client's timeout or retry count came from: its option, the variable, or the
- *  default. */
 export type SettingSource = "argument" | "environment" | "default";
-/** The storage host the API's files route redirects a download to. */
 const STORAGE_ORIGIN = "https://storage.googleapis.com";
 
 const BACKOFF_START_MS = 500;
@@ -64,30 +56,23 @@ const BACKOFF_CAP_MS = 8_000;
 /** The longest `Retry-After` a refusal is waited for, in seconds. A longer one, or one past the
  *  call's deadline, raises the refusal at once with its `retryAfterMs` set. */
 export const RETRY_AFTER_MAX_S = 60;
-/** The decoded bytes a downloaded file may hold when its manifest gives no size. */
 export const DEFAULT_MAX_BYTES = 2 * 2 ** 30;
-/** The decoded bytes an API response's body may hold, 16 MiB: far above any JSON body DFO serves,
- *  while bounding what a faulty server can make the client hold. The Python client uses the same
- *  value. */
+/** The decoded bytes an API response's body may have, which bounds what a faulty server can make
+ *  the client hold. The Python client uses the same value. */
 export const JSON_BODY_MAX_BYTES = 16 * 2 ** 20;
-/** The most retries a client takes. */
 const RETRIES_MAX = 10;
-/** The methods a request may use. */
 const METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-/** A `Retry-After` value: ASCII digits, a count of seconds, or an IMF-fixdate. */
 const RETRY_SECONDS = /^[0-9]+$/;
 const IMF_FIXDATE =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), [0-9]{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2} GMT$/;
-/** The longest delay a platform timer holds, about 24.8 days; a longer limit is clamped to it. */
+/** The longest delay a platform timer takes. A longer limit is clamped to it. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
-/** A timer's delay for `ms`: whole milliseconds, at least 1 and at most `MAX_TIMER_MS`. */
 const timerMs = (ms: number): number => Math.min(Math.max(1, Math.ceil(ms)), MAX_TIMER_MS);
 
-/** A span of `ms` milliseconds as a message writes it, in seconds: `25 s`, `1.5 s`. */
 export const seconds = (ms: number): string => `${ms / 1000} s`;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
-/** The headers HTTP itself sets, which frame a message or govern one connection, and which a
- *  caller's header would contradict: the framing headers and RFC 9110's hop-by-hop ones. */
+/** The framing headers and RFC 9110's hop-by-hop ones, which HTTP itself sets and a caller's
+ *  header would contradict. */
 const RESERVED_HEADERS = new Set([
   "connection",
   "content-length",
@@ -104,7 +89,7 @@ type Fetch = typeof globalThis.fetch;
 let fetchObserver: ((fetch: Fetch) => Fetch) | undefined;
 
 /** Wraps the fetch of every transport built afterwards in `observe`, or stops with undefined.
- *  The package's own tests install one to check every reply a transport receives. */
+ *  The package's tests use it to check every reply a transport receives. */
 export function observeFetches(observe: ((fetch: Fetch) => Fetch) | undefined): void {
   fetchObserver = observe;
 }
@@ -204,15 +189,10 @@ export type SignedFetchOptions = CallOptions & {
   stall?: number;
 };
 
-/** A response with its whole body, read under the attempt's limit. */
 type Received = { response: Response; body: Uint8Array<ArrayBuffer> };
 
-/** A response with its whole body, or with null for a refusal whose body passed
- *  `JSON_BODY_MAX_BYTES`, so the refusal keeps its status. */
 type Attempted = { response: Response; body: Uint8Array<ArrayBuffer> | null };
 
-/** How long one attempt may run, whether the call's deadline or the attempt's own timeout
- *  sets that, and whether that timeout is the client's `attemptTimeout`. */
 type Limit = { ms: number; byDeadline: boolean; byOption: boolean };
 
 const defaultSleep: Sleep = (ms, signal) =>
@@ -235,15 +215,11 @@ const defaultSleep: Sleep = (ms, signal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-/** An IPv4 address written as four decimal octets with no leading zeros. */
 const DOTTED_QUAD =
   /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
-/** A host lower-cased, with one trailing dot stripped. */
 const bareHost = (host: string): string => host.toLowerCase().replace(/\.$/, "");
 
-/** The loopback hosts a key may reach over plain http: `localhost` and its subdomains, a
- *  dotted-quad address in 127.0.0.0/8 and the IPv6 loopback address. */
 function isLoopback(hostname: string): boolean {
   const host = bareHost(hostname);
   return (
@@ -254,26 +230,15 @@ function isLoopback(hostname: string): boolean {
   );
 }
 
-/** An authority as written: a bracketed IPv6 address or a host, then the port's digits after a
- *  `:`, empty when the `:` ends it. An authority whose port holds another character does not
- *  match. */
+/** An authority as written. The port's digits are empty when a `:` ends it. An authority whose
+ *  port has another character does not match. */
 const AUTHORITY = /^(\[[^\]]*\]|[^:]*)(?::(\d*))?$/;
 
-/** The ends of a base URL's path that name an API DFO does not serve. */
 const RETIRED_PATH = /\/api(?:\/v1)?$/;
 
-/**
- * The URL `/v2` paths resolve under, as an absolute http or https URL without a trailing slash,
- * its path `/v2` when `baseUrl` names none. A relative one resolves against the page. The
- * errors leave the URL out, since it may carry a password, and name `DFO_BASE_URL` when the URL
- * came from it.
- *
- * @throws {InvalidRequestError} The base URL is not a string, is empty, holds a character
- *   outside visible ASCII, does not resolve to an absolute http or https URL, carries userinfo,
- *   a query, a fragment, a dot segment or a backslash, names a port that is not 1 to 65535,
- *   writes an IPv4 host other than as four decimal octets, or has a path that ends in `/api` or
- *   `/api/v1` (`base_url_invalid`).
- */
+/** The URL `/v2` paths resolve under, without a trailing slash, its path `/v2` when `baseUrl`
+ *  names none. A relative one resolves against the page. The errors leave the URL out, since it
+ *  may contain a password. */
 function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   const fromEnv = source === BASE_URL_VARIABLE;
   const refuse = (problem: string, cause?: unknown) =>
@@ -306,10 +271,10 @@ function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw refuse(`has the scheme ${url.protocol}, not https or http`);
   }
-  // The authority as written: URL reads `https:///api` and `https:/api` as host `api`, rewrites
-  // an IPv4 form such as 127.1, 0x7f.1 or 2130706433 as a dotted quad, and drops an empty
-  // userinfo (`https://@host`), so all three are read from the string. A relative URL in a page
-  // has no scheme, and so no authority to read, unless it is scheme-relative.
+  // Read from the string, since `URL` reads `https:///api` and `https:/api` as host `api`, rewrites
+  // an IPv4 form such as 127.1 or 0x7f.1 as a dotted quad, and drops an empty userinfo
+  // (`https://@host`). A relative URL in a page has no authority to read, unless it is
+  // scheme-relative.
   const written = /^(?:[a-z][a-z0-9+.-]*:)?\/\/([^/]*)/i.exec(baseUrl)?.[1];
   if (written === "" || (written === undefined && /^[a-z][a-z0-9+.-]*:/i.test(baseUrl))) {
     throw refuse("names no host");
@@ -317,7 +282,7 @@ function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   if (url.username !== "" || url.password !== "" || written?.includes("@")) {
     throw refuse("carries userinfo; pass the key as apiKey");
   }
-  // URL drops an empty port and keeps 0, so the port is read as written.
+  // `URL` drops an empty port and keeps 0, so the port is read as written.
   const authority = written === undefined ? undefined : AUTHORITY.exec(written);
   const port = authority?.[2];
   if (authority === null || (port !== undefined && !(Number(port) >= 1 && Number(port) <= 65535))) {
@@ -346,22 +311,19 @@ function resolveBaseUrl(baseUrl: unknown, source: BaseUrlSource): URL {
   return url;
 }
 
-/** The value of each header `init` gives, as name and value pairs, in order. Any iterable of
- *  pairs reads as one, by its shape, since a `Headers` from another realm or package, such as
- *  npm undici's, is no instance of this realm's class. */
+/** Any iterable of pairs is accepted by its shape, since a `Headers` from another realm or
+ *  package, such as npm undici's, is no instance of this realm's class. */
 const headerPairs = (init: HeadersInit): Iterable<[string, unknown]> =>
   typeof (init as Partial<Iterable<unknown>>)[Symbol.iterator] === "function"
     ? (init as Iterable<[string, string]>)
     : Object.entries(init);
 
 /**
- * Sets each header after checking its value is a string of visible ASCII, spaces and tabs. The
- * error names the header, its source and the character's position, and leaves the value out,
- * since it may be a token.
+ * Sets each header after checking it. The error names the header, its source and the character's
+ * position, and leaves the value out, since it may be a token.
  *
- * @throws {InvalidRequestError} A value is not a string or holds another character, or a name is
- *   one HTTP cannot carry, one of `RESERVED_HEADERS` or `X-DFO-Client` in any letter case
- *   (`header_invalid`).
+ * @throws {InvalidRequestError} A value is not a string of visible ASCII, spaces and tabs, or a
+ *   name is one HTTP cannot carry, one of `RESERVED_HEADERS` or `X-DFO-Client` (`header_invalid`).
  */
 function setHeaders(headers: Headers, pairs: Iterable<[string, unknown]>, source: string): void {
   for (const [name, value] of pairs) {
@@ -400,31 +362,21 @@ function setHeaders(headers: Headers, pairs: Iterable<[string, unknown]>, source
   }
 }
 
-/** Decodes a body as UTF-8, replacing a byte sequence that is not UTF-8. */
 const UTF8 = new TextDecoder();
-/** Decodes a JSON body, which RFC 8259 requires to be UTF-8, refusing one that is not. */
+/** RFC 8259 requires JSON to be UTF-8, so a body that is not is refused. */
 const STRICT_UTF8 = new TextDecoder("utf-8", { fatal: true });
 
-/** A body as JSON text, parsed.
- *
- * @throws {TypeError} The body is not UTF-8.
- * @throws {SyntaxError} The body is not JSON, or nests too deeply.
- */
 const parseBody = (body: Uint8Array): unknown => parseJson(STRICT_UTF8.decode(body));
 
-/** What the client's key reads as in server text it surfaces. */
 const REDACTED = "[redacted]";
 
-/** Server text with the key sent, if any, replaced by `[redacted]`, as `redacted` does. */
 const redactedText = (text: string, key: string | undefined): string =>
   key === undefined ? text : text.replace(secretPattern(key), REDACTED);
 
-/** The default port of each scheme a URL on the API's origin may name. */
 const DEFAULT_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
 
-/** A host as `URL` writes it, which the base URL's hostname is, or null for an IPv6 literal that
- *  is none. A name is ASCII lower-cased, with no IDNA mapping, since the caller refuses non-ASCII
- *  text first; an IPv6 literal takes its compressed form. */
+/** A host as `URL` writes it, or null for an invalid IPv6 literal. A name is ASCII lower-cased
+ *  with no IDNA mapping, since the caller refuses non-ASCII text first. */
 function hostForm(host: string): string | null {
   if (!host.startsWith("[")) return host.toLowerCase();
   try {
@@ -435,15 +387,14 @@ function hostForm(host: string): string | null {
 }
 
 /**
- * The URL a server-sent reference names on the API's origin, or the detail of why it names
- * none. It holds no control character, and is either a path starting with exactly one `/`, or
- * `http://` or `https://`, an authority and a path that is empty or starts with `/`. The
- * authority holds no `@`, `%`, `\` or character outside ASCII; its host matches the API's in
- * ASCII lower case, with no IDNA mapping and no trailing dot, an IPv6 address by its compressed
- * form; its port, the scheme's default when empty, matches the API's. The path up to
- * `?` or `#`, read as written since a parser resolves a dot segment away, holds no `.` or `..`
- * segment, as `hasDotSegment` reads one. Everything else, a scheme-relative
- * `//host`, a relative path, `https:x` or a backslash form, names none.
+ * The URL a server-sent reference names on the API's origin, or the detail of why it names none.
+ * Accepted forms are a path that starts with exactly one `/`, and an `http` or `https` URL whose
+ * scheme, host and port match the API's. The host is compared in ASCII lower case, with no IDNA
+ * mapping and no trailing dot.
+ *
+ * The reference is checked as written, since a parser resolves a dot segment away. No control
+ * character, no `@`, `%`, `\` or non-ASCII character in the authority, and no dot segment in the
+ * path is accepted.
  */
 function onOrigin(reference: string, base: URL): URL | { fault: string } {
   const controls = controlFault(reference);
@@ -474,16 +425,15 @@ function onOrigin(reference: string, base: URL): URL | { fault: string } {
   return new URL(`${base.origin}${rest}`);
 }
 
-/** An origin a client error quotes: redacted, then cut. The URL parser lowercases a host, so the
- *  key is matched in any case. */
+/** The URL parser lower-cases a host, so the key is matched in any case. */
 const quotedOrigin = (origin: string, key: string | undefined): string =>
   capped(
     key === undefined ? origin : origin.replace(new RegExp(secretPattern(key), "giu"), REDACTED),
   );
 
-/** Every string in a parsed body, member names included, with the key sent, if any, replaced
- *  by `[redacted]`. The key is matched with the characters an error's message strips between
- *  its characters, so no message, `detail` or `problem` quotes it once those are stripped. */
+/** Every string in a parsed body, member names included, with the key sent, if any, replaced by
+ *  `[redacted]`. The key is matched with the characters an error's message strips between its
+ *  characters, so no message, `detail` or `problem` quotes it once those are stripped. */
 function redacted(value: unknown, key: string | undefined): unknown {
   if (key === undefined) return value;
   const pattern = secretPattern(key);
@@ -498,8 +448,6 @@ function redacted(value: unknown, key: string | undefined): unknown {
   return walk(value);
 }
 
-/** Why a fetch failed, from the platform's error: its cause's code, such as `ECONNREFUSED`,
- *  else its message. */
 function failureReason(error: unknown): string {
   const cause = error instanceof Error ? error.cause : undefined;
   const code = isRecord(cause) ? cause["code"] : undefined;
@@ -568,15 +516,13 @@ export class RawResponse {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show the response as `String(response)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
 }
 
-/** Milliseconds a `Retry-After` header asks for: ASCII digits, a count of seconds, or an
- *  IMF-fixdate such as `Sun, 06 Nov 1994 08:49:37 GMT`, of which a past date asks for 0. Any
- *  other value, or none, gives undefined, and the caller backs off on its own. */
+/** Milliseconds a `Retry-After` header asks for, as a count of seconds or an IMF-fixdate. A past
+ *  date asks for 0. Any other value, or none, gives undefined, and the caller backs off. */
 export function retryAfterMs(headers: Headers, now: number = Date.now()): number | undefined {
   const value = headers.get("retry-after")?.trim() ?? "";
   if (RETRY_SECONDS.test(value)) return Number(value) * 1000;
@@ -585,8 +531,6 @@ export function retryAfterMs(headers: Headers, now: number = Date.now()): number
   return Number.isNaN(date) ? undefined : Math.max(0, date - now);
 }
 
-/** A number as text, else a name for the value's type, which keeps a string's text out of an
- *  error message. */
 const described = (value: unknown): string =>
   typeof value === "number"
     ? String(value)
@@ -596,12 +540,6 @@ const described = (value: unknown): string =>
         ? "an object"
         : `a ${typeof value}`;
 
-/**
- * A timeout in milliseconds once it is a number above 0: finite, or with `infinite`, `Infinity`
- * for no limit.
- *
- * @throws {InvalidRequestError} It is not (`invalid_argument`).
- */
 function checkedTimeout(value: unknown, name: string, infinite: boolean): number {
   if (
     typeof value !== "number" ||
@@ -618,11 +556,6 @@ function checkedTimeout(value: unknown, name: string, infinite: boolean): number
   return value;
 }
 
-/**
- * A retry count once it is an integer from 0 to 10.
- *
- * @throws {InvalidRequestError} It is not (`invalid_argument`).
- */
 function checkedRetries(value: unknown): number {
   if (!Number.isInteger(value) || (value as number) < 0 || (value as number) > RETRIES_MAX) {
     throw clientError("invalid_argument", {
@@ -632,15 +565,8 @@ function checkedRetries(value: unknown): number {
   return value as number;
 }
 
-/**
- * A client's bound on each call in milliseconds, undefined to leave each call its own default,
- * and where it came from: `timeout`, else a non-empty `DFO_TIMEOUT` in seconds, else none. A
- * `timeout` passed in, `null` included, leaves `DFO_TIMEOUT` unread.
- *
- * @throws {InvalidRequestError} `timeout` is not null or a number above 0, or `DFO_TIMEOUT` is
- *   not ASCII digits with an optional fraction, such as `300` or `2.5`, naming a finite value
- *   above 0 (`invalid_argument`). The message names the one that held it.
- */
+/** A client's bound on each call in milliseconds, undefined to leave each call its default, and
+ *  where it came from. A `timeout` passed in, `null` included, leaves `DFO_TIMEOUT` unread. */
 export function resolveTimeout(
   timeout: number | null | undefined,
   env: EnvReader,
@@ -664,14 +590,6 @@ export function resolveTimeout(
   return { value: seconds * 1000, source: "environment" };
 }
 
-/**
- * A client's retry count and where it came from: `maxRetries`, else a non-empty
- * `DFO_MAX_RETRIES`, else 2. A `maxRetries` passed in leaves `DFO_MAX_RETRIES` unread.
- *
- * @throws {InvalidRequestError} `maxRetries` is not an integer from 0 to 10, or
- *   `DFO_MAX_RETRIES` is not ASCII digits naming one (`invalid_argument`). The message names
- *   the one that held it.
- */
 export function resolveMaxRetries(
   maxRetries: number | undefined,
   env: EnvReader,
@@ -689,12 +607,6 @@ export function resolveMaxRetries(
   return { value: Number(text), source: "environment" };
 }
 
-/**
- * A request's JSON body as text, as `JSON.stringify` writes it.
- *
- * @throws {InvalidRequestError} The method is GET or HEAD, which carries no body, or the value
- *   is not JSON: a BigInt, a cycle, NaN or an infinity (`invalid_argument`).
- */
 function jsonText(json: unknown, method: string): string {
   if (method === "GET" || method === "HEAD") {
     throw clientError("invalid_argument", {
@@ -716,10 +628,8 @@ function jsonText(json: unknown, method: string): string {
   }
 }
 
-/** Whether a custom `fetch` returned something `Transport` can read as a `Response`: a numeric
- *  status, headers with `get`, and a body stream or `arrayBuffer`. It checks the shape, since a
- *  `fetch` from another package or realm, such as npm undici's, brings its own `Response` and
- *  `Headers` classes. */
+/** Checks the shape, since a `fetch` from another package or realm, such as npm undici's, has
+ *  separate `Response` and `Headers` classes. */
 function isResponse(value: unknown): value is Response {
   if (!isRecord(value) || typeof value["status"] !== "number") return false;
   const { headers, body } = value;
@@ -731,16 +641,12 @@ function isResponse(value: unknown): value is Response {
   );
 }
 
-/** Whether a response is a redirect, a browser's opaque one included. */
+/** A browser's opaque redirect counts. */
 const isRedirect = (response: Response): boolean =>
   response.type === "opaqueredirect" || REDIRECT_STATUSES.has(response.status);
 
-/**
- * A response's body, its decoded bytes counted as they stream. Once they pass `limit` the reader
- * is cancelled and nothing more is pulled.
- *
- * @returns The body, or null once it passed `limit`.
- */
+/** A response's body, or null once its decoded bytes pass `limit`, when the reader is cancelled
+ *  and nothing more is pulled. */
 async function readWithin(
   response: Response,
   limit: number,
@@ -748,7 +654,6 @@ async function readWithin(
 ): Promise<Uint8Array<ArrayBuffer> | null> {
   const stream = response.body;
   if (!isRecord(stream)) {
-    // A Response with no body, or a stand-in that reads its body whole.
     const whole = new Uint8Array(await response.arrayBuffer());
     return whole.byteLength > limit ? null : whole;
   }
@@ -776,8 +681,6 @@ async function readWithin(
   return body;
 }
 
-/** A timer that aborts its signal once `ms` pass, which `arm` can start again with another
- *  wait. An infinite wait arms nothing. */
 class Countdown {
   readonly #controller = new AbortController();
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -799,7 +702,6 @@ class Countdown {
   }
 }
 
-/** A timer that aborts its signal once `ms` pass with no `touch`, bounding a stalled read. */
 class StallTimer {
   readonly #controller = new AbortController();
   readonly #ms: number;
@@ -814,7 +716,6 @@ class StallTimer {
     return this.#controller.signal;
   }
 
-  /** Starts the wait again, as a byte has arrived. */
   readonly touch = (): void => {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => {
@@ -832,17 +733,13 @@ class StallTimer {
  *  deadline. */
 const DEADLINE_PASSED = new WeakSet<DfoError>();
 
-/** Whether an error is a timeout raised because the call's deadline passed, as opposed to one
- *  attempt running past its own timeout. */
 export const passedDeadline = (error: DfoError): boolean => DEADLINE_PASSED.has(error);
 
-/** What a body that passed its limit of `maxBytes` decoded bytes from `url` says. */
 function tooLarge(url: URL, maxBytes: number): string {
   return `The response from ${url.host} passed its limit of ${maxBytes} decoded bytes.`;
 }
 
-/** A refusal body as a problem document: the body parsed when it is a JSON object, whatever
- *  its media type, as a 2xx body is read; else undefined. */
+/** The body is read whatever its media type. Undefined when it is not a JSON object. */
 function problemBody(body: Uint8Array): Record<string, unknown> | undefined {
   try {
     const parsed = parseBody(body);
@@ -852,8 +749,6 @@ function problemBody(body: Uint8Array): Record<string, unknown> | undefined {
   }
 }
 
-/** The first of a problem document's texts that is a string: its `detail`, else its `title`,
- *  else its `error`. */
 const problemText = (problem: Readonly<Record<string, unknown>> | null): string | undefined =>
   [problem?.["detail"], problem?.["title"], problem?.["error"]].find(
     (text): text is string => typeof text === "string" && text !== "",
@@ -880,11 +775,10 @@ export class Transport {
   readonly #now: () => number;
   readonly #sleep: Sleep;
   readonly #onWarning: WarningHandler;
-  /** The resolved key, shared with every copy `withOptions` makes. */
   readonly #key: { promise: Promise<ResolvedKey> };
 
-  /** The base URL and key `withOptions` hands the copy it builds, which reads and resolves
-   *  none of its own. */
+  /** The base URL and key `withOptions` passes to the copy it builds, which reads and resolves
+   *  neither. */
   static #sharing:
     | {
         baseUrl: URL;
@@ -1011,11 +905,9 @@ export class Transport {
     return this.#key.promise;
   }
 
-  /**
-   * Resolves the key by the key-lookup rule, at once. A fault in the argument or the credentials
-   * file raises here. Only a key function that returns a promise settles later, and its failure
-   * rejects the first request.
-   */
+  /** Resolves the key at once, so a fault in the argument or the credentials file raises here.
+   *  Only a key function that returns a promise settles later, and its failure rejects the first
+   *  request. */
   #resolveKey(): Promise<ResolvedKey> {
     const found = lookUpApiKey({
       apiKey: this.#options.apiKey,
@@ -1024,14 +916,12 @@ export class Transport {
     });
     if (!(found instanceof Promise)) return Promise.resolve(this.#checkedKey(found));
     const pending = found.then((resolved) => this.#checkedKey(resolved));
-    // A client never used must not end the process with an unhandled rejection. A request
-    // awaits `pending` itself and sees the failure.
+    // A client never used must not end the process with an unhandled rejection. A request awaits
+    // `pending` itself and sees the failure.
     pending.catch(() => undefined);
     return pending;
   }
 
-  /** Refuses a secret key in a browser page or worker and a key over plain http to a host that
-   *  is not loopback, and warns once for a key that fails the format check. */
   #checkedKey(resolved: ResolvedKey): ResolvedKey {
     refuseSecretInBrowser(resolved.key?.reveal(), this.#options.dangerouslyAllowBrowser ?? false);
     if (resolved.key === null) return resolved;
@@ -1275,11 +1165,9 @@ export class Transport {
   async fetchSigned(url: URL, options: SignedFetchOptions = {}): Promise<Uint8Array<ArrayBuffer>> {
     options.signal?.throwIfAborted();
     const follow = options.follow ?? false;
-    // `#headers` gives no header for a URL off the API's origin.
     const { headers, key } = follow
       ? await this.#keyHeader(url, options)
       : await this.#headers("GET", url, options);
-    // The URL is checked before any request, whoever named it.
     this.fileTarget(url.href, url, { key });
     const outcome = await this.#attempt(
       url,
@@ -1314,18 +1202,11 @@ export class Transport {
   /**
    * Sends one request with retries, returning a 2xx response or a redirect with its body, the key
    * it carried and the URL it went to. A redirect is followed only with `follow`, and must then end
-   * on the request's origin. A 2xx body is read no further than `maxBytes`, any other no further
-   * than `JSON_BODY_MAX_BYTES`.
+   * on the request's origin.
    *
-   * `mayHaveLanded` says of the error thrown whether DFO may have done the request's work: whether
-   * any attempt was sent and then got no reply, a reply that could not be read, or a 5xx,
-   * whatever the last attempt answered. `fetch` reports a refused connection as it reports a
-   * lost one, so a refused connection counts.
-   *
-   * @throws {InvalidRequestError} The method is not one the API serves, `json` is not JSON or
-   *   goes with a GET or HEAD, or the timeout or retry count is out of range
-   *   (`invalid_argument`).
-   * @throws {ServerError} A decoded body passed its limit (`response_too_large`).
+   * `mayHaveLanded` is true of the error thrown when any attempt was sent and then got no reply, a
+   * reply that could not be read, or a 5xx, whatever the last attempt answered. `fetch` reports a
+   * refused connection as it reports a lost one, so a refused connection counts.
    */
   async #send(
     request: RequestOptions & { follow?: boolean },
@@ -1344,7 +1225,6 @@ export class Transport {
       options.maxRetries === undefined ? this.maxRetries : checkedRetries(options.maxRetries);
     const { deadline } = options;
     let reauthenticated = false;
-    // A key lookup that failed after a 401, the cause of the refusal that raises.
     let failure: unknown;
     let landed = false;
 
@@ -1459,7 +1339,6 @@ export class Transport {
   ): Promise<{ headers: Headers; key: string | undefined }> {
     const headers = new Headers();
     if (url.origin !== this.baseUrl.origin) return { headers, key: undefined };
-    // An invalid timeout, then a passed deadline, raise before any header is checked.
     this.#limit(url, options);
     // The caller's headers replace the client's User-Agent, as in the Python client.
     if (!inBrowser()) headers.set("user-agent", `dfo-ts/${VERSION}`);
@@ -1492,13 +1371,10 @@ export class Transport {
     return this.#keyHeader(url, options, headers);
   }
 
-  /**
-   * The headers of a request whose redirect the runtime follows to a destination the client
-   * cannot see before it is sent: the key and the headers the client sets itself, `accept`,
-   * `content-type` for a JSON body, and a `prefer` the call names. The `headers` option, the
-   * `headerProvider` and the client's identity header are left out, so nothing the caller
-   * supplied reaches the redirect's target. The browser drops the key across origins.
-   */
+  /** The headers of a request whose redirect the runtime follows to a destination the client
+   *  cannot see beforehand. The `headers` option, the `headerProvider` and the client's identity
+   *  header are left out, so nothing the caller supplied reaches the redirect's target. The
+   *  browser drops the key across origins. */
   async #followedHeaders(
     url: URL,
     options: CallOptions & Pick<RequestOptions, "json" | "headers">,
@@ -1513,14 +1389,6 @@ export class Transport {
     return this.#keyHeader(url, options, headers);
   }
 
-  /**
-   * Sets the key, if any, as the `authorization` header of `headers`: by default a fresh set
-   * holding it alone, for a request whose redirect the browser follows.
-   *
-   * @throws {InvalidRequestError} The `authorization` header carries a secret key, from the key
-   *   or a header of the caller's, in a browser page or worker without `dangerouslyAllowBrowser`
-   *   (`invalid_argument`).
-   */
   async #keyHeader(
     url: URL,
     options: CallOptions,
@@ -1530,7 +1398,6 @@ export class Transport {
       await this.#waitForProvider(() => this.#key.promise, url, options, "The apiKey function")
     ).key?.reveal();
     if (key !== undefined) headers.set("authorization", `Bearer ${key}`);
-    // The Authorization header the request carries, whichever source set it.
     refuseSecretInBrowser(
       headers.get("authorization") ?? undefined,
       this.#options.dangerouslyAllowBrowser ?? false,
@@ -1539,10 +1406,9 @@ export class Transport {
   }
 
   /**
-   * Waits for a header or key provider no longer than one attempt may run: the call's timeout,
-   * or the time left before its deadline when that is shorter. A caller's abort ends the wait
-   * too. The provider itself is never cancelled: a shared key resolution may serve a later
-   * request after this caller has stopped waiting.
+   * Waits for a header or key provider no longer than one attempt may run. The provider itself is
+   * never cancelled: a shared key resolution may serve a later request after this caller has
+   * stopped waiting.
    *
    * @throws {DfoTimeoutError} The provider outlived the attempt's timeout or the call's deadline
    *   (`deadline_exceeded`).
@@ -1581,7 +1447,7 @@ export class Transport {
         stop(expired());
         return;
       }
-      // A timer holds at most MAX_TIMER_MS, so a longer wait arms another when it fires.
+      // A timer takes at most MAX_TIMER_MS, so a longer wait arms another when it fires.
       const wait = timerMs(remaining);
       timer = setTimeout(() => {
         if (wait === Math.ceil(remaining)) stop(expired());
@@ -1599,8 +1465,6 @@ export class Transport {
     }
   }
 
-  /** How long the next attempt may run: its own timeout, or the time left before the deadline
-   *  when that is shorter. */
   #limit(url: URL, { attemptTimeout, deadline }: CallOptions): Limit {
     const byOption = attemptTimeout === undefined;
     const own = byOption
@@ -1614,17 +1478,12 @@ export class Transport {
   }
 
   /**
-   * One fetch and the read of its whole body, under the attempt's limit. An infinite limit arms
-   * no timer. A caller's abort rejects with the caller's reason. A failure the next attempt may
-   * clear returns as a retryable error: a network failure, or the attempt's own timeout. The
-   * deadline passing returns a `DfoTimeoutError` that `passedDeadline` marks, which no retry
-   * follows. A 2xx body past `maxBytes`, or a redirect's past `JSON_BODY_MAX_BYTES`, returns
-   * `response_too_large`, which no retry follows either. A refusal whose body passes
-   * `JSON_BODY_MAX_BYTES` returns with a null body, so a 401 still resolves the key again.
-   * With `stall`, a fetch that goes that long with no byte returns a retryable `network_error`.
-   *
-   * @throws {InvalidRequestError} The `fetch` option returned something that is not a Response
-   *   (`invalid_argument`).
+   * One fetch and the read of its whole body, under the attempt's limit. A caller's abort rejects
+   * with the caller's reason. A failure the next attempt may clear returns as a retryable error: a
+   * network failure, the attempt's own timeout, or with `stall`, that long with no byte. No retry
+   * follows the deadline passing, which returns a `DfoTimeoutError` that `passedDeadline` marks, or
+   * a body past its limit, which returns `response_too_large`. A refusal whose body is too large
+   * returns with a null body, so a 401 still resolves the key again.
    */
   async #attempt(
     url: URL,
@@ -1696,15 +1555,10 @@ export class Transport {
     return error;
   }
 
-  /**
-   * The error a refusal stands for, read from its problem document when it carries one, as
-   * `problemError` builds it. The body is read whatever its media type, and the key sent reads
-   * as `[redacted]` in it. A 404 with no refusal code matched no route and names the request in
-   * the message, since the base URL is the likely fault, and so does a 404 from a server with no
-   * `/v2` routes. A body that passed
-   * `JSON_BODY_MAX_BYTES`, read as null, raises `refusal_without_code`, of the class and
-   * retryable flag its status gives.
-   */
+  /** The error a refusal stands for, read from its problem document whatever its media type. The
+   *  key sent reads as `[redacted]` in it. A 404 that matched no route, or from a server with no
+   *  `/v2` routes, names the request in the message, since the base URL is the likely fault. A
+   *  null body, one that passed `JSON_BODY_MAX_BYTES`, raises `refusal_without_code`. */
   #refusal(
     response: Response,
     received: Uint8Array | null,
@@ -1775,7 +1629,7 @@ export class Transport {
     const given = problem?.["code"];
     const code = typeof given === "string" && REFUSAL_CODE.test(given) ? given : null;
     const retryable = isRetryable(status, problem);
-    // A codeless document's text falls back to its code that is no refusal code.
+    // A document with neither a refusal code nor text is described by its malformed `code`.
     const text =
       problemText(problem) ??
       (code === null && typeof given === "string" ? given || undefined : undefined);
@@ -1795,7 +1649,6 @@ export class Transport {
         cause,
       });
     }
-    // A document with no code keeps what it says: whether to retry, its trace id, and its text.
     const lead = `HTTP ${status} with no refusal code`;
     return clientError("refusal_without_code", {
       status,
@@ -1813,17 +1666,14 @@ export class Transport {
     });
   }
 
-  /** The page a problem document's `type` names on the API's origin, under the rule a file URL
-   *  follows; else null. */
   #docsUrl(type: unknown): string | null {
     if (typeof type !== "string") return null;
     const named = onOrigin(type, this.baseUrl);
     return named instanceof URL ? named.href : null;
   }
 
-  /** Warns once per process for each distinct pair of `Deprecation` and `Sunset` values, on
-   *  either header alone, and once per `x-dfo-warning` message, with the key sent, if any, read
-   *  as `[redacted]`. */
+  /** Warns once per process for each distinct pair of `Deprecation` and `Sunset` values and for
+   *  each `x-dfo-warning` message, with the key sent, if any, read as `[redacted]`. */
   #warnFromHeaders(headers: Headers, url: URL, key: string | undefined): void {
     const deprecation = headers.get("deprecation");
     const sunset = headers.get("sunset");

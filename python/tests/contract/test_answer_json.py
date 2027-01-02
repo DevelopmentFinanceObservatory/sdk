@@ -1,5 +1,3 @@
-"""The answer format: `answer.to_json()` and `Answer.from_json`, on both clients."""
-
 import asyncio
 import inspect
 import json
@@ -61,7 +59,6 @@ def revive(flavour: str, text: str, client: AsyncClient | Client | None = None) 
 
 
 def settle(value: Any) -> Any:
-    """What a call returned, run to its end on the async client."""
     if not inspect.isawaitable(value):
         return value
 
@@ -100,7 +97,6 @@ def edited(change: Callable[[dict[str, Any]], object]) -> str:
 
 
 def with_codes(codes: object) -> str:
-    """The saved answer as an answer to a search by codes."""
     return edited(lambda value: value.update(codes=codes))
 
 

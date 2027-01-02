@@ -1,5 +1,3 @@
-/** `lookup.resolve`, `lookup.node` and `lookup.members`, on `GET /v2/graph/node`. */
-
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 

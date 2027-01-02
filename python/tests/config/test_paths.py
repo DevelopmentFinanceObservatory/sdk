@@ -1,5 +1,3 @@
-"""Replay the contract's credentials-path and cache-dir vectors."""
-
 from typing import Any
 
 import pytest

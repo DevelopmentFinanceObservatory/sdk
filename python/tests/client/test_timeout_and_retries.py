@@ -1,5 +1,3 @@
-"""Replay the contract's timeout-and-retries vectors through `dfo.Client`."""
-
 from typing import Any
 
 import pytest
@@ -12,7 +10,7 @@ from tests.rule_vectors import ids, vectors
 
 RULE = "timeout-and-retries"
 BASE = "https://api.example.org/dfo"
-# Each call's own bound when neither it nor the client sets one.
+# Each call's bound when neither it nor the client sets one.
 CALL_DEFAULTS = {"search": SEARCH_TIMEOUT, "fetch": None}
 
 
@@ -70,7 +68,7 @@ def test_timeout_and_retries(
     ("text", "resolved"), [("0" * 5000 + "3", 3), ("1" * 5000, None)]
 )
 def test_max_retries_of_any_length(text: str, resolved: int | None) -> None:
-    """A `DFO_MAX_RETRIES` past int()'s 4,300-digit limit is refused by name."""
+    """int() refuses a string past 4,300 digits."""
     env = {"DFO_MAX_RETRIES": text}
     if resolved is not None:
         assert resolve_max_retries(FROM_ENVIRONMENT, env=env) == (

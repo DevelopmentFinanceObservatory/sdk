@@ -1,31 +1,14 @@
 #!/usr/bin/env python3
-"""Run the code examples in the SDK docs against a DFO deployment.
+r"""Run the code examples in the SDK docs against a DFO deployment.
 
-    DFO_BASE_URL=https://... uv run --directory python \\
+    DFO_BASE_URL=https://... uv run --directory python \
         python ../scripts/check_docs_examples.py [FILE ...] [--language LANG]
         [--report PATH] [--timeout SECONDS] [--list] [--allow-production]
 
-Each fenced `python` block in `README.md`, `python/README.md`, and
-`python/docs/*.md`, and each `ts` or `typescript` block in `typescript/README.md`
-and `typescript/docs/*.md`, runs against `DFO_BASE_URL` with no API key. The
-Python blocks of one file run in order in one namespace, as a notebook would run
-them. A TypeScript block that holds an `import` statement starts a program, and
-each block after it without one continues that program, so it sees the names the
-earlier blocks declared.
-
-The comment `<!-- docs-check: skip -->`, or `<!-- docs-check: skip: REASON -->`,
-on the last non-blank line before a block skips the block. A skipped TypeScript
-block that starts a program skips the blocks that continue it. A Python or
-TypeScript fence that is indented or sits in a list or quote is a marker error.
-
-`DFO_BASE_URL` may not name the public API's host, developmentfinance.org, or a
-subdomain of it, unless `--allow-production` is passed. A client built without a
-base URL uses `DFO_BASE_URL`; each process checks that before its first block. A
-request to the public API fails, checked on its URL as the SDK sends it, so a proxy
-does not hide it. Signed downloads and other hosts pass. Prints a line per block,
-with the first warning a passed Python block showed, and the counts, writes a
-Markdown report with `--report`, and exits 1 when a block fails, a process fails
-after its last block, or none ran, and 2 on a usage or marker error.
+CONTRIBUTING.md ("Docs examples") gives the rules for blocks, programs and skip markers.
+A request to the public API fails, checked on its URL as the SDK sends it, so a proxy
+does not hide it. Signed downloads and other hosts pass. Exits 1 when a block fails, a
+process fails after its last block, or none ran, and 2 on a usage or marker error.
 """
 
 import argparse
@@ -62,8 +45,8 @@ DEFAULT_FILES = (
 PROGRAM_START = re.compile(r"^\s*import[\s{*\"']", re.MULTILINE)
 MARKER = re.compile(r"^<!--\s*docs-check:\s*(?P<directive>.*?)\s*-->$")
 SKIP = re.compile(r"^skip(?:\s*:\s*(?P<reason>.+))?$")
-# A fence may follow indentation or a list or quote marker; its closing fence has
-# a prefix of the same length, the same character, and at least its length.
+# A fence may follow indentation or a list or quote marker. Its closing fence has a
+# prefix of the same length, the same character, and at least its length.
 FENCE_OPEN = re.compile(
     r"^(?P<prefix>[\s>*+\-\d.)]*?)(?P<fence>`{3,}|~{3,})(?P<info>\S*)"
 )
@@ -86,8 +69,8 @@ LANGUAGES: dict[str, Language] = {
 
 
 class MarkerError(ValueError):
-    """A docs-check marker is malformed or misplaced, a fence never closes, or a
-    Python or TypeScript block sits indented or in a list or quote."""
+    """A marker is malformed or misplaced, a fence never closes, or a block is indented
+    or sits in a list or quote."""
 
 
 class UsageError(ValueError):
@@ -96,8 +79,6 @@ class UsageError(ValueError):
 
 @dataclass(frozen=True)
 class Block:
-    """A fenced code block; `line` is the line of its opening fence, from 1."""
-
     path: str
     line: int
     language: Language
@@ -121,13 +102,6 @@ class Result:
 
 
 def parse_blocks(path: str, text: str) -> list[Block]:
-    """Return the Python and TypeScript blocks of a Markdown file, with their markers.
-
-    Raises:
-        MarkerError: A marker names an unknown directive or sits anywhere but
-            before a Python or TypeScript block, a fence never closes, or a
-            Python or TypeScript fence sits indented or in a list or quote.
-    """
     blocks: list[Block] = []
     lines = text.splitlines()
     marker: tuple[int, str] | None = None
@@ -197,7 +171,6 @@ def _skip_reason(path: str, line: int, directive: str) -> str:
 
 
 def typescript_programs(blocks: Sequence[Block]) -> list[list[Block]]:
-    """Group a file's TypeScript blocks into programs, each from an importing block."""
     programs: list[list[Block]] = []
     for block in blocks:
         if block.starts_program or not programs:
@@ -208,12 +181,8 @@ def typescript_programs(blocks: Sequence[Block]) -> list[list[Block]]:
 
 
 def package_entries() -> dict[str, str]:
-    """Map each import path of the package to the module a docs program loads.
-
-    The root loads `src/index.node.ts`. Each subpath in the `exports` of
-    `typescript/package.json` loads the source file its build comes from, so
-    `./dist/wire.js` becomes `src/wire.ts`.
-    """
+    """Map each import path of the package to the source file its build comes from, so a
+    docs program needs no build."""
     exports = json.loads((TYPESCRIPT / "package.json").read_text())["exports"]
     entries = {"": NODE_ENTRY.as_uri()}
     for subpath, target in exports.items():
@@ -231,9 +200,7 @@ def program_source(
 ) -> tuple[str, list[int]]:
     """Return one module running `blocks` in order, and each block's first line in it.
 
-    Imports of the package load the modules `entries` maps its import paths to,
-    and an import path it lacks stays as written. After each block the module calls
-    `__dfoDocsCheckDone` with the block's index, on a line of its own, so the lines
+    The call to `__dfoDocsCheckDone` after each block goes on a line alone, so the lines
     of a block keep their offsets.
     """
 
@@ -253,7 +220,6 @@ def program_source(
 
 
 def doc_line(blocks: Sequence[Block], starts: Sequence[int], module_line: int) -> str:
-    """Name the docs line that line `module_line` of a program module came from."""
     for block, start in reversed(list(zip(blocks, starts, strict=True))):
         if module_line >= start:
             return f"{block.path}:{block.line + 1 + module_line - start}"
@@ -261,11 +227,6 @@ def doc_line(blocks: Sequence[Block], starts: Sequence[int], module_line: int) -
 
 
 def node_error(stderr: str, blocks: Sequence[Block], starts: Sequence[int]) -> str:
-    """Return Node's error output with module positions written as docs lines.
-
-    The first line names the docs line the error came from, when a stack frame
-    points into the blocks, and Node's line naming the error.
-    """
     kept = [
         NODE_FRAME.sub(lambda m: doc_line(blocks, starts, int(m["line"])), line)
         for line in stderr.splitlines()
@@ -281,7 +242,6 @@ def node_error(stderr: str, blocks: Sequence[Block], starts: Sequence[int]) -> s
 
 
 def plan_typescript(blocks: Sequence[Block]) -> list[list[Block] | Result]:
-    """Return the programs to run, and a skip result for each block left out."""
     planned: list[list[Block] | Result] = []
     for program in typescript_programs(blocks):
         head = program[0]
@@ -306,10 +266,9 @@ def finish(
 ) -> list[Result]:
     """Fill in the blocks a process left without a result.
 
-    `failure` says why the process failed, or is None when it exited 0. The
-    first block without a result failed with it, and the rest did not run. When
-    every block has a result and the process failed, it failed after the last
-    block, and that block fails with it.
+    `failure` says why the process failed, or is None when it exited 0. The first block
+    without a result failed with it, and the rest did not run. A failure after every
+    block has a result counts against the last block.
     """
     if len(done) == len(blocks) and failure is not None:
         last = blocks[-1]
@@ -357,7 +316,6 @@ class Run:
 
 
 def run_python(run: Run, blocks: Sequence[Block]) -> list[Result]:
-    """Run one file's Python blocks in order in one process and namespace."""
     skipped = [
         Result(block, "skip", block.skip) for block in blocks if block.skip is not None
     ]
@@ -400,7 +358,6 @@ def run_python(run: Run, blocks: Sequence[Block]) -> list[Result]:
 def run_typescript(
     run: Run, blocks: Sequence[Block], prelude: Path, entries: Mapping[str, str]
 ) -> list[Result]:
-    """Run one file's TypeScript programs, one Node process each."""
     results: list[Result] = []
     for number, item in enumerate(plan_typescript(blocks)):
         if isinstance(item, Result):
@@ -431,7 +388,6 @@ def run_typescript(
 def _run_process(
     command: list[str], *, run: Run, cwd: Path, extra_env: dict[str, str] | None = None
 ) -> str | None:
-    """Run a block runner; return None on exit 0, else why it stopped."""
     try:
         completed = subprocess.run(
             command,
@@ -486,12 +442,6 @@ if (built !== expected) {
 
 
 def python_worker(payload_path: Path) -> int:
-    """Run the blocks of a payload in one namespace, recording each outcome.
-
-    Clients built without a base URL read `DFO_BASE_URL`, which `Run.env` sets.
-    A request whose URL names a host `refused_host` refuses fails as httpx2 sends
-    it, proxy or not, and any other connection to one fails at name resolution.
-    """
     payload = json.loads(payload_path.read_text())
     try:
         _guard_python(os.environ["DFO_BASE_URL"])
@@ -513,10 +463,8 @@ def python_worker(payload_path: Path) -> int:
 def _exec_block(
     block: dict[str, str | int], namespace: dict[str, object]
 ) -> tuple[Outcome, str]:
-    """Run one block. A block that passes reports each warning it showed.
+    """Run one block, and report each warning it showed with its docs line.
 
-    A warning the active filters show goes to the block's detail on one line,
-    with the docs line that caused it, so the report names a recipe that warns.
     The filters a block sets stay set for the blocks after it, as in a notebook.
     """
     path, line, code = str(block["path"]), int(block["line"]), str(block["code"])
@@ -554,25 +502,19 @@ def _exec_block(
 
 
 def refused_host(host: str | None, base_host: str | None) -> bool:
-    """Whether a docs block may not reach `host`: the public API, unless under check."""
     if host is None or host == base_host:
         return False
     return host == PRODUCTION_HOST or host.endswith(f".{PRODUCTION_HOST}")
 
 
 class ProductionRequestError(RuntimeError):
-    """A docs block sent a request to the public API. The SDK lets it through
-    unwrapped and unretried, as it does any error that is not httpx2's."""
+    """A docs block sent a request to the public API. The SDK lets it through unwrapped
+    and unretried, as it does any error that is not httpx2's."""
 
 
 def _guard_python(base_url: str) -> None:
-    """Check that every client the docs build without a base URL uses `base_url`
-    (set as `DFO_BASE_URL`), and refuse the public API.
-
-    Raises:
-        RuntimeError: A client built without a base URL targets another one.
-    """
-    # Imported here so that parsing and listing blocks need no dfo or httpx2.
+    """Refuse the public API, and check that a client built without a base URL uses
+    `base_url`."""
     import dfo  # noqa: PLC0415
     import httpx2  # noqa: PLC0415
     from dfo._client.default import default_client  # noqa: PLC0415
@@ -626,11 +568,6 @@ def _guard_python(base_url: str) -> None:
 
 
 def collect(files: Sequence[str]) -> list[Block]:
-    """Parse the named Markdown files, or the default set, relative to the repo root.
-
-    Raises:
-        UsageError: A named file or glob matches no file.
-    """
     paths: list[Path] = []
     for pattern in files or DEFAULT_FILES:
         given = Path(pattern)
@@ -660,8 +597,6 @@ def by_file(blocks: Iterable[Block]) -> dict[tuple[str, Language], list[Block]]:
 
 
 def report(results: Sequence[Result], base_url: str) -> str:
-    """Return the Markdown report: a row per block, then the warnings each
-    passed block showed, then each failure's error."""
     counts = {
         outcome: sum(r.outcome == outcome for r in results)
         for outcome in ("pass", "fail", "skip")
@@ -789,7 +724,6 @@ def _plan_label(block: Block) -> str:
 def _refusal(
     blocks: Sequence[Block], base_url: str, *, allow_production: bool
 ) -> str | None:
-    """Say why the blocks cannot run here, or return None."""
     if not base_url:
         return "set DFO_BASE_URL to the API the examples should reach"
     host = urlsplit(base_url).hostname
@@ -807,7 +741,6 @@ def _refusal(
 
 
 def check(blocks: Sequence[Block], *, base_url: str, timeout: float) -> list[Result]:
-    """Run the blocks file by file in a scratch directory, printing each result."""
     results: list[Result] = []
     with tempfile.TemporaryDirectory(prefix="dfo-docs-check-") as scratch:
         run = Run(base_url=base_url, workdir=Path(scratch), timeout=timeout)

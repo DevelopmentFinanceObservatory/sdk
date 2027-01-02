@@ -1,5 +1,3 @@
-"""Specs and dataset refs: the ref format, equality, same data and pickling."""
-
 import json
 import pickle
 from pathlib import Path
@@ -39,8 +37,6 @@ def test_the_contract_has_accepted_and_rejected_refs() -> None:
 
 
 def written(ref_json: dict[str, Any]) -> dict[str, Any]:
-    """`ref_json` as a client writes it back: the cut in its ref spelling,
-    `without_party_totals: true`, whichever spelling it was read in."""
     ref_json = json.loads(json.dumps(ref_json))
     for member in ref_json["members"]:
         if "artifact" not in member:
@@ -53,8 +49,7 @@ def written(ref_json: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_a_ref_naming_an_identity_version_2_id_round_trips() -> None:
-    """Identity version 1 and version 2 `spec_` ids share one grammar, so a ref
-    member that names a `/v2` dataset and version reads and writes back."""
+    """`spec_` ids of identity versions 1 and 2 share one grammar."""
     ref_json = example(CONTRACT / "refs" / "ref-one-member.json")["ref"]
     old_id = ref_json["members"][0]["spec"]["spec_id"]
     v2_id, v2_version = (
@@ -124,7 +119,6 @@ def grouped_ref() -> dict[str, Any]:
 
 
 def _edited(ref: dict[str, Any], pointer: str, value: object) -> dict[str, Any]:
-    """`ref` with the value at `pointer` replaced."""
     *parents, key = pointer.strip("/").split("/")
     target: Any = ref
     for step in parents:
@@ -306,7 +300,6 @@ def test_the_output_comparison_vectors(vector: dict[str, Any]) -> None:
 def test_same_data_takes_a_ref() -> None:
     stored = derived_ref()
     with pytest.raises(InvalidRequestError) as caught:
-        # The ref's JSON in place of the ref, the mistake the check names.
         _ref(stored).same_data(stored)
     assert caught.value.code == "invalid_argument"
 
@@ -373,8 +366,8 @@ def test_a_ref_pickles(ref_json: dict[str, Any]) -> None:
     assert pickle.loads(pickle.dumps(ref)) == ref
 
 
-# The format writes `without_party_totals` only when true, so a plain rendering is
-# the key removed.
+# The format writes `without_party_totals` only when true, so a plain rendering is the
+# key removed.
 DROPPED = object()
 
 

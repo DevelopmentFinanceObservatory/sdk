@@ -1,13 +1,9 @@
 """The errors and warnings a DFO client raises.
 
-Each error class groups codes by what the caller does next. An error the client
-raises itself goes through `client_error`, which takes one of the `ClientCode`
-constants `dfo._core.codes` builds from the contract's `client-codes.json`, so the
-code, its class and its retryable flag come from one row. A warning the client
-issues itself goes through `client_warning`, which takes one of the `WarningCode`
-constants built from `warning-codes.json`. `dfo._core.refusals` reads a server
-refusal into its class. Every message and every error's `detail` drops the
-characters that steer a terminal or reorder text, since both can quote the
+Each error class groups codes by what the caller does next. An error or warning the
+client issues itself goes through `client_error` or `client_warning`, so its code, class
+and retryable flag come from one row of the contract. Every message and `detail` drops
+the characters that steer a terminal or reorder text, since both can quote the
 server.
 """
 
@@ -23,8 +19,7 @@ from dfo._core.base_error import DfoError, message_of, with_suffix
 from dfo._core.text import printable
 from dfo._core.types import Gap
 
-# Every warning skips the frames under the `dfo` package directory, so it names the
-# caller's line.
+# Warnings skip the frames under the package directory, so each names the caller's line.
 _PACKAGE_PREFIX = os.path.dirname(os.path.dirname(__file__)) + os.sep
 
 
@@ -175,7 +170,6 @@ _STATUS_CLASSES: dict[int, type[DfoError]] = {
 
 
 def status_class(status: int | None) -> type[DfoError]:
-    """Return the class a refusal maps to on its HTTP status alone."""
     if status is None:
         return DfoError
     if (cls := _STATUS_CLASSES.get(status)) is not None:
@@ -189,14 +183,6 @@ def status_class(status: int | None) -> type[DfoError]:
 
 @dataclass(frozen=True, slots=True)
 class ClientCode[E: DfoError]:
-    """A code the client raises itself, with the class and flag its row names.
-
-    Attributes:
-        code: The code, as `client-codes.json` lists it.
-        error_class: The class an error with this code is raised as.
-        retryable: Whether an error with this code can succeed later.
-    """
-
     code: str
     error_class: type[E]
     retryable: bool
@@ -204,13 +190,6 @@ class ClientCode[E: DfoError]:
 
 @dataclass(frozen=True, slots=True)
 class WarningCode[W: DfoWarning]:
-    """A code the client issues a warning with, and the class its row names.
-
-    Attributes:
-        code: The code, as `warning-codes.json` lists it.
-        warning_class: The class a warning with this code is issued as.
-    """
-
     code: str
     warning_class: type[W]
 
@@ -227,20 +206,9 @@ def client_error[E: DfoError](
     retry_after: float | None = None,
     builtin: type[ValueError] | type[TypeError] | None = None,
 ) -> E:
-    """Build the error for a condition the client detects itself.
-
-    Args:
-        code: The contract row: the code, the class it raises and whether the
-            same call can succeed later.
-        message: What the caller reads.
-        status: The HTTP status of the response the condition was found in.
-        detail: The explanation of this occurrence.
-        trace_id: The response's trace id.
-        docs_url: The page that documents the condition.
-        retry_after: The wait a response asked for, in seconds.
-        builtin: `ValueError` or `TypeError`, added as a second base so an
-            `except ValueError` or `except TypeError` still catches the error.
-    """
+    """Build the error for a condition the client detects itself. `builtin`,
+    `ValueError` or `TypeError`, becomes a second base, so an `except` for it still
+    catches the error."""
     cls = (
         code.error_class
         if builtin is None
@@ -258,18 +226,10 @@ def client_error[E: DfoError](
     )
 
 
-# Each class `client_error` has built with a builtin as its second base, by its
-# `DfoError` class and the builtin.
 _WITH_BUILTIN: dict[tuple[type[DfoError], type[Exception]], type[Any]] = {}
 
 
 def _with_builtin[E: DfoError](cls: type[E], builtin: type[Exception], /) -> type[E]:
-    """`cls` with `builtin` as a second base.
-
-    The class takes the name, module and docstring of `cls`, so reprs,
-    tracebacks and `dfo.errors` show the class a caller imports, and it pickles
-    as the pair it was built from.
-    """
     if (cls, builtin) not in _WITH_BUILTIN:
         _WITH_BUILTIN[cls, builtin] = type(
             cls.__name__,
@@ -286,15 +246,14 @@ def _with_builtin[E: DfoError](cls: type[E], builtin: type[Exception], /) -> typ
 
 
 def _reduce_with_builtin(error: Any) -> tuple[Any, ...]:
-    """Pickle an error of a class `_with_builtin` built as the pair of bases and
-    the arguments, since the class itself is not a module attribute."""
+    """Pickle the error as its pair of bases and arguments, since a class
+    `_with_builtin` built is not a module attribute."""
     return (_revive_with_builtin, (*error._builtin_pair, error.args), error.__dict__)
 
 
 def _revive_with_builtin(
     cls: type[DfoError], builtin: type[Exception], args: tuple[Any, ...], /
 ) -> DfoError:
-    """The error `_reduce_with_builtin` pickled, without its fields."""
     return _with_builtin(cls, builtin)(*args)
 
 
@@ -303,11 +262,7 @@ def recast[E: DfoError](
 ) -> E:
     """Copy `error` as a `cls`, keeping every `DfoError` field `overrides` leaves out.
 
-    Args:
-        error: The error to copy.
-        cls: The class of the copy.
-        message: The copy's message, or None to keep the error's own.
-        overrides: `DfoError` fields the copy takes in place of the error's.
+    A `message` of None keeps the error's message.
     """
     fields: dict[str, Any] = {
         "code": error.code,
@@ -323,40 +278,29 @@ def recast[E: DfoError](
 
 
 def with_hint[E: DfoError](error: E, /, *hints: str) -> E:
-    """A copy of `error` whose message ends with `hints`, each a sentence.
-
-    The copy keeps the class and every attribute, such as the code, the trace id
-    and a `ContractError`'s pointer.
-    """
+    """A copy of `error`, with its class and every attribute, whose message ends with
+    `hints`, each a sentence."""
     hinted = copy.copy(error)
     hinted.args = (printable(f"{message_of(error).rstrip('. \n')}. {' '.join(hints)}"),)
     return hinted
 
 
 def client_warning[W: DfoWarning](code: WarningCode[W], message: str, /) -> W:
-    """Build the warning for a condition the client notices itself.
-
-    Args:
-        code: The contract row: the code and the class it issues.
-        message: What the caller reads.
-    """
     return code.warning_class(message, code=code.code)
 
 
-# The hashes of the keys `warn_once` has seen, and the registry in which the
-# `warnings` module records each warning text it has shown, which it would
-# otherwise keep in the caller's module for good. At `_WARNED_MAX` entries each
-# starts again, so a server that sends a new warning text with every response
-# cannot grow either without bound. A warning seen before the restart can show
-# once more.
+# The hashes of the keys `warn_once` has seen, and the registry in which the `warnings`
+# module records each warning text it has shown, which it would otherwise keep in the
+# caller's module for good. At `_WARNED_MAX` entries each starts again, so a server that
+# sends a new warning text with every response cannot grow either without bound. A
+# warning seen before the restart can show once more.
 _WARNED_MAX = 1024
 _warned: set[int] = set()
 _registry: dict[Any, Any] = {}
 
 
 def warn(warning: Warning, /) -> None:
-    """Issue `warning` against the first frame outside the client, recorded in
-    the client's own bounded registry."""
+    """Issue `warning` against the first frame outside the client."""
     frame = sys._getframe(1)
     while frame.f_back is not None and frame.f_code.co_filename.startswith(
         _PACKAGE_PREFIX
@@ -375,7 +319,6 @@ def warn(warning: Warning, /) -> None:
 
 
 def warn_once(key: Hashable, warning: Warning, /) -> None:
-    """Issue `warning` the first time this process sees `key`."""
     marker = hash(key)
     if marker in _warned:
         return

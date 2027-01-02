@@ -1,6 +1,3 @@
-"""The graph lookups: what names mean, one node, and a node's members.
-`scripts/gen_sync.py` derives the sync twin of this file."""
-
 import json
 from collections.abc import Callable
 from datetime import date, datetime

@@ -1,5 +1,3 @@
-"""Opening website bundles: a ZIP, a folder or a file in one, typed and hash-checked."""
-
 import errno
 import hashlib
 import io
@@ -25,17 +23,15 @@ from dfo._datasets.bundle import BundleError, BundleLimits, load
 from dfo._datasets.dataset import in_reading_order
 from tests._data import DATA
 
-# Website bundles of one version, downloaded from dev, and that version's bare
-# long Parquet file at layout 3, whose columns the bundles type like.
+# Website bundles of one version, and that version's bare long Parquet file at layout 3,
+# whose columns the bundles type like.
 CSV_BUNDLE = DATA / "bundle-csv.zip"
 XLSX_BUNDLE = DATA / "bundle-xlsx.zip"
-# A bundle as `/v2` writes it, which names its spec by id alone.
 V2_BUNDLE = DATA / "bundle-v2.zip"
 PARQUET = DATA / "bundle-bare.parquet"
 
 
 def bare_table() -> pa.Table:
-    """The bare Parquet file's table, its columns and rows in reading order."""
     table = pq.read_table(PARQUET)
     return in_reading_order(table, member_rows=(table.num_rows,))
 
@@ -64,7 +60,6 @@ def zipped_from(folder: Path, zipped: Path) -> Path:
 
 
 def edited(tmp_path: Path, edit: Callable[[bytes], bytes]) -> tuple[Path, Path]:
-    """The CSV bundle with its descriptor's bytes edited, as a folder and a ZIP."""
     folder = extracted(CSV_BUNDLE, tmp_path / "bundle")
     descriptor = folder / "datapackage.json"
     descriptor.write_bytes(edit(descriptor.read_bytes()))
@@ -72,8 +67,6 @@ def edited(tmp_path: Path, edit: Callable[[bytes], bytes]) -> tuple[Path, Path]:
 
 
 def package_edit(change: Callable[[dict[str, Any]], None]) -> Callable[[bytes], bytes]:
-    """A descriptor edit that changes the decoded package in place."""
-
     def edit(raw: bytes) -> bytes:
         package = json.loads(raw)
         change(package)
@@ -83,7 +76,6 @@ def package_edit(change: Callable[[dict[str, Any]], None]) -> Callable[[bytes], 
 
 
 def small_bundle(tmp_path: Path, data: bytes, fmt: str, fields: list[Any]) -> Path:
-    """A ZIP bundle of one data file, its descriptor typing `fields`."""
     path = f"data.{fmt}"
     package = {
         "name": "small",
@@ -167,7 +159,6 @@ def test_a_bundle_whose_spec_has_no_id_is_refused(
 
 
 def test_a_bundle_from_v2_opens_with_the_version_its_ids_name(tmp_path: Path) -> None:
-    """Its `spec` is an id alone, and its definition is a file of its own."""
     link = f"https://developmentfinance.org/v/{CONTENT_VERSION}"
     definition = {}
 
@@ -511,7 +502,6 @@ def test_a_damaged_file_is_refused(
 
 
 def _damaged_page() -> bytes:
-    """A saved-dataset Parquet file whose footer is intact and first page is not."""
     table = pa.table({"x": list(range(1000))}).replace_schema_metadata(
         {b"dfo.format_version": b"1"}
     )
@@ -554,7 +544,7 @@ def test_a_failed_read_of_a_saved_dataset_raises_its_own_error(
     class Failing(io.BytesIO):
         @override
         def read(self, size: int | None = -1, /) -> bytes:
-            # `load` reads the 4-byte magic number; pyarrow reads more.
+            # `load` reads the 4-byte magic number, and pyarrow reads more.
             if size is not None and size > 4:
                 raise failure
             return super().read(size)

@@ -1,7 +1,5 @@
-"""The async fetch hashes and decodes a file off the event loop.
-
-The sync client calls the same steps in place, so these tests have no sync twin.
-"""
+"""The async fetch hashes and decodes a file off the event loop. The sync client calls
+the same steps in place, so these tests have no sync twin."""
 
 import asyncio
 import threading
@@ -22,8 +20,6 @@ from tests._versions import DATASET, FILE, facts
 
 
 class Threads:
-    """The threads each spied call ran on, by name."""
-
     def __init__(self) -> None:
         self.seen: defaultdict[str, set[int]] = defaultdict(set)
 

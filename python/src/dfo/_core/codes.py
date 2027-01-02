@@ -1,9 +1,8 @@
 """The codes the client raises errors and issues warnings with.
 
-Each constant pairs a row of `dfo._generated.error_map` with the class the row
-names. The class is written here so the type checker knows what `client_error`
-and `client_warning` return. The retryable flag comes from the row.
-`tests/core/test_errors.py` fails when a constant's class differs from its row's.
+Each constant names the class of its `dfo._generated.error_map` row, so the type checker
+knows what `client_error` and `client_warning` return. `tests/core/test_errors.py` fails
+when the two differ.
 """
 
 from typing import Final
@@ -29,7 +28,6 @@ from dfo._generated.error_map import CLIENT_CODES, ClientCodeName, WarningCodeNa
 
 
 def _client[E: DfoError](code: ClientCodeName, error_class: type[E]) -> ClientCode[E]:
-    """The client code `code`, raised as `error_class` with its row's flag."""
     _, retryable = CLIENT_CODES[code]
     return ClientCode(code, error_class, retryable)
 
@@ -37,7 +35,6 @@ def _client[E: DfoError](code: ClientCodeName, error_class: type[E]) -> ClientCo
 def _warning[W: DfoWarning](
     code: WarningCodeName, warning_class: type[W]
 ) -> WarningCode[W]:
-    """The warning code `code`, issued as `warning_class`."""
     return WarningCode(code, warning_class)
 
 

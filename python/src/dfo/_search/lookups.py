@@ -1,24 +1,9 @@
-"""Lookups for names and nodes in the graph, codes in the code registry and the
-StatVars Search serves.
+"""Lookups for names and nodes in the graph, codes in the code registry and the StatVars
+Search serves.
 
-A client carries them as `client.lookup`, and `dfo.lookup` holds the same calls on
-the default client.
-
-`resolve` reads what names mean at `GET /v2/graph/node?name=`, `node` one node at
-`/detail`, and `members` every page of a node's members at `/members`.
-
-Each lookup returns a small frozen type from `dfo.types`. `Match`, `Node` and `Code`
-keep the decoded response as `raw`. The body must be an object holding the members
-that type reads, each as its JSON type, else it raises `ContractError` (`contract_violation`) with the pointer of the member it
-lacks. Such a body that is a problem document sent with a success status, a string
-`code` and no `kind`, raises as the class the contract maps that code to, else
-`contract_violation`. The client reads the rest tolerantly, so an unknown member or
-enum value passes through untouched.
-
-`stat_vars` reads the server's indicator table, a Parquet file
-`dfo._search.stat_vars` decodes, from `GET /v2/graph/node?kind=indicator`, which
-answers a signed URL. Each call downloads the file, concurrent calls share one
-download, and the lookup keeps the decoded table while the file is unchanged.
+A response must have the members the result's type reads, else the lookup raises
+`ContractError` with the pointer of the one it lacks. An unknown member or enum value
+passes through untouched.
 """
 
 from collections.abc import Callable, Mapping, Sequence
@@ -71,16 +56,13 @@ from dfo._search.stat_vars import (
     read_stat_var_table,
 )
 
-# The most decoded bytes the StatVar table's body may hold. The table is about
-# 5 MB, so a body past this is a fault, refused before it is all read.
+# The table is about 5 MB, so a body past this is a fault, refused before it is all
+# read.
 STAT_VAR_TABLE_MAX_BYTES = 256 * 2**20
 
-# The route of the graph's nodes, under the base URL.
 _NODES = "/graph/node"
-# The most names one lookup takes, and the most characters of each.
 NAMES_MAX = 25
 NAME_LENGTH_MAX = 200
-# The most members a page holds.
 _PAGE_SIZE = "500"
 
 type Relation = Literal["includes", "child", "code", "variable", "dataset"]
@@ -88,12 +70,8 @@ type Relation = Literal["includes", "child", "code", "variable", "dataset"]
 
 
 def _check_id(node_id: object) -> None:
-    """Refuse a node id that no node has: an empty one, or one that holds a control
-    character, a `?`, a `#` or a `.` or `..` segment.
-
-    Raises:
-        InvalidRequestError: `invalid_argument`.
-    """
+    """Refuse a node id that no node has: an empty one, or one with a control character,
+    a `?`, a `#` or a `.` or `..` segment."""
     if not isinstance(node_id, str) or not node_id:
         problem = "is not a non-empty string"
     elif fault := control_fault(node_id):
@@ -119,7 +97,6 @@ async def _graph_body[T](
     required: tuple[tuple[str, JsonType], ...] = (),
     deadline: float | None,
 ) -> tuple[T, Any]:
-    """What `read` makes of a graph route's reply, and the decoded body."""
     response = await _send(
         transport,
         "GET",
@@ -141,17 +118,12 @@ def _lookup_body[T](
     required: tuple[tuple[str, JsonType], ...],
     read: Callable[[Any], T],
 ) -> T:
-    """The result `read` makes of a lookup's decoded body, once the body holds
-    what `schema` requires. A `ContractError` from `read` carries the response's
-    trace id.
+    """The result `read` makes of a lookup's decoded body, once the body has what
+    `schema` requires.
 
-    Raises:
-        DfoError: The body lacks a required member and is a problem document. It
-            raises as the class the contract maps its code to.
-        ContractError: The body is not JSON (`unexpected_response`); it lacks a
-            required member, or holds one as another JSON type, and is no
-            problem document; the problem document's code is one the contract
-            does not map; or `read` refuses the body (`contract_violation`).
+    When `schema` or `read` refuses the body, a problem document sent with a success
+    status raises as the class the contract maps its code to. Any other body, or a code
+    the contract does not map, raises `ContractError`.
     """
     body = response_json(response)
     try:
@@ -166,8 +138,6 @@ def _lookup_body[T](
 async def _stat_var_bytes(
     transport: AsyncTransport, *, deadline: float | None
 ) -> bytes:
-    """The indicator table's bytes. A download that fails retryably asks the route
-    for a fresh signed URL, once, within `deadline`."""
     failure: DfoError | None = None
     for _ in range(2):
         response = await transport.request(
@@ -198,28 +168,22 @@ async def _stat_var_bytes(
 
 @dataclass(slots=True, eq=False)
 class _HeldTable:
-    """The newest indicator table a lookup decoded, the digest of its bytes and
-    the number of loads that have finished."""
-
     digest: str = ""
     table: StatVarTable | None = None
     loads: int = 0
 
 
-# One load of the indicator table at a time for each lookup's held table.
 _TABLE_LOADS = KeyedLock()
 
 
 async def _stat_var_table(
     transport: AsyncTransport, held: _HeldTable, *, deadline: float | None
 ) -> StatVarTable:
-    """The current indicator table. A call that waited while another loaded it
-    takes that table, and a download with the held table's digest is not decoded
-    again. Each event loop waits apart from the others and from the threads.
+    """The current indicator table.
 
-    Raises:
-        DfoTimeoutError: The wait or the load passed `deadline`
-            (`deadline_exceeded`).
+    A call that waited while another loaded it takes that table, and a download with the
+    same digest is not decoded again. Each event loop waits apart from the others and
+    from the threads.
     """
     loads = held.loads
     wait = None if deadline is None else deadline - transport.now()
@@ -247,12 +211,8 @@ async def _stat_var_table(
 def _check_deadline(
     transport: AsyncTransport, deadline: float | None, what: str
 ) -> None:
-    """Raise once `deadline` has passed, since a step on a worker thread runs
-    to its end whatever the deadline.
-
-    Raises:
-        DfoTimeoutError: `deadline` passed (`deadline_exceeded`).
-    """
+    """Raise once `deadline` has passed, since a step on a worker thread runs to its end
+    whatever the deadline."""
     if deadline is not None and transport.now() >= deadline:
         raise client_error(
             DEADLINE_EXCEEDED, f"{passed(deadline).capitalize()} while {what}"
@@ -270,13 +230,9 @@ async def _offload_within[**P, R](
 ) -> R:
     """`function(*args, **kwargs)` on a worker thread, waited for until `deadline`.
 
-    The async client stops waiting at the deadline and leaves the thread to
-    finish in the background. The sync client runs the call on the calling
-    thread, which nothing can interrupt, so it checks the deadline once the call
-    ends.
-
-    Raises:
-        DfoTimeoutError: `deadline` passed (`deadline_exceeded`).
+    The async client stops waiting at the deadline and leaves the thread to finish in
+    the background. The sync client runs the call on the calling thread, which nothing
+    can interrupt, so it checks the deadline once the call ends.
     """
     left = None if deadline is None else max(deadline - transport.now(), 0)
     try:

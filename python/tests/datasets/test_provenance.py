@@ -1,6 +1,3 @@
-"""`data.provenance` and `Provenance.from_json`, against the contract's
-provenance schema and examples."""
-
 import json
 from collections.abc import Callable
 from dataclasses import replace
@@ -26,7 +23,6 @@ _SCHEMA = json.loads((CONTRACT / "provenance.schema.json").read_text())
 
 
 def _validator() -> jsonschema.Draft202012Validator:
-    """The provenance schema, with the schemas it refers to by `$id`."""
     schemas = [
         json.loads((CONTRACT / name).read_text())
         for name in (
@@ -42,8 +38,6 @@ def _validator() -> jsonschema.Draft202012Validator:
 
 
 def _named(value: object, schema: dict[str, Any] = _SCHEMA) -> object:
-    """`value` with only the keys the schema names, in every object it holds
-    but the ref, which follows its own schema, as a reader writes it back."""
     if (ref := schema.get("$ref", "")).startswith("#/$defs/"):
         schema = _SCHEMA["$defs"][ref.removeprefix("#/$defs/")]
     if isinstance(value, dict) and "properties" in schema:
@@ -106,8 +100,6 @@ def test_a_value_neither_json_text_nor_an_object_is_refused(value: object) -> No
 
 
 def _place_choice() -> Dataset:
-    """A saved dataset with the gap of a part that awaits a choice of place, whose
-    options name the ambiguous wording they settle by `entity_choice`."""
     data = saved_v1("place")
     (gap,) = data.missing
     assert any(

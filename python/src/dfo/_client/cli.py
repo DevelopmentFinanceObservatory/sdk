@@ -1,10 +1,4 @@
-"""The `dfo` command: `dfo auth login`, `dfo auth status`, `dfo cache status` and
-`dfo cache clear`.
-
-`login()` is the notebook form of `dfo auth login`. `dfo auth status` names the
-key a client built with no options sends, and the base URL it sends it to when
-`DFO_BASE_URL` sets one.
-"""
+"""The `dfo` command. `login()` is the notebook form of `dfo auth login`."""
 
 import argparse
 import getpass
@@ -25,15 +19,6 @@ _PROMPT = "Paste your DFO API key: "
 
 
 def _save(key: str) -> None:
-    """Store `key` under the chosen profile and say where it went.
-
-    Raises:
-        AuthenticationError: The key is empty (`key_empty`) or cannot be stored
-            (`key_invalid`), or the existing credentials file is invalid
-            (`credentials_file_invalid`).
-        InvalidRequestError: `DFO_PROFILE` names a profile the file cannot hold
-            (`invalid_argument`).
-    """
     key = key.strip()
     if not key:
         raise client_error(KEY_EMPTY, "No key given", builtin=ValueError)
@@ -77,13 +62,6 @@ def _auth_login(args: argparse.Namespace) -> None:
 
 
 def _auth_status(_: argparse.Namespace) -> None:
-    """Print the key a default client sends and the base URL its requests go
-    to, naming `DFO_BASE_URL` when it sets one.
-
-    Raises:
-        InvalidRequestError: `DFO_BASE_URL` is not a valid base URL
-            (`base_url_invalid`).
-    """
     with Transport(api_key=False) as transport:
         base_url = transport.base_url
         source = transport.base_url_source
@@ -106,7 +84,6 @@ def _auth_status(_: argparse.Namespace) -> None:
 
 
 def _cache_status(_: argparse.Namespace) -> None:
-    """Print where the copies of versions are, and how much they take."""
     directory = cache_directory()
     if directory is None:
         raise client_error(
@@ -163,7 +140,6 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """Run the `dfo` command; return its exit status."""
     args = _parser().parse_args(argv)
     try:
         args.run(args)

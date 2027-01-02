@@ -1,52 +1,41 @@
 /**
  * The order a dataset presents its columns and rows in, by the contract's reading-order rule
- * (`contract/rules/reading-order.json`). The columns come in four groups: each reading slot
- * filled by the first of its names the table holds, in slot order; the other columns whose
- * values differ between rows; the other columns that hold one value in every row, null
- * included; and `stat_var`. The second and third groups keep the order the server wrote them.
- * The rows of each member are sorted by the filled slots other than the value and the time
- * period, then by the varying columns in presented order, `stat_var` after them when it varies,
- * then by the time period. A column of lists or structs is no sort key. The order moves columns
- * and rows and changes no value.
+ * (`contract/rules/reading-order.json`).
+ *
+ * The columns come in four groups: each reading slot filled by the first of its names the table
+ * has, in slot order; the other columns whose values differ between rows; the other columns with
+ * one value in every row, null included; and `stat_var`. The second and third groups keep the
+ * server's order. Each member's rows are sorted by the filled slots other than the value and the
+ * time period, then by the varying columns in presented order, `stat_var` after them when it
+ * varies, then by the time period. A column of lists or structs is no sort key.
  */
 
 import { READING_COLUMNS } from "../generated/reading-order.ts";
 
-/** The column every table puts last: the long dcid of the statistical variable. */
 const STAT_VAR = "stat_var";
 const TIME_PERIOD = "time_period";
-/** The measure, which fills a slot and is no sort key. */
 const VALUE = "value";
 
-/** A stacked column's stored values, one per row, and whether its type is a list or a struct,
- *  whose cells the rule gives no order. */
 export type ColumnValues = {
   readonly name: string;
   readonly values: readonly unknown[];
   readonly nested: boolean;
 };
 
-/** The stacked rows in their own order, held as their count, so a table read in file order
- *  needs no index of one entry per row. */
+/** Kept as a count, so a table read in file order needs no index of one entry per row. */
 export type RowRange = { readonly kind: "range"; readonly length: number };
 
-/** The presented column names, and the stacked row each presented row reads: an index for an
- *  order that moves rows, or a range for one that keeps them where they are. */
 export type ReadingOrder = {
   readonly columns: readonly string[];
   readonly rows: Uint32Array | RowRange;
 };
 
-/** The order that keeps `length` stacked rows where they are. */
 export const rowRange = (length: number): RowRange => Object.freeze({ kind: "range", length });
 
-/**
- * The reading order of a stacked table: `columns` in the order the server wrote them, the
- * members' rows one after another, and `memberRows` the number of rows of each member. Which
- * columns vary is judged over the whole stacked table, where a member's rows hold null in a
- * column that member lacks; a table of no row or one row has no varying column. Rows sort
- * within their member, so the members keep their order.
- */
+/** The reading order of a stacked table: `columns` in the order the server wrote them, and
+ *  `memberRows` the number of rows of each member. Which columns vary is judged over the whole
+ *  stacked table, where a member's rows are null in a column that member lacks. Rows sort within
+ *  their member, so the members keep their order. */
 export function readingOrder(
   columns: readonly ColumnValues[],
   memberRows: readonly number[],
@@ -96,14 +85,13 @@ export function readingOrder(
 
 const isMissing = (value: unknown): boolean => value === null || value === undefined;
 
-/** Whether a stored value is a struct cell, which Parquet decodes as a plain object. */
 const isStruct = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" &&
   value !== null &&
   [Object.prototype, null].includes(Object.getPrototypeOf(value) as object | null);
 
-/** Whether two stored values are the same value: null is a value like any other, NaN is NaN, a
- *  list is the same when its items are in order, and a struct when its fields are in any order. */
+/** Null is a value like any other and NaN equals NaN. The order of a list's items counts, and
+ *  the order of a struct's fields does not. */
 function same(left: unknown, right: unknown): boolean {
   if (left === right) return true;
   if (isMissing(left) || isMissing(right)) return false;
@@ -129,7 +117,6 @@ function same(left: unknown, right: unknown): boolean {
   return Number.isNaN(left) && Number.isNaN(right);
 }
 
-/** Whether a column holds more than one value. */
 function varies(values: readonly unknown[]): boolean {
   const first = values[0];
   return values.some((value) => !same(value, first));
@@ -142,8 +129,8 @@ const encoder = new TextEncoder();
 const codePointRank = (unit: number): number =>
   unit < 0xd800 ? unit : unit < 0xe000 ? unit + 0x2000 : unit - 0x800;
 
-/** Two strings in Unicode code point order. JavaScript's `<` compares UTF-16 code units, which
- *  put U+E000 to U+FFFF after the code points past U+FFFF. */
+/** Unicode code point order. JavaScript's `<` compares UTF-16 code units, which put U+E000 to
+ *  U+FFFF after the code points past U+FFFF. */
 function compareStrings(left: string, right: string): number {
   const length = Math.min(left.length, right.length);
   for (let index = 0; index < length; index += 1) {
@@ -162,11 +149,9 @@ function compareBytes(left: Uint8Array, right: Uint8Array): number {
   return left.length - right.length;
 }
 
-/**
- * Two stored values in ascending order, nulls last: numbers, `bigint`s and booleans by value,
- * NaN after every number, strings by code point, bytes bytewise. A binary column stacked from a string member holds
- * both, compared as UTF-8, whose bytewise order is code point order.
- */
+/** Ascending order, nulls last and NaN after every number. A binary column stacked from a string
+ *  member has both strings and bytes, compared as UTF-8, whose bytewise order is code point
+ *  order. */
 export function compareValues(left: unknown, right: unknown): number {
   if (isMissing(left) || isMissing(right)) {
     return isMissing(left) === isMissing(right) ? 0 : isMissing(left) ? 1 : -1;

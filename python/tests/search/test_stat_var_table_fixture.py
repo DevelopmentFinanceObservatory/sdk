@@ -1,5 +1,5 @@
-"""Read the StatVar table the API's own writer encoded, which the TypeScript tests
-read too, so both clients decode the server's bytes alike."""
+"""Read the StatVar table the API's writer encoded, which the TypeScript tests read too,
+so both clients decode the server's bytes alike."""
 
 import hashlib
 from pathlib import Path
