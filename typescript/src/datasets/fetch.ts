@@ -1,18 +1,9 @@
-/**
- * What `client.fetch` takes for each target, and the pieces of a fetch that its paths share: the
- * readings of a narrowing, the digest of a downloaded file, and the warnings of a version.
- *
- * A dataset is fetched by its id (`v2.ts`). A `window`, `entities` or `facets` option first edits
- * the dataset (`edits.ts`), which stores the narrowed definition under its own `spec_id`.
- */
-
 import type { Conversion } from "./convert.ts";
 import { capped, clientError, InvalidRequestError } from "../core/errors.ts";
 import type { ClientErrorCode } from "../core/errors.ts";
 import { manifestWarningsOf } from "../core/parse.ts";
 import { Match, Node, NodeMember } from "../core/lookup-results.ts";
-import { isVersionMember } from "../core/ref.ts";
-import type { DatasetRef, Spec, VersionRefMember } from "../core/ref.ts";
+import type { Spec } from "../core/ref.ts";
 import type { Transport } from "../http/transport.ts";
 import { DataWarning } from "../core/warnings.ts";
 import { isRecord, present } from "../core/json.ts";
@@ -42,6 +33,15 @@ export type Narrowing = {
   facets?: Readonly<Record<string, string | null>> | null | undefined;
 };
 
+/** How far a build has got, as a fetch passes it to `onProgress`. */
+export type BuildProgress = {
+  /** The id of the dataset DFO is building. */
+  readonly dataset: string;
+  readonly rowsWritten: number;
+  /** The rows DFO expects, which the build can pass, or null when it cannot tell. */
+  readonly rowsEstimated: number | null;
+};
+
 export type CallOptions = {
   /** Aborts the fetch, rejecting with `signal.reason`. A build the server has started keeps
    *  running, and the same fetch joins it. */
@@ -55,6 +55,9 @@ export type CallOptions = {
   /** Raises the first dataset warning, a `DataWarning`, instead of passing it to the warning
    *  handler. */
   strict?: boolean;
+  /** Called with the progress of a build every few seconds while the fetch waits on it. The fetch
+   *  awaits a promise it returns. */
+  onProgress?: ((progress: BuildProgress) => unknown) | undefined;
   /** The frame layout, the one a fetch returns. */
   layout?: "frame";
   /** Keep the rows of parties the code index declares totals, such as the DAC total beside its
@@ -66,7 +69,13 @@ export type CallOptions = {
 
 /** The options a dataset takes, given as a spec or its id. A narrowing, a conversion or
  *  `partyTotals` first edits the dataset, as `client.edit` does. */
-export type SpecFetchOptions = CallOptions & Narrowing & Conversion;
+export type SpecFetchOptions = CallOptions &
+  Narrowing &
+  Conversion & {
+    /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
+     *  says whether a check for some is due. It builds only where DFO stores no version. */
+    latest?: "stored" | false | null;
+  };
 
 /** The options a dataset id takes, which are a spec's. */
 export type DatasetIdFetchOptions = SpecFetchOptions;
@@ -74,12 +83,20 @@ export type DatasetIdFetchOptions = SpecFetchOptions;
 /** The options a ref takes. */
 export type RefFetchOptions = Omit<CallOptions, "partyTotals"> & {
   /** `true` fetches the latest version of each member's dataset, in place of the exact versions
-   *  the ref names. */
-  latest?: boolean;
+   *  the ref names, and `"stored"` the version DFO stores as the latest, without waiting for
+   *  newer data. */
+  latest?: boolean | "stored" | null;
 };
 
 /** The options a recipe takes. */
-export type RecipeFetchOptions = Pick<CallOptions, "signal" | "timeout" | "strict">;
+export type RecipeFetchOptions = Pick<
+  CallOptions,
+  "signal" | "timeout" | "strict" | "onProgress"
+> & {
+  /** Reads the version DFO stores as the latest without waiting for newer data, and `data.stale`
+   *  says whether a check for some is due. It builds only where DFO stores no version. */
+  latest?: "stored" | false | null;
+};
 
 /** The options a share, or its URL, takes. */
 export type ShareFetchOptions = Omit<CallOptions, "partyTotals"> & {
@@ -94,15 +111,15 @@ export type ShareFetchOptions = Omit<CallOptions, "partyTotals"> & {
 
 /** Every option `client.fetch` takes for some target. Each target takes the subset its own
  *  options type names, and refuses the rest at run time. */
-export type FetchOptions = SpecFetchOptions &
+export type FetchOptions = Omit<SpecFetchOptions, "latest"> &
   Pick<RefFetchOptions, "latest"> &
   Pick<ShareFetchOptions, "asOf" | "slot">;
 
-/** The keys `client.fetch` takes. */
 export const FETCH_OPTIONS = declareOptions<FetchOptions>("client.fetch", {
   signal: true,
   timeout: true,
   strict: true,
+  onProgress: true,
   layout: true,
   partyTotals: true,
   window: true,
@@ -118,21 +135,16 @@ export const FETCH_OPTIONS = declareOptions<FetchOptions>("client.fetch", {
 
 export const DIGEST_MISMATCH = "digest_mismatch" satisfies ClientErrorCode;
 
-/** The longest a download goes with no byte before it fails as a retryable `network_error`. */
 export const DOWNLOAD_STALL_MS = 30_000;
 
 export const invalid = (detail: string): InvalidRequestError =>
   clientError("invalid_argument", { detail });
 
-/** The years a window may name. The server takes any safe integer, and a year outside these
- *  names an identity Search cannot resolve back. */
+/** The server takes any safe integer, and a year outside these names an identity Search cannot
+ *  resolve back. */
 const FIRST_YEAR = 1000;
 const LAST_YEAR = 2200;
 
-/**
- * @throws {InvalidRequestError} The window is not "all", "latest" or two integers from
- *   `FIRST_YEAR` to `LAST_YEAR`, the first no later than the second (`invalid_argument`).
- */
 export function windowScope(window: unknown): Record<string, unknown> {
   if (window === "all" || window === "latest") return { kind: window };
   if (Array.isArray(window) && window.length === 2) {
@@ -157,19 +169,12 @@ export function windowScope(window: unknown): Record<string, unknown> {
   );
 }
 
-/** The year a window names on its own: an integer, a string of digits, or a list of one. */
 function oneYear(window: unknown): number | undefined {
   const [only] = Array.isArray(window) && window.length === 1 ? (window as unknown[]) : [window];
   if (Number.isSafeInteger(only)) return only as number;
   return typeof only === "string" && /^\d{1,4}$/.test(only) ? Number(only) : undefined;
 }
 
-/**
- * The spec a fetch reads, once it is an object with a `spec_id` and a `definition`
- * object, as an answer's specs and a ref's members hold it.
- *
- * @throws {InvalidRequestError} It is not, such as a spec id on its own (`invalid_argument`).
- */
 export function checkedSpec(spec: unknown): Spec {
   if (isRecord(spec) && isText(spec["spec_id"]) && isRecord(spec["definition"])) {
     return spec as Spec;
@@ -181,7 +186,6 @@ export function checkedSpec(spec: unknown): Spec {
   );
 }
 
-/** What a fetch target is, for a refusal: `undefined`, a string, or an object. */
 function described(value: unknown): string {
   if (value === undefined || value === null) return String(value);
   if (typeof value === "string") return `the string ${JSON.stringify(capped(value))}`;
@@ -192,9 +196,9 @@ function described(value: unknown): string {
 
 const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
 
-/** A role's dcids, each without surrounding white space, which no dcid holds; undefined unless
- *  the value is a non-empty list of strings that are not empty once trimmed, or of what
- *  `client.lookup` returned. `argument` names the list in a refusal. */
+/** A role's dcids, trimmed, since no dcid has surrounding white space; undefined unless the
+ *  value is a non-empty list of non-empty strings or of what `client.lookup` returned.
+ *  `argument` names the list in a refusal. */
 export function dcidsOf(value: unknown, argument: string): readonly string[] | undefined {
   if (!Array.isArray(value) || value.length === 0) return undefined;
   const dcids = value.map((item: unknown) => {
@@ -204,12 +208,8 @@ export function dcidsOf(value: unknown, argument: string): readonly string[] | u
   return dcids.every(isText) ? dcids : undefined;
 }
 
-/**
- * The id a value from `client.lookup` names; any other value as it is, for its reader to check.
- *
- * @throws {InvalidRequestError} A `Match` whose status is not `found` (`invalid_argument`). The
- *   message names `argument`, the name, and the ids an ambiguous one can mean.
- */
+/** The id a value from `client.lookup` names; any other value as it is, for its reader to check.
+ *  A `Match` whose status is not `found` is refused. */
 export function dcidOf(value: unknown, argument: string): unknown {
   if (value instanceof Node || value instanceof NodeMember) return value.id;
   if (!(value instanceof Match)) return value;
@@ -224,28 +224,6 @@ export function dcidOf(value: unknown, argument: string): unknown {
   );
 }
 
-/**
- * The version members of `ref`.
- *
- * @throws {InvalidRequestError} A member was fetched from `/api/v1` (`invalid_argument`).
- */
-export function versionsOf(ref: DatasetRef): VersionRefMember[] {
-  return ref.members.map((member) => {
-    if (isVersionMember(member)) return member;
-    const id = member.spec.spec_id;
-    throw invalid(
-      `The ref names ${id} at ${member.contentVersion}, fetched from /api/v1, an API DFO no ` +
-        "longer serves. The file data.save wrote still opens with load. For the newest version, " +
-        `fetch the member's id: client.fetch(${JSON.stringify(id)}).`,
-    );
-  });
-}
-
-/** The facets' `scope`, each axis bound to its reference.
- *
- * @throws {InvalidRequestError} An axis is bound to neither a reference nor null
- *   (`invalid_argument`).
- */
 export function facetScope(
   facets: Readonly<Record<string, unknown>>,
 ): Record<string, { ref: string | null }> {
@@ -259,8 +237,6 @@ export function facetScope(
   );
 }
 
-/** Whether an `entities` or `facets` argument narrows: any value but undefined and `{}`, which
- *  names no role or axis and posts nothing. */
 const namesAny = (map: unknown): boolean =>
   map !== undefined && !(isRecord(map) && Object.keys(map).length === 0);
 
@@ -272,7 +248,7 @@ export function mapOf(name: string, map: unknown): Readonly<Record<string, unkno
 export const narrows = ({ window, entities, facets }: Narrowing): boolean =>
   window !== undefined || namesAny(entities) || namesAny(facets);
 
-/** A call's narrowing, null read as unset, as None is in the Python client. */
+/** Null reads as unset, as None does in the Python client. */
 export const narrowingOf = ({ window, entities, facets }: Narrowing): Narrowing =>
   present({
     window: window ?? undefined,
@@ -280,18 +256,15 @@ export const narrowingOf = ({ window, entities, facets }: Narrowing): Narrowing 
     facets: facets ?? undefined,
   });
 
-/** Whether a call names a layout other than the one a fetch returns. */
 export const otherLayout = (layout: unknown): boolean => layout !== undefined && layout !== "frame";
 
-/** The SHA-256 digest of bytes, as the server names stored objects. */
 export async function digestOf(data: Uint8Array<ArrayBuffer>): Promise<string> {
   const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return `sha256:${Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** Passes a manifest's warnings above `info` to the handler as `DataWarning`s, or raises the
- *  first under strict. Each carries `traceId`, the trace id of the response that carried the
- *  manifest. */
+ *  first under strict. `traceId` is that of the response that carried the manifest. */
 export function noteWarnings(
   transport: Transport,
   {

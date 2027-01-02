@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """Sync client data and the `/v2` contract from the apis commit in contract/SOURCE.
 
-Use --from PATH_TO_APIS to record a clean local revision. The data comes from the
-revision's package `packages/client-contract`. The copy also holds the strict `/v2`
-contract document, which the generators read and the test suites validate served
-replies against.
+Use --from PATH_TO_APIS to record a clean local revision.
 """
 
 import argparse
@@ -23,7 +20,6 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / "contract"
 MARKER = ".synced"
-# Both clients use these named inputs.
 REQUIRED = (
     "README.md",
     "actions.json",
@@ -42,6 +38,7 @@ REQUIRED = (
     "refs/ref-without-party-totals.json",
     "route-tombstones.json",
     "rules/base-url.json",
+    "rules/cache-dir.json",
     "rules/client-identity.json",
     "rules/credentials-file.json",
     "rules/credentials-path.json",
@@ -63,7 +60,6 @@ ARCHIVE = "https://github.com/DevelopmentFinanceObservatory/apis/archive/{rev}.t
 
 # The apis directory of the contract's data files, which keep their names in the copy.
 DATA = PurePosixPath("packages/client-contract/src/dfo_client_contract")
-# The apis files outside `DATA`, by their name in the copy.
 DOCUMENTS = {
     "README.md": PurePosixPath("packages/client-contract/README.md"),
     "v2/openapi.strict.json": PurePosixPath("contract/v2/openapi.strict.json"),
@@ -78,11 +74,10 @@ SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 class FetchError(Exception):
-    """`contract/` could not be brought to the commit SOURCE names."""
+    pass
 
 
 def git(checkout: Path, *args: str) -> str:
-    """Run git in `checkout` and return its stripped stdout."""
     result = subprocess.run(
         ["git", "-C", str(checkout), *args],
         capture_output=True,
@@ -93,7 +88,6 @@ def git(checkout: Path, *args: str) -> str:
 
 
 def is_contract_file(path: PurePosixPath) -> bool:
-    """Whether a package file is contract data and belongs in the copy."""
     return (
         path.name not in IGNORED_NAMES
         and path.suffix not in CODE_SUFFIXES
@@ -103,18 +97,15 @@ def is_contract_file(path: PurePosixPath) -> bool:
 
 
 def tracked_files(apis: Path, rev: str) -> set[PurePosixPath]:
-    """The files `rev` holds in `DATA`, and those of `DOCUMENTS` it holds."""
     listing = git(apis, "ls-tree", "-r", "--name-only", rev, "--", *SOURCES)
     return {PurePosixPath(line) for line in listing.splitlines()}
 
 
 def apis_path(name: str) -> PurePosixPath:
-    """The path in apis of the file the copy holds as `name`."""
     return DOCUMENTS.get(name) or DATA / name
 
 
 def destination(path: PurePosixPath) -> PurePosixPath | None:
-    """Where an apis file lands in the copy, or None when it stays out."""
     for name, source in DOCUMENTS.items():
         if path == source:
             return PurePosixPath(name)
@@ -125,17 +116,11 @@ def destination(path: PurePosixPath) -> PurePosixPath | None:
 
 
 def recorded(name: str) -> str | None:
-    """The commit a file in `contract/` records, or None when it is missing."""
     path = CONTRACT / name
     return path.read_text().strip() if path.is_file() else None
 
 
 def source_rev() -> str:
-    """The apis commit `contract/SOURCE` names.
-
-    Raises:
-        FetchError: SOURCE is missing, or does not hold a full commit SHA.
-    """
     if not (rev := recorded("SOURCE")):
         raise FetchError(f"{CONTRACT / 'SOURCE'} is missing or empty")
     if not SHA_RE.fullmatch(rev):
@@ -144,18 +129,14 @@ def source_rev() -> str:
 
 
 def is_current(rev: str) -> bool:
-    """Whether `contract/` holds the copy of the commit `rev`."""
     return recorded(MARKER) == rev and all(
         (CONTRACT / name).is_file() for name in REQUIRED
     )
 
 
 def install(rev: str, fill: Callable[[Path], int]) -> int:
-    """Build a copy with `fill`, record `rev` in it, and swap it in for `contract/`.
-
-    Returns:
-        The number of files `fill` wrote.
-    """
+    """Build a copy with `fill`, which returns its file count, and swap it in for
+    `contract/`."""
     with tempfile.TemporaryDirectory(dir=CONTRACT.parent, prefix=".contract-") as tmp:
         staged = Path(tmp) / "contract"
         staged.mkdir()
@@ -179,8 +160,6 @@ def install(rev: str, fill: Callable[[Path], int]) -> int:
 
 
 def extract(archive: tarfile.TarFile, target: Path) -> int:
-    """Extract the contract files of an apis archive into `target`."""
-    # The archive holds one top-level directory, `apis-<rev>/`.
     count = 0
     for member in archive.getmembers():
         landing = destination(PurePosixPath(member.name.partition("/")[2]))
@@ -193,14 +172,6 @@ def extract(archive: tarfile.TarFile, target: Path) -> int:
 
 
 def fetch(rev: str) -> int:
-    """Replace `contract/` with the contract files of apis at `rev`.
-
-    Returns:
-        The number of files fetched, the README included.
-
-    Raises:
-        FetchError: the download or the extraction failed, or found no files.
-    """
     url = ARCHIVE.format(rev=rev)
 
     def fill(target: Path) -> int:
@@ -223,14 +194,9 @@ def fetch(rev: str) -> int:
 
 
 def ensure_current() -> int | None:
-    """Fetch `contract/` unless it already holds the commit SOURCE names.
+    """Fetch `contract/` unless it already has the commit SOURCE names.
 
-    Returns:
-        The number of files fetched, or None when the copy is current.
-
-    Raises:
-        FetchError: SOURCE or the fetch failed; the message names the command to
-            rerun.
+    Returns the number of files fetched, or None when the copy is current.
     """
     try:
         rev = source_rev()
@@ -245,7 +211,6 @@ def ensure_current() -> int | None:
 
 
 def require_current() -> None:
-    """Make `contract/` current for a script, exiting with the error when it fails."""
     try:
         ensure_current()
     except FetchError as error:
@@ -253,12 +218,6 @@ def require_current() -> None:
 
 
 def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
-    """Replace `contract/` with the contract files of an apis checkout.
-
-    Returns:
-        The number of files copied, the README included.
-    """
-
     def fill(target: Path) -> int:
         if not dirty:
             tracked = tracked_files(apis, rev)
@@ -291,7 +250,6 @@ def copy_checkout(apis: Path, rev: str, *, dirty: bool = False) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Fetch or copy `contract/` and return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
         "--from",

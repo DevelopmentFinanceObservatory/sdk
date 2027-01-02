@@ -36,7 +36,6 @@ describe("an options key a call does not take", async () => {
   const client = clientOver(transport);
   const definite = await answerOf("search-1.json");
   const choosing = await answerOf("search-2.json");
-  // Each row calls with one key the call does not take, and the key the refusal suggests.
   const rows: [string, () => unknown, string][] = [
     ["client.fetch", () => client.fetch(spec, { windw: [2020, 2021] } as FetchOptions), "window"],
     [
@@ -74,7 +73,6 @@ describe("an options key a call does not take", async () => {
   ];
   for (const [call, run, suggested] of rows) {
     test(`is refused by ${call}, naming ${suggested}, with no request`, async () => {
-      // `new Client` throws; the other calls reject.
       await assert.rejects(Promise.resolve().then(run), {
         name: "InvalidRequestError",
         code: "invalid_argument",

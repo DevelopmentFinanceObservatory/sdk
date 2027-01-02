@@ -1,5 +1,3 @@
-"""Tests for the nearest name a refusal suggests."""
-
 import pytest
 
 from dfo._core.nearest import nearest

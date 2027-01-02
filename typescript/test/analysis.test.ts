@@ -1,5 +1,4 @@
-/** The recipes of `analysis`: the body each sends, which `tests/rules/derive.json` fixes for both
- *  clients, the refusals before any request, and `client.fetch(recipe)`. */
+/** `tests/rules/derive.json` fixes the body each recipe sends for both clients. */
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -12,7 +11,7 @@ import { clientOver } from "../src/client.ts";
 import { envFrom } from "../src/config/env.ts";
 import { DfoError, InvalidRequestError } from "../src/core/errors.ts";
 import { Match, Node, NodeMember } from "../src/core/lookup-results.ts";
-import { DatasetRef } from "../src/core/ref.ts";
+import { DatasetRef, memberVersion } from "../src/core/ref.ts";
 import { DataWarning } from "../src/core/warnings.ts";
 import type { DfoWarning } from "../src/core/warnings.ts";
 import type { FetchOptions } from "../src/datasets/fetch.ts";
@@ -35,7 +34,6 @@ const fixed = new DatasetRef([{ dataset: A, version: CV }]);
 const aid = analysis.aggregate(A, { by: ["recipient", "period"] });
 const byProvider = analysis.aggregate(A, { by: ["provider", "period"] });
 
-/** The recipe of each case in the shared file, by its name. */
 const RECIPES: Readonly<Record<string, Recipe>> = {
   "filter keep": analysis.filter(A, { keep: { recipient: ["country/KEN"] } }),
   "filter keep of two ids": analysis.filter(A, {
@@ -120,7 +118,6 @@ const RECIPES: Readonly<Record<string, Recipe>> = {
   }),
   "one recipe read twice": byProvider
     .rank({ limit: 5 })
-    // An equal recipe, built apart, is the same step.
     .shareOf({ total: analysis.aggregate(A, { by: ["origin", "period"] }), by: "provider" }),
   "a recipe as a share of its own total": byProvider.shareOf({ by: "provider" }),
   "three inputs": analysis.sumOf(A, B).quotientOf(C),
@@ -228,8 +225,6 @@ const FILE = new Uint8Array(
   }),
 );
 
-/** The facts of `CV` of the stored calculation `C`, with a warning at `severity` that a step left
- *  members out. */
 const facts = (severity = "info") => ({
   id: CV,
   dataset: { id: C, href: `/v2/datasets/${C}` },
@@ -301,7 +296,6 @@ const calls = (seen: readonly Seen[]): string[] =>
 const version = new DatasetRef([{ dataset: A, version: CV }]).members[0]!;
 const twoMembers = new DatasetRef([version, { dataset: B, version: CV }]);
 const v1 = await oldDataset("partial-answer");
-const v1Rank = await oldDataset("rank");
 const share = new Share({
   id: "k3Qx8vTa",
   url: "https://developmentfinance.org/s/k3Qx8vTa",
@@ -315,7 +309,6 @@ describe("refusals before any request", () => {
   const { client, seen } = clientOf();
   const step = RECIPES["rank defaults"]!;
   const as = (value: unknown) => value as never;
-  // Each call, and what the message names.
   const rows: [string, () => unknown, RegExp][] = [
     ["filter with no entry", () => analysis.filter(A, {}), /keep, where or level/],
     ["filter with empty entries", () => step.filter({ keep: {}, where: [] }), /keep, where/],
@@ -335,9 +328,6 @@ describe("refusals before any request", () => {
     ["an option in the Python spelling", () => step.rank(as({ partition_by: "x" })), /partitionBy/],
     ["a ref of two members", () => analysis.rank(twoMembers), /names 2/],
     ["a ref of none", () => analysis.rank(new DatasetRef([])), /names none/],
-    ["a ref of a v1 member", () => analysis.rank(v1.ref), /\/api\/v1/],
-    ["a Dataset of a v1 member", () => analysis.rank(v1), /\/api\/v1/],
-    ["a v1 frame of an analysis", () => analysis.rank(v1Rank), /\/api\/v1/],
     ["a share", () => analysis.rank(share as unknown as RecipeInput), /a share/],
     ["a share's URL as the other", () => step.sumOf(as(share.url)), /a share/],
     ["a name", () => analysis.rank(as("ODA to Kenya")), /ODA to Kenya/],
@@ -423,9 +413,33 @@ describe("client.fetch(recipe)", () => {
       const start = seen.length;
       await client.fetch(data.ref);
       assert.equal(calls(seen)[start], `GET /v2/datasets/${C}/versions/${CV}`);
-      assert.deepEqual(analysis.rank(data).derive().inputs, { in0: C });
+      assert.deepEqual(analysis.rank(data).derive().inputs, {
+        in0: { dataset: C, version: CV },
+      });
     });
   }
+
+  test("a version an earlier client saved is read at the one kept for it", async () => {
+    const [dataset, version] = memberVersion(v1.ref.members[0]!);
+    const kept = { dataset: B, version: `cv_${"7".repeat(32)}` };
+    const location = `/v2/datasets/${kept.dataset}/versions/${kept.version}`;
+    const { client, seen } = clientOf(
+      () => new Response(null, { status: 308, headers: { location } }),
+      json({ ...facts(), id: kept.version, dataset: { id: B, href: `/v2/datasets/${B}` } }),
+      json(stored, 201),
+      json(facts()),
+      redirect,
+      file,
+    );
+    await client.fetch(analysis.rank(v1).shareOf({ total: v1.ref }));
+    assert.deepEqual(calls(seen).slice(0, 3), [
+      `GET /v2/datasets/${dataset}/versions/${version}`,
+      `GET ${location}`,
+      "POST /v2/datasets",
+    ]);
+    const { derive } = JSON.parse(seen[2]!.body!) as { derive: { inputs: unknown } };
+    assert.deepEqual(derive.inputs, { in0: kept });
+  });
 
   test("strict raises what a step left out", async () => {
     const { client } = clientOf(json(stored, 201), json(facts("warn")));
@@ -451,7 +465,6 @@ describe("client.fetch(recipe)", () => {
     });
   });
 
-  // Where the server points, whether it refuses to store or to build, and what the message names.
   for (const [pointer, stores, named] of [
     ["/derive/steps/1/period", true, /step1 is rank\(\{ period: 2023, limit: 5 \}\)\./],
     ["/derive/steps/0", false, /step0 is growth\(\)\./],

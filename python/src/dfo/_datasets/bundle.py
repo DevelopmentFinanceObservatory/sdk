@@ -1,18 +1,13 @@
 """Open a saved dataset or a bundle downloaded from the website.
 
-`load` reads a Parquet file `Dataset.save` wrote, or a website bundle as a
-ZIP, an extracted folder, or a file inside one. A bundle's `datapackage.json`
-types the data's CSV or XLSX columns and gives each file's SHA-256 hash, which is
-checked before the data is read. `BundleLimits` bounds its descriptor, entry count,
-resource count, archive, resource and aggregate bytes. Every file it lists must
-lie inside the bundle under a plain relative path: `/`-separated names, none of
-them empty, `.` or `..`, with no backslash, drive or NUL. Any other path is refused
-before any file is read, and so is a path in an extracted folder that resolves
-outside it through a symlink. A ZIP and the folder it extracts to therefore read
-the same.
+A bundle's `datapackage.json` types the data's CSV or XLSX columns and gives each file's
+SHA-256 hash, which is checked before the data is read. Every file it lists must lie
+inside the bundle under a plain relative path, also once symlinks are resolved. Any
+other path is refused before any file is read, so a ZIP and the folder it extracts to
+read the same.
 
-Both clients call this module. It is sync and works on local files only. It imports
-pyarrow inside the functions that read a table, so `import dfo` stays light.
+pyarrow is imported inside the functions that read a table, so `import dfo` stays
+light.
 """
 
 from __future__ import annotations
@@ -31,10 +26,11 @@ from typing import IO, TYPE_CHECKING, Any, Literal, override
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error
-from dfo._core.refs import Member
+from dfo._core.refs import OPS_ID, Member
 from dfo._core.types import (
     CONTENT_VERSION,
     DIGEST,
+    SPEC_ID,
     Citation,
     CitationSource,
     FormatError,
@@ -51,6 +47,7 @@ if TYPE_CHECKING:
     import pyarrow as pa
 
 DESCRIPTOR = "datapackage.json"
+_DEFINITION = "definition.json"
 
 type BundleErrorReason = Literal[
     "not_a_bundle",
@@ -109,7 +106,8 @@ class BundleLimits:
 
     @override
     def __repr__(self) -> str:
-        """The limits that differ from the defaults, as `BundleLimits(max_zip_entries=10)`."""
+        """The limits that differ from the defaults, as
+        `BundleLimits(max_zip_entries=10)`."""
         changed = ", ".join(
             f"{limit.name}={getattr(self, limit.name):_}"
             for limit in fields(self)
@@ -130,16 +128,12 @@ class BundleLimits:
 
 @dataclass(slots=True)
 class _ByteBudget:
-    """The actual bytes read while a descriptor and its resources are verified."""
-
     limits: BundleLimits
     total: int = 0
 
 
 DEFAULT_BUNDLE_LIMITS = BundleLimits()
 
-# What reading a damaged ZIP raises: a bad directory or header, a member that
-# does not inflate, or one cut short.
 _DAMAGED_ZIP = (zipfile.BadZipFile, zlib.error, EOFError)
 
 
@@ -214,7 +208,6 @@ def load(
 
 
 def _open_saved(path: Path | bytes) -> Dataset:
-    """A dataset from a Parquet file `Dataset.save` wrote, or its bytes."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.parquet as pq  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -227,8 +220,8 @@ def _open_saved(path: Path | bytes) -> Dataset:
             )
         named, source = "The bytes are", pa.BufferReader(path)
     else:
-        # Opening the file here lets a missing or unreadable path raise its own
-        # OSError.
+        # Opening the file here lets a missing or unreadable path raise an OSError as it
+        # stands.
         named, source = f"{path} is", path.open("rb")
     try:
         with source:
@@ -236,9 +229,9 @@ def _open_saved(path: Path | bytes) -> Dataset:
             metadata = parquet.schema_arrow.metadata or {}
             table = parquet.read() if b"dfo.format_version" in metadata else None
     except (pa.ArrowException, OSError) as error:
-        # pyarrow raises a plain OSError with no errno, outside ArrowException,
-        # for a damaged page. A failed read of the file re-raises the file
-        # object's own OSError, which carries the errno the system gave.
+        # pyarrow raises a plain OSError with no errno, outside ArrowException, for a
+        # damaged page. A failed read of the file raises the file object's OSError,
+        # which has the errno the system gave.
         if isinstance(error, OSError) and error.errno is not None:
             raise
         raise BundleError(
@@ -274,7 +267,6 @@ def _open_zip(path: Path, limits: BundleLimits) -> Dataset:
                 return archive.open(info) if info is not None else None
 
             return _open_descriptor(open_file, str(path), digest=digest, limits=limits)
-    # A damaged XLSX inside the archive raises `FormatError` in `_xlsx_read`.
     except _DAMAGED_ZIP as error:
         raise BundleError(
             "not_a_bundle",
@@ -302,7 +294,6 @@ def _open_folder(folder: Path, limits: BundleLimits) -> Dataset:
 
 
 def _folder_holding(file: Path, limits: BundleLimits) -> Path | None:
-    """The bundle folder whose descriptor lists `file`, searching up two levels."""
     resolved = file.resolve()
     for folder in (resolved.parent, resolved.parent.parent):
         descriptor = folder / DESCRIPTOR
@@ -330,12 +321,12 @@ def _open_descriptor(
     limits: BundleLimits,
     escapes: Callable[[str], bool] | None = None,
 ) -> Dataset:
-    """Read a bundle through `open_file`. `escapes` says whether a listed path
-    resolves outside the bundle, for a folder on disk."""
+    """Read a bundle through `open_file`. `escapes` says whether a listed path resolves
+    outside the bundle, for a folder on disk."""
     budget = _ByteBudget(limits)
     package = _read_descriptor(open_file, where, budget)
     files = _files(_resources(package, where, limits), where, escapes)
-    spec = _bundle_spec(package)
+    version = _bundle_version(package, open_file, budget)
     data = next(
         (
             (index, resource)
@@ -356,18 +347,15 @@ def _open_descriptor(
     content = _checked(open_file, data_resource, where, budget, keep=True)
     assert content is not None
     table = _read_table(content, data_resource, f"/resources/{data_index}", limits)
-    return _bundle_dataset(package, data_resource, table, spec=spec, digest=digest)
+    return _bundle_dataset(
+        package, data_resource, table, version=version, digest=digest
+    )
 
 
 def _files(
     resources: Sequence[Any], where: str, escapes: Callable[[str], bool] | None
 ) -> list[tuple[int, Mapping[str, Any]]]:
-    """The resources that name a file, with their index, each checked before any read.
-
-    Raises:
-        FormatError: A resource's `path` is not a plain relative path, resolves
-            outside the bundle, or comes without a SHA-256 `hash`.
-    """
+    """The resources that name a file, each checked before any read."""
     files: list[tuple[int, Mapping[str, Any]]] = []
     for index, resource in enumerate(resources):
         path = resource.get("path") if isinstance(resource, Mapping) else None
@@ -391,11 +379,8 @@ def _files(
 
 
 def _plain(path: str) -> bool:
-    """Whether `path` is a plain relative path, which a ZIP and a folder read alike.
-
-    Its `/`-separated names are none of them empty, `.` or `..`, and it holds no
-    backslash, Windows drive or NUL.
-    """
+    """Whether `path` has `/`-separated names, none of them empty, `.` or `..`, and no
+    backslash, Windows drive or NUL."""
     if "\\" in path or "\0" in path or PureWindowsPath(path).drive:
         return False
     return all(name not in {"", ".", ".."} for name in path.split("/"))
@@ -404,11 +389,6 @@ def _plain(path: str) -> bool:
 def _resources(
     package: Mapping[str, Any], where: str, limits: BundleLimits
 ) -> list[Any]:
-    """The descriptor's `resources` array, empty when it holds none.
-
-    Raises:
-        BundleError: It lists more resources than `limits` allows (`resource_limit`).
-    """
     resources = package.get("resources")
     listed = resources if isinstance(resources, list) else []
     if len(listed) > limits.max_resources:
@@ -424,7 +404,7 @@ def _limited(where: str, detail: str) -> None:
 
 
 def _digest_path(path: Path, limit: int) -> str:
-    """Hash a ZIP from disk without retaining its compressed bytes."""
+    """Hash a ZIP from disk without keeping its compressed bytes in memory."""
     digest = hashlib.sha256()
     size = 0
     with path.open("rb") as file:
@@ -439,7 +419,6 @@ def _digest_path(path: Path, limit: int) -> str:
 
 
 def _read_descriptor_path(path: Path, limits: BundleLimits) -> Mapping[str, Any]:
-    """Read one candidate folder descriptor under its descriptor limit."""
     with path.open("rb") as file:
         return _decoded(file, str(path), _ByteBudget(limits))
 
@@ -447,7 +426,6 @@ def _read_descriptor_path(path: Path, limits: BundleLimits) -> Mapping[str, Any]
 def _read_descriptor(
     open_file: Callable[[str], IO[bytes] | None], where: str, budget: _ByteBudget
 ) -> Mapping[str, Any]:
-    """Read and decode a bundle descriptor under its byte budget."""
     file = open_file(DESCRIPTOR)
     if file is None:
         raise BundleError("no_descriptor", f"{where} holds no {DESCRIPTOR}")
@@ -456,7 +434,6 @@ def _read_descriptor(
 
 
 def _decoded(file: IO[bytes], name: str, budget: _ByteBudget) -> Mapping[str, Any]:
-    """A descriptor's JSON object, read under the descriptor limit."""
     limit = budget.limits.max_descriptor_bytes
     return decode(b"".join(_chunks(file, name, budget, limit=limit)))
 
@@ -469,8 +446,7 @@ def _checked(
     *,
     keep: bool,
 ) -> bytes | None:
-    """Stream and hash one resource `_files` checked, retaining bytes only when
-    `keep` is true."""
+    """Stream and hash one resource. The bytes are kept only when `keep` is true."""
     path = resource["path"]
     file = open_file(path)
     if file is None:
@@ -495,11 +471,8 @@ def _checked(
 def _chunks(
     file: IO[bytes], path: str, budget: _ByteBudget, *, limit: int
 ) -> Iterator[bytes]:
-    """Read one file in chunks, enforcing actual per-file and total bytes.
-
-    Each read asks for one byte more than the limits leave, so a file over a
-    limit is refused at its first excess byte.
-    """
+    """Read one file in chunks. Each read asks for one byte more than the limits leave,
+    so a file over a limit is refused at its first excess byte."""
     size = 0
     while True:
         resource_left = limit - size
@@ -520,10 +493,7 @@ def _chunks(
 
 
 def _field_types() -> Mapping[str, pa.DataType]:
-    """Table Schema field types and the Arrow types their columns read as.
-
-    A type not listed reads as a string.
-    """
+    """The Arrow types of Table Schema field types. One not listed reads as a string."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     return {
@@ -540,14 +510,7 @@ def _field_types() -> Mapping[str, pa.DataType]:
 def _read_table(
     content: bytes, resource: Mapping[str, Any], pointer: str, limits: BundleLimits
 ) -> pa.Table:
-    """The data resource at `pointer` in the descriptor, typed by its schema.
-
-    Raises:
-        FormatError: A field's type is not a string, the missing values are not
-            strings, or the data does not fit its columns: a column without a
-            name, two columns of one name, an XLSX formula, or a value its
-            column's type cannot hold exactly.
-    """
+    """The data resource at `pointer` in the descriptor, typed by its schema."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.csv as pa_csv  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -589,8 +552,6 @@ def _read_table(
 def _schema(
     resource: Mapping[str, Any], pointer: str
 ) -> tuple[dict[str, pa.DataType], list[str]]:
-    """The Arrow type of each column the resource's schema names, and the cell
-    texts that read as null."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     schema = resource.get("schema")
@@ -700,8 +661,8 @@ def _read_xlsx(
 
 @contextmanager
 def _xlsx_read(path: str, pointer: str) -> Generator[None]:
-    """Raise a damaged XLSX's ZIP errors as `FormatError`, so the damage is
-    reported against the XLSX the bundle lists."""
+    """Raise a damaged XLSX's ZIP errors as `FormatError`, so the damage is reported
+    against the XLSX the bundle lists."""
     try:
         yield
     except _DAMAGED_ZIP as error:
@@ -722,7 +683,6 @@ def _value(cell: Any, path: str, pointer: str) -> Any:
 
 
 def _check_xlsx_archive(content: bytes, path: str, limits: BundleLimits) -> None:
-    """Check public XLSX ZIP metadata before openpyxl opens its workbook."""
     with io.BytesIO(content) as stream, zipfile.ZipFile(stream) as archive:
         entries = archive.infolist()
         if len(entries) > limits.max_xlsx_entries:
@@ -743,7 +703,6 @@ def _check_xlsx_archive(content: bytes, path: str, limits: BundleLimits) -> None
 
 
 def _check_xlsx_dimensions(sheet: Any, path: str, limits: BundleLimits) -> None:
-    """Reject declared worksheet dimensions that exceed XLSX row or cell caps."""
     rows = sheet.max_row
     columns = sheet.max_column
     if (
@@ -765,12 +724,8 @@ def _check_xlsx_dimensions(sheet: Any, path: str, limits: BundleLimits) -> None:
 def _column(
     values: list[Any], kind: pa.DataType, name: str, path: str, pointer: str
 ) -> pa.Array:
-    """XLSX cells as one column of the Arrow type its schema gives.
-
-    Raises:
-        FormatError: A cell does not convert to the type exactly, such as
-            `2015.9` in an integer column.
-    """
+    """XLSX cells as one column of its schema's type. A cell that does not convert
+    exactly is refused, such as `2015.9` in an integer column."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     if pa.types.is_integer(kind):
@@ -790,7 +745,6 @@ def _column(
 
 
 def _cells(values: list[Any], kind: pa.DataType) -> list[Any]:
-    """XLSX cells as the column's Arrow type takes them."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     if pa.types.is_string(kind):
@@ -800,19 +754,30 @@ def _cells(values: list[Any], kind: pa.DataType) -> list[Any]:
     return values
 
 
-def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
-    """The spec and content version a website bundle's `dfo` member names.
+@dataclass(frozen=True, slots=True)
+class _BundleVersion:
+    spec: Spec
+    content_version: str
+    v2: bool
+    cite_as: str | None = None
 
-    Raises:
-        FormatError: `dfo` is not an object, or its `spec` or `content_version`
-            breaks the format.
-    """
+
+def _bundle_version(
+    package: Mapping[str, Any],
+    open_file: Callable[[str], IO[bytes] | None],
+    budget: _ByteBudget,
+) -> _BundleVersion | None:
     if "dfo" not in package:
         return None
     dfo = object_at(package["dfo"], "/dfo")
     if "spec" not in dfo:
         return None
-    spec = load_definition(dfo["spec"], "/dfo/spec")
+    named = object_at(dfo["spec"], "/dfo/spec")
+    v2 = "identity" not in named
+    if v2:
+        spec = _version_spec(named, open_file, budget)
+    else:
+        spec = load_definition(named, "/dfo/spec")
     content_version = dfo.get("content_version")
     if not isinstance(content_version, str) or not matches(
         CONTENT_VERSION, content_version
@@ -820,7 +785,31 @@ def _bundle_spec(package: Mapping[str, Any]) -> tuple[Spec, str] | None:
         raise FormatError(
             "format_invalid", "/dfo/content_version", "not a content version"
         )
-    return spec, content_version
+    links = dfo.get("links")
+    return _BundleVersion(
+        spec,
+        content_version,
+        v2,
+        _text(links.get("version")) if v2 and isinstance(links, Mapping) else None,
+    )
+
+
+def _version_spec(
+    named: Mapping[str, Any],
+    open_file: Callable[[str], IO[bytes] | None],
+    budget: _ByteBudget,
+) -> Spec:
+    spec_id = named.get("spec_id")
+    if not isinstance(spec_id, str) or not (
+        SPEC_ID.fullmatch(spec_id) or OPS_ID.fullmatch(spec_id)
+    ):
+        raise FormatError("format_invalid", "/dfo/spec/spec_id", "not a dataset id")
+    file = open_file(_DEFINITION)
+    if file is None:
+        return Spec(spec_id, {})
+    with file:
+        identity = _decoded(file, _DEFINITION, budget)
+    return Spec(spec_id, {"spec_id": spec_id, "identity": identity})
 
 
 def _bundle_dataset(
@@ -828,23 +817,26 @@ def _bundle_dataset(
     data: Mapping[str, Any],
     table: pa.Table,
     *,
-    spec: tuple[Spec, str] | None,
+    version: _BundleVersion | None,
     digest: str | None,
 ) -> Dataset:
     title = str(package.get("title") or data.get("title") or package.get("name"))
     citation = Citation(text=title, sources=_bundle_sources(package))
     members: tuple[Member, ...] = ()
-    if digest is not None and spec is not None:
-        definition, content_version = spec
+    if version is not None and version.v2:
+        digest = str(data["hash"])
+    if digest is not None and version is not None:
         members = (
             Member(
                 parts=(),
-                spec=definition,
-                content_version=content_version,
+                spec=version.spec,
+                content_version=version.content_version,
                 sentence=title,
                 citation=citation,
                 digest=digest,
                 rendering=Rendering(str(data.get("format", "csv")), True),
+                cite_as=version.cite_as,
+                _v2=version.v2,
             ),
         )
     return Dataset(
@@ -864,7 +856,6 @@ def _bundle_dataset(
 
 
 def _bundle_sources(package: Mapping[str, Any]) -> tuple[CitationSource, ...]:
-    """The descriptor's sources, each with its licence and its graph id when known."""
     sources = [
         source for source in package.get("sources") or [] if isinstance(source, Mapping)
     ]

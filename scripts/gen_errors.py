@@ -4,20 +4,10 @@
     scripts/gen_errors.py           write python/src/dfo/_generated/error_map.py
     scripts/gen_errors.py --check   exit 1 when the file differs
 
-The map holds the caller's next step for each refusal code in
-`contract/actions.json` and the gap kind of each no_data reason. The `Action` and
-`GapKind` literals come from `contract/actions.schema.json`, so an action the
-contract adds fails the type check of `dfo._core.refusals` until it maps to a class.
-
-It also holds each row of `contract/client-codes.json` as its code, the name of its
-error class and whether it is retryable, and each row of
-`contract/warning-codes.json` as its code and the name of its warning class.
-`dfo._core.codes` builds the `ClientCode` and `WarningCode` constants from these
-rows. The one `by_status` row becomes a plain string constant, since its class and
-retryable flag follow the refusal's HTTP status. Each row of
-`contract/proxy-codes.json` becomes its code and the HTTP status the website proxy
-answers it with, and a row that names a class also becomes the name of that class. The module holds literals
-only and imports nothing from `dfo`.
+An action the contract adds fails the type check of `dfo._core.refusals` until it maps
+to a class. The one `by_status` row becomes a plain string constant, since its class and
+retryable flag follow the refusal's HTTP status. The module has literals only and
+imports nothing from `dfo`.
 """
 
 import argparse
@@ -38,10 +28,12 @@ TARGET = ROOT / "python" / "src" / "dfo" / "_generated" / "error_map.py"
 
 BY_STATUS = "by_status"
 
+# The contract's codes for a file link to an unpinned version and for a computed frame
+# that left series out. `/v2` has neither.
+UNUSED_CODES = frozenset({"version_not_pinned", "series_left_out"})
+
 
 def _rows(document: dict, path: Path) -> list[dict]:
-    """The `codes` rows of a contract file, refused unless it is format version 1
-    and holds at least one row."""
     if document.get("format_version") != 1:
         raise SystemExit(f"{relative(path)}: format_version is not 1")
     if not document["codes"]:
@@ -54,14 +46,12 @@ def _literal(values: list[str]) -> str:
 
 
 def _retryable_fits(row: dict) -> bool:
-    """A by-status row is retryable by status. Any other row is true or false."""
     if row["class"] == BY_STATUS:
         return row["retryable"] == BY_STATUS
     return isinstance(row["retryable"], bool)
 
 
 def _client_codes(client_codes: dict) -> tuple[str, list[str], str]:
-    """The by-status code and the code names and rows of every other code."""
     rows = _rows(client_codes, CLIENT_CODES)
     by_status = [row["code"] for row in rows if row["class"] == BY_STATUS]
     if len(by_status) != 1:
@@ -72,7 +62,11 @@ def _client_codes(client_codes: dict) -> tuple[str, list[str], str]:
                 f"{relative(CLIENT_CODES)}: {row['code']} has retryable "
                 f"{row['retryable']!r}"
             )
-    own = [row for row in rows if row["class"] != BY_STATUS]
+    own = [
+        row
+        for row in rows
+        if row["class"] != BY_STATUS and row["code"] not in UNUSED_CODES
+    ]
     lines = "".join(
         f"    {json.dumps(row['code'])}: ({json.dumps(row['class'])}, "
         f"{row['retryable']}),\n"
@@ -82,8 +76,11 @@ def _client_codes(client_codes: dict) -> tuple[str, list[str], str]:
 
 
 def _warning_codes(warning_codes: dict) -> tuple[list[str], str]:
-    """The warning code names and their rows."""
-    rows = _rows(warning_codes, WARNING_CODES)
+    rows = [
+        row
+        for row in _rows(warning_codes, WARNING_CODES)
+        if row["code"] not in UNUSED_CODES
+    ]
     lines = "".join(
         f"    {json.dumps(row['code'])}: {json.dumps(row['class'])},\n" for row in rows
     )
@@ -91,10 +88,12 @@ def _warning_codes(warning_codes: dict) -> tuple[list[str], str]:
 
 
 def _proxy_codes(proxy_codes: dict, codes: set[str]) -> tuple[str, str]:
-    """The rows pairing each proxy code with its status, and the rows of the codes
-    that name an error class. A proxy code that shares its spelling with a row in
-    `actions.json` (the `codes` set) takes that row's class, so it may not name
-    one."""
+    """The rows pairing each proxy code with its status, and those naming an error
+    class.
+
+    A proxy code spelled as a row in `actions.json` (the `codes` set) takes that row's
+    class, so it may not name one.
+    """
     rows = _rows(proxy_codes, PROXY_CODES)
     seen: set[str] = set()
     for row in rows:
@@ -124,7 +123,6 @@ def render(
     warning_codes: dict,
     proxy_codes: dict,
 ) -> str:
-    """Return the source of `_generated/error_map.py` for the parsed contract files."""
     rows = _rows(actions, ACTIONS)
     item = schema["properties"]["codes"]["items"]["properties"]
     action_values = item["action"]["enum"]
@@ -190,7 +188,6 @@ def render(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Write or check `_generated/error_map.py` and return the exit status."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--check", action="store_true", help="exit 1 on a difference")
     args = parser.parse_args(argv)

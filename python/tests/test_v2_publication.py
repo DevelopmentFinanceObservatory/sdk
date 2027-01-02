@@ -1,5 +1,3 @@
-"""Cards, pages and citations over the `/v2` component routes."""
-
 import json
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
@@ -10,6 +8,7 @@ import pytest
 from dfo._client.client import AsyncClient
 from dfo._core.errors import ContractError, DfoError
 from dfo._core.periods import latest_year
+from dfo._core.types import CitationSource
 from dfo._http.transport import AsyncTransport, Session
 from tests._datasets import dataset
 from tests._v2_bodies import component_reply, etag, problem, version_facts
@@ -59,8 +58,6 @@ def card(revision: int = 1, **fields) -> dict:
 
 
 def created(sent: dict) -> dict:
-    """A create's body as the component's read shows it: the source's dataset as a
-    reference where the request named it by id."""
     source = sent.get("source")
     if not isinstance(source, dict) or not isinstance(source.get("dataset"), str):
         return sent
@@ -541,7 +538,17 @@ async def test_history_limits_a_live_card_to_its_time_in_the_page_slot():
     assert history[0].card_id is None and not history[0].fetchable
 
 
-async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
+@pytest.mark.parametrize(
+    ("title", "name"),
+    [
+        ("Population of Kenya", "Population of Kenya"),
+        (None, "Population of Kenya, 2018 to 2023, from WDI"),
+    ],
+    ids=["title", "sentence-alone"],
+)
+async def test_keep_and_cite_use_distinct_publication_and_retention_intents(
+    title, name
+):
     bodies = []
     data = dataset()
     (version,) = data.members
@@ -555,6 +562,7 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
                 json=version_facts(
                     version.spec.spec_id,
                     version.content_version,
+                    **({"title": title} if title else {}),
                     sentence="Population of Kenya, 2018 to 2023, from WDI.",
                     citation=[{"source": "World Bank"}],
                 ),
@@ -568,14 +576,47 @@ async def test_keep_and_cite_use_distinct_publication_and_retention_intents():
         private = await api.keep(data)
         citation = await api.cite(data)
     assert private.id == CARD
-    assert citation.url == f"https://developmentfinance.org{path}"
+    assert citation.url == f"https://developmentfinance.org/v/{version.content_version}"
     assert citation.text == (
-        f"Population of Kenya, 2018 to 2023, from WDI ({version.content_version}). "
+        f"{name} ({version.content_version}). "
         f"Development Finance Observatory. World Bank. {citation.url}"
     )
+    assert citation.sources == (CitationSource(ref="", label="World Bank"),)
     assert [body.get("published") for body in bodies] == [False, None]
     assert [body["kind"] for body in bodies] == ["source", "citation"]
     assert "cite" not in bodies[1]
+
+
+async def test_cite_returns_the_citation_the_facts_state():
+    (version,) = dataset().members
+    text = "World Bank WDI (2026), via the Development Finance Observatory"
+    attribution = "World Bank, World Development Indicators."
+
+    def reply(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "GET":
+            return httpx2.Response(
+                200,
+                json=version_facts(
+                    version.spec.spec_id,
+                    version.content_version,
+                    cite_text=text,
+                    citation=[
+                        {
+                            "source": "World Bank",
+                            "ref": "dc/WDI",
+                            "attribution": attribution,
+                        }
+                    ],
+                ),
+            )
+        return component_reply({**card(), **created(json.loads(request.read()))}, 201)
+
+    async with client(reply) as api:
+        citation = await api.cite(dataset())
+    assert citation.text == text
+    assert citation.sources == (
+        CitationSource(ref="dc/WDI", label="World Bank", attribution=attribution),
+    )
 
 
 async def test_chart_controls_use_the_baked_intent():

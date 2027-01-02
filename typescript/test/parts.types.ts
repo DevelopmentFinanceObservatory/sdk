@@ -11,17 +11,13 @@ import type {
 } from "../src/types.ts";
 import type { Client, Spec } from "../src/index.ts";
 
-/** True when the two types are the same. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
-/** Compiles only for `true`. */
 type Holds<T extends true> = T;
 
-/** The members a part names, its index signature left out. */
 type Typed<T> = keyof {
   [Member in keyof T as string extends Member ? never : Member]: T[Member];
 };
 
-// The typed members are exactly the ones `isKnownPart` checks.
 export type CheckedMembersTyped = [
   Holds<Same<Typed<DefinitePart>, "status" | "spec">>,
   Holds<Same<Typed<CandidatesPart>, "status" | "candidates">>,
@@ -49,7 +45,6 @@ export function specMembers(part: DefinitePart): unknown[] {
   return [checked, place, sentence];
 }
 
-// What an answer holds fetches as it is.
 export async function fetched(client: Client, part: DefinitePart): Promise<unknown[]> {
   const answer = await client.search("aid to Kenya");
   return [await client.fetch(part.spec), await client.fetch(answer.datasets[0]!)];
@@ -83,7 +78,6 @@ export function nested(part: CandidatesPart | NoDataPart | UnsupportedPart): unk
   }
 }
 
-// A row's request is frozen to its leaves, so an edit to it does not typecheck.
 export function editsARequest(row: PartSource): void {
   if (row.request === null) return;
   // @ts-expect-error The request's members are readonly.

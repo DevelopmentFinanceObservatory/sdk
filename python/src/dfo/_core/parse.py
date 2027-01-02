@@ -1,13 +1,10 @@
 """Read decoded JSON into the public data classes.
 
-`parse_part` reads a part of an answer in the form a saved dataset holds a gap's
-part, and `parse_notices` and `parse_citation` read the warnings and citation of a
-dataset version. The parser reads the plain dicts `json.loads` returns. It checks
-the members the client acts on through `require`, which raises `ContractError` with
-the JSON Pointer of a member that is missing, null or of another JSON type, and
-reads everything else tolerantly: an unknown member is ignored, a member of another
-JSON type reads as absent, an unknown enum value passes through as a string, and a
-part with an unknown status becomes `UnknownPart`.
+`require` checks the members the client acts on, and raises `ContractError` with the
+JSON Pointer of one that is missing, null or of another JSON type. Everything else reads
+tolerantly: an unknown member is ignored, a member of another JSON type reads as absent,
+an unknown enum value passes through as a string, and a part with an unknown status
+becomes `UnknownPart`.
 """
 
 from collections.abc import Callable, Iterable, Mapping
@@ -39,7 +36,6 @@ from dfo._core.types import (
 
 type JsonType = Literal["string", "integer", "array", "object"]
 
-# The members each object of a saved part must hold, with the JSON type of each.
 _REQUIRED: Final[Mapping[str, tuple[tuple[str, JsonType], ...]]] = {
     "DefinitePart": (("status", "string"), ("spec", "object")),
     "CandidatesPart": (("status", "string"), ("candidates", "object")),
@@ -52,7 +48,6 @@ _REQUIRED: Final[Mapping[str, tuple[tuple[str, JsonType], ...]]] = {
     "SpecDefinition": (("spec_id", "string"), ("identity", "object")),
 }
 
-# Whether a decoded JSON value has each type.
 _IS_TYPE: Final[Mapping[JsonType, Callable[[object], bool]]] = {
     "string": lambda value: isinstance(value, str),
     "integer": is_integer,
@@ -62,20 +57,11 @@ _IS_TYPE: Final[Mapping[JsonType, Callable[[object], bool]]] = {
 
 
 def require(obj: object, schema: str, pointer: str = "", /) -> Mapping[str, Any]:
-    """Return `obj` when it is an object carrying `schema`'s required members.
+    """Return `obj` when it is an object with `schema`'s required members, as
+    `_REQUIRED` lists them.
 
-    Args:
-        obj: A value decoded from a response body.
-        schema: The object `obj` is read as, a name in `_REQUIRED`.
-        pointer: The JSON Pointer of `obj` in the response body.
-
-    Returns:
-        `obj`, typed as an object.
-
-    Raises:
-        ContractError: `obj` is not an object, or a required member is missing,
-            null or of another JSON type; the error's `pointer` names `obj` or
-            that member.
+    Raises `ContractError`, whose `pointer` names `obj`, at `pointer` in the response
+    body, or the member at fault.
     """
     return require_members(obj, schema, _REQUIRED[schema], pointer)
 
@@ -87,14 +73,8 @@ def require_members(
     pointer: str = "",
     /,
 ) -> Mapping[str, Any]:
-    """Return `obj` when it is an object carrying each of `members` as its JSON type.
-
-    `require` checks an object `_REQUIRED` lists. A lookup names the members of
-    the schema its response has.
-
-    Raises:
-        ContractError: As `require` does.
-    """
+    """`require` for members the caller names, such as those of the schema a lookup's
+    response has."""
     if not isinstance(obj, Mapping):
         raise violation(
             f"{schema} at {pointer or '/'} is not an object in the response",
@@ -118,16 +98,7 @@ def require_members(
 
 
 def parse_part(part: object, pointer: str = "", /) -> Part:
-    """One answer part, read by its `status`.
-
-    Args:
-        part: The decoded part.
-        pointer: The part's JSON Pointer in the response body.
-
-    Raises:
-        ContractError: The part is not an object, has no status, or lacks a
-            member its status requires.
-    """
+    """One answer part, read by its `status`, at `pointer` in the response body."""
     if not isinstance(part, Mapping):
         raise violation(
             f"the part at {pointer or '/'} is not an object", pointer=pointer
@@ -145,13 +116,7 @@ def parse_part(part: object, pointer: str = "", /) -> Part:
 
 
 def parse_spec(spec: object, pointer: str = "", /) -> Spec:
-    """A spec, with Search's sentence for it when the response carries one.
-
-    Raises:
-        ContractError: `spec_id`, `definition`, `resolved` or `definition.identity`
-            is missing, null or of another JSON type, or `definition.spec_id` is
-            not the spec's `spec_id`.
-    """
+    """A spec, with Search's sentence for it when the response has one."""
     spec = require(spec, "Spec", pointer)
     definition = require(spec["definition"], "SpecDefinition", f"{pointer}/definition")
     if definition["spec_id"] != spec["spec_id"]:
@@ -172,19 +137,8 @@ def parse_candidate(
     reading_assumptions: Wire | None = None,
     warnings: object = None,
 ) -> Candidate:
-    """One reading of a candidates part, from its full spec.
-
-    The label is the sentence's heading segment, and the unit is the byline's unit
-    slot, so a label, unit and source read together say what the sentence says.
-    `reading_assumptions` is the part's map of each reading's assumptions by
-    `spec_id`, and `warnings` the list of its own warnings, which only a gap
-    of a `/v2` answer holds.
-
-    Raises:
-        ContractError: `spec_id`, `definition`, `resolved` or `definition.identity`
-            is missing, null or of another JSON type, or `definition.spec_id` is
-            not the spec's `spec_id`.
-    """
+    """One reading of a candidates part, from its full spec. `reading_assumptions` is
+    the part's map of each reading's assumptions by `spec_id`."""
     spec = require(spec, "Spec", pointer)
     parsed = parse_spec(spec, pointer)
     resolved = spec["resolved"]
@@ -221,7 +175,6 @@ def parse_candidate(
 
 
 def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
-    """Search's or the datasets surface's warnings, from either's warning list."""
     return tuple(
         Notice(
             code=_text(warning.get("code")),
@@ -235,14 +188,13 @@ def parse_notices(warnings: object, /) -> tuple[Notice, ...]:
 
 
 def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
-    """A part's source rows, one per item of its `sources` list in order, so a
-    row's index is its index in the response. A list that is not one reads as
-    none, an item that is not an object reads as a row with no members, and a
-    member of another JSON type reads as absent: a `key`, `label`, `kind` or
-    `status` as "", and a `request` that is not an object as None. A row's
-    `raw` and `request` are read-only deep copies, so an edit to the decoded
-    body leaves the row `follow` matches and what it posts as the server sent
-    them."""
+    """A part's source rows, one per item of its `sources` list, so a row's index is its
+    index in the response.
+
+    An item that is not an object reads as a row with no members. A row's `raw` and
+    `request` are read-only deep copies, so an edit to the decoded body leaves the row
+    `follow` matches and what it posts as the server sent them.
+    """
     rows = []
     for item in _list(sources):
         row = frozen_object(_object(item))
@@ -268,7 +220,6 @@ def parse_sources(sources: object, /) -> tuple[PartSource, ...]:
 
 
 def parse_departures(departures: object, /) -> tuple[Departure, ...]:
-    """A part's departures."""
     return tuple(
         Departure(
             code=_text(departure.get("code")),
@@ -282,7 +233,6 @@ def parse_departures(departures: object, /) -> tuple[Departure, ...]:
 
 
 def parse_assumptions(assumptions: object, /) -> tuple[Assumption, ...]:
-    """What Search assumed for a reading, from a list of the wire's assumptions."""
     return tuple(
         Assumption(
             kind=read["kind"],
@@ -295,7 +245,6 @@ def parse_assumptions(assumptions: object, /) -> tuple[Assumption, ...]:
 
 
 def parse_operations(operations: object, /) -> tuple[RequestedOperation, ...]:
-    """The computations a part asked for."""
     return tuple(
         RequestedOperation(
             verb=read["verb"],
@@ -308,12 +257,8 @@ def parse_operations(operations: object, /) -> tuple[RequestedOperation, ...]:
 
 
 def read_assumption(item: object, /) -> dict[str, Any] | None:
-    """An `Assumption` item as the client reads it, or None when it does not read.
-
-    The item reads when it is an object whose `kind`, `binding_ref` and `text` are
-    strings. The read form holds those members, and `refs` as its string items when
-    the item holds `refs` as a list.
-    """
+    """An `Assumption` item as the client reads it, or None unless its `kind`,
+    `binding_ref` and `text` are strings."""
     if (
         not isinstance(item, Mapping)
         or (read := _required_strings(item, "kind", "binding_ref", "text")) is None
@@ -325,13 +270,11 @@ def read_assumption(item: object, /) -> dict[str, Any] | None:
 
 
 def read_requested_operation(item: object, /) -> dict[str, Any] | None:
-    """An `Operation` item as the client reads it, or None when it does not read.
+    """An `Operation` item as the client reads it, or None unless its `verb` and
+    `phrase` are strings.
 
-    The item reads when it is an object whose `verb` and `phrase` are strings. The
-    read form holds those members, `over` when the item holds it as a string or
-    null, and `target_year` when the item holds it as null or as a number other
-    than a boolean with no fractional part, read as that integer, so `2020.0`
-    reads as `2020`.
+    `over` is kept as a string or null. `target_year` is kept as null or as a number
+    with no fractional part, so `2020.0` reads as `2020`.
     """
     if (
         not isinstance(item, Mapping)
@@ -350,13 +293,10 @@ def read_requested_operation(item: object, /) -> dict[str, Any] | None:
 def read_items(
     value: object, read: Callable[[object], dict[str, Any] | None], /
 ) -> list[dict[str, Any]]:
-    """The read forms of a wire list's items that `read` reads, in order; none when
-    the value is not a list."""
     return [found for item in _list(value) if (found := read(item)) is not None]
 
 
 def parse_citation(citation: object, /) -> Citation:
-    """A manifest's citation, with each source's licence."""
     obj = _object(citation)
     return Citation(
         text=_text(obj.get("text")),
@@ -367,6 +307,8 @@ def parse_citation(citation: object, /) -> Citation:
                 licence=_optional_text(source.get("licence")),
                 licence_url=_optional_text(source.get("licence_url")),
                 url=_optional_text(source.get("url")),
+                publisher=_optional_text(source.get("publisher")),
+                attribution=_optional_text(source.get("attribution")),
             )
             for source in _objects(obj.get("sources"))
         ),
@@ -374,7 +316,6 @@ def parse_citation(citation: object, /) -> Citation:
 
 
 def violation(message: str, /, *, pointer: str | None = None) -> ContractError:
-    """A `contract_violation` error, naming the member at fault by `pointer`."""
     error = client_error(CONTRACT_VIOLATION, message)
     error.pointer = pointer
     return error
@@ -396,7 +337,6 @@ def _candidates(part: Wire, pointer: str) -> CandidatesPart:
     specs = candidate_set["specs"]
     reading_assumptions = _object(part.get("reading_assumptions"))
     saved = _object(part["candidates"]).get("warnings")
-    # One list per spec, in the order of `specs`.
     warnings = saved if isinstance(saved, list) else []
     return CandidatesPart(
         candidates=tuple(
@@ -447,7 +387,6 @@ _PART_READERS: Mapping[str, Callable[[Wire, str], Part]] = {
 
 
 def _part_fields(part: Wire, status: str) -> dict[str, Any]:
-    """The members every part status shares, as `Part` keyword arguments."""
     return {
         "status": status,
         "variable_text": _optional_text(part.get("variable_text")),
@@ -476,8 +415,6 @@ def _option(option: Wire) -> Option:
 
 
 def _segment(token: Wire) -> str:
-    """A sentence-plan token's segment, or the heading when it is missing or not a
-    string."""
     segment = token.get("segment")
     return segment if isinstance(segment, str) else "heading"
 
@@ -491,7 +428,6 @@ def _optional_text(value: object) -> str | None:
 
 
 def _optional_index(value: object) -> int | None:
-    """A non-negative JSON integer as an int, or None for any other value."""
     if isinstance(value, int | float) and is_integer(value) and value >= 0:
         return int(value)
     return None
@@ -510,7 +446,6 @@ def _objects(value: object) -> list[Wire]:
 
 
 def _required_strings(item: Wire, *names: str) -> dict[str, Any] | None:
-    """`item`'s members `names`, or None when one is not a string."""
     if not all(isinstance(item.get(name), str) for name in names):
         return None
     return {name: item[name] for name in names}

@@ -1,10 +1,8 @@
 import { trimEnd } from "../core/text.ts";
 import type { EnvReader } from "./env.ts";
 
-/** The platforms the credentials path rule distinguishes. */
 export type Platform = "linux" | "macos" | "windows";
 
-/** The credentials file's path, per `contract/rules/README.md`. */
 export function credentialsPath({
   platform,
   home,
@@ -24,18 +22,15 @@ export function credentialsPath({
   return `${config}/dfo/credentials.toml`;
 }
 
-/** The subset of TOML a credentials file may hold, which the error for a file that breaks it
- *  names. */
+/** The TOML a credentials file may hold, as the error for a file that breaks it says. */
 export const ACCEPTED_FORMAT =
   'The file holds [profile] headers, name = "value" entries in double quotes, blank lines and ' +
   "lines that start with #. Other TOML, such as a trailing comment, a single-quoted value, a " +
   "nested or dotted table or a byte order mark, is refused.";
 
-/** Why a credentials file is refused. */
 export type CredentialsFileErrorReason =
   "outside_table" | "duplicate_table" | "duplicate_key" | "invalid_line";
 
-/** The profiles in a credentials file, each a map of entry names to values. */
 export type CredentialsProfiles = Record<string, Record<string, string>>;
 
 export type ParsedCredentialsFile =
@@ -52,7 +47,6 @@ const refuse = (line: number, reason: CredentialsFileErrorReason): ParsedCredent
   reason,
 });
 
-/** Parses the TOML subset of `[profile]` tables with `name = "value"` lines. */
 export function parseCredentialsFile(text: string): ParsedCredentialsFile {
   const profiles: CredentialsProfiles = Object.create(null) as CredentialsProfiles;
   let open: Record<string, string> | undefined;
@@ -85,11 +79,8 @@ export function parseCredentialsFile(text: string): ParsedCredentialsFile {
  *  reads synchronously, since a client resolves its key when it is built. */
 export type CredentialsFileReader = (env: EnvReader) => string | null;
 
-/** The installed reader; platforms with no file system find no file. */
 let platformReader: CredentialsFileReader = () => null;
 
-/** The reader the platform entry point installs: the file system reader under the `node` export
- *  condition, else none. */
 export const platformCredentialsFile: CredentialsFileReader = (env) => platformReader(env);
 
 export function installCredentialsFileReader(reader: CredentialsFileReader): void {

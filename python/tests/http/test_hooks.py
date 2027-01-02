@@ -1,11 +1,12 @@
-"""Tests for `KeyedLock` across a fork."""
-
 import os
 import subprocess
 import sys
 import textwrap
 
 import pytest
+
+from dfo._core.errors import InvalidRequestError
+from dfo._http.hooks import sync_notify
 
 FORK_INSIDE_GUARD = textwrap.dedent(
     """
@@ -40,7 +41,6 @@ FORK_INSIDE_GUARD = textwrap.dedent(
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_child_forked_while_a_thread_holds_the_guard_can_hold_a_key() -> None:
-    # A fresh interpreter, since this one runs pyarrow's threads.
     result = subprocess.run(
         [sys.executable, "-c", FORK_INSIDE_GUARD],
         capture_output=True,
@@ -48,3 +48,10 @@ def test_a_child_forked_while_a_thread_holds_the_guard_can_hold_a_key() -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_a_sync_call_refuses_an_async_handler() -> None:
+    async def handler(_: int) -> None: ...
+
+    with pytest.raises(InvalidRequestError):
+        sync_notify(handler, 1)

@@ -7,8 +7,7 @@ import { renderWire } from "../scripts/generate-wire.ts";
 
 const DOCUMENT = fileURLToPath(new URL("../../contract/v2/openapi.strict.json", import.meta.url));
 
-/** The document's wire types with `extra` schemas added beside its own, each reached from a path
- *  of its own: a schema no public path reaches is left out. */
+/** Each extra schema is reached from a path, since a schema no public path reaches is left out. */
 async function renderWith(extra: Record<string, unknown>): Promise<string> {
   const document = JSON.parse(await readFile(DOCUMENT, "utf8")) as {
     paths: Record<string, unknown>;
@@ -19,7 +18,6 @@ async function renderWith(extra: Record<string, unknown>): Promise<string> {
   return renderWire(JSON.stringify(document));
 }
 
-/** A path whose GET answers the schema `name`. */
 const readOf = (name: string): Record<string, unknown> => ({
   get: {
     responses: {

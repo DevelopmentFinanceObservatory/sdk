@@ -1,7 +1,5 @@
-/**
- * The conversion options of a fetch or an edit, as the unit an edited definition holds. DFO
- * converts a dataset into another one, with its own `spec_id`, currency and price basis.
- */
+/** The conversion options of a fetch or an edit, as the unit an edited definition has. DFO
+ *  converts a dataset into another one, with a new `spec_id`. */
 import { capped } from "../core/errors.ts";
 import { isRecord } from "../core/json.ts";
 import { invalid } from "./fetch.ts";
@@ -19,14 +17,11 @@ export type Conversion = {
   baseYear?: number;
 };
 
-/** A call's conversion options as read. A JavaScript caller's need not hold the declared
- *  types. */
+/** A JavaScript caller's options need not have the declared types. */
 export type ConversionArgs = { readonly [K in keyof Conversion]?: unknown };
 
-/** The names `Conversion` holds, in the order a refusal lists them. */
 export const CONVERSION_KEYS = ["currency", "priceBasis", "baseYear"] as const;
 
-/** The unit request as Search's identity holds it under `facets.unit.request`. */
 export type UnitRequest = {
   readonly currency: string;
   readonly prices: "current" | "constant";
@@ -35,18 +30,12 @@ export type UnitRequest = {
 
 const CURRENCY_CODE = /^[A-Z]{3}$/;
 
-/** The conversion names a call gives, null read as unset as for a narrowing. */
 export const givenConversion = (conversion: ConversionArgs): string[] =>
   CONVERSION_KEYS.filter((key) => conversion[key] !== undefined && conversion[key] !== null);
 
-/**
- * The unit request a call's options ask for, or undefined when they name no currency.
- *
- * @throws {InvalidRequestError} `priceBasis` or `baseYear` is given without `currency`;
- *   `currency` is not three capital letters; `priceBasis` is neither `"current"` nor
- *   `"constant"`; `baseYear` is not an integer, or is missing for constant prices or given for
- *   current ones; or `facets` binds `unit` beside `currency` (`invalid_argument`).
- */
+/** The unit request a call's options ask for, or undefined when they name no currency. Constant
+ *  prices need `baseYear` and current ones refuse it, and `facets` may not bind `unit` beside
+ *  `currency`. */
 export function checkedConversion(
   conversion: ConversionArgs,
   facets: unknown,

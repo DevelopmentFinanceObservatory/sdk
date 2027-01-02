@@ -1,11 +1,11 @@
 """Fetched members built from a version's facts and its file, and the files earlier
-clients saved, for the dataset tests.
+clients saved.
 
-`tests/data/fetched.parquet` holds four rows of aid from Germany to Nigeria. The
-`saved-v1-*.parquet` files were written by the 0.12.0 client over DFO's `/api/v1`,
-whose datasets a client opens and cannot fetch: `answer` holds two readings with
-every provenance member filled and two gaps, `derived` a growth over a quotient
-that left three series out, `rank` a ranking, and `rank-per` one split per column.
+`tests/data/fetched.parquet` has four rows of aid from Germany to Nigeria. The
+`saved-v1-*.parquet` files were written by the 0.12.0 client over DFO's `/api/v1`:
+`answer` has two readings with every provenance member filled and two gaps, `derived` a
+growth over a quotient that left three series out, `rank` a ranking, and `rank-per` one
+split per column.
 """
 
 import dataclasses
@@ -33,7 +33,6 @@ SENTENCE = (
     "Germany's gross ODA disbursements to Nigeria for basic health care, 2020 to "
     "2023. Current US dollars · OECD Creditor Reporting System (CRS)."
 )
-# The columns of the recorded member's dataset, in reading order.
 COLUMNS = [
     "time_period",
     "financingProvider_label",
@@ -66,8 +65,7 @@ FETCHED = datetime(2026, 11, 13, 9, 14, 5, tzinfo=UTC)
 
 
 def recorded_member(**changes: Any) -> FetchedMember:
-    """The recorded version as a fetched member, held until 11 January 2027, with
-    any field replaced."""
+    """The recorded version, held until 11 January 2027, with any field replaced."""
     source = {
         "source": "OECD Creditor Reporting System (CRS)",
         "licence": "OECD Terms and Conditions",
@@ -82,11 +80,8 @@ def recorded_member(**changes: Any) -> FetchedMember:
 
 
 def other_member(**changes: Any) -> FetchedMember:
-    """A second member with another spec, version and column set than the recorded one.
-
-    Its table drops the provider columns and adds `observationAbout`, so stacking
-    it with the recorded member exercises the column union.
-    """
+    """A second member with another spec, version and column set, so stacking it with
+    the recorded one exercises the column union."""
     table = pq.read_table(PARQUET).replace_schema_metadata(None)
     table = table.drop_columns(
         [name for name in table.column_names if name.startswith("financingProvider")]
@@ -111,23 +106,19 @@ def other_member(**changes: Any) -> FetchedMember:
 
 
 def dataset() -> Dataset:
-    """The recorded member's dataset."""
     return build_dataset([recorded_member()])
 
 
 def saved_v1(name: str) -> Dataset:
-    """The dataset `tests/data/saved-v1-<name>.parquet` holds."""
     return load_saved(DATA / f"saved-v1-{name}.parquet")
 
 
-def v1_ref() -> DatasetRef:
-    """A ref of one version of DFO's `/api/v1`."""
-    stored = json.loads((CONTRACT / "refs" / "ref-one-member.json").read_text())
+def v1_ref(name: str = "ref-one-member") -> DatasetRef:
+    stored = json.loads((CONTRACT / "refs" / f"{name}.json").read_text())
     ref = DatasetRef.from_json(json.dumps(stored["ref"]))
     assert isinstance(ref.members[0], RefMember)
     return ref
 
 
 def card(name: str = "1") -> Card:
-    """A stored line card of the recorded member's version."""
     return Card(f"comp_{name:0>26}", 1, "line", dataset().ref, None)

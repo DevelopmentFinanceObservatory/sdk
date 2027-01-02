@@ -151,7 +151,7 @@ assert data.ref.same_data(newest.ref)
 print(table.num_rows)
 ```
 
-`data.to_bytes()` writes the same file as bytes, and `dfo.load` reads bytes too. TypeScript reads the file with `load(path)` on Node and `Dataset.fromBytes(bytes)` anywhere.
+On a machine that fetched the ref before, `dfo.fetch(ref)` works offline too, from [the cache](settings.md#the-cache). `data.to_bytes()` writes the same file as bytes, and `dfo.load` reads bytes too. TypeScript reads the file with `load(path)` on Node and `Dataset.fromBytes(bytes)` anywhere.
 
 ## Next
 

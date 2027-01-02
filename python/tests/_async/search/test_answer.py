@@ -1,11 +1,3 @@
-"""Tests for search and answers: gaps, choices, sources, the incomplete-answer
-error and fetch.
-
-Bodies come from `tests/data-v2/`, some with members the contract allows added.
-`scripts/gen_sync.py` derives `tests/_sync/search/test_answer.py` from this file,
-so the sync answer passes the same tests.
-"""
-
 import copy
 import json
 import types
@@ -41,7 +33,6 @@ pytestmark = pytest.mark.anyio
 RESOLVE = f"{BASE}/search/resolve"
 TWO_PARTS = "Germany's ODA and GNI from 2015 to 2022"
 CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"]
-# The `x-dfo-trace-id` header every Search response here carries.
 TRACE = "7f3c0a5be2d94e1c8a6f0b2d4e6a8c10"
 
 
@@ -50,9 +41,6 @@ def load(name: str) -> dict[str, Any]:
 
 
 class Server:
-    """Serves queued Search answers, and any dataset version, and records the
-    JSON each search posted."""
-
     def __init__(self, *bodies: object) -> None:
         self.bodies = list(bodies)
         self.posted: list[Any] = []
@@ -69,7 +57,6 @@ class Server:
         )
 
     def fetched(self) -> list[str]:
-        """The datasets whose versions were asked for, in order."""
         return [
             request.url.path.split("/")[3]
             for request in self.versions.requests
@@ -201,7 +188,6 @@ async def test_a_candidate_matches_by_its_printed_line(stop: str) -> None:
 
 
 def offering(wire: dict[str, Any], part: int, *labels: str) -> dict[str, Any]:
-    """`wire` with no-data part `part` offering one question to ask per label."""
     wire["parts"][part]["refusal"]["alternatives"] = [
         {"relation": "edit", "label": label, "ask": {"question": f"{label} {index}"}}
         for index, label in enumerate(labels)
@@ -273,7 +259,6 @@ async def test_a_choice_that_cannot_be_made_raises_invalid_request(
     with pytest.raises(InvalidRequestError) as caught:
         await answer.choose(option, part=part)
     assert caught.value.code == "choice_invalid"
-    # A choice the caller cannot make describes the caller's input.
     assert caught.value.trace_id is None
     assert len(server.posted) == 1
 
@@ -342,8 +327,6 @@ CRS_LABEL = "OECD Creditor Reporting System (CRS)"
 
 
 def sourced(*parts: int, name: str = "probe-resubmit-candidate-chosen.json") -> Any:
-    """An answer whose `parts` each list the source they read, one to follow and
-    one that cannot answer."""
     wire = load(name)
     for index in parts:
         part = wire["parts"][index]
@@ -372,6 +355,44 @@ def sourced(*parts: int, name: str = "probe-resubmit-candidate-chosen.json") -> 
             },
         ]
     return wire
+
+
+async def test_a_source_names_the_other_measure_it_shows() -> None:
+    wire = sourced(0)
+    wire["parts"][0]["alternatives"][0]["about"] = "commitments"
+    answer, _ = await ask("q", wire)
+    assert [(r.measure_label, r.measure_differs) for r in answer.parts[0].sources] == [
+        ("commitments", True),
+        (None, False),
+        (None, False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("parts", "lines"),
+    [
+        ((), []),
+        ((1,), [f'  Other sources: {CRS_LABEL} · answer.follow("{CRS}")']),
+        (
+            (0, 1),
+            [
+                f'  Other sources for "{words}": {CRS_LABEL}'
+                f' · answer.follow("{CRS}", part="{words}")'
+                for words in (
+                    "official development assistance",
+                    "gross national income",
+                )
+            ],
+        ),
+    ],
+    ids=["none", "one part", "two parts"],
+)
+async def test_the_printed_answer_lists_the_sources_to_follow(
+    parts: tuple[int, ...], lines: list[str]
+) -> None:
+    answer, _ = await ask("q", sourced(*parts))
+    printed = str(answer).splitlines()
+    assert [line for line in printed if "Other sources" in line] == lines
 
 
 @pytest.mark.parametrize("source", [0, CRS, CRS_LABEL], ids=["index", "key", "label"])
@@ -494,8 +515,6 @@ async def test_a_partial_fetch_builds_the_answered_parts_and_names_the_gaps() ->
 
 
 def client_references(value: object) -> list[str]:
-    """The transports and functions reachable through `value`'s members and the
-    closures of its functions."""
     found: list[str] = []
     seen: set[int] = set()
     pending = [value]
@@ -580,7 +599,6 @@ async def test_differences_from_the_question_arrive_as_one_search_warning() -> N
     ]
     with pytest.raises(SearchWarning):
         await answer.fetch(strict=True)
-    # A strict that is not a bool is refused before the warning reads it.
     with pytest.raises(InvalidRequestError) as refused:
         await answer.fetch(strict="no")  # ty: ignore[invalid-argument-type]
     assert refused.value.code == "invalid_argument"
@@ -622,7 +640,6 @@ async def test_a_departure_without_a_sentence_shows_what_it_names(
 async def test_a_dataset_keeps_what_its_parts_state_of_the_question(
     tmp_path: Path,
 ) -> None:
-    """The parts fetched, each fact once, and nothing of a part left out."""
     ranked = load("search-top5.json")["parts"][0]
     ranked["assumptions"] = [
         {"code": "declared_default", "about": "how:x", "detail": "grants"},

@@ -1,39 +1,43 @@
-"""The nine calculations DFO stores as datasets, and the `Recipe` that holds a chain
-of them.
+"""The nine calculations DFO stores as datasets, and the `Recipe` that is a chain of
+them.
 
 A recipe is a value: it does no I/O, and `dfo.fetch(recipe)` posts what
-`recipe.derive()` returns to `POST /v2/datasets` and fetches the dataset that comes
-back. Each function of this module is the method of the same name on its first
-argument, so `rank(growth(data))` and `growth(data).rank()` are one recipe.
+`recipe.derive()` returns.
 
-`derive()` names inputs `in0`, `in1`, … and steps `step0`, `step1`, … in the order
-the calculation reads them. The names are part of what DFO stores, so one calculation
-has one dataset id in every client. `tests/rules/derive.json` holds the bodies both
-clients must give.
+`derive()` names inputs `in0`, `in1`, … and steps `step0`, `step1`, … in the order the
+calculation reads them. The names are part of what DFO stores, so one calculation has
+one dataset id in every client. `tests/rules/derive.json` has the bodies both clients
+must give.
 
-The client checks what it must to write the request. The server checks the rest, such
-as whether the data has a column, and its refusal points at the step.
+The client checks only what it must to write the request. The server checks the rest,
+such as whether the data has a column, and its refusal points at the step.
 """
 
 import copy
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, override
+from typing import Any, Literal, NoReturn, override
 
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import DfoError, client_error, with_hint
 from dfo._core.json_text import jcs_text
 from dfo._core.periods import LatestYear
-from dfo._core.refs import OPS_ID, DatasetRef, VersionRefMember
+from dfo._core.refs import (
+    OPS_ID,
+    AnyRefMember,
+    DatasetRef,
+    VersionRefMember,
+    member_version,
+)
 from dfo._core.text import capped, single_line
 from dfo._core.types import SPEC_ID, Spec, clipped
 from dfo._datasets.build import V2_ROLES, dcid_of, dcids_of
-from dfo._datasets.dataset import Dataset
+from dfo._datasets.dataset import DATA_METHODS, Dataset
 
 type Input = str | Spec | Dataset | DatasetRef | Recipe
-"""What a calculation reads: a dataset id, a `Spec` or a `Dataset`, each read at its
-latest version; a `DatasetRef`, read at the exact version it names; or a `Recipe`."""
+"""What a calculation reads: a dataset id or a `Spec`, read at its latest version; a
+`Dataset` or a `DatasetRef`, read at the exact version it holds; or a `Recipe`."""
 
 type Bound = int | LatestYear
 """A year a period starts or ends at: a number, or one `dfo.latest_year` counts back."""
@@ -54,9 +58,8 @@ type Comparison = tuple[
 type Operation = Literal["sum", "mean", "max", "min"]
 """How several values become one."""
 
-type _Read = Recipe | str | VersionRefMember
+type _Read = Recipe | str | AnyRefMember
 
-# The most characters a recipe's repr holds.
 _REPR_MAX = 1000
 
 # What a problem about a derive points at: a step by its position, or an input.
@@ -233,9 +236,8 @@ class Recipe:
         return {"inputs": inputs, "steps": [step for step, _ in steps]}
 
     def _walk(self) -> tuple[dict[str, Any], list[tuple[dict[str, Any], "Recipe"]]]:
-        """The inputs by name, and each step as sent with the recipe it ends, in the
-        order read: `data`, then `other`, then the step. An input or a step met again
-        keeps its first name."""
+        """The inputs by name, and each step as sent with the recipe it ends. An input
+        or a step met again keeps its first name."""
         inputs: dict[str, Any] = {}
         steps: list[tuple[dict[str, Any], Recipe]] = []
         names: dict[str, str] = {}
@@ -246,7 +248,9 @@ class Recipe:
                 sent = (
                     read
                     if isinstance(read, str)
-                    else {"dataset": read.dataset, "version": read.version}
+                    else dict(
+                        zip(("dataset", "version"), member_version(read), strict=True)
+                    )
                 )
                 name = names.setdefault(jcs_text(sent), f"in{len(inputs)}")
                 inputs.setdefault(name, sent)
@@ -266,6 +270,49 @@ class Recipe:
         visit(self)
         return inputs, steps
 
+    def saved_reads(self) -> list[AnyRefMember]:
+        """The versions the recipe reads that a file or ref of an earlier client
+        names, each once."""
+        reads: dict[tuple[str, str], AnyRefMember] = {}
+        for step in self._steps():
+            for read in (step.data, step.other):
+                if not isinstance(read, Recipe | str | VersionRefMember | None):
+                    reads.setdefault(member_version(read), read)
+        return list(reads.values())
+
+    def with_kept(
+        self, kept: Mapping[tuple[str, str], VersionRefMember], /
+    ) -> "Recipe":
+        """The recipe with each version `kept` names read at the one it maps to."""
+        swapped: dict[int, Recipe] = {}
+
+        def swap[T: (_Read, _Read | None)](read: T) -> T:
+            if isinstance(read, Recipe):
+                return swapped[id(read)]
+            if read is None or isinstance(read, str):
+                return read
+            return kept.get(member_version(read), read)
+
+        for step in self._steps():
+            swapped[id(step)] = replace(
+                step, data=swap(step.data), other=swap(step.other)
+            )
+        return swapped[id(self)]
+
+    def _steps(self) -> "list[Recipe]":
+        ordered: dict[int, Recipe] = {}
+
+        def visit(step: Recipe) -> None:
+            if id(step) in ordered:
+                return
+            for read in (step.data, step.other):
+                if isinstance(read, Recipe):
+                    visit(read)
+            ordered[id(step)] = step
+
+        visit(self)
+        return list(ordered.values())
+
     def _paired(
         self,
         op: str,
@@ -276,7 +323,6 @@ class Recipe:
         *,
         match: str | None = None,
     ) -> "Recipe":
-        """This recipe with a step that reads `other` as well."""
         members: dict[str, Any] = {}
         if operation is not None:
             members["operation"] = operation
@@ -299,11 +345,6 @@ class Recipe:
         *,
         other: "Recipe | None" = None,
     ) -> "Recipe":
-        """This recipe with one more step.
-
-        Raises:
-            InvalidRequestError: An argument has no JSON form (`invalid_argument`).
-        """
         try:
             jcs_text(members)
         except ValueError as error:
@@ -314,6 +355,17 @@ class Recipe:
             _source(self),
             None if other is None else _source(other),
             _call(call, given),
+        )
+
+    def __getattr__(self, name: str) -> NoReturn:
+        if name in DATA_METHODS:
+            raise AttributeError(
+                "a Recipe describes a calculation and holds no data; call "
+                "dfo.fetch(recipe)",
+                name=name,
+            )
+        raise AttributeError(
+            f"{type(self).__name__!r} object has no attribute {name!r}", name=name
         )
 
     @override
@@ -552,24 +604,16 @@ def join(data: Input, other: Input, /, *, by: Pairing) -> Recipe:
 
 
 def started(data: object) -> Recipe:
-    """`data` as the recipe a step is added to. A dataset gives a recipe with no
-    step, which the first step replaces.
-
-    Raises:
-        InvalidRequestError: `data` is not a dataset id, a `Spec`, a `Dataset` or
-            `DatasetRef` of one `/v2` version, or a `Recipe` (`invalid_argument`).
-    """
+    """`data` as the recipe a step is added to. A dataset gives a recipe with no step,
+    which the first step replaces."""
     return data if isinstance(data, Recipe) else Recipe("", {}, _dataset_read(data))
 
 
 def _source(recipe: Recipe) -> _Read:
-    """What a step added to `recipe` reads."""
     return recipe if recipe.op else recipe.data
 
 
-def _dataset_read(data: object) -> str | VersionRefMember:
-    """A dataset as a step reads it: an id for its latest version, or for a ref the
-    exact version."""
+def _dataset_read(data: object) -> str | AnyRefMember:
     if isinstance(data, Spec):
         data = data.spec_id
     if isinstance(data, str) and (SPEC_ID.fullmatch(data) or OPS_ID.fullmatch(data)):
@@ -586,19 +630,12 @@ def _dataset_read(data: object) -> str | VersionRefMember:
             f"A calculation reads one dataset, and this {type(data).__name__} holds "
             f"{len(members)}. Pass the id of one of them, such as answer.datasets[0]"
         )
-    (member,) = members
-    if not isinstance(member, VersionRefMember):
-        raise _refusal(
-            f"{member.spec.spec_id} at {member.content_version} was fetched from "
-            "/api/v1, an API DFO no longer serves. Pass the id to read the dataset's "
-            f"latest version: {member.spec.spec_id!r}"
-        )
-    return member.dataset if isinstance(data, Dataset) else member
+    return members[0]
 
 
 def step_hint(recipe: Recipe, error: DfoError) -> DfoError:
-    """`error` with the call that added the step its problem points at, or the
-    dataset of the input, named in its message. Any other error as it is."""
+    """`error` with the call that added the step its problem points at, or the dataset
+    of the input, named in its message."""
     pointer = error.problem.get("pointer") if error.problem else None
     found = _POINTER.fullmatch(pointer) if isinstance(pointer, str) else None
     if found is None:
@@ -623,17 +660,15 @@ def _refusal(message: str) -> DfoError:
     return client_error(INVALID_ARGUMENT, message)
 
 
-def _read_text(read: str | VersionRefMember) -> str:
-    return read if isinstance(read, str) else f"{read.dataset} at {read.version}"
+def _read_text(read: str | AnyRefMember) -> str:
+    return read if isinstance(read, str) else "{} at {}".format(*member_version(read))
 
 
 def _call(name: str, given: Mapping[str, object]) -> str:
-    """A call as the repr prints it, without what it reads."""
     return f"{name}({', '.join(f'{key}={value!r}' for key, value in given.items())})"
 
 
 def _stated(**given: tuple[object, object]) -> dict[str, object]:
-    """The arguments whose value is not their default, from `(value, default)`."""
     return {name: value for name, (value, default) in given.items() if value != default}
 
 
@@ -660,7 +695,6 @@ def _mapping(argument: str, value: object) -> Mapping[Any, Any]:
 
 
 def _listed(argument: str, value: object) -> Sequence[Any]:
-    """A list or tuple argument, whose order is what the caller wrote."""
     if not isinstance(value, list | tuple):
         raise _refusal(
             f"{argument} is a column or a list of columns, not {capped(repr(value))}"
@@ -674,7 +708,6 @@ def _columns(argument: str, value: object) -> list[str]:
 
 
 def _groups(by: object) -> list[Any]:
-    """The `by` of an aggregate, whose `{"role", "level"}` entries go as given."""
     entries = [by] if isinstance(by, str | Mapping) else _listed("by", by)
     return [
         dict(entry) if isinstance(entry, Mapping) else _word(entry) for entry in entries

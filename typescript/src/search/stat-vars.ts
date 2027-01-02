@@ -2,12 +2,9 @@
  * The StatVars DFO Search serves, read from the server's StatVar table.
  *
  * `GET /v2/graph/node?kind=indicator&format=parquet` redirects to a signed Parquet file with one
- * row per StatVar: `stat_var`, `name`, `origins`, `datasets` and `sources`. Its key-value metadata
- * holds `built_from`, `gaps`, `origins_served`, `complete`, `sources_held` and `datasets_held`. The
- * client keeps the newest table it decoded, keyed by the sha256 of the file's bytes, so a download
- * of the same bytes decodes nothing, and concurrent calls share one download. The `origin`,
- * `source` and `dataset` filters run on the held table, so a filtered list never disagrees with
- * the whole one.
+ * row per StatVar. The client keeps the newest table it decoded, keyed by the sha256 of the file's
+ * bytes, so a download of the same bytes decodes nothing. The `origin`, `source` and `dataset`
+ * filters run on the kept table, so a filtered list never disagrees with the whole one.
  */
 
 import { parquetRead } from "hyparquet";
@@ -29,14 +26,11 @@ export type StatVarOrigin = "dfo" | "data_commons" | "un";
 
 const ORIGINS: ReadonlySet<string> = new Set<StatVarOrigin>(["dfo", "data_commons", "un"]);
 
-/** The filters `client.lookup.statVars` applies to the table. */
 export type StatVarFilters = {
   readonly [K in "origin" | "source" | "dataset"]?: StatVarsOptions[K] | undefined;
 };
 
-/** The route that redirects to the table, under the client's base URL. */
 const TABLE_PATH = "/graph/node?kind=indicator&format=parquet";
-/** The most decoded bytes the table's body may hold. The list of 207,678 StatVars is 5.1 MB. */
 const TABLE_MAX_BYTES = 256 * 2 ** 20;
 
 const ORIGIN_NOT_SERVED = "origin_not_served";
@@ -136,7 +130,6 @@ export class StatVars {
   }
 }
 
-/** A decoded StatVar table: every StatVar it holds and what its metadata says. */
 export type StatVarTable = {
   readonly digest: string;
   readonly items: readonly StatVar[];
@@ -150,12 +143,6 @@ export type StatVarTable = {
   readonly datasetsHeld: ReadonlySet<string> | null;
 };
 
-/**
- * The filters of a `statVars` call, checked before any request.
- *
- * @throws {InvalidRequestError} `origin` is not `dfo`, `data_commons` or `un`, or `source` or
- *   `dataset` is not a non-empty string (`invalid_argument`).
- */
 export function checkStatVarFilters({
   origin,
   source,
@@ -187,9 +174,9 @@ const shown = (value: unknown): string =>
 /**
  * The StatVars of `table` that `filters` keep.
  *
- * @throws {NotFoundError} The table holds no such source or dataset (`node_not_held`).
- * @throws {ContractError} The table does not list the sources or Datasets it holds, so a filter
- *   on one cannot tell a ref it does not know from one with no StatVars (`contract_violation`).
+ * @throws {NotFoundError} The table has no such source or dataset (`node_not_held`).
+ * @throws {ContractError} The table does not list the sources or Datasets it has, so a filter on
+ *   one cannot tell a ref it does not know from one with no StatVars (`contract_violation`).
  */
 export function selectStatVars(table: StatVarTable, filters: StatVarFilters): StatVars {
   const { origin, source, dataset } = filters;
@@ -230,7 +217,6 @@ export function selectStatVars(table: StatVarTable, filters: StatVarFilters): St
   });
 }
 
-/** @throws {NotFoundError} `held` lacks `ref` (`node_not_held`), naming the nearest held. */
 function checkHeld(
   filter: "source" | "dataset",
   ref: string,
@@ -255,30 +241,20 @@ function checkHeld(
 }
 
 /**
- * Reads the newest StatVar table and holds it, one per client. Calls share one load. A call
- * that finds a load in flight waits for it, and one that finds none starts one. The shared load
- * runs under the client's own `timeout` and `attemptTimeout` and under no caller's `signal` or
- * `timeout`. Each caller, the first included, races its own `signal` and deadline against the
- * load and rejects alone when they end the wait. When every caller has left, the load runs on
- * and holds its table, so the next call finds it. A load starts only once the one before it has
- * settled, so the table it holds is never older than the held one.
+ * Reads the newest StatVar table and keeps it, one per client. Calls share one load, which runs
+ * under the client's `timeout` and `attemptTimeout` and under no caller's `signal` or `timeout`.
+ * Each caller races its `signal` and deadline against the load and rejects alone. When every caller
+ * has left, the load runs on and keeps its table, so the next call finds it. A load starts only
+ * once the one before it has settled, so it never replaces a newer table.
  */
 export class StatVarTableReader {
   #held: StatVarTable | undefined;
   #loading: Promise<StatVarTable> | undefined;
 
   /**
-   * The newest StatVar table. It is the held one when the download holds the same bytes, and
-   * otherwise the table the server sent, decoded.
-   *
-   * @throws {ContractError} The route answered no redirect to a signed download
-   *   (`unexpected_response`).
-   * @throws {ContractError} The bytes are not a Parquet table of the contract's columns and
-   *   metadata (`contract_violation`).
-   * @throws {DfoTimeoutError} The caller's own timeout passed while it waited on the table
-   *   (`deadline_exceeded`). An aborted `signal` rejects with its reason.
-   * @throws {DfoTimeoutError} The download ran past the client's own timeout, so the load holds no
-   *   table (`deadline_exceeded`).
+   * @throws {DfoTimeoutError} The caller's timeout passed while it waited on the table, or the
+   *   download ran past the client's timeout (`deadline_exceeded`). An aborted `signal` rejects
+   *   with its reason.
    */
   read(transport: Transport, wait: V2Call): Promise<StatVarTable> {
     // A call that is already out of time starts and joins no load.
@@ -299,7 +275,6 @@ export class StatVarTableReader {
     return raced(transport, loading, wait);
   }
 
-  /** The table one download holds: the held one, undecoded, when its bytes hash to its digest. */
   async #load(transport: Transport, call: V2Call): Promise<StatVarTable> {
     const data = await indicatorBytes(transport, call);
     const digest = await sha256Hex(data);
@@ -307,8 +282,6 @@ export class StatVarTableReader {
   }
 }
 
-/** The indicator table's bytes. A download that fails retryably asks the route for a fresh signed
- *  URL, once, within the wait's deadline. */
 async function indicatorBytes(
   transport: Transport,
   wait: V2Call,
@@ -337,11 +310,8 @@ async function indicatorBytes(
   throw failure!;
 }
 
-/**
- * Waits for `loading` or for the caller's own end of the wait. The caller's `signal` aborting
- * rejects with the signal's reason, and its deadline passing rejects with `deadline_exceeded`.
- * Either leaves `loading` running for the calls that share it.
- */
+/** Waits for `loading` or for the caller's end of the wait, which leaves `loading` running for
+ *  the calls that share it. */
 async function raced<T>(transport: Transport, loading: Promise<T>, wait: V2Call): Promise<T> {
   const { signal, deadline } = wait;
   signal?.throwIfAborted();
@@ -360,7 +330,7 @@ async function raced<T>(transport: Transport, loading: Promise<T>, wait: V2Call)
       stop(timedOut());
       return;
     }
-    // A timer holds at most 2^31 - 1 ms, so a longer wait arms another when it fires.
+    // A timer takes at most 2^31 - 1 ms, so a longer wait arms another when it fires.
     timer = setTimeout(arm, Math.min(Math.ceil(remaining), MAX_TIMER_MS));
   };
   signal?.addEventListener("abort", onAbort, { once: true });
@@ -376,13 +346,9 @@ async function raced<T>(transport: Transport, loading: Promise<T>, wait: V2Call)
   }
 }
 
-/**
- * Rejects a call whose deadline has passed. The table is hashed, decoded and filtered on the
- * main thread, where no timer interrupts the work, so a call checks its deadline once that work
- * is done. Bounding the call's wall-clock time would need the work moved off the main thread.
- *
- * @throws {DfoTimeoutError} The deadline has passed (`deadline_exceeded`).
- */
+/** Rejects a call whose deadline has passed. The table is hashed, decoded and filtered on the
+ *  main thread, where no timer interrupts the work, so a call checks its deadline once that work
+ *  is done. Bounding the call's wall-clock time would need the work moved off the main thread. */
 export function checkStatVarDeadline(transport: Transport, deadline: number): void {
   if (deadline <= transport.now()) throw timedOut();
 }
@@ -410,14 +376,12 @@ const COLUMNS: Readonly<Record<string, ColumnType>> = {
 };
 
 /**
- * Decodes the StatVar table's bytes. The columns decode column by column, through hyparquet's
- * `onChunk`, which skips assembling rows.
+ * Decodes the StatVar table's bytes column by column, through hyparquet's `onChunk`, which skips
+ * assembling rows.
  *
- * @throws {ContractError} The bytes are not a Parquet file, a column or a metadata key is
- *   missing (`sources_held` and `datasets_held` may be absent), a column or key has another type,
- *   `complete` is neither `"true"` nor `"false"`, a cell or list item is null where the table
- *   admits none, or a row names a dataset or source its `datasets_held` or `sources_held` lacks
- *   (`contract_violation`).
+ * @throws {ContractError} The bytes are not a Parquet table of the contract's columns and
+ *   metadata, where `sources_held` and `datasets_held` may be absent, or a row names a dataset or
+ *   source those lists lack (`contract_violation`).
  */
 export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Promise<StatVarTable> {
   const file = readTableFile(bytes);
@@ -510,10 +474,6 @@ export async function decodeStatVarTable(bytes: Uint8Array, digest: string): Pro
   };
 }
 
-/** The footer and columns of the table's Parquet bytes.
- *
- * @throws {ContractError} The bytes are no Parquet file the client can read
- *   (`contract_violation`). */
 function readTableFile(bytes: Uint8Array): ParquetFile {
   try {
     return readParquet(bytes);
@@ -529,9 +489,9 @@ const unreadableTable = (error: unknown) =>
     cause: error,
   });
 
-/** `value` as a frozen list, the one `shared` holds for an equal list if there is one. Most
- *  StatVars share their lists, such as `["dfo"]`, so the whole table holds a few thousand
- *  lists where it would hold over 600,000, and 59 MB of heap where it would take 168 MB. */
+/** `value` as a frozen list, the one `shared` has for an equal list if there is one. Most
+ *  StatVars share their lists, such as `["dfo"]`, so sharing them cuts the memory the table
+ *  takes. */
 function sharedList(
   value: unknown,
   shared: Map<string, readonly string[]>,
@@ -542,7 +502,7 @@ function sharedList(
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) {
     throw cellFault(row, column);
   }
-  // No ref holds a NUL, so the count and the joined items tell lists apart.
+  // No ref contains a NUL, so the count and the joined items tell lists apart.
   const key = `${value.length}\u0000${value.join("\u0000")}`;
   let list = shared.get(key);
   if (list === undefined) {
@@ -575,8 +535,6 @@ const stringsOf = (value: unknown): readonly string[] | undefined =>
     ? Object.freeze([...value])
     : undefined;
 
-/** The metadata value at `key`, parsed as JSON and read by `read`, which gives undefined for a
- *  value of another shape. */
 function metadataJson<T>(
   metadata: ReadonlyMap<string, string | undefined>,
   key: string,

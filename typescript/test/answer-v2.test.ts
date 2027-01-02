@@ -1,10 +1,5 @@
-/**
- * The bodies `client.search` posts and the reader of an answer, as the Python client's
- * tests/search/test_answer_v2.py checks them.
- *
- * The answers in `python/tests/data-v2/`, which the Python client's tests read too, are what `/v2`
- * serves.
- */
+/** The answers in `python/tests/data-v2/`, which the Python client's tests read too, are what
+ *  `/v2` serves. */
 
 import assert from "node:assert/strict";
 import { readdir } from "node:fs/promises";
@@ -29,10 +24,8 @@ import { v2Problem } from "./v2-bodies.ts";
 const ORIGIN = "https://api.example.org";
 const RESOLVE_V2 = `${ORIGIN}/v2/search/resolve`;
 const KEY = "dfo_k_4f8Kq2ZtR7mWx1NcB9vLp3YhD6sGa0Ue2wanxe";
-/** The codes the search behind `search-codes.json` named, one per part. */
 const CODES = ["DT.TDS.MLAT.CD", "DT.TDS.BLAT.CD", "XX.NOPE.CD"];
 
-/** The members of a `/v2` part these tests read. */
 type WirePart = {
   status: string;
   dataset: { id: string };
@@ -51,7 +44,6 @@ const ANSWERS = (await readdir(new URL("../../python/tests/data-v2/", import.met
   .filter((name) => name.endsWith(".json"))
   .sort();
 
-/** A context whose transport fails any request. */
 function offline(): AnswerContext {
   return {
     transport: transportOf(() => {
@@ -243,9 +235,8 @@ describe("the generated fixtures", () => {
     }
   });
 
-  // The part has no warning of its own, so the candidate is the one place that says why it has
-  // no figures. Readings of one dataset each keep their own, and a severity this client does not
-  // know reads as `warn`.
+  // The part has no warning, so the candidate is the one place that says why it has no figures. A
+  // severity this client does not know reads as `warn`.
   test("a candidate's own warning prints under it and is saved", async () => {
     const body = await v2Of("search-2.json");
     const [part] = body["parts"] as { candidates: Record<string, unknown>[] }[];

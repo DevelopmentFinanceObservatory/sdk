@@ -1,13 +1,9 @@
 """The component routes that store cards, pages and citations.
 
-Each operation takes one `deadline`, the clock reading the client's `timeout` sets
-for the whole call, and passes it to every request, whose retry waits it bounds.
-
-Each create sends its own random `Idempotency-Key`, which every retry of that
-create repeats. The server keeps a key for 24 hours, or until its create settles
-when that is later, and answers the same caller's repeat with the component the
-first request made, so a reply lost in transit leaves one component. A later call
-sends new keys and makes new components."""
+Each create sends a random `Idempotency-Key`, which every retry of that create repeats,
+so a reply lost in transit leaves one component. The server keeps a key for 24 hours, or
+until its create settles when that is later.
+"""
 
 import re
 import secrets
@@ -44,6 +40,7 @@ from dfo._datasets.publication import (
     chosen_slot,
     share_id_of,
 )
+from dfo._datasets.version_facts import facts_citation
 from dfo._http.transport import AsyncTransport
 
 _ID = re.compile(r"comp_[0-9A-HJKMNP-TV-Z]{26}")
@@ -124,7 +121,8 @@ async def _get(
 async def create_component(
     transport: AsyncTransport, state: Mapping[str, Any], *, deadline: float | None
 ) -> Mapping[str, Any]:
-    """Create one component. The transport's retries all repeat the one key made here."""
+    """Create one component. The transport's retries all repeat the one key made
+    here."""
     route = f"{transport.base_url}/components"
     try:
         response = await transport.request(
@@ -150,12 +148,8 @@ async def create_component(
 
 
 def stored_version(ref: DatasetRef) -> tuple[str, str]:
-    """The dataset and version the one member of `ref` names.
-
-    Raises:
-        InvalidRequestError: The member is data DFO computed, which a v2
-            component cannot name (`invalid_argument`).
-    """
+    """The dataset and version `ref` names. Data an earlier release computed is refused,
+    since a v2 component cannot name it."""
     (member,) = ref.members
     dataset, version = member_version(member)
     if version.startswith("ocv_"):
@@ -177,12 +171,6 @@ async def create_card_v2(
     deadline: float | None,
     published: bool = True,
 ) -> Card:
-    """Create a card on the exact version, with the drawing controls v2 defines.
-
-    Raises:
-        InvalidRequestError: `ref` names data DFO computed, or the title is longer
-            than 120 characters (`invalid_argument`), and no request is sent.
-    """
     dataset, version = stored_version(ref)
     editor = dict(intent)
     title = editor.pop("title", None)
@@ -228,8 +216,8 @@ def _site(transport: AsyncTransport) -> str:
 
 
 def _address(page: Mapping[str, Any]) -> str:
-    """What the website's addresses name `page` by: its `share_code`, or its id
-    from an API that gives pages no code."""
+    """What the website's addresses name `page` by: its `share_code`, or its id from an
+    API that gives pages no code."""
     code = page.get("share_code")
     return code if isinstance(code, str) and SHARE_ID.fullmatch(code) else page["id"]
 
@@ -260,8 +248,8 @@ def _check_page(body: Mapping[str, Any], items: Sequence[str]) -> None:
 def _live(page: Mapping[str, Any]) -> bool:
     """Whether an item recorded in this page revision has no fixed revision.
 
-    Notes, withdrawn and unpublished items, and the items of an inner page at a
-    fixed revision all count. False for a snapshot and an empty page.
+    Notes, withdrawn and unpublished items, and the items of an inner page at a fixed
+    revision all count. False for a snapshot and an empty page.
     """
     live = page.get("live")
     if not isinstance(live, bool):
@@ -280,8 +268,8 @@ def _drawn_version(item: Mapping[str, Any]) -> object:
 
 
 def _copies_of(target: object) -> list[str]:
-    """The ids of the copies made for the page of `target`, which only a
-    `Share` knows."""
+    """The ids of the copies made for the page of `target`, which only a `Share`
+    knows."""
     return target._copies if isinstance(target, Share) else []
 
 
@@ -347,7 +335,6 @@ def _share(
 async def _editable(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> tuple[Mapping[str, Any], str]:
-    """The current page `target` names and the strong ETag an edit of it sends."""
     body, tag = await _validated(
         transport, _target_id(transport, target), deadline=deadline
     )
@@ -358,7 +345,6 @@ async def _editable(
 async def _validated(
     transport: AsyncTransport, component_id: str, *, deadline: float | None
 ) -> tuple[Mapping[str, Any], str]:
-    """The current component and its strong ETag."""
     body, result = await _get(transport, component_id, deadline=deadline)
     tag = result.headers.get("etag", "")
     if not _ETAG.fullmatch(tag):
@@ -378,10 +364,8 @@ async def _change(
     deadline: float | None,
     fix: bool = False,
 ) -> Mapping[str, Any]:
-    """Change `page` and return it, and add to `left` that DFO may have changed
-    it when the request raises and may have landed. `payload` is a merge patch of
-    the page, or with `fix` the body of its fix.
-    """
+    """Change `page` and return it. `payload` is a merge patch of the page, or with
+    `fix` the body of its fix. `left` gains what an error would leave behind."""
     component_id = page["id"]
     url = _page_url(transport, page)
     told = (
@@ -408,13 +392,8 @@ async def _change(
 async def _replaceable(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> tuple[Mapping[str, Any], str]:
-    """The live page `target` names, with its ETag. The edit sends the ETag
-    of the revision checked here, so the server refuses it when the page was
-    fixed in between.
-
-    Raises:
-        InvalidRequestError: The page is not live (`share_not_replaceable`).
-    """
+    """The live page `target` names, with its ETag. The edit sends that ETag, so the
+    server refuses it when the page was fixed in between."""
     if isinstance(target, Share) and not target.latest:
         raise _not_replaceable(target.id)
     body, tag = await _editable(transport, target, deadline=deadline)
@@ -441,18 +420,9 @@ async def share_v2(
 ) -> Share:
     """Publish `cards` on a new page, or on the live page `replace` names.
 
-    Every read and check comes before the first write.
-
-    Raises:
-        InvalidRequestError: An argument is malformed, or a card is unpublished,
-            has a newer revision, or has a title its live copy cannot take
-            (`invalid_argument`); or `replace` names a page that is not live
-            (`share_not_replaceable`).
-        DfoError: Whatever a write raised. The message names the copies of
-            cards this call published before it, and says when DFO may hold a
-            component whose id the client never saw or may have changed the page.
-            Any other exception, such as a cancellation, carries the same text as a
-            note.
+    Every read and check comes before the first write. When a write raises, the error
+    says what this call left behind: copies of cards, a component whose id the client
+    never saw, or a changed page.
     """
     if isinstance(cards, Card):
         cards = [cards]
@@ -538,8 +508,10 @@ async def _publish(
     deadline: float | None,
 ) -> Share:
     """Put `chosen` on the page that `edited` gives with its ETag, or on a new page.
-    The id of each copy made for it goes into `copies` and `made` at once, and
-    what else an error would leave behind goes into `left`."""
+
+    The id of each copy made for it goes into `copies` and `made` at once, and what else
+    an error would leave behind goes into `left`.
+    """
     items: list[str] = []
     for item in chosen:
         shown = item
@@ -561,7 +533,6 @@ async def _publish(
             transport, page, tag, {"items": items}, left, deadline=deadline
         )
         return _share(transport, body, True, copies)
-    # A snapshot saves each card at its revision and at the version it draws now.
     placed: list[Any] = (
         items
         if latest
@@ -588,8 +559,8 @@ async def _publish(
 
 
 def _server_copies(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
-    """The ids of the copies DFO made for a page of saved items: it saves a card
-    another owner holds as a copy the caller owns, under a new id."""
+    """The ids of the copies DFO made for a page of saved items: it saves a card another
+    owner has as a copy the caller owns, under a new id."""
     return list(
         dict.fromkeys(
             item
@@ -603,8 +574,8 @@ def _server_copies(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
 
 
 def _saved_ids(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
-    """The ids of the page saved from the cards `sent`, in order: each card's own,
-    or that of the copy DFO made for that item alone."""
+    """The ids of the page saved from the cards `sent`, in order: each card's id, or
+    that of the copy DFO made for that item."""
     ids = _page(body)
     copied = _server_copies(body, sent)
     if len(ids) != len(sent) or any(
@@ -620,7 +591,6 @@ def _saved_ids(body: Mapping[str, Any], sent: Sequence[str]) -> list[str]:
 async def _current_card(
     transport: AsyncTransport, card: Card, *, deadline: float | None
 ) -> Mapping[str, Any]:
-    """The current revision of `card`, which must be the one the caller holds."""
     revision = None if _ID.fullmatch(card.id) else card.revision
     item, _ = await _get(transport, card.id, revision=revision, deadline=deadline)
     head = item
@@ -640,12 +610,10 @@ def _source(item: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _object_id(value: object) -> object:
-    """The `id` of a `{id, href}` reference, or None when `value` is no object."""
     return value.get("id") if isinstance(value, Mapping) else None
 
 
 def _dataset_id(source: Mapping[str, Any]) -> str:
-    """The dataset id a response's component `source` names, at `dataset.id`."""
     dataset = require_members(
         source.get("dataset"), "DatasetRef", (("id", "string"),), "/source/dataset"
     )
@@ -660,8 +628,8 @@ async def _create_seen(
     *,
     deadline: float | None,
 ) -> Mapping[str, Any]:
-    """Create one component, and add to `left` that DFO may hold `what` when the
-    create raises and may have landed."""
+    """Create one component, and add `what` to `left` when the create raises and may
+    have landed."""
     told = (
         f"DFO may have published {what} under an id the client does not know. "
         "Another share call makes a new one."
@@ -685,9 +653,8 @@ def _noting(left: list[str], told: str) -> Generator[None]:
 def _telling(
     transport: AsyncTransport, copies: Sequence[str], left: Sequence[str]
 ) -> Generator[None]:
-    """Say what an error the block raises leaves behind: in a `DfoError`'s message,
-    and on any other exception, such as a cancellation, in a note on the exception
-    itself, which goes on unchanged."""
+    """Say what an error the block raises leaves behind: in a `DfoError`'s message, and
+    in a note on any other exception, which goes on unchanged."""
     try:
         yield
     except BaseException as error:
@@ -709,11 +676,10 @@ async def _created_share(
     latest: bool,
     deadline: float | None,
 ) -> Share:
-    """The share a create answered, once the page holds what was asked for.
+    """The share a create answered, once the page has what was asked for.
 
-    A snapshot holds a copy, at revision 1, in place of a card another owner holds.
-    The read leaves a card whose drawing is too large to expand as its id. Its
-    slot links to the drawing the create asked for.
+    A snapshot has a copy, at revision 1, in place of a card another owner has. The read
+    leaves a card whose drawing is too large to expand as its id.
     """
     if latest:
         _check_page(body, items)
@@ -745,7 +711,6 @@ async def _created_share(
 async def _read_revision(
     transport: AsyncTransport, body: Mapping[str, Any], *, deadline: float | None
 ) -> Mapping[str, Any]:
-    """The page revision `body` names, with its items expanded."""
     expanded, _ = await _get(
         transport,
         body["id"],
@@ -789,8 +754,8 @@ async def snapshot_v2(
 async def withdraw_v2(
     transport: AsyncTransport, target: object, *, deadline: float | None
 ) -> None:
-    """Withdraw the page, then the copies `target` says were made for it.
-    A component already withdrawn counts as done."""
+    """Withdraw the page, then the copies `target` says were made for it. A component
+    already withdrawn counts as done."""
     with _withdrawn_is_done():
         page, tag = await _editable(transport, target, deadline=deadline)
         await _delete(transport, page["id"], tag, deadline=deadline)
@@ -802,10 +767,8 @@ async def _withdraw_copies(
 ) -> None:
     """Withdraw each of `copies`, and take each withdrawn id off the list.
 
-    Raises:
-        DfoError: A withdrawal failed, once every copy has been tried. It is the
-            first failure a repeat cannot clear, else the first, and names every
-            id left. A copy a concurrent call withdrew meanwhile is not a failure.
+    Every copy is tried before a failure raises. The error is the first failure a repeat
+    cannot clear, else the first, and names every id left.
     """
     failures: dict[str, DfoError] = {}
     for copy in tuple(copies):
@@ -814,8 +777,8 @@ async def _withdraw_copies(
                 try:
                     _, tag = await _validated(transport, copy, deadline=deadline)
                 except DfoError as error:
-                    # The owner's read of a copy DFO cannot draw answers a problem
-                    # that carries the validator its withdrawal takes.
+                    # The owner's read of a copy DFO cannot draw answers a problem that
+                    # has the validator its withdrawal takes.
                     tag = (error.problem or {}).get("current")
                     if not isinstance(tag, str) or not _ETAG.fullmatch(tag):
                         raise
@@ -861,12 +824,10 @@ def _left_behind(
 
 
 def _repeatable(error: DfoError) -> bool:
-    """Whether the same withdrawal can succeed when sent again."""
     return error.retryable or error.code == "edit_conflict"
 
 
 def _next_unshare(error: DfoError) -> tuple[str, ...]:
-    """What the caller does before `unshare` can withdraw the rest, if anything."""
     if _repeatable(error):
         return ("Call unshare again with the same Share to withdraw the rest.",)
     if error.code == "subject_inactive":
@@ -969,7 +930,6 @@ def _item_frames(body: Mapping[str, Any]) -> tuple[Served, ...]:
 def _interval_frames(
     page: Mapping[str, Any], start: datetime, end: datetime | None
 ) -> list[Served]:
-    """Keep draws in this page revision and the frame active at its start."""
     frames: list[Served] = []
     initial_slots: set[int] = set()
     for row in _item_frames(page):
@@ -1109,10 +1069,15 @@ async def shown_frame_v2(
     number = chosen_slot(
         slot if isinstance(slot, int) else None, len(items), page["id"]
     )
+    if isinstance(hidden := items[number - 1], str):
+        # The page shows an item that it cannot draw, or that is too large for it, as
+        # its id.
+        item, _ = await _get(transport, hidden, deadline=deadline)
+        items = [*items[: number - 1], item, *items[number:]]
     selected = next(
         (
             row
-            for row in _item_frames(page)
+            for row in _item_frames({**page, "items": items})
             if row.slot == number and (asked is None or row.first_served <= asked[0])
         ),
         None,
@@ -1148,7 +1113,6 @@ async def shown_frame_v2(
 async def cite_version(
     transport: AsyncTransport, dataset: str, version: str, *, deadline: float | None
 ) -> ComponentCitation:
-    """Keep the exact version permanently and read its citation facts."""
     component = await create_component(
         transport,
         {
@@ -1163,27 +1127,31 @@ async def cite_version(
         (("dataset", "object"), ("version", "string")),
         "/source",
     )
-    url = transport.origin_url(
-        f"{transport.base_url}/datasets/{quote(_dataset_id(source), safe='')}"
+    path = (
+        f"/datasets/{quote(_dataset_id(source), safe='')}"
         f"/versions/{quote(source['version'], safe='')}"
     )
+    address = transport.origin_url(transport.base_url + path)
     facts = require_members(
-        response_json(await transport.request("GET", url, deadline=deadline)),
+        response_json(await transport.request("GET", address, deadline=deadline)),
         "VersionFacts",
-        (("id", "string"),),
+        (("id", "string"), ("cite_as", "string")),
     )
     if facts["id"] != source["version"]:
         raise client_error(
             CONTRACT_VIOLATION, "The citation's facts named another version"
         )
-    sentence = facts.get("sentence")
-    name = sentence.removesuffix(".") if isinstance(sentence, str) else dataset
-    sources = "; ".join(
-        source["source"]
-        for source in facts.get("citation", [])
-        if isinstance(source, Mapping) and isinstance(source.get("source"), str)
-    )
+    cite_as = facts.get("cite_as")
+    url = cite_as if isinstance(cite_as, str) else address
+    citation = facts_citation(facts)
+    if citation.text:
+        return ComponentCitation(citation.text, url, citation.sources)
+    # A version built before datasets had a title states its sentence alone.
+    stated = facts.get("title") or facts.get("sentence")
+    name = stated.removesuffix(".") if isinstance(stated, str) else dataset
+    sources = "; ".join(source.label for source in citation.sources if source.label)
     return ComponentCitation(
         f"{name} ({facts['id']}). Development Finance Observatory. {sources + '. ' if sources else ''}{url}",
         url,
+        citation.sources,
     )

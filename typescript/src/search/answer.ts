@@ -1,13 +1,5 @@
-/**
- * An answer is what Search understood a question to ask, part by part.
- *
- * An answer holds readings. `fetch` fetches their datasets when the answer is complete, and raises
- * `IncompleteAnswerError` before any build when it has a gap. `choose` settles a part
- * that awaits a choice and returns a new answer, and `follow` reads a part from another of the
- * sources it lists. `toJSON` and `Answer.fromJSON` carry an answer
- * across a request, as between a web page and its server.
- * The `answer-v2` module reads one from Search's response and says what each call posts.
- */
+/** An answer is what Search understood a question to ask, part by part. The `answer-v2` module
+ *  reads one from Search's response and says what each call posts. */
 import { answerJson, readAnswerJson } from "./answer-json.ts";
 import type { AnswerJson } from "./answer-json.ts";
 import { answerFromV2Body, chooseV2, followV2 } from "./answer-v2.ts";
@@ -152,31 +144,28 @@ export type AnswerFetchOptions = CallOptions &
     readonly partial?: boolean;
   };
 
-/** The keys `client.search` takes. */
 export const SEARCH_OPTIONS = declareOptions<SearchOptions>("client.search", {
   signal: true,
   timeout: true,
 });
 
-/** The keys `answer.choose` takes. */
 const CHOOSE_OPTIONS = declareOptions<ChooseOptions>("answer.choose", {
   signal: true,
   timeout: true,
   part: true,
 });
 
-/** The keys `answer.follow` takes. */
 const FOLLOW_OPTIONS = declareOptions<FollowOptions>("answer.follow", {
   signal: true,
   timeout: true,
   part: true,
 });
 
-/** The keys `answer.fetch` takes. */
 const ANSWER_FETCH_OPTIONS = declareOptions<AnswerFetchOptions>("answer.fetch", {
   signal: true,
   timeout: true,
   strict: true,
+  onProgress: true,
   layout: true,
   partyTotals: true,
   window: true,
@@ -207,10 +196,8 @@ type AnswerInit = {
   refusal?: Refusal | null;
 };
 
-/** The context each client's answers use, for `Answer.fromJSON`. */
 const CONTEXTS = new WeakMap<Client, AnswerContext>();
 
-/** Gives `Answer.fromJSON` the context a client's answers use. The client calls it. */
 export function registerClient(client: Client, context: AnswerContext): void {
   CONTEXTS.set(client, context);
 }
@@ -257,9 +244,7 @@ export class Answer {
   readonly raw: Readonly<Record<string, unknown>>;
   readonly #context: AnswerContext;
   /** The series code each part's reading is checked against, in part order, null for a part
-   *  checked against none; for an answer to a search by codes, or one a choice or follow carried
-   *  codes into. Null for a question in words, whose parts are checked against none. The gaps check
-   *  each reading against these, and `toJSON`, `choose`, `follow` and the text carry them on. */
+   *  checked against none. Null for a question in words. */
   readonly #codes: readonly (string | null)[] | null;
   #facts: readonly PartFacts[] | undefined;
 
@@ -332,7 +317,6 @@ export class Answer {
     return chooseV2(this, this.#carried(), gap, chosen, request);
   }
 
-  /** What the answer's actions read beside it. */
   #carried(): { context: AnswerContext; codes: readonly (string | null)[] | null } {
     return { context: this.#context, codes: this.#codes };
   }
@@ -439,7 +423,11 @@ export class Answer {
       (this.#context.onWarning ?? emitWarning)(warning);
     }
     const { transport } = this.#context;
-    const call = { deadline: transport.callDeadline(checked.timeout), signal: checked.signal };
+    const call = {
+      deadline: transport.callDeadline(checked.timeout),
+      signal: checked.signal,
+      onProgress: checked.onProgress,
+    };
     const datasets =
       change === null
         ? this.datasets
@@ -459,11 +447,9 @@ export class Answer {
     );
   }
 
-  /**
-   * The words of the parts each fetched dataset answers, in query order. `datasets` holds the
-   * dataset fetched for each of `this.datasets`. Parts that share one, or whose datasets an edit
-   * made one, share an entry, and a part without words adds none.
-   */
+  /** The words of the parts each fetched dataset answers, in query order. `datasets` has the
+   *  dataset fetched for each of `this.datasets`. Parts that share one, or whose datasets an
+   *  edit made one, share an entry, and a part without words adds none. */
   #partsOf(datasets: readonly DatasetId[]): Map<DatasetId, string[]> {
     const parts = new Map(datasets.map((dataset): [DatasetId, string[]] => [dataset, []]));
     for (const part of definiteParts(this.parts.filter((_, index) => isAnswered(this, index)))) {
@@ -480,7 +466,6 @@ export class Answer {
     return answerText(this, this.#codes);
   }
 
-  /** Node's `console.log` and `util.inspect` show the answer as `String(answer)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -532,8 +517,6 @@ export class Answer {
   }
 }
 
-/** What an answer states of the parts it fetches, in part order, equal items once. A member the
- *  answer leaves out of an operation is null, as a saved file reads it back. */
 function statementsOf(answer: Answer): AnswerStatements {
   const facts = answer.facts.filter((_, index) => isAnswered(answer, index));
   return {
@@ -551,12 +534,10 @@ function statementsOf(answer: Answer): AnswerStatements {
   };
 }
 
-/** The items, equal ones once, at the first one's place. */
 const unique = <T>(items: readonly T[]): T[] => [
   ...new Map(items.map((item) => [canonicalJson(item), item])).values(),
 ];
 
-/** The gap a part leaves, or null when it has a reading. */
 function gapFor(partIndex: number, part: Part): Gap | null {
   const gap = (kind: GapKind, message: string, options: Gap["options"] = []): Gap => ({
     partIndex,

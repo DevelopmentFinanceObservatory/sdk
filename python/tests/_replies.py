@@ -1,46 +1,17 @@
-"""The one seam every reply a test serves passes through, and the check it applies.
+"""The check every reply a test serves passes through. CONTRIBUTING.md ("Replies served
+in tests") gives its rules.
 
-`install` notes each reply as the client's connection pool receives it, before any
-check of the client's own, and wraps `_send` of the async and sync transports, the
-one method every request passes through, to check it. So each reply the client
-receives from a test's double to a path under `/v2`, `/v` or `/internal`, one the
-client then refuses included, is checked against the strict contract in
-`contract/v2/openapi.strict.json`, however the double was made:
+`install` wraps `_send` of the async and sync transports, the one method every request
+passes through, and notes each reply as the connection pool receives it, so a reply the
+client then refuses is checked too.
 
-- the operation, by method and path template (the template with the most literal
-  segments wins);
-- the status, among the operation's declared responses; a status of 400 or above
-  that only `default` covers is a violation;
-- the media type, among that status's `content`;
-- a JSON body (`application/json` or any `+json` type) against the declared
-  schema under JSON Schema 2020-12, formats unchecked;
-- the declared response headers: present when marked `required` and not in
-  `UNREAD_HEADERS`, or when named in `SDK_READ_HEADERS`, and matching their schema
-  when present;
-- a problem: its code among the operation's `x-problem-codes` and the document's
-  `x-common-problem-codes`, its `status` equal to the HTTP status, and a code in
-  `x-problem-registry` against that code's status and action.
+A status of 400 or above that only `default` covers is a violation. Formats in a schema
+are unchecked. A path whose first segment is not `v2`, `v` or `internal` is checked from
+its first `v2` segment, so a client under a prefix (`/w/run/v2`) is checked too. When
+`_send` raises on a reply, the body is checked only where the double gave it whole.
 
-A path whose first segment is `v2`, `v` or `internal` is checked as it is, and
-any other path from its first `v2` segment, so a client whose v2 base URL sits
-under a prefix (`/w/run/v2`) is checked too. The body is checked as the client
-read it, decoded. When `_send` raises on a reply (a 2xx past its size limit, a body
-that does not decode or breaks off, a `Location` that is no URL), the body is
-checked only where the double gave it whole. A redirect or refusal past the
-client's size limit keeps no body, which is a `body_too_large` violation.
-
-The body of each component write the client sends is checked too, by media type
-and against the operation's request schema, so a double cannot accept a body the
-API refuses. No marker exempts a request.
-
-A test that serves a reply off the contract on purpose (a status or enum value
-the client must tolerate, a malformed body, a truncated reply) carries
-`@pytest.mark.off_contract("<reason>", paths=(...))`, naming the requests it
-exempts as shell patterns over `"METHOD path"` (`"PATCH /v2/components/*"`), or
-`paths="*"` for every reply of the test. A pattern spells out its method and the
-start of its first path segment, so none covers every request without saying `"*"`.
-Several markers on one test add up. `tests/conftest.py` installs the seam and
-fails a test with violations at teardown.
+The body of each component write the client sends is checked too, so a double cannot
+accept a body the API refuses. No marker exempts a request.
 """
 
 import fnmatch
@@ -62,23 +33,21 @@ from dfo._sync._http import transport as sync_transport
 STRICT_CONTRACT = (
     Path(__file__).resolve().parents[2] / "contract" / "v2" / "openapi.strict.json"
 )
-# The first path segments a checked reply's path starts from.
 SCOPED_ROOTS = ("v2", "v", "internal")
 MODES = frozenset({"off", "report", "enforce"})
 # The start of a marker's pattern: a method and a path segment, neither a wildcard.
 _NAMED_REQUEST = re.compile(r"[A-Z]+ /\w")
 _MAX_SCHEMA_ERRORS = 5
-# The declared response headers the SDK reads on a scoped route, with the statuses
-# it reads each on, which a reply must send where its route declares them:
-# `Location` on a redirect, `Retry-After` on an error it may retry.
+# The declared response headers the SDK reads on a scoped route, with the statuses it
+# reads each on. A reply must send one where its route declares it.
 SDK_READ_HEADERS: dict[str, range] = {
     "Location": range(300, 400),
     "Retry-After": range(400, 600),
 }
-# The headers the contract requires and the SDK reads nothing from, with the
-# statuses, which a double may leave out: no test's result can turn on them. Every
-# other required header must be sent. `test_replies.py` finds each place the source
-# names one of these headers, and fails on a read it does not list.
+# The headers the contract requires and the SDK reads nothing from, with the statuses,
+# which a double may leave out: no test's result can turn on them. `test_replies.py`
+# finds each place the source names one of these headers, and fails on a read it does
+# not list.
 UNREAD_HEADERS: dict[str, range] = {
     "Cache-Control": range(200, 600),
     "WWW-Authenticate": range(401, 402),
@@ -89,11 +58,6 @@ UNREAD_HEADERS: dict[str, range] = {
 
 
 def mode(environ: Mapping[str, str]) -> str:
-    """The check's mode, `DFO_REPLY_CHECK` in `environ`: `enforce` when unset.
-
-    Raises:
-        ValueError: the variable holds a value outside `MODES`.
-    """
     value = environ.get("DFO_REPLY_CHECK", "enforce")
     if value not in MODES:
         raise ValueError(
@@ -104,8 +68,6 @@ def mode(environ: Mapping[str, str]) -> str:
 
 @dataclass(frozen=True)
 class Violation:
-    """One way a served reply breaks the contract."""
-
     operation: str
     status: int
     kind: str
@@ -124,8 +86,6 @@ class Violation:
 
 
 class Contract:
-    """One contract document's path templates and cached validators."""
-
     def __init__(self, document: Mapping[str, Any]) -> None:
         self.document = document
         templates = []
@@ -164,15 +124,13 @@ class Contract:
 
 @functools.cache
 def strict_contract() -> Contract:
-    """The strict contract the copy in `contract/` holds, as it is."""
     document = json.loads(STRICT_CONTRACT.read_text(encoding="utf-8"))
     return Contract(document)
 
 
 def contract_path(path: str) -> str | None:
-    """The contract path of `path`: itself when its first segment is `v2`, `v` or
-    `internal`, else the part from its first `v2` segment, which a prefixed v2 base
-    URL puts there. None for any other path, which leaves its reply unchecked."""
+    """A path under a prefix is checked from its first `v2` segment. None leaves the
+    reply unchecked."""
     segments = path.split("/")
     if len(segments) > 1 and segments[1] in SCOPED_ROOTS:
         return path
@@ -190,9 +148,6 @@ def check(  # noqa: PLR0911 - one return per step of the check
     *,
     contract: Contract | None = None,
 ) -> list[Violation]:
-    """Every way a reply to `method path` breaks `contract`, by default the
-    strict one. `path` is the request path; `body` is None when it was not read.
-    A path with no scoped segment gives no violations."""
     contract = contract or strict_contract()
     method = method.lower()
     headers = httpx2.Headers(headers)
@@ -242,9 +197,8 @@ def check_request(
     *,
     contract: Contract | None = None,
 ) -> list[Violation]:
-    """Every way the body of `method path`, a write under `/v2/components`, breaks
-    the request schema of `contract`, by default the strict one, an absent body the
-    operation requires included. Any other request gives no violations."""
+    """Every way the body of a write under `/v2/components` breaks the request schema,
+    an absent body the operation requires included."""
     contract = contract or strict_contract()
     if (scoped := contract_path(path)) is None:
         return []
@@ -317,9 +271,6 @@ _UNREAD = {name.lower(): statuses for name, statuses in UNREAD_HEADERS.items()}
 
 
 def _explain(error: jsonschema.ValidationError) -> str:
-    """The failing keyword and its expectation, with each `oneOf` or `anyOf`
-    alternative's closest error, kept short where the message would quote a large
-    instance."""
     if error.context:
         branches: dict[int, list[jsonschema.ValidationError]] = {}
         for sub in error.context:
@@ -396,8 +347,6 @@ def _content_violations(  # noqa: PLR0911 - one return per step of the check
 def _problem_violations(
     contract: Contract, operation: Mapping[str, Any], status: int, body: bytes
 ) -> list[tuple[str, str]]:
-    """How a problem body departs from its operation's codes, its HTTP status and
-    its code's row in `x-problem-registry`."""
     try:
         instance = json.loads(body)
     except ValueError:
@@ -427,10 +376,6 @@ def _problem_violations(
 
 
 class Collector:
-    """The running test's violations, and the requests its marker exempts: each a
-    shell pattern over `"METHOD path"`, such as `"PATCH /v2/components/*"`; `ALL`
-    for every request, none for no marker."""
-
     ALL = "*"
 
     def __init__(self) -> None:
@@ -441,7 +386,7 @@ class Collector:
         self.exempted = 0
 
     def reset(self, exempt: set[str] | None = None, *, live: bool = False) -> None:
-        """Start a test; a `live` test talks to a running service and is left
+        """Start a test. A `live` test talks to a running service and is left
         unchecked."""
         self.violations.clear()
         self.exempt = set(exempt or ())
@@ -449,7 +394,6 @@ class Collector:
         self.checked = self.exempted = 0
 
     def record_request(self, request: httpx2.Request) -> None:
-        """Check the body `request` sends. No exemption applies to it."""
         if not self.live:
             self.violations.extend(
                 check_request(
@@ -466,9 +410,11 @@ class Collector:
         *,
         past_limit: int = 0,
     ) -> None:
-        """Check `response` to `method path`, unless exempt. `body` is None when it
-        was not read, and `past_limit` is the size, in bytes, of one the client
-        dropped for passing its limit."""
+        """Check `response` to `method path`, unless exempt.
+
+        `body` is None when it was not read, and `past_limit` is the size, in bytes, of
+        one the client dropped for passing its limit.
+        """
         if self.live or contract_path(path) is None:
             return
         if any(
@@ -490,13 +436,8 @@ COLLECTOR = Collector()
 
 
 def exemptions(reason: str, *, paths: str | Sequence[str] = ()) -> set[str]:
-    """The requests an `off_contract` marker with these arguments exempts.
-
-    Raises:
-        ValueError: `reason` is blank, or `paths` is neither `"*"` nor a sequence of
-            `"METHOD path"` patterns, each with its method and the start of its
-            first path segment spelled out.
-    """
+    """Refuse a marker with no reason, or whose `paths` is neither `"*"` nor patterns
+    that each spell out the method and the start of the first path segment."""
     if not isinstance(reason, str) or not reason.strip():
         raise ValueError("needs a reason string")
     if paths == Collector.ALL:
@@ -514,8 +455,8 @@ def exemptions(reason: str, *, paths: str | Sequence[str] = ()) -> set[str]:
     return set(paths)
 
 
-# The request extension that holds its reply as the pool received it, with the body
-# the double gave whole, or None for a body still to be read from its stream.
+# The request extension with its reply as the pool received it, and the body the double
+# gave whole, or None for a body still to be read from its stream.
 _RECEIVED = "dfo.tests.received"
 
 
@@ -535,14 +476,11 @@ def _held(response: httpx2.Response) -> bytes | None:
 
 
 def _record_refused(request: httpx2.Request) -> None:
-    """Record the reply to `request` that made `_send` raise, if one arrived."""
     if (received := request.extensions.pop(_RECEIVED, None)) is not None:
         COLLECTOR.record(request.method, request.url.path, *received)
 
 
 def _record_read(request: httpx2.Request, response: httpx2.Response) -> None:
-    """Record the reply to `request` that `_send` returned. One past the client's
-    size limit arrived with a body and keeps an empty one."""
     _, held = request.extensions.pop(_RECEIVED, (response, None))
     body = response.content
     arrived = len(held) if held is not None else response.num_bytes_downloaded
@@ -557,8 +495,6 @@ def _record_read(request: httpx2.Request, response: httpx2.Response) -> None:
 
 
 def _receiving(send: Any) -> Any:
-    """`send`, a client transport's `_send`, with every reply it receives recorded,
-    whether it returns the reply or raises on it."""
     if inspect.iscoroutinefunction(send):
 
         async def async_send(
@@ -591,9 +527,6 @@ def _receiving(send: Any) -> Any:
 
 
 def _noting(build: Any, note: Any) -> Any:
-    """`build`, a connection pool's `_build`, whose client calls `note` on each
-    response before any hook of its own."""
-
     def built(self: Any) -> Any:
         client = build(self)
         hooks = client.event_hooks
@@ -606,9 +539,7 @@ def _noting(build: Any, note: Any) -> Any:
 @functools.cache
 def install() -> None:
     """Have every client pool built afterwards note its replies, and wrap `_send` of
-    the async and sync client transports, the one method every request the client
-    sends passes through, so every reply the client receives is recorded, however
-    the test made it. Idempotent."""
+    both transports. Idempotent."""
     for module, transport, note in (
         (async_transport, async_transport.AsyncTransport, _async_note),
         (sync_transport, sync_transport.Transport, _note),

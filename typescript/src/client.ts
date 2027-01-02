@@ -1,5 +1,3 @@
-/** The client: one connection to the DFO API, with its key, and every call made through it. */
-
 import type { ShownFrame } from "./datasets/publication.ts";
 import { historyV2, shownFrameV2, snapshotV2, withdrawV2 } from "./datasets/components.ts";
 import type { ComponentCitation } from "./datasets/components.ts";
@@ -133,7 +131,6 @@ const REQUEST_OPTIONS = declareOptions<RawRequestOptions>("client.request", {
   json: true,
 });
 
-/** The transport `clientOver` hands the next constructor call. */
 let adopting: Transport | undefined;
 
 /**
@@ -196,7 +193,6 @@ export class Client {
     return `<Client ${this.baseUrl}${from}>`;
   }
 
-  /** Node's `console.log` and `util.inspect` show the client as `String(client)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -262,24 +258,27 @@ export class Client {
    * A share, or the URL of its page or embed such as `https://developmentfinance.org/s/k3Qx8vTa`,
    * reads the version its slot shows now, or with `asOf` the one it showed then, and the
    * dataset's text form names the share, slot, card title and day. It takes `asOf`, `slot`,
-   * `strict`, `timeout` and `signal`, and refuses the options that narrow a dataset and
-   * `latest: true`; `client.history(share)` lists what each slot showed.
+   * `strict`, `onProgress`, `timeout` and `signal`, and refuses the options that narrow a dataset
+   * and `latest`; `client.history(share)` lists what each slot showed.
    *
    * A `Recipe`, which the functions of `analysis` make, is stored as a dataset of its own and
    * fetched: `client.fetch(analysis.rank(id, { limit: 5 }))`. Fetching it again reads the newest
-   * data of its inputs, and fetching the result's `ref` the same version. It takes `strict`,
-   * `timeout` and `signal`.
+   * data of its inputs, and fetching the result's `ref` the same version. It takes
+   * `latest: "stored"`, `strict`, `onProgress`, `timeout` and `signal`.
+   *
+   * `latest: "stored"` reads the version DFO stores as the latest of a dataset, a ref's datasets or
+   * a recipe, without waiting for newer data, and `data.stale` says whether a check for some is due.
+   * It builds only where DFO stores no version.
    *
    * Each target has its own options type, so a type checker refuses an option the target does
    * not take: `SpecFetchOptions`, `DatasetIdFetchOptions`, `RefFetchOptions`,
    * `RecipeFetchOptions` and `ShareFetchOptions`. A target whose kind is known only at run time takes the options every
-   * target shares: `signal`, `timeout` and `strict`.
+   * target shares: `signal`, `timeout`, `strict` and `onProgress`.
    *
    * @throws {InvalidRequestError} `options` holds a key outside `FetchOptions` or one its target
    *   does not take; the target is none of these; a window year falls outside 1000 to 2200; a
-   *   conversion option breaks its rule; `slot` is not a number from 1, or `asOf` is malformed;
-   *   or a ref names versions of an API DFO does not serve (`invalid_argument`), all before
-   *   any request; a share of several slots is given no `slot`, or one past its last; or `asOf`
+   *   conversion option breaks its rule; or `slot` is not a number from 1, or `asOf` is malformed
+   *   (`invalid_argument`), all before any request; a share of several slots is given no `slot`, or one past its last; or `asOf`
    *   is before the slot first served data.
    * @throws {NotFoundError} DFO does not know the dataset or the share.
    * @throws {VersionUnavailableError} A version can no longer be fetched.
@@ -301,7 +300,7 @@ export class Client {
   ): Promise<Dataset>;
   fetch(
     target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
-    options?: Pick<CallOptions, "signal" | "timeout" | "strict">,
+    options?: Pick<CallOptions, "signal" | "timeout" | "strict" | "onProgress">,
   ): Promise<Dataset>;
   async fetch(
     target: Spec | DatasetRef | Recipe | Share | ShareUrl | `spec_${string}` | `ops_${string}`,
@@ -503,7 +502,9 @@ export class Client {
   /** The exact version a page slot draws now or drew at the given date. */
   async shownFrame(target: Share | ShareUrl, options: ShownFrameOptions = {}): Promise<ShownFrame> {
     const { slot, asOf } = checkOptions(SHOWN_FRAME, options);
-    return shownFrameV2(this.#transport, target, slot, asOf, this.#transport.callDeadline());
+    return shownFrameV2(this.#transport, target, slot, asOf, {
+      deadline: this.#transport.callDeadline(),
+    });
   }
 
   /**
@@ -544,13 +545,10 @@ export class Client {
   }
 }
 
-/** The code of a refusal of the request's method. The contract maps it to `upgrade`, which
- *  holds for a route the client wraps; on a raw request the caller chose the method. */
+/** The contract maps this code to `upgrade`, which is right for a route the client wraps. On a
+ *  raw request the caller chose the method, so it is the caller's to fix. */
 const METHOD_NOT_ALLOWED = "method_not_allowed";
 
-/** The error a raw request raises for `error`: a refused method is the caller's to fix, an
- *  `InvalidRequestError` keeping the refusal's code and members, and any other error stays as
- *  it is. */
 function callerRefusal(error: unknown): unknown {
   if (
     !(error instanceof DfoError) ||
@@ -562,7 +560,6 @@ function callerRefusal(error: unknown): unknown {
   return new InvalidRequestError({ ...optionsOf(error), message: messageOf(error) });
 }
 
-/** A client over an existing transport, for tests. */
 export function clientOver(transport: Transport): Client {
   adopting = transport;
   try {

@@ -1,5 +1,3 @@
-// What a fetch refuses before any request, the warnings a version's facts raise, and the files
-// its download cannot read. `v2.test.ts` checks the requests themselves.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -34,7 +32,6 @@ const transportOf = (fetch: typeof globalThis.fetch, warnings: DfoWarning[] = []
     fetch,
   });
 
-/** A fetch of `DATASET`'s latest version, whose file is `data` and whose facts hold `members`. */
 function fetchServing(
   data: Uint8Array,
   members: Record<string, unknown> = {},
@@ -52,7 +49,6 @@ function fetchServing(
   return { fetched: fetchDataset(transportOf(fetch, warnings), DATASET, options), warnings };
 }
 
-/** Coverage of `rows` rows. */
 const covering = (rows: number) => ({
   coverage: { places: 1, from: 2020, to: 2020, series: 1, rows },
 });
@@ -70,7 +66,6 @@ describe("a fetch refuses before any request", () => {
     assert.equal(seen.length, 0);
   }
 
-  // Each row gives a target that names no dataset and what the refusal says it got.
   for (const [name, target, message] of [
     ["words", "aid to Kenya", /not the string "aid to Kenya".*answer\.fetch\(\)/],
     ["a spec without its definition", { spec_id: DATASET }, /not an object.*answer\.fetch\(\)/],
@@ -90,7 +85,12 @@ describe("a fetch refuses before any request", () => {
     ["a ref given entities", REF, { entities: { origin: ["country/FRA"] } }, /not entities/],
     ["a ref given partyTotals", REF, { partyTotals: true }, /not partyTotals/],
     ["a ref given a slot", REF, { slot: 1 }, /asOf and slot pick what a share showed/],
-    ["a ref given latest that is text", REF, { latest: "yes" }, /latest is true or false/],
+    [
+      "a ref given latest that is text",
+      REF,
+      { latest: "yes" },
+      /latest is true, false or "stored"/,
+    ],
   ] as const) {
     test(name, () => refused(target, options, message));
   }
@@ -187,7 +187,6 @@ describe("a downloaded file", () => {
       ],
     }),
   );
-  // A value column of any numeric or null type passes.
   for (const [name, data] of [
     ["an integer", parquetOf({ ...year, value: [1] })],
     ["null-typed", nulls],
@@ -198,7 +197,7 @@ describe("a downloaded file", () => {
   }
 
   test("with no rows reads as an empty dataset under the version's sentence", async () => {
-    // The file dev answered for a window before the data starts, each column a string.
+    // The file DFO answered for a window before the data starts, each column a string.
     const empty = await readFile(new URL("data/empty-build.parquet", import.meta.url));
     const warning = { code: "empty_result", severity: "warn", detail: "No observations." };
     const { fetched, warnings } = fetchServing(new Uint8Array(empty), {

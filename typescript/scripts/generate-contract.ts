@@ -1,11 +1,4 @@
-// Generates the client's contract tables from contract/:
-//
-//   src/generated/actions.ts  from actions.json and the actions it allows in actions.schema.json
-//   src/generated/client-codes.ts  from client-codes.json
-//   src/generated/warning-codes.ts from warning-codes.json
-//   src/generated/proxy-codes.ts   from proxy-codes.json, checked against actions.json
-//   src/generated/reading-order.ts from rules/reading-order.json
-//   src/generated/role-keys.ts     from rules/role-keys.json
+// Generates the client's contract tables in src/generated/ from contract/.
 //
 //   node scripts/generate-contract.ts           rewrite every file
 //   node scripts/generate-contract.ts --check   exit 1 when a committed file differs
@@ -47,6 +40,10 @@ export function renderActions(actionsText: string, schemaText: string): Record<s
   };
 }
 
+/** The contract's codes for a file link to an unpinned version and for a computed frame that
+ *  left series out. `/v2` has neither. */
+const UNUSED_CODES: ReadonlySet<string> = new Set(["version_not_pinned", "series_left_out"]);
+
 export function renderClientCodes(codesText: string): Record<string, unknown> {
   const { codes } = JSON.parse(codesText) as {
     codes: { code: string; class: string; retryable: unknown }[];
@@ -59,6 +56,7 @@ export function renderClientCodes(codesText: string): Record<string, unknown> {
     if (typeof row.retryable !== "boolean" && row.retryable !== "by_status") {
       throw new Error(`client-codes.json gives ${row.code} no retryable flag`);
     }
+    if (UNUSED_CODES.has(row.code)) continue;
     classes.set(row.code, row.class);
     retryable.set(row.code, row.retryable);
   }
@@ -74,14 +72,14 @@ export function renderWarningCodes(codesText: string): Record<string, unknown> {
   const classes = new Map<string, string>();
   for (const row of codes) {
     if (classes.has(row.code)) throw new Error(`warning-codes.json lists ${row.code} twice`);
+    if (UNUSED_CODES.has(row.code)) continue;
     classes.set(row.code, row.class);
   }
   return { CLIENT_WARNING_CODES: Object.fromEntries(classes) };
 }
 
-/** The proxy's codes with their statuses, and the class name of each row that names one. A row
- *  that names a class may not share its code with a row in `actions.json`, which would take
- *  that row's class. */
+/** A row that names a class may not share its code with a row in `actions.json`, which would
+ *  take that row's class. */
 export function renderProxyCodes(codesText: string, actionsText: string): Record<string, unknown> {
   const { codes } = JSON.parse(codesText) as {
     codes: { code: string; status: number; class?: string }[];
@@ -108,7 +106,6 @@ export function renderProxyCodes(codesText: string, actionsText: string): Record
   };
 }
 
-/** The reading slots of the reading-order rule, each the names that fill it in order. */
 export function renderReadingOrder(ruleText: string): Record<string, unknown> {
   const rule = JSON.parse(ruleText) as {
     format_version?: unknown;
@@ -139,8 +136,8 @@ export function renderReadingOrder(ruleText: string): Record<string, unknown> {
   return { READING_COLUMNS: slots };
 }
 
-/** The caller key of each entity role, to the wire role a client posts it as, the flow keys
- *  among them, and the caller key each frame role column belongs to. */
+/** `flow_keys` are caller keys posted as themselves. `columns` names the caller key each frame
+ *  role column belongs to. */
 export function renderRoleKeys(ruleText: string): Record<string, unknown> {
   const rule = JSON.parse(ruleText) as {
     format_version?: unknown;
@@ -188,8 +185,8 @@ export function renderRoleKeys(ruleText: string): Record<string, unknown> {
   return { ROLE_KEYS: keys, FLOW_KEYS: flowKeys, COLUMN_ROLE_KEYS: columns };
 }
 
-// Tables a caller looks up by an arbitrary string, so they are typed as a readonly record
-// that any string can index.
+// A caller looks these up by an arbitrary string, so they are typed as a readonly record that any
+// string can index.
 const RECORD_TABLES = new Set(["COLUMN_ROLE_KEYS"]);
 
 async function module(

@@ -1,5 +1,3 @@
-"""Tests for the code generators in `scripts/`."""
-
 import http.client
 import io
 import json
@@ -266,8 +264,6 @@ _ESCAPE = f"{sync_contract.DATA}/../../ESCAPED.txt"
 
 
 class _CutOffResponse:
-    """A response whose connection drops mid-stream, as a cut chunked body does."""
-
     def __enter__(self) -> Self:
         return self
 
@@ -304,10 +300,6 @@ def _apis_archive(
     rev: str,
     extra: dict[str, bytes] | None = None,
 ) -> str:
-    """Write an apis archive at `rev` and return a URL template that reaches it.
-
-    `extra` maps member paths below the archive's top directory to file content.
-    """
     top = tmp_path / f"apis-{rev}"
     package = top / sync_contract.DATA
     (package / "rules").mkdir(parents=True)

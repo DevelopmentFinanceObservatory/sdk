@@ -26,9 +26,7 @@ from dfo._core.errors import (
     QuotaExceededError,
     RateLimitError,
     SearchWarning,
-    SeriesLeftOutWarning,
     ServerError,
-    VersionNotPinnedError,
     VersionUnavailableError,
 )
 from dfo._core.types import FormatError
@@ -56,8 +54,6 @@ __all__ = [
     "QuotaExceededError",
     "RateLimitError",
     "SearchWarning",
-    "SeriesLeftOutWarning",
     "ServerError",
-    "VersionNotPinnedError",
     "VersionUnavailableError",
 ]

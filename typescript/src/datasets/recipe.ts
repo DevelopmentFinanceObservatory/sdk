@@ -1,15 +1,11 @@
 /**
- * A calculation DFO runs over its datasets, described without running it.
+ * A calculation DFO runs over its datasets, described without running it. Each step method returns
+ * a new `Recipe` one step longer, and `derive()` gives the body `client.fetch(recipe)` stores.
  *
- * Each step method returns a new `Recipe` one step longer, so a recipe is a value that does no I/O
- * and needs no client. `client.fetch(recipe)` stores it through `POST /v2/datasets` and fetches
- * the dataset id that comes back. `derive()` gives the body it stores.
- *
- * A recipe holds a tree: a step over one or two readings, each a step or an input. An input is a
- * dataset id, which each build reads at its latest version, or an exact version of one. `derive()`
- * walks the tree from its last step, `data` before `other`, and names each input `in0`, `in1`, …
- * and each step `step0`, `step1`, … as it is first met, equal ones once. The names are part of what
- * DFO stores, so this order gives one calculation one dataset id in both clients.
+ * `derive()` walks the tree of steps and inputs from its last step, `data` before `other`, and
+ * names each input `in0`, `in1`, … and each step `step0`, `step1`, … as it is first met, equal ones
+ * once. The names are part of what DFO stores, so this order gives one calculation one dataset id
+ * in both clients.
  *
  * The server checks the columns, the periods, the bounds and which options go together, and its
  * refusal names the step.
@@ -17,7 +13,7 @@
 
 import { Dataset } from "./dataset.ts";
 import { v2Role } from "./edits.ts";
-import { checkedSpec, dcidsOf, invalid, mapOf, versionsOf } from "./fetch.ts";
+import { checkedSpec, dcidsOf, invalid, mapOf } from "./fetch.ts";
 import type { Dcid } from "./fetch.ts";
 import { shareIdIn } from "./publication.ts";
 import { capped } from "../core/errors.ts";
@@ -25,13 +21,12 @@ import { canonicalJson, isRecord } from "../core/json.ts";
 import { checkOptions, declareOptions } from "../core/options.ts";
 import { LatestYear, periodObject } from "../core/periods.ts";
 import type { Year } from "../core/periods.ts";
-import { DatasetRef, OPS_ID, SPEC_ID } from "../core/ref.ts";
-import type { Spec } from "../core/ref.ts";
+import { DatasetRef, isVersionMember, memberVersion, OPS_ID, SPEC_ID } from "../core/ref.ts";
+import type { Spec, VersionRefMember } from "../core/ref.ts";
 import { inline, quoted } from "../core/text.ts";
 
-/** What a calculation reads: a dataset id, a spec or a `Dataset` of one member, each read at its
- *  latest version; a `DatasetRef` of one member, read at the exact version it names; or another
- *  recipe. */
+/** What a calculation reads: a dataset id or a spec, read at its latest version; a `Dataset` or a
+ *  `DatasetRef` of one member, read at the exact version it holds; or another recipe. */
 export type RecipeInput = `spec_${string}` | `ops_${string}` | Spec | Dataset | DatasetRef | Recipe;
 
 /** A column, such as `"provider"`, `"recipient"`, `"place"`, `"period"` or `"crsPurpose"`, or
@@ -151,26 +146,27 @@ export type Derive = {
   readonly steps: readonly Readonly<Record<string, unknown>>[];
 };
 
-type InputNode = { readonly kind: "input"; readonly input: DeriveInput };
+type InputNode = {
+  readonly kind: "input";
+  readonly input: DeriveInput;
+  /** Whether an earlier client saved the version, whose ids a calculation does not take. */
+  readonly saved?: boolean;
+};
 
 type StepNode = {
   readonly kind: "step";
-  /** The step's members as they are sent, less `as`, `input` and `of`. */
   readonly members: Readonly<Record<string, unknown>>;
   readonly data: TreeNode;
   readonly other: TreeNode | undefined;
   readonly call: Call;
 };
 
-/** The call that adds a step, as the text form prints it. */
 type Call = {
   readonly method: string;
-  /** Whether the other reading prints as the first argument or as the option `total`. */
   readonly other?: "argument" | "total";
   readonly options: Readonly<Record<string, unknown>>;
 };
 
-/** One step of a filter: its `where`, and the options that ask for it alone. */
 type FilterStep = readonly [
   where: Record<string, unknown>,
   options: Readonly<Record<string, unknown>>,
@@ -178,14 +174,12 @@ type FilterStep = readonly [
 
 type TreeNode = InputNode | StepNode;
 
-/** The nodes of a recipe by the names `derive()` gives them. */
 type Named = {
   readonly inputs: ReadonlyMap<string, InputNode>;
   readonly steps: readonly StepNode[];
   readonly derive: Derive;
 };
 
-/** Makes a recipe and reads its tree; Recipe's static block assigns them. */
 let makeRecipe: (tree: TreeNode) => Recipe;
 let treeOf: (recipe: Recipe) => TreeNode;
 
@@ -216,7 +210,6 @@ export class Recipe {
     return inline(textOf(this.#tree));
   }
 
-  /** Node's `console.log` and `util.inspect` show the recipe as `String(recipe)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -426,30 +419,24 @@ export class Recipe {
   }
 }
 
-/** The reading a chain starts from, for its first step to be added to: a recipe as it is, or an
- *  input. Only `analysis.ts` calls it, and each of its functions adds a step.
- *
- * @throws {InvalidRequestError} `data` is no `RecipeInput`, names several members, or names a
- *   version of an API DFO does not serve (`invalid_argument`). */
+/** The reading a chain starts from: a recipe as it is, or an input. Only `analysis.ts` calls it,
+ *  and each of its functions adds a step. */
 export const startingAt = (data: RecipeInput): Recipe =>
   data instanceof Recipe ? data : makeRecipe(nodeOf(data));
 
 function nodeOf(data: unknown): TreeNode {
   if (data instanceof Recipe) return treeOf(data);
   if (data instanceof Dataset || data instanceof DatasetRef) {
-    const [version, ...others] = versionsOf(data instanceof Dataset ? data.ref : data);
-    if (version === undefined || others.length > 0) {
+    const [member, ...others] = (data instanceof Dataset ? data.ref : data).members;
+    if (member === undefined || others.length > 0) {
       throw invalid(
         `A calculation reads one dataset per input, and this one names ` +
-          `${version === undefined ? "none" : others.length + 1}; pass one member's id, such as ` +
+          `${member === undefined ? "none" : others.length + 1}; pass one member's id, such as ` +
           "data.ref.members[0].dataset.",
       );
     }
-    const { dataset } = version;
-    return {
-      kind: "input",
-      input: data instanceof Dataset ? dataset : { dataset, version: version.version },
-    };
+    const [dataset, version] = memberVersion(member);
+    return { kind: "input", input: { dataset, version }, saved: !isVersionMember(member) };
   }
   const id =
     typeof data === "string"
@@ -464,13 +451,38 @@ function nodeOf(data: unknown): TreeNode {
   );
 }
 
-/** What an input that is none of these is, for a refusal. */
+/** `recipe` with each version an earlier client saved read at the one `keptFor` gives for it,
+ *  since a calculation takes only the ids `/v2` gives. */
+export async function withKeptVersions(
+  recipe: Recipe,
+  keptFor: (saved: VersionRefMember) => Promise<VersionRefMember>,
+): Promise<Recipe> {
+  const kept = new Map<string, InputNode>();
+  for (const { input, saved } of named(treeOf(recipe)).inputs.values()) {
+    if (saved !== true || typeof input === "string") continue;
+    const { dataset, version } = await keptFor(input);
+    kept.set(canonicalJson(input), { kind: "input", input: { dataset, version } });
+  }
+  if (kept.size === 0) return recipe;
+  const swapped = new Map<TreeNode, TreeNode>();
+  const swap = (node: TreeNode): TreeNode => {
+    const done = swapped.get(node);
+    if (done !== undefined) return done;
+    const next =
+      node.kind === "input"
+        ? (kept.get(canonicalJson(node.input)) ?? node)
+        : { ...node, data: swap(node.data), other: node.other && swap(node.other) };
+    swapped.set(node, next);
+    return next;
+  };
+  return makeRecipe(swap(treeOf(recipe)));
+}
+
 function described(value: unknown): string {
   if (Array.isArray(value)) return "an array";
   return isRecord(value) ? "an object with no spec_id" : quoted(value);
 }
 
-/** The names, inputs and steps of the tree under `last`, in the order the module states. */
 function named(last: TreeNode): Named {
   const inputs = new Map<string, InputNode>();
   const steps: StepNode[] = [];
@@ -515,8 +527,6 @@ function named(last: TreeNode): Named {
   };
 }
 
-/** The sentence that says which call of `recipe` a problem's `pointer` is about, such as
- *  `/derive/steps/1/period`, or null when it names no step or input of it. */
 export function recipeHint(recipe: Recipe, pointer: unknown): string | null {
   const found =
     typeof pointer === "string"
@@ -535,7 +545,6 @@ export function recipeHint(recipe: Recipe, pointer: unknown): string | null {
     : `step${position} is ${step.call.method}(${optionsText(step.call.options)}).`;
 }
 
-/** The calls that make `node`: `growth(spec_…).rank({ limit: 5 })`. */
 function textOf(node: TreeNode): string {
   if (node.kind === "input") {
     const { input } = node;
@@ -552,7 +561,6 @@ function textOf(node: TreeNode): string {
     : `${textOf(data)}.${call.method}(${args.join(", ")})`;
 }
 
-/** A call's options as code writes them, after `first`, or "" for none. */
 function optionsText(options: Call["options"], first?: string): string {
   const given = [
     ...(first === undefined ? [] : [first]),
@@ -561,8 +569,6 @@ function optionsText(options: Call["options"], first?: string): string {
   return given.length === 0 ? "" : `{ ${given.join(", ")} }`;
 }
 
-/** A value as code writes it: text quoted, a latest year as its call, arrays and objects in their
- *  literal forms. */
 function valueText(value: unknown): string {
   if (value instanceof LatestYear) return String(value);
   if (Array.isArray(value)) return `[${value.map(valueText).join(", ")}]`;
@@ -576,7 +582,7 @@ function valueText(value: unknown): string {
   return quoted(value);
 }
 
-/** A copy of a call's options that a later change to the caller's own objects does not reach.
+/** A copy of a call's options that a later change to the caller's objects does not reach.
  *  `structuredClone` would drop a latest year's class. */
 const copied = <T>(value: T): T => {
   if (value instanceof LatestYear) return value;
@@ -587,7 +593,6 @@ const copied = <T>(value: T): T => {
   return value;
 };
 
-/** The conditions of `where`: one, whose first item is a column, or a list of them. */
 function comparisons(where: FilterOptions["where"]): readonly Comparison[] {
   if (where == null) return [];
   const listed = typeof where[0] === "string" ? [where as Comparison] : where;
@@ -601,9 +606,6 @@ function comparisons(where: FilterOptions["where"]): readonly Comparison[] {
   return listed as readonly Comparison[];
 }
 
-/** What a condition compares with: a latest year as `{ latest: offset }`, a number or text.
- *
- * @throws {InvalidRequestError} It is none of these (`invalid_argument`). */
 function compared(value: unknown): unknown {
   if (value instanceof LatestYear) return { latest: value.offset };
   if (Number.isFinite(value) || typeof value === "string") return value;
@@ -612,18 +614,12 @@ function compared(value: unknown): unknown {
   );
 }
 
-/** A year as a step names it, a latest year as `{ latest: offset }`.
- *
- * @throws {InvalidRequestError} It is no year from 1000 to 9999 (`invalid_argument`). */
 function bound(year: unknown): unknown {
   return year instanceof LatestYear
     ? { latest: year.offset }
     : Number(periodObject(year, "period"));
 }
 
-/** The two years of a span.
- *
- * @throws {InvalidRequestError} It does not hold two (`invalid_argument`). */
 function pair(period: unknown): readonly [unknown, unknown] {
   if (Array.isArray(period) && period.length === 2) return period as [unknown, unknown];
   throw invalid(
@@ -639,10 +635,6 @@ function periodOf(period: NonNullable<RankOptions["period"]>): unknown {
   return { from: bound(from), to: bound(to) };
 }
 
-/** The ids `keep` binds a column to, one or a list.
- *
- * @throws {InvalidRequestError} They are not ids, or hold a `Match` that is not `found`
- *   (`invalid_argument`). */
 function keptIds(column: string, given: unknown): readonly string[] {
   const ids = dcidsOf(Array.isArray(given) ? given : [given], `keep.${column}`);
   if (ids !== undefined) return ids;
@@ -652,9 +644,6 @@ function keptIds(column: string, given: unknown): readonly string[] {
   );
 }
 
-/** A column under the name `/v2` gives it.
- *
- * @throws {InvalidRequestError} It is not non-empty text (`invalid_argument`). */
 function columnOf(column: unknown): string {
   if (typeof column === "string" && column !== "") return v2Role(column);
   throw invalid(
@@ -663,9 +652,6 @@ function columnOf(column: unknown): string {
   );
 }
 
-/** One column or a list, as a list.
- *
- * @throws {InvalidRequestError} It is neither (`invalid_argument`). */
 function listOf(argument: string, value: unknown): readonly unknown[] {
   if (typeof value === "string") return [value];
   if (Array.isArray(value)) return value;
@@ -675,10 +661,6 @@ function listOf(argument: string, value: unknown): readonly unknown[] {
 const columnsOf = (argument: string, value: unknown): string[] =>
   listOf(argument, value).map(columnOf);
 
-/** A pairing under the names `/v2` gives its columns.
- *
- * @throws {InvalidRequestError} It names one column by two keys, or holds what is no column
- *   (`invalid_argument`). */
 function pairing(by: Pairing): string | string[] | Record<string, string> {
   if (typeof by === "string") return columnOf(by);
   if (!isRecord(by)) return columnsOf("by", by);
@@ -692,7 +674,6 @@ function pairing(by: Pairing): string | string[] | Record<string, string> {
   return columns;
 }
 
-/** The options of a call that are given and are not their defaults. */
 const stated = (
   options: Readonly<Record<string, unknown>>,
   defaults: Readonly<Record<string, unknown>> = {},

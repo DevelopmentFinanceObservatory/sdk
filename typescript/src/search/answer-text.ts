@@ -1,9 +1,5 @@
-/**
- * How an answer reads: its text, the hints under its sentence, and its incomplete-answer
- * message, which lists every gap and the call that settles it.
- */
 import type { Answer, Gap } from "./answer.ts";
-import { isAnswered, optionLine, waitingGaps } from "./choices.ts";
+import { isAnswered, optionLine, otherSources, waitingGaps } from "./choices.ts";
 import { partFacts } from "../core/parse.ts";
 import { definiteParts, partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
@@ -25,13 +21,12 @@ const DECLINED_NEXT =
   "\n  Next: ask for a figure DFO publishes; client.lookup.statVars() lists the " +
   "indicators DFO holds.";
 
-/** The line that shows a warning, null for an `info` one. A severity this client does not know
- *  reads as `warn`. */
+/** Null for an `info` warning. A severity this client does not know reads as `warn`. */
 const noteOf = ({ severity, message }: Notice): string | null =>
   severity !== "info" && message ? `Note: ${message}` : null;
 
-/** The line that shows a departure: its text, else what the question asked for and what the reading
- *  shows where the server names them, with the code. */
+/** A departure's text, else what the question asked for and what the reading shows where the
+ *  server names them, with the code. */
 function departureLine({ code, text: words, asked, shown }: Departure): string {
   if (words) return words;
   const named = [
@@ -43,12 +38,9 @@ function departureLine({ code, text: words, asked, shown }: Departure): string {
 
 export type Hint = { readonly code: string; readonly line: string };
 
-/**
- * How the answered parts differ from the question: each computation Search did not run, each
- * warning above `info` of the answer and its answered parts and each departure. Search's sentence
- * closes with the departures it words, so without `departures` only those it gives no words are
- * listed. `info` warnings stay hidden. Each line passes through `inline`.
- */
+/** How the answered parts differ from the question: each computation Search did not run, each
+ *  warning above `info` and each departure. Search's sentence closes with the departures it
+ *  words, so without `departures` only those it gives no words are listed. */
 export function readingHints(answer: Answer, { departures }: { departures: boolean }): Hint[] {
   const found = new Map<string, string>();
   const add = (line: string, code: string): void => {
@@ -75,10 +67,9 @@ export function readingHints(answer: Answer, { departures }: { departures: boole
   return [...found].map(([line, code]) => ({ code, line }));
 }
 
-/** The answer as a reader sees it: the sentence, its hints and the call that fetches it, what
- *  is missing, or why Search gave no readings and the call that lists what it holds. Each line
- *  passes through `inline`, so the server's text keeps to its line. `codes` are the series codes
- *  its parts are checked against, null for a question in words. */
+/** The answer as a reader sees it. Each line passes through `inline`, so the server's text keeps
+ *  to its line. `codes` are the series codes its parts are checked against, null for a question
+ *  in words. */
 export function answerText(answer: Answer, codes: readonly (string | null)[] | null): string {
   if (answer.kind !== "resolution") return declinedText(answer.reason);
   if (answer.complete) {
@@ -86,6 +77,7 @@ export function answerText(answer: Answer, codes: readonly (string | null)[] | n
     return [
       answer.sentence ?? "",
       ...hints.map((hint) => `  ${hint.line}`),
+      ...followLines(answer),
       "  Fetch: answer.fetch()",
     ]
       .map(inline)
@@ -94,11 +86,8 @@ export function answerText(answer: Answer, codes: readonly (string | null)[] | n
   return gapText(answer, "Answered", codes);
 }
 
-/** The refusal code of a question about the catalogue. */
 const CATALOGUE_QUESTION = "catalogue_question";
 
-/** Why Search gave a declined answer, which holds no readings, and the call to make next, each
- *  on a line of its own. */
 export function declinedText(reason: string | null): string {
   if (reason === CATALOGUE_QUESTION) return CATALOGUE;
   const why =
@@ -107,8 +96,6 @@ export function declinedText(reason: string | null): string {
   return why + DECLINED_NEXT;
 }
 
-/** The `IncompleteAnswerError` message: every gap and the call that settles it. `codes` are as
- *  `answerText` takes them. */
 export function incompleteMessage(
   answer: Answer,
   codes: readonly (string | null)[] | null,
@@ -118,16 +105,12 @@ export function incompleteMessage(
 
 const quote = (value: string | null | undefined): string => JSON.stringify(value ?? "");
 
-/** What the parts ask for: series codes when each part is checked against one, else parts of the
- *  question. */
 function asked(parts: readonly Part[], codes: readonly (string | null)[] | null): string {
   return codes?.every((code) => code !== null) === true
     ? plural(parts.length, "series code")
     : `${plural(parts.length, "part")} of your question`;
 }
 
-/** An incomplete answer's text: how many parts it answered, each part with its gap and
- *  options, and the calls that settle the gaps. Each line passes through `inline`. */
 function gapText(answer: Answer, lead: string, codes: readonly (string | null)[] | null): string {
   const gaps = new Map(answer.gaps.map((gap) => [gap.partIndex, gap]));
   const count = answer.parts.filter((_, index) => isAnswered(answer, index)).length;
@@ -153,6 +136,7 @@ function gapText(answer: Answer, lead: string, codes: readonly (string | null)[]
     const call = chooseCall(answer, gap, several);
     if (call !== null) lines.push(`  Choose: (await ${call}).fetch()`);
   }
+  lines.push(...followLines(answer));
   if (count > 0) {
     lines.push(
       `  Or take the answered ${count === 1 ? "part" : "parts"}: answer.fetch({ partial: true })`,
@@ -161,9 +145,24 @@ function gapText(answer: Answer, lead: string, codes: readonly (string | null)[]
   return lines.map(inline).join("\n");
 }
 
+function followLines(answer: Answer): string[] {
+  const offered = answer.parts.flatMap((part, index) => {
+    const sources = otherSources(answer, index);
+    return sources.length === 0 ? [] : [{ part, index, sources }];
+  });
+  return offered.map(({ part, index, sources }) => {
+    const first = quote(sources[0]!.node ?? sources[0]!.label);
+    const names = sources.map(({ label, node }) => label || node).join(", ");
+    return offered.length === 1
+      ? `  Other sources: ${names} · await answer.follow(${first})`
+      : `  Other sources for ${quote(partText(part))}: ${names} · ` +
+          `await answer.follow(${first}, { part: ${namedPart(answer, index)} })`;
+  });
+}
+
 /** The call that settles a gap with its first choice, or null when none can. A place option is
- *  named by its label when no other option of the gap shares it, a reading by its index, and
- *  the part only when several parts await a choice. */
+ *  named by its label when no other option of the gap shares it, a reading by its index, and the
+ *  part only when several parts await a choice. */
 function chooseCall(answer: Answer, gap: Gap, several: boolean): string | null {
   const first = gap.options[0];
   if (first === undefined) return null;
@@ -173,7 +172,6 @@ function chooseCall(answer: Answer, gap: Gap, several: boolean): string | null {
   return `answer.choose(${option}, { part: ${namedPart(answer, gap.partIndex)} })`;
 }
 
-/** The part's words when they name it alone, else its index. */
 function namedPart(answer: Answer, index: number): string {
   const words = partText(answer.parts[index]!);
   const named = answer.parts.filter((part) => partText(part) === words);

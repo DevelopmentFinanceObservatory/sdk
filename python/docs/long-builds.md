@@ -20,7 +20,25 @@ print(data)
 
 Search notes that the question named no donor and no recipient, so the answer covers every one with data, which is the reading wanted here. `answer.fetch()` repeats that note as a `SearchWarning`, and `dfo.fetch(dataset)` fetches the reading without it. Both wait for the build the same way.
 
-The client asks the server to hold each request for up to 60 seconds while the build runs, then asks again, and prints nothing while it waits. With no `timeout` it waits until the server ends the build, which the server always does. `fetch` raises the reason when a build fails.
+The client asks the server to hold each request for up to 60 seconds while the build runs, then asks again. With no `timeout` it waits until the server ends the build, which the server always does. `fetch` raises the reason when a build fails.
+
+## Report the progress
+
+`on_progress=` takes a function that receives a `dfo.types.BuildProgress` each time the server reports on the build. `rows_estimated` is None until the server has an estimate:
+
+```python
+import dfo
+
+
+def show(progress: dfo.types.BuildProgress) -> None:
+    print(progress.rows_written, "of", progress.rows_estimated or "?")
+
+
+(dataset,) = dfo.search("ODA to Ethiopia from each donor, 2015 to 2022").datasets
+data = dfo.fetch(dataset, on_progress=show)
+```
+
+`AsyncClient` also takes an async function and awaits it. A version DFO has built already reports nothing. With `on_progress` the client asks again every 5 seconds.
 
 ## Set a deadline
 

@@ -1,5 +1,3 @@
-"""Opening website bundles: a ZIP, a folder or a file in one, typed and hash-checked."""
-
 import errno
 import hashlib
 import io
@@ -18,22 +16,22 @@ import pytest
 
 import dfo
 from dfo._core.errors import DfoError, InvalidRequestError
-from dfo._core.refs import DatasetRef
+from dfo._core.refs import DatasetRef, VersionRefMember
 from dfo._core.types import FormatError, Rendering
 from dfo._datasets.build import sha256_digest
 from dfo._datasets.bundle import BundleError, BundleLimits, load
 from dfo._datasets.dataset import in_reading_order
 from tests._data import DATA
 
-# Website bundles of one version, downloaded from dev, and that version's bare
-# long Parquet file at layout 3, whose columns the bundles type like.
+# Website bundles of one version, and that version's bare long Parquet file at layout 3,
+# whose columns the bundles type like.
 CSV_BUNDLE = DATA / "bundle-csv.zip"
 XLSX_BUNDLE = DATA / "bundle-xlsx.zip"
+V2_BUNDLE = DATA / "bundle-v2.zip"
 PARQUET = DATA / "bundle-bare.parquet"
 
 
 def bare_table() -> pa.Table:
-    """The bare Parquet file's table, its columns and rows in reading order."""
     table = pq.read_table(PARQUET)
     return in_reading_order(table, member_rows=(table.num_rows,))
 
@@ -62,7 +60,6 @@ def zipped_from(folder: Path, zipped: Path) -> Path:
 
 
 def edited(tmp_path: Path, edit: Callable[[bytes], bytes]) -> tuple[Path, Path]:
-    """The CSV bundle with its descriptor's bytes edited, as a folder and a ZIP."""
     folder = extracted(CSV_BUNDLE, tmp_path / "bundle")
     descriptor = folder / "datapackage.json"
     descriptor.write_bytes(edit(descriptor.read_bytes()))
@@ -70,8 +67,6 @@ def edited(tmp_path: Path, edit: Callable[[bytes], bytes]) -> tuple[Path, Path]:
 
 
 def package_edit(change: Callable[[dict[str, Any]], None]) -> Callable[[bytes], bytes]:
-    """A descriptor edit that changes the decoded package in place."""
-
     def edit(raw: bytes) -> bytes:
         package = json.loads(raw)
         change(package)
@@ -81,7 +76,6 @@ def package_edit(change: Callable[[dict[str, Any]], None]) -> Callable[[bytes], 
 
 
 def small_bundle(tmp_path: Path, data: bytes, fmt: str, fields: list[Any]) -> Path:
-    """A ZIP bundle of one data file, its descriptor typing `fields`."""
     path = f"data.{fmt}"
     package = {
         "name": "small",
@@ -136,6 +130,57 @@ def test_a_zip_bundle_names_its_exact_version() -> None:
     assert member.rendering == Rendering("csv", True)
     assert data.ref is not None
     assert DatasetRef.from_json(data.ref.to_json()) == data.ref
+
+
+def test_a_v2_bundle_opens_and_saves_with_its_exact_version(tmp_path: Path) -> None:
+    with zipfile.ZipFile(V2_BUNDLE) as archive:
+        request = json.loads(archive.read("request.json"))
+    dataset = load(V2_BUNDLE)
+    dataset.save(tmp_path / "saved.parquet")
+    for data in (dataset, load(tmp_path / "saved.parquet")):
+        (member,) = data.members
+        assert request["href"] == f"/v2/datasets/{member.spec.spec_id}/versions"
+        assert request["body"] == {"rebuild": member.content_version}
+        assert data.ref is not None
+        assert DatasetRef.from_json(data.ref.to_json()) == data.ref
+        assert data.to_arrow()["recipient_label"].to_pylist() == ["Kenya", "Kenya"]
+
+
+@pytest.mark.parametrize("spec", [{}, {"spec_id": "spec_1"}])
+def test_a_bundle_whose_spec_has_no_id_is_refused(
+    tmp_path: Path, spec: dict[str, Any]
+) -> None:
+    folder, _ = edited(
+        tmp_path, package_edit(lambda package: package["dfo"].update(spec=spec))
+    )
+    with pytest.raises(FormatError) as refused:
+        load(folder)
+    assert refused.value.pointer == "/dfo/spec/spec_id"
+
+
+def test_a_bundle_from_v2_opens_with_the_version_its_ids_name(tmp_path: Path) -> None:
+    link = f"https://developmentfinance.org/v/{CONTENT_VERSION}"
+    definition = {}
+
+    def as_v2(package: dict[str, Any]) -> None:
+        definition.update(package["dfo"]["spec"]["identity"])
+        package["dfo"]["spec"] = {"spec_id": SPEC_ID}
+        package["dfo"]["links"]["version"] = link
+
+    folder, zipped = edited(tmp_path, package_edit(as_v2))
+    bare = load(zipped)
+    (folder / "definition.json").write_text(json.dumps(definition))
+    for path in (folder, zipped_from(folder, tmp_path / "defined.zip")):
+        data = load(path)
+        assert data.to_arrow().equals(bare_table())
+        assert (
+            data.ref
+            == bare.ref
+            == DatasetRef((VersionRefMember(SPEC_ID, CONTENT_VERSION),))
+        )
+        assert data.cite_as == link
+        assert data.members[0].spec.roles["origin"] == ("country/DEU",)
+        assert load(data.to_bytes()).ref == data.ref
 
 
 def test_a_bundle_carries_its_sources_and_licence() -> None:
@@ -457,7 +502,6 @@ def test_a_damaged_file_is_refused(
 
 
 def _damaged_page() -> bytes:
-    """A saved-dataset Parquet file whose footer is intact and first page is not."""
     table = pa.table({"x": list(range(1000))}).replace_schema_metadata(
         {b"dfo.format_version": b"1"}
     )
@@ -500,7 +544,7 @@ def test_a_failed_read_of_a_saved_dataset_raises_its_own_error(
     class Failing(io.BytesIO):
         @override
         def read(self, size: int | None = -1, /) -> bytes:
-            # `load` reads the 4-byte magic number; pyarrow reads more.
+            # `load` reads the 4-byte magic number, and pyarrow reads more.
             if size is not None and size > 4:
                 raise failure
             return super().read(size)

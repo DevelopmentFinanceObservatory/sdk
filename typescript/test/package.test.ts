@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 
 import ts from "typescript";
 
-// The node entry point installs the file-system credentials reader the key lookup uses.
 import { analysis } from "../src/index.node.ts";
 import { envFrom } from "../src/config/env.ts";
 import { resolveApiKey } from "../src/config/keys.ts";
@@ -18,9 +17,8 @@ import { VERSION } from "../src/version.ts";
 const readJson = async <T>(path: string): Promise<T> =>
   JSON.parse(await readFile(new URL(path, import.meta.url), "utf8")) as T;
 
-/** The names each entry point exports, split into runtime values and type-only names. The type
- *  checker lists every name over the source, and an import of the module lists the values. One
- *  program over the three entries keeps this under half a second. */
+/** The names each entry point exports, split into runtime values and type-only names. One
+ *  program over the three entries keeps this fast. */
 async function surface(): Promise<Record<string, { values: string[]; types: string[] }>> {
   const entries = { ".": "index.node.ts", "./types": "types.ts", "./errors": "errors.ts" };
   const path = (file: string): string => fileURLToPath(new URL(`../src/${file}`, import.meta.url));
@@ -49,7 +47,6 @@ async function surface(): Promise<Record<string, { values: string[]; types: stri
 
 test("each entry point exports these names and no others", async () => {
   const listed = await surface();
-  // The root holds what Python's `dfo` holds at its top level.
   assert.deepEqual(listed["."], {
     values: [
       "Answer",
@@ -65,7 +62,6 @@ test("each entry point exports these names and no others", async () => {
     ],
     types: ["ClientOptions", "Spec"],
   });
-  // `./errors` holds what Python's `dfo.errors` holds.
   assert.deepEqual(listed["./errors"], {
     values: [
       "AuthenticationError",
@@ -86,9 +82,7 @@ test("each entry point exports these names and no others", async () => {
       "QuotaExceededError",
       "RateLimitError",
       "SearchWarning",
-      "SeriesLeftOutWarning",
       "ServerError",
-      "VersionNotPinnedError",
       "VersionUnavailableError",
       "isDfoError",
     ],
@@ -103,7 +97,6 @@ test("each entry point exports these names and no others", async () => {
       "WarningHandler",
     ],
   });
-  // `./types` holds the rest.
   assert.deepEqual(listed["./types"], {
     values: [
       "ApiKey",
@@ -141,6 +134,7 @@ test("each entry point exports these names and no others", async () => {
       "AnswerStatus",
       "ApiKeyOption",
       "Assumption",
+      "BuildProgress",
       "CallOptions",
       "Candidate",
       "CandidatesPart",
@@ -239,6 +233,7 @@ test("each entry point exports these names and no others", async () => {
       "UnknownPart",
       "UnsupportedPart",
       "Value",
+      "VersionPeriods",
       "VersionRefMember",
       "Warning",
       "Window",
@@ -248,7 +243,6 @@ test("each entry point exports these names and no others", async () => {
 });
 
 test("analysis holds these nine functions, and a recipe a method of each name", () => {
-  // Python's `dfo.analysis` holds the same nine, in snake case.
   const names = [
     "aggregate",
     "compare",
@@ -268,7 +262,6 @@ test("analysis holds these nine functions, and a recipe a method of each name", 
 });
 
 test("a client has these methods and no others", () => {
-  // Python's `Client` holds the same calls, in snake case.
   const methods = Object.getOwnPropertyNames(Client.prototype).filter(
     (name) => name !== "constructor" && name !== "toString",
   );
@@ -331,14 +324,12 @@ test("an unreadable credentials file raises credentials_file_unreadable", async 
     await symlink(loop, loop);
     const file = join(directory, "file");
     await writeFile(file, "");
-    // A directory, a symlink to itself, and a path through a regular file.
     for (const path of [directory, loop, join(file, "credentials.toml")]) {
       await assert.rejects(resolveApiKey({ env: envFrom({ DFO_CREDENTIALS_FILE: path }) }), {
         name: "AuthenticationError",
         code: "credentials_file_unreadable",
       });
     }
-    // Anonymous use reads no file.
     const anonymous = await resolveApiKey({
       apiKey: false,
       env: envFrom({ DFO_CREDENTIALS_FILE: directory }),

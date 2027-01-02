@@ -36,10 +36,6 @@ export class DataWarning extends DfoWarning {
   }
 }
 
-/** An operation behind a dataset dropped series for missing data. Its code is
- *  `series_left_out`. */
-export class SeriesLeftOutWarning extends DfoWarning {}
-
 /** How the readings an answer builds differ from the question: departures, computations Search
  *  did not run, and its warnings above `info`, including those Search gives a converted
  *  reading. */
@@ -49,18 +45,16 @@ Object.defineProperty(SearchWarning.prototype, "name", {
   configurable: true,
 });
 
-const WARNING_CLASSES = { DfoWarning, DfoDeprecationWarning, DataWarning, SeriesLeftOutWarning };
+const WARNING_CLASSES = { DfoWarning, DfoDeprecationWarning, DataWarning };
 
 for (const [name, warningClass] of Object.entries(WARNING_CLASSES)) {
   Object.defineProperty(warningClass.prototype, "name", { value: name, configurable: true });
 }
 
-/** A code the client sets on a warning it issues itself. */
 export type ClientWarningCode = keyof typeof CLIENT_WARNING_CODES;
 
-/** Builds a warning the client issues itself, of the class `contract/warning-codes.json` gives
- *  its code. A `DataWarning` carries a manifest warning's code and a `SearchWarning` the code of
- *  how a reading differs, both the server's, so neither is built here. */
+/** A `DataWarning` has a manifest warning's code and a `SearchWarning` the code of how a reading
+ *  differs, both the server's, so neither is built here. */
 export function clientWarning(code: ClientWarningCode, message: string): DfoWarning {
   return new WARNING_CLASSES[CLIENT_WARNING_CODES[code]](code, message);
 }
@@ -70,7 +64,6 @@ export type WarningHandler = (warning: DfoWarning) => void;
 
 type ProcessLike = { emitWarning?: (warning: Error) => void };
 
-/** Emits through `process.emitWarning` where the platform has it, else `console.warn`. */
 export const emitWarning: WarningHandler = (warning) => {
   const process = (globalThis as { process?: ProcessLike }).process;
   if (typeof process?.emitWarning === "function") {
@@ -80,13 +73,11 @@ export const emitWarning: WarningHandler = (warning) => {
   }
 };
 
-/** The keys `warnOnce` has seen. At `WARNED_MAX` the set starts again, so a server that sends a
- *  new warning with every response cannot grow it without bound. A warning seen before the
- *  restart can show once more. */
+/** The set starts again at this size, so a server that sends a new warning with every response
+ *  cannot grow it without bound. A warning seen before the restart can show once more. */
 const WARNED_MAX = 1024;
 const shown = new Set<string>();
 
-/** Emits a warning the first time its key is seen in this process. */
 export function warnOnce(key: string, warning: DfoWarning, handler: WarningHandler): void {
   if (shown.has(key)) return;
   if (shown.size >= WARNED_MAX) shown.clear();

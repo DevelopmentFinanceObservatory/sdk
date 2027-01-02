@@ -1,13 +1,11 @@
 /**
- * The component routes that store cards, pages and citations.
+ * The component routes that store cards, pages and citations. Each operation takes one `deadline`
+ * for the whole call and passes it to every request.
  *
- * Each operation takes one `deadline`, the clock reading the client's `timeout` sets for the whole
- * call, and passes it to every request, whose retry waits it bounds.
- *
- * Each create sends its own random `Idempotency-Key`, which every retry of that create repeats.
- * The server keeps a key for 24 hours, or until its create settles when that is later, and answers
- * the same caller's repeat with the component the first request made, so a reply lost in transit
- * leaves one component. A later call sends new keys and makes new components.
+ * Each create sends a random `Idempotency-Key`, which every retry of that create repeats. The
+ * server keeps a key for 24 hours, or until its create settles when that is later, and answers the
+ * same caller's repeat with the component the first request made, so a reply lost in transit leaves
+ * one component.
  */
 
 import {
@@ -34,6 +32,10 @@ import {
   today,
 } from "./publication.ts";
 import type { CardKind, ServedFields, ShareUrl, ShownFrame } from "./publication.ts";
+import { citationOf } from "./dataset.ts";
+import type { CitationSource } from "./dataset.ts";
+import { citationManifest } from "./v2.ts";
+import type { V2Call } from "./v2.ts";
 
 const ID = /^comp_[0-9A-HJKMNP-TV-Z]{26}$/;
 const VERSION = /^cv_[0-9a-f]{32}$/;
@@ -43,7 +45,13 @@ const EDITABLE = { "accept-encoding": "identity" };
 
 type Component = Record<string, unknown> & { id: string; kind: string; revision: number };
 
-export type ComponentCitation = { readonly text: string; readonly url: string };
+/** The citation text and the permanent URL of the cited version, and its sources, each with the
+ *  `attribution` its publisher asks for. */
+export type ComponentCitation = {
+  readonly text: string;
+  readonly url: string;
+  readonly sources: readonly CitationSource[];
+};
 
 function targetId(target: unknown): string {
   return typeof target === "string" && ID.test(target) ? target : shareIdOf(target);
@@ -68,7 +76,7 @@ function component(value: unknown): Component {
   return value as Component;
 }
 
-/** The component a write answered. DFO did the work even when it cannot be read. */
+/** DFO did the work even when its answer cannot be read. */
 function written(body: unknown): Component {
   try {
     return component(body);
@@ -80,16 +88,17 @@ function written(body: unknown): Component {
 async function get(
   transport: Transport,
   id: string,
-  options: { deadline: number; expand?: boolean; revision?: number },
+  options: V2Call & { expand?: boolean; revision?: number },
 ): Promise<{ body: Component; response: JsonResponse }> {
   const prefix = `${transport.baseUrl.href}/components/`;
-  const { deadline } = options;
+  const { deadline, signal } = options;
   let response = await transport.request({
     url: prefix + id,
     headers: EDITABLE,
     returnRedirect: true,
     query: { expand: options.expand ? "items" : undefined, revision: options.revision },
     deadline,
+    signal,
   });
   if (response.status === 0) {
     response = await transport.request({
@@ -98,6 +107,7 @@ async function get(
       follow: true,
       query: { expand: options.expand ? "items" : undefined, revision: options.revision },
       deadline,
+      signal,
     });
     if (
       !response.url.href.startsWith(prefix) ||
@@ -110,20 +120,18 @@ async function get(
     const moved = transport.originUrl(location);
     if (!moved.href.startsWith(prefix) || !ID.test(moved.pathname.split("/").at(-1) ?? ""))
       return invalid("An old component redirects outside the component route.");
-    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline });
+    response = await transport.request({ url: moved.href, headers: EDITABLE, deadline, signal });
   }
   return { body: component(response.body), response };
 }
 
-/** A fresh `Idempotency-Key`: 16 random bytes in unpadded URL-safe base64, as Python's
- *  `secrets.token_urlsafe(16)`. */
+/** 16 random bytes in unpadded URL-safe base64, as Python's `secrets.token_urlsafe(16)`. */
 function idempotencyKey(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const base64 = btoa(String.fromCharCode(...bytes));
   return trimEnd(base64.replace(/\+/g, "-").replace(/\//g, "_"), "=");
 }
 
-/** Creates one component. The transport's retries all repeat the one key made here. */
 export async function makeComponent(
   transport: Transport,
   state: Record<string, unknown>,
@@ -151,12 +159,6 @@ export async function makeComponent(
   }
 }
 
-/**
- * The dataset and version the one member of `ref` names.
- *
- * @throws {InvalidRequestError} The member is data DFO computed, which a component cannot name
- *   (`invalid_argument`).
- */
 export function storedVersion(ref: DatasetRef): readonly [string, string] {
   const [dataset, version] = memberVersion(ref.members[0]!);
   if (version.startsWith("ocv_")) {
@@ -169,12 +171,6 @@ export function storedVersion(ref: DatasetRef): readonly [string, string] {
   return [dataset, version];
 }
 
-/**
- * Creates a card on the exact version, with its drawing controls.
- *
- * @throws {InvalidRequestError} `ref` names data DFO computed, or the title is longer than 120
- *   characters (`invalid_argument`), and no request is sent.
- */
 export async function createCardV2(
   transport: Transport,
   kind: CardKind,
@@ -202,7 +198,6 @@ export async function createCardV2(
     deadline,
   ).catch((error: unknown) => {
     if (error instanceof DfoError && error.problem?.["current"] !== undefined) {
-      // DFO stored the card, then could not draw it.
       throw withHint(
         error,
         "DFO stored the card but could not draw it, under an id this client does not know. " +
@@ -229,7 +224,7 @@ function items(page: Component): unknown[] {
   return page.items;
 }
 
-const TITLE_LIMIT = 120; // the most characters a create takes in a title
+const TITLE_LIMIT = 120;
 
 /** The length of `text` in Unicode characters, as the server counts it. */
 const characters = (text: string): number => Array.from(text).length;
@@ -245,8 +240,6 @@ function checkPage(page: Component, expected: readonly unknown[]): void {
     invalid("The page no longer matches the requested share.");
 }
 
-/** What the website's addresses name `page` by: its `share_code`, or its id from an API that gives
- *  pages no code. */
 const addressOf = ({ id, share_code: code }: Component): string =>
   typeof code === "string" && SHARE_ID.test(code) ? code : id;
 
@@ -268,11 +261,10 @@ function drawnVersion(item: Component): unknown {
   return drawn ?? source;
 }
 
-/** The copies of cards `shareV2` made for each page, which `withdrawV2` withdraws. A Share
- *  that a replace or a snapshot of another returned holds the same list. */
+/** The copies of cards `shareV2` made for each page, which `withdrawV2` withdraws. A Share that
+ *  a replace or a snapshot of another returned has the same list. */
 const copiesMade = new WeakMap<Share, string[]>();
 
-/** The ids of the copies made for the page of `target`, which only a `Share` knows. */
 const copiesOf = (target: unknown): string[] =>
   (target instanceof Share ? copiesMade.get(target) : undefined) ?? [];
 
@@ -290,7 +282,6 @@ function shareValue(
       const id = isRecord(one) ? one.id : one;
       return typeof id === "string" && ID.test(id) ? [`${url}/data.csv?slot=${index + 1}`] : [];
     }
-    // An unavailable saved drawing is represented by its component ID.
     if (typeof one === "string" && ID.test(one)) return [];
     const saved = component(one);
     const version = drawnVersion(saved);
@@ -317,7 +308,6 @@ function shareValue(
   return share;
 }
 
-/** The current page `target` names and the strong ETag an edit of it sends. */
 async function editable(
   transport: Transport,
   target: unknown,
@@ -328,7 +318,6 @@ async function editable(
   return { page: body, tag };
 }
 
-/** The current component and its strong ETag. */
 async function validated(
   transport: Transport,
   id: string,
@@ -341,17 +330,11 @@ async function validated(
   return { body, tag };
 }
 
-/** The dataset id a response's component `source` names, at `dataset.id`, or undefined. */
 function datasetIdOf(source: unknown): string | undefined {
   if (!isRecord(source) || !isRecord(source.dataset)) return undefined;
   return typeof source.dataset.id === "string" ? source.dataset.id : undefined;
 }
 
-/**
- * Changes one page and returns it, and adds to `left` that DFO may have changed it when the request
- * throws and may have landed. `payload` is a merge patch of the page, or with `fix` the body of its
- * fix.
- */
 async function change(
   transport: Transport,
   { page, tag }: { page: Component; tag: string },
@@ -384,12 +367,8 @@ async function change(
   }
 }
 
-/**
- * The live page `target` names and its ETag. The edit sends the ETag of the revision checked here,
- * so the server refuses it when the page was fixed in between.
- *
- * @throws {InvalidRequestError} The page is not live (`share_not_replaceable`).
- */
+/** The live page `target` names and its ETag. The edit sends the ETag of the revision checked
+ *  here, so the server refuses it when the page was fixed in between. */
 async function replaceable(
   transport: Transport,
   target: unknown,
@@ -412,13 +391,10 @@ const notReplaceable = (id: string): InvalidRequestError =>
  * Publishes `cards` on a new page, or on the live page `replace` names. Every read and check comes
  * before the first write.
  *
- * @throws {InvalidRequestError} An argument is malformed, or a card is unpublished, has a newer
- *   revision, or has a title its live copy cannot take (`invalid_argument`); or `replace` names a
- *   page that is not live (`share_not_replaceable`).
  * @throws {DfoError} Whatever a write threw. The message names the copies of cards this call
- *   published before it, and says when DFO may hold a component whose id the client
- *   never saw or may have changed the page. An error that is not a `DfoError`, such as one the
- *   caller's own warning handler throws, gets no added text.
+ *   published before it, and says when DFO may hold a component whose id the client never saw or
+ *   may have changed the page. An error that is not a `DfoError`, such as one the caller's warning
+ *   handler throws, gets no added text.
  */
 export async function shareV2(
   transport: Transport,
@@ -445,7 +421,6 @@ export async function shareV2(
     const sourceDataset = datasetIdOf(source);
     if (!isRecord(source) || sourceDataset === undefined)
       return invalid("A card needs a source dataset.");
-    // A live page shows a published copy of a card that names its version.
     const copied = latest && "version" in source;
     if (item.published === false && !copied)
       throw clientError("invalid_argument", {
@@ -486,9 +461,6 @@ export async function shareV2(
 
 type Chosen = { item: Component; copied: boolean; dataset: string };
 
-/** Puts `chosen` on the page `edit` names, or on a new page. The id of each live copy made for it
- *  goes into `copies` and `made` at once, and what else an error would leave behind into
- *  `left`. */
 async function publish(
   transport: Transport,
   chosen: readonly Chosen[],
@@ -541,8 +513,7 @@ async function publish(
   return await createdShare(transport, page, selected, drawings, copies, deadline);
 }
 
-/** The ids of the copies DFO made for a page of saved items: it saves a card another owner holds as
- *  a copy the caller owns, under a new id. */
+/** DFO saves a card another owner holds as a copy the caller owns, under a new id. */
 function serverCopies(page: Component, sent: readonly string[]): string[] {
   const copied = items(page).filter(
     (item, index): item is string =>
@@ -555,8 +526,6 @@ function serverCopies(page: Component, sent: readonly string[]): string[] {
   return [...new Set(copied)];
 }
 
-/** The ids of the page saved from the cards `sent`, in order: each card's own, or that of the copy
- *  DFO made for that item alone. */
 function savedIds(page: Component, sent: readonly string[]): unknown[] {
   const ids: unknown[] = items(page);
   const copied: unknown[] = serverCopies(page, sent);
@@ -567,7 +536,6 @@ function savedIds(page: Component, sent: readonly string[]): unknown[] {
   return ids;
 }
 
-/** The current revision of `card`, which must be the one the caller holds. */
 async function currentCard(transport: Transport, card: Card, deadline: number): Promise<Component> {
   const { body } = await get(transport, card.id, { deadline });
   if (body.revision !== card.revision)
@@ -577,8 +545,6 @@ async function currentCard(transport: Transport, card: Card, deadline: number): 
   return body;
 }
 
-/** Creates one component, and adds to `left` that DFO may hold `what` when the create throws and may
- *  have landed. */
 async function makeSeen(
   transport: Transport,
   state: Record<string, unknown>,
@@ -598,7 +564,6 @@ async function makeSeen(
   }
 }
 
-/** Runs `call`, and says in the message of an error it throws what the error leaves behind. */
 async function telling<T>(
   transport: Transport,
   copies: readonly string[],
@@ -613,9 +578,9 @@ async function telling<T>(
   }
 }
 
-/** The share a create answered, once the page holds what was asked for. A snapshot holds a copy, at
- *  revision 1, in place of a card another owner holds. The read leaves a card
- *  whose drawing is too large to expand as its id. Its slot links to the drawing the create asked
+/** The share a create answered, once the page is seen to have what was asked for. A snapshot has
+ *  a copy, at revision 1, in place of a card another owner holds. The read gives a card whose
+ *  drawing is too large to expand as its id, and its slot links to the drawing the create asked
  *  for. */
 async function createdShare(
   transport: Transport,
@@ -652,7 +617,6 @@ async function createdShare(
   return shareValue(transport, { ...expanded, items: shown }, false, copies);
 }
 
-/** The page revision `page` names, with its items expanded. */
 async function readRevision(
   transport: Transport,
   page: Component,
@@ -679,7 +643,6 @@ export async function snapshotV2(
   return await telling(transport, copies, left, async () => {
     const strict = { require_snapshot: true };
     const page = await change(transport, edit, strict, left, deadline, true);
-    // The page is fixed for good, so an error from the read-back says so.
     left.push(
       `DFO fixed the page ${edit.page.id} at ${pageUrl(transport, edit.page)} as a snapshot ` +
         "before this error.",
@@ -690,8 +653,6 @@ export async function snapshotV2(
   });
 }
 
-/** Withdraws the page, then the copies `target` says were made for it. A component already
- *  withdrawn counts as done. */
 export async function withdrawV2(
   transport: Transport,
   target: unknown,
@@ -712,8 +673,7 @@ export async function withdrawV2(
  * Withdraws each of `copies`, and takes each withdrawn id off the list.
  *
  * @throws {DfoError} A withdrawal failed, once every copy has been tried. It is the first failure
- *   a repeat cannot clear, else the first, and names every id left. A copy a concurrent call
- *   withdrew meanwhile is not a failure.
+ *   a repeat cannot clear, else the first, and names every id left.
  */
 async function withdrawCopies(
   transport: Transport,
@@ -747,7 +707,7 @@ async function withdrawCopies(
 }
 
 /** The validator a withdrawal of `id` sends. The owner's read of a component DFO cannot draw
- *  answers a problem that carries it. */
+ *  answers a problem whose `current` has it. */
 async function withdrawalTag(transport: Transport, id: string, deadline: number): Promise<string> {
   try {
     return (await validated(transport, id, deadline)).tag;
@@ -758,8 +718,6 @@ async function withdrawalTag(transport: Transport, id: string, deadline: number)
   }
 }
 
-/** The sentences of `left`, the ids of `copies`, and who can withdraw what they name. Empty when a
- *  failed call left nothing. */
 function leftBehind(
   transport: Transport,
   copies: readonly string[],
@@ -778,10 +736,8 @@ function leftBehind(
   );
 }
 
-/** Whether the same withdrawal can succeed when sent again. */
 const repeatable = (error: DfoError): boolean => error.retryable || error.code === "edit_conflict";
 
-/** What the caller does before `unshare` can withdraw the rest, if anything. */
 function nextUnshare(error: DfoError): string[] {
   if (repeatable(error)) return ["Call unshare again with the same Share to withdraw the rest."];
   if (error.code === "subject_inactive")
@@ -990,15 +946,12 @@ export async function shownFrameV2(
   target: unknown,
   slot: unknown,
   asOf: unknown,
-  deadline: number,
+  { deadline, signal }: V2Call,
 ): Promise<ShownFrame> {
   checkSlot(slot);
   const asked = asOf === undefined || asOf === null ? null : asOfMoment(asOf);
-  let { body: page } = await get(transport, targetId(target), {
-    expand: true,
-    deadline,
-  });
-  // A live page can draw another frame later, whichever revision `asOf` reads.
+  const call = { deadline, signal };
+  let { body: page } = await get(transport, targetId(target), { ...call, expand: true });
   const live = asked !== null && isLive(page);
   if (asked !== null) {
     const revisions: unknown[] = Array.isArray(page.revisions) ? page.revisions : [];
@@ -1015,10 +968,16 @@ export async function shownFrameV2(
       });
     const revision = Math.max(...eligible);
     if (revision !== page.revision)
-      ({ body: page } = await get(transport, page.id, { expand: true, revision, deadline }));
+      ({ body: page } = await get(transport, page.id, { ...call, expand: true, revision }));
   }
-  const slotItems = items(page);
+  let slotItems = items(page);
   const number = chosenSlot(slot ?? undefined, slotItems.length, page.id);
+  const hidden = slotItems[number - 1];
+  if (typeof hidden === "string") {
+    // The page shows an item that it cannot draw, or that is too large for it, as its id.
+    slotItems = slotItems.with(number - 1, (await get(transport, hidden, call)).body);
+    page = { ...page, items: slotItems };
+  }
   const drawn = itemFrames(page).find(
     (row) => row.slot === number && (asked === null || row.firstServed <= asked.moment),
   );
@@ -1029,7 +988,7 @@ export async function shownFrameV2(
   const item = component(slotItems[number - 1]);
   const drawing =
     asked !== null && drawn.cardRevision !== null && drawn.cardRevision !== item.revision
-      ? (await get(transport, item.id, { revision: drawn.cardRevision, deadline })).body
+      ? (await get(transport, item.id, { ...call, revision: drawn.cardRevision })).body
       : item;
   return {
     shareId: page.id,
@@ -1057,21 +1016,22 @@ export async function citeVersion(
   const cited = isRecord(citation.source) ? citation.source.version : undefined;
   if (specId === undefined || typeof cited !== "string")
     return invalid("The citation reply names no dataset version.");
-  const url = transport.originUrl(
+  const address = transport.originUrl(
     `${transport.baseUrl.href}/datasets/${encodeURIComponent(specId)}/versions/${encodeURIComponent(cited)}`,
   ).href;
-  const facts = (await transport.request({ url, deadline })).body;
+  const facts = (await transport.request({ url: address, deadline })).body;
   if (!isRecord(facts) || facts.id !== cited)
     return invalid("The citation's facts named another version.");
-  const name = typeof facts.sentence === "string" ? facts.sentence.replace(/\.$/, "") : dataset;
-  const sources: unknown[] = Array.isArray(facts.citation) ? facts.citation : [];
-  const publishers = sources
-    .flatMap((source) =>
-      isRecord(source) && typeof source.source === "string" ? [source.source] : [],
-    )
-    .join("; ");
+  const url = typeof facts.cite_as === "string" ? facts.cite_as : address;
+  const { text, sources } = citationOf({ citation: citationManifest(facts) });
+  if (text !== "") return Object.freeze({ text, url, sources });
+  // A version built before datasets had a title states its sentence alone.
+  const stated = facts.title || facts.sentence;
+  const name = typeof stated === "string" ? stated.replace(/\.$/, "") : dataset;
+  const labels = sources.flatMap(({ label }) => label || []).join("; ");
   return Object.freeze({
-    text: `${name} (${cited}). Development Finance Observatory. ${publishers ? `${publishers}. ` : ""}${url}`,
+    text: `${name} (${cited}). Development Finance Observatory. ${labels ? `${labels}. ` : ""}${url}`,
     url,
+    sources,
   });
 }

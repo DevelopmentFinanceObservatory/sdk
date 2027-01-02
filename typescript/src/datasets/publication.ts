@@ -1,14 +1,6 @@
-/**
- * What cards and shares are: the values `client.cards`, `client.share` and `client.history`
- * return, and how the client reads a share's name, slot and moment.
- *
- * A `Card` is one chart, table, headline number or source note DFO stores and draws from one
- * dataset version. A `Share` publishes cards under one `/s/<code>` link, one card per numbered
- * slot: a live share follows new data and takes new cards under the same URLs, and a snapshot
- * keeps the versions its cards drew when it was made. A `Served` is one version a share's slot
- * served, as `client.history` lists it. `client.fetch(share)` reads the version a slot shows,
- * which a `ShownFrame` names.
- */
+/** The values `client.cards`, `client.share` and `client.history` return, and how the client
+ *  reads a share's name, slot and moment. A live share follows new data and takes new cards
+ *  under the same URLs, and a snapshot keeps the versions its cards drew when it was made. */
 
 import { dayText } from "./dataset.ts";
 import { clientError } from "../core/errors.ts";
@@ -25,11 +17,8 @@ export type CardKind = "line" | "bar" | "table" | "stat" | "source";
  *  `string` takes `as ShareUrl`, and the calls refuse text that names no share. */
 export type ShareUrl = `${string}/s/${string}` | `${string}/embed/${string}`;
 
-/** The code a share's URL names its page by. */
 export const SHARE_ID = /^[A-Za-z0-9]{8}$/;
-/** The share pages whose last path segment is the share's code or id. */
 const SHARE_PAGES = new Set(["s", "embed"]);
-/** The longest title a card's text form shows before it cuts it. */
 const TITLE_SHOWN_MAX = 60;
 
 /** A card's fields, as the client reads them from a create reply. */
@@ -72,7 +61,6 @@ export class Card {
     return inline(`Card(${this.kind} ${this.id}${title}, draws ${specId} at ${contentVersion})`);
   }
 
-  /** Node's `console.log` and `util.inspect` show the card as `String(card)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -130,7 +118,6 @@ export class Share {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show the share as `String(share)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -191,7 +178,6 @@ export class Served {
     );
   }
 
-  /** Node's `console.log` and `util.inspect` show it as `String(served)` does. */
   [Symbol.for("nodejs.util.inspect.custom")](): string {
     return this.toString();
   }
@@ -199,7 +185,6 @@ export class Served {
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** A date as `24 Sep 2026`, in UTC, in the same words on every runtime. */
 const day = (date: Date): string =>
   `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]!} ${date.getUTCFullYear()}`;
 
@@ -210,11 +195,8 @@ function isShareId(value: string): boolean {
   return SHARE_ID.test(value) || /^comp_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
 }
 
-/**
- * The id of the share `target` names: a `Share`, or the URL of its page or embed, such as
- * `https://developmentfinance.org/s/k3Qx8vTa`, on any host, with a trailing slash or a query
- * allowed; null when it is neither.
- */
+/** The id of the share `target` names: a `Share`, or the URL of its page or embed, on any host,
+ *  with a trailing slash or a query allowed; null when it is neither. */
 export function shareIdIn(target: unknown): string | null {
   if (target instanceof Share) return target.id;
   if (typeof target !== "string") return null;
@@ -224,9 +206,8 @@ export function shareIdIn(target: unknown): string | null {
   return segments.length >= 2 && SHARE_PAGES.has(page ?? "") && isShareId(id ?? "") ? id! : null;
 }
 
-/** The path of `url`, read against a placeholder base so a bare path reads too, or "" when it
- *  is no URL. `new URL` in place of the static `URL.parse`, which Node 22.0 and browsers before
- *  2024 lack. */
+/** A placeholder base lets a bare path read too. `new URL` is used since Node 22.0 and browsers
+ *  before 2024 lack the static `URL.parse`. */
 function pathOf(url: string): string {
   try {
     return new URL(url, "http://share.invalid/").pathname;
@@ -235,11 +216,6 @@ function pathOf(url: string): string {
   }
 }
 
-/**
- * The id of the share `target` names, as `shareIdIn` reads it.
- *
- * @throws {InvalidRequestError} `target` names no share (`invalid_argument`).
- */
 export function shareIdOf(target: unknown): string {
   const id = shareIdIn(target);
   if (id !== null) return id;
@@ -271,8 +247,6 @@ export type ShownFrame = {
   readonly newerNow: boolean;
 };
 
-/** The frame as a dataset's text form names it, as
- *  `share k3Qx8vTa, slot 2 "Malaria grants", on 3 October 2026`. */
 export function shownLine({ shareId, slot, title, on }: ShownFrame): string {
   const titled = title ? ` "${clipped(title)}"` : "";
   return `share ${shareId}, slot ${slot}${titled}, on ${dayText(on)}`;
@@ -286,10 +260,9 @@ const AS_OF_MOMENT =
 /** From a day's UTC midnight to its last millisecond, where a day read as a moment ends. */
 const DAY_END_MS = 86_400_000 - 1;
 
-/** The UTC midnight of a written date, or undefined when the date does not exist. */
 function writtenDay(year: number, month: number, date: number): Date | undefined {
-  // setUTCFullYear, since Date.UTC reads the years 0 to 99 as 1900 to 1999. Year 0 is refused,
-  // as Python's date refuses it.
+  // setUTCFullYear, since Date.UTC reads the years 0 to 99 as 1900 to 1999. Year 0 is refused, as
+  // Python's date refuses it.
   const day = new Date(0);
   day.setUTCFullYear(year, month - 1, date);
   return year >= 1 && day.getUTCFullYear() === year && day.getUTCMonth() === month - 1
@@ -297,15 +270,11 @@ function writtenDay(year: number, month: number, date: number): Date | undefined
     : undefined;
 }
 
-/** The UTC midnight of the day `date` falls on in UTC. */
 const utcDay = (date: Date): Date =>
   new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 
-/** The UTC midnight of the day a fetch reads what a slot shows now. */
 export const today = (): Date => utcDay(new Date());
 
-/** A day, read as its last millisecond in UTC, or an RFC 3339 date-time, to the millisecond,
- *  with the day it writes; undefined for other text or a day or time that does not exist. */
 function readWrittenMoment(text: string): { moment: Date; day: Date } | undefined {
   const onlyDay = AS_OF_DAY.exec(text);
   const found = onlyDay ?? AS_OF_MOMENT.exec(text);
@@ -323,17 +292,10 @@ function readWrittenMoment(text: string): { moment: Date; day: Date } | undefine
   return { moment: new Date(moment - offset * 60_000), day };
 }
 
-/**
- * The moment `asOf` names, and its day at UTC midnight.
- *
- * A day, `YYYY-MM-DD`, reads as the last millisecond of that day in UTC, so it names what the
- * share showed on that day. An RFC 3339 date-time with its offset, such as
- * `2026-10-28T10:00:00Z`, reads as that instant, and its day is the date it writes. A `Date` is
- * the instant it holds, on its UTC day. Any other text is refused, as the Python client refuses
- * it.
- *
- * @throws {InvalidRequestError} `asOf` is none of those (`invalid_argument`).
- */
+/** The moment `asOf` names, and its day at UTC midnight. A day reads as its last millisecond in
+ *  UTC, so it names what the share showed on that day. A date-time reads as that instant, and
+ *  its day is the date it writes. A `Date` is the instant it has, on its UTC day. Any other text
+ *  is refused, as the Python client refuses it. */
 export function asOfMoment(asOf: unknown): { moment: Date; day: Date } {
   if (asOf instanceof Date && !Number.isNaN(asOf.getTime())) {
     return { moment: asOf, day: utcDay(asOf) };
@@ -350,11 +312,6 @@ export function asOfMoment(asOf: unknown): { moment: Date; day: Date } {
   });
 }
 
-/**
- * Refuses a `slot` that is neither undefined, null nor a slot number from 1.
- *
- * @throws {InvalidRequestError} It is not (`invalid_argument`).
- */
 export function checkSlot(slot: unknown): asserts slot is number | null | undefined {
   if (slot === undefined || slot === null || (Number.isInteger(slot) && Number(slot) >= 1)) {
     return;
@@ -366,12 +323,6 @@ export function checkSlot(slot: unknown): asserts slot is number | null | undefi
   });
 }
 
-/**
- * The slot a share fetch reads: `slot`, or the only one of a share of one.
- *
- * @throws {InvalidRequestError} The share has several slots and `slot` is not given, or `slot`
- *   is past its last (`invalid_argument`).
- */
 export function chosenSlot(slot: number | undefined, count: number, shareId: string): number {
   if (slot === undefined && count === 1) return 1;
   if (slot !== undefined && slot <= count) return slot;

@@ -1,24 +1,14 @@
 """The `Dataset` a fetch returns, and how fetched members become one.
 
-A dataset holds its table and its provenance and carries no client, so its
-conversions run offline. Several members stack into one table with a leading
-`part` column labelling each row's member, and the dataset holds each member's row
-count, in member order, so a member's rows are known without reading the labels,
-which two members may share. Every table a dataset holds presents its
-columns and rows in the contract's reading order, `READING_COLUMNS` first and
-`stat_var` last, after the member's file was hashed, so the digest and the ref name
-the server's file. `save` writes one Parquet file, the bytes `to_bytes` returns,
-whose key-value metadata carries the provenance and the ref, which `dfo.load` reads
-back. That file is the durable form. A dataset also pickles, for transfer between
-processes that run the same client version, as `multiprocessing` does. Another
-version may fail to load the pickle or load it wrong.
+Every table presents its columns and rows in the contract's reading order, applied after
+the member's file was hashed, so the digest and the ref name the server's file. The
+dataset keeps each member's row count, since two members may share a `part` label.
 
-A saved file can also hold a frame DFO's `/api/v1` computed from a recipe of steps.
-It opens with its steps, the series they left out, and the group totals the fetch
-left out of the readings.
+The file `save` writes is the durable form. Another client version may fail to load a
+pickle or load it wrong.
 
-Both clients call this module. It is sync and works on local data only. It imports
-pyarrow inside the functions that read or build a table, so `import dfo` stays light.
+pyarrow is imported inside the functions that read or build a table, so `import dfo`
+stays light.
 """
 
 from __future__ import annotations
@@ -28,10 +18,11 @@ import json
 import math
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from itertools import accumulate
 from os import PathLike
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Never, override
 
 from dfo._core.codes import (
@@ -91,55 +82,48 @@ if TYPE_CHECKING:
     import polars
     import pyarrow as pa
 
-# The table's type. An alias's value is evaluated only when read, so
-# `typing.get_type_hints(Dataset)` resolves `_table` without importing pyarrow.
+# An alias's value is evaluated only when read, so `typing.get_type_hints(Dataset)`
+# resolves `_table` without importing pyarrow.
 type _ArrowTable = pa.Table
 
-# What iterating or indexing a dataset raises, which `pd.DataFrame(data)` shows.
 _NOT_A_FRAME = (
     "A Dataset is a table with its provenance. Use data.to_pandas(), "
     "data.to_polars(), or pd.DataFrame.from_arrow(data)."
 )
 
-# The column that labels each row's member in a dataset of several members.
+DATA_METHODS = frozenset(
+    {"to_pandas", "to_polars", "to_arrow", "to_rows", "save", "__arrow_c_stream__"}
+)
+
 PART_COLUMN = "part"
 
-# The column the reading order puts after every other.
 _LAST_COLUMN = "stat_var"
 
-# The reading columns the rows do not sort by among the slots: a measure, and the
-# time period, which sorts after every other key.
+# The reading columns the rows do not sort by among the slots: a measure, and the time
+# period, which sorts after every other key.
 _NOT_SLOT_KEYS = ("value", "time_period")
 
-# What a NaN cell or item stands as when cells are compared, so that NaN is the
-# same value as NaN whatever its payload.
+# What a NaN cell stands as when cells are compared, so that NaN is the same value as
+# NaN whatever its payload.
 _NAN = object()
 
-# The columns every artifact a dataset reads holds, in both layouts.
 REQUIRED_COLUMNS = ("time_period", "value")
 
-# The version of the provenance a saved file carries under `dfo.*` keys. A
-# dataset of dataset versions saves format 1. A derived dataset saves format 2,
-# whose `dfo.ref` is a format 2 ref and which adds `dfo.left_out` and
-# `dfo.steps`, so a client that reads format 1 alone refuses it as a later format.
-# A derived dataset with a partitioned ranking saves format 3, which lets a step
-# carry `per`. Format 2 steps are the closed `{verb, by, limit}`.
-# A dataset of versions fetched through `/v2` saves format 4, whose `dfo.ref` is a
-# format 3 ref and which adds `dfo.version_files`, each member's digest and
-# sentence, which the ref does not name, and `dfo.version_parts`, the words of the
-# answer parts each member answers, when a member answers any.
+# The format a saved file states, so a client that knows only an older one refuses it.
+# Format 1 has dataset versions. Format 2 has a derived dataset, with a format 2
+# `dfo.ref`, `dfo.left_out` and `dfo.steps`. Its steps are the closed `{verb, by,
+# limit}`, and format 3 lets a step have `per`. Format 4 has versions fetched through
+# `/v2`, with a format 3 `dfo.ref`. It adds `dfo.version_files`, each member's digest
+# and sentence, and `dfo.version_parts`, the words of the answer parts each member
+# answers.
 SAVED_FORMAT_VERSION = 1
 SAVED_DERIVED_FORMAT_VERSION = 2
 SAVED_PER_FORMAT_VERSION = 3
 SAVED_VERSION_FORMAT_VERSION = 4
-# The rendering of a version fetched through `/v2`: the rows of the Parquet frame,
-# every party total kept.
+# The rendering of a version fetched through `/v2`, with every party total kept.
 V2_RENDERING = Rendering("parquet", False, "frame")
-# The format of the record `Provenance.to_json` writes.
 PROVENANCE_FORMAT_VERSION = 1
 
-# A member's retention: whether its version is pinned and the date it is held
-# until, each None when unknown.
 type _Retention = tuple[bool | None, date | None]
 
 _MONTHS = (
@@ -157,12 +141,10 @@ _MONTHS = (
     "December",
 )
 
-# Rows the notebook display previews.
 _PREVIEW_ROWS = 5
 
 
 def day_text(day: date) -> str:
-    """A day as a Dataset's repr prints it, such as `27 November 2026`."""
     return f"{day.day} {_MONTHS[day.month - 1]} {day.year}"
 
 
@@ -170,19 +152,10 @@ def day_text(day: date) -> str:
 class FetchedMember:
     """One version, downloaded and ready to become part of a dataset.
 
-    Attributes:
-        spec: The version's spec.
-        sentence: Search's sentence for the version.
-        content_version: The version's id.
-        manifest: The version's citation, warnings, retention and row count, as
-            `dfo._datasets.version_facts.facts_manifest` writes them.
-        digest: The digest of the downloaded artifact, `sha256:<hex>`.
-        data: The artifact's bytes, a bare Parquet file, already checked against
-            `digest`. `build_dataset` decodes it.
-        fetched_at: When `data` left the server, in UTC to the second.
-        moved_from: The exact versions the fetch asked for that the server moved
-            to this one.
-        parts: The words of the answer parts the version answers, in query order.
+    `manifest` is as `dfo._datasets.version_facts.facts_manifest` writes it. `data` is a
+    bare Parquet file, already checked against `digest`. `moved_from` has the exact
+    versions the fetch asked for that the server moved to this one, and `parts` the
+    words of the answer parts the version answers.
     """
 
     spec: Spec
@@ -194,22 +167,19 @@ class FetchedMember:
     fetched_at: datetime
     moved_from: tuple[VersionRefMember, ...] = ()
     parts: tuple[str, ...] = ()
+    stale: bool = False
 
 
 def fetch_time() -> datetime:
-    """The current UTC time to the second, as a dataset's `fetched_at` holds it."""
     return datetime.now(UTC).replace(microsecond=0)
 
 
 def _time_text(moment: datetime) -> str:
-    """A UTC time as the repr prints it, such as `27 November 2026 09:14 UTC`."""
     moment = moment.astimezone(UTC)
     return f"{day_text(moment.date())} {moment:%H:%M} UTC"
 
 
 def _iso_time(moment: datetime) -> str:
-    """A UTC time as a saved file's `dfo.fetched_at` holds it, such as
-    `2026-11-27T09:14:05Z`."""
     return f"{moment.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
 
 
@@ -324,18 +294,19 @@ class KeptSeries:
 
 @dataclass(frozen=True, slots=True)
 class PartyTotalsLeftOut:
-    """Group totals on one party role that a saved file's fetch left out of one
-    member's rows.
+    """Group totals left out of one member's rows.
 
-    There is one entry per party role, provenance and set of kept series and
-    periods, in member order. Two entries can share a role and a provenance. The
-    entries of a frame DFO computed describe each reading its recipe ran on, in
-    the order of its roots.
+    A `/v2` version has one entry, which names no role. A file saved from
+    `/api/v1` has one per party role, provenance and set of kept series and
+    periods, in member order. Two of its entries can share a role and a
+    provenance. The entries of a frame DFO computed describe each reading its
+    recipe ran on, in the order of its roots.
 
     Attributes:
         spec_id: The spec of the member whose rows lost the totals, or for a
             derived Dataset the reading's.
         role: The party role, by DFO's column name, such as `financingProvider`.
+            None for a `/v2` version, which does not name it.
         entities: The dcids of the totals left out, such as `DACCountriesTotal`.
         provenance: The dataset whose rows lost the totals, or None for rows with
             no provenance, or when `every_provenance` is true.
@@ -344,33 +315,29 @@ class PartyTotalsLeftOut:
         kept_in: The series whose rows kept these totals, each with the
             periods in which they stayed, in the contract's order; empty when
             the totals left every series in every period.
+        labels: The name of each total by its dcid, such as `{"DACCountriesTotal":
+            "DAC countries"}`; empty for a file saved from `/api/v1`.
     """
 
     spec_id: str
-    role: str
+    role: str | None
     entities: tuple[str, ...]
     provenance: str | None = None
     every_provenance: bool = False
     kept_in: tuple[KeptSeries, ...] = ()
+    labels: Mapping[str, str] = field(default_factory=dict, hash=False)
 
     @property
     def role_key(self) -> str | None:
         """The key a caller names the role by in `entities`, `origin` or
         `destination`, or None for a column the client does not know."""
-        return COLUMN_ROLE_KEYS.get(self.role)
+        return None if self.role is None else COLUMN_ROLE_KEYS.get(self.role)
 
 
 @dataclass(frozen=True, slots=True)
 class DerivedStep:
-    """One step of a saved frame's recipe, as the repr names it.
-
-    Attributes:
-        verb: The operation.
-        by: The columns or roles it keeps apart.
-        limit: The most members it keeps, for a ranking.
-        per: The columns or roles that split a ranking, each part ranked on
-            its own.
-    """
+    """One step of a saved frame's recipe. `per` splits a ranking into parts, each
+    ranked alone."""
 
     verb: str
     by: tuple[str, ...] = ()
@@ -378,7 +345,6 @@ class DerivedStep:
     per: tuple[str, ...] = ()
 
     def text(self) -> str:
-        """The step as `rank by origin per destination, limit 10`."""
         text = self.verb + (f" by {', '.join(self.by)}" if self.by else "")
         if self.per:
             text += f" per {', '.join(self.per)}"
@@ -386,8 +352,6 @@ class DerivedStep:
 
 
 def steps_text(steps: Sequence[DerivedStep], source: str) -> str:
-    """Steps in the order they run and what they start from, as
-    `growth by origin, then rank by origin, limit 10, from 1 reading`."""
     done = ", then ".join(step.text() for step in steps)
     return f"{done}, from {source}" if done else f"from {source}"
 
@@ -427,7 +391,6 @@ class Provenance:
     members: tuple[Member | DerivedMember, ...]
     complete: bool
     missing: tuple[Gap, ...]
-    # `held_until` and `pinned`, from the members once, when the record is made.
     _retention_of_members: tuple[date | None, bool] = field(
         init=False, repr=False, compare=False
     )
@@ -476,7 +439,8 @@ class Provenance:
         The keys are `format_version`, `sentence`, `citation`, `fetched_at`,
         `question`, `ref`, `pinned`, `held_until`, `warnings`, `complete`,
         `missing`, and `members`, each member's `spec_id`, `content_version`,
-        `digest`, `parts`, `sentence`, `citation`, `pinned` and `held_until`.
+        `digest`, `parts`, `sentence`, `citation`, `pinned` and `held_until`, with
+        `cite_as`, `inputs` and `resolved_periods` where the member has them.
         `ref` is the object `DatasetRef.to_json` writes, or null with no
         members. Each `missing` entry is the part's `part_index`, `part`,
         `kind`, `message` and `options`, as the saved file holds it.
@@ -565,7 +529,6 @@ class Provenance:
 
 
 def provenance_object(provenance: Provenance) -> dict[str, Any]:
-    """The record as the JSON object `Provenance.to_json` writes."""
     ref = provenance.ref
     return {
         "format_version": PROVENANCE_FORMAT_VERSION,
@@ -590,6 +553,7 @@ def provenance_object(provenance: Provenance) -> dict[str, Any]:
                 "sentence": member.sentence,
                 "citation": _citation_object(member.citation),
                 **_retention_object(member),
+                **_statements_object(member),
             }
             for member in provenance.members
         ],
@@ -597,16 +561,24 @@ def provenance_object(provenance: Provenance) -> dict[str, Any]:
 
 
 def _retention_object(member: Member | DerivedMember) -> dict[str, Any]:
-    """A member's retention as the provenance record and `dfo.retention` hold it."""
     return {"pinned": member.pinned, "held_until": _day_text(member.held_until)}
+
+
+def _statements_object(member: Member | DerivedMember) -> dict[str, Any]:
+    if not isinstance(member, Member):
+        return {}
+    held = {
+        "cite_as": member.cite_as,
+        "inputs": member.inputs,
+        "resolved_periods": member.resolved_periods,
+    }
+    return {key: value for key, value in held.items() if value is not None}
 
 
 def _day_text(day: date | None) -> str | None:
     return None if day is None else day.isoformat()
 
 
-# The keys of the object `Provenance.to_json` writes, and of one member in it.
-# A reader requires these and ignores any other.
 _PROVENANCE_KEYS = (
     "format_version",
     "sentence",
@@ -636,9 +608,7 @@ _PROVENANCE_MEMBER_KEYS = (
 def _provenance_member(
     value: object, stored: AnyRefMember, pointer: str
 ) -> Member | DerivedMember:
-    """A provenance member, which names the ref member at its position, with its
-    citation and retention. A version member's digest, sentence and parts, which
-    its ref member does not name, come from the entry."""
+    """A provenance member, which names the ref member at its position."""
     entry = object_at(value, pointer)
     _require(entry, pointer, _PROVENANCE_MEMBER_KEYS)
     spec_id, content_version = member_version(stored)
@@ -666,11 +636,11 @@ def _provenance_member(
         _load_retention(entry, pointer),
         version_file,
         parts,
+        facts=entry,
     )
 
 
 def _load_parts(value: object, pointer: str) -> tuple[str, ...]:
-    """The words of the answer parts a version member answers."""
     return tuple(
         _filled(item, f"{pointer}/{index}")
         for index, item in enumerate(_array(value, pointer))
@@ -678,7 +648,6 @@ def _load_parts(value: object, pointer: str) -> tuple[str, ...]:
 
 
 def _load_version_file(entry: Mapping[str, Any], pointer: str) -> tuple[str, str]:
-    """A version member's stored `digest` and `sentence`."""
     _require(entry, pointer, ("digest", "sentence"))
     digest = entry["digest"]
     if not matches(DIGEST, digest):
@@ -687,8 +656,6 @@ def _load_version_file(entry: Mapping[str, Any], pointer: str) -> tuple[str, str
 
 
 def _load_retention(entry: Mapping[str, Any], pointer: str) -> _Retention:
-    """A member's stored `pinned`, a boolean or null, and `held_until`, an ISO
-    date or null."""
     pinned = entry["pinned"]
     if pinned is not None and not isinstance(pinned, bool):
         raise FormatError(
@@ -698,13 +665,7 @@ def _load_retention(entry: Mapping[str, Any], pointer: str) -> _Retention:
 
 
 def check_complete(complete: bool, missing: Sequence[Gap], pointer: str) -> None:
-    """Refuse a stored record, a saved file's `dfo.dataset` or a provenance
-    record, whose `complete` is not whether `missing` is empty. Every client
-    writes `complete` as true exactly when no part was left out.
-
-    Raises:
-        FormatError: At `{pointer}/complete`.
-    """
+    """Refuse a stored record whose `complete` is not whether `missing` is empty."""
     if complete == bool(missing):
         raise FormatError(
             "format_invalid",
@@ -719,15 +680,8 @@ def check_retention(
     members: Sequence[Member | DerivedMember],
     pointer: str,
 ) -> None:
-    """Refuse a stored record's `pinned` or `held_until` that differs from what
-    its members' retention gives, as `dataset_retention` derives it: a saved
-    file's `dfo.dataset` against its members, or a provenance record against
-    its members. A record with no member is not pinned and has no
-    `held_until`, so what a reader takes is what the record states.
-
-    Raises:
-        FormatError: At `{pointer}/pinned` or `{pointer}/held_until`.
-    """
+    """Refuse a stored record whose `pinned` or `held_until` differs from what
+    `dataset_retention` derives from its members."""
     derived_held, derived_pinned = dataset_retention(members)
     if pinned != derived_pinned:
         raise FormatError(
@@ -747,10 +701,12 @@ def check_retention(
 def dataset_retention(
     members: Iterable[Member | DerivedMember],
 ) -> tuple[date | None, bool]:
-    """The earliest `held_until` of the members not pinned, and whether every
-    member is pinned. A member whose `pinned` is unknown counts as not pinned.
-    A dataset with no members is not pinned, as a website bundle opened from a
-    folder names no version to keep."""
+    """The earliest `held_until` of the members not pinned, and whether every member is
+    pinned.
+
+    A member whose `pinned` is unknown counts as not pinned. A dataset with no members
+    is not pinned, as a website bundle opened from a folder names no version to keep.
+    """
     members = tuple(members)
     if members and all(member.pinned is True for member in members):
         return None, True
@@ -762,8 +718,8 @@ def dataset_retention(
     return (min(dates) if dates else None), False
 
 
-# The forms a provenance record writes a time and a date in, as its schema
-# gives them, which both clients read alike.
+# The forms a provenance record writes a time and a date in, as its schema gives them,
+# which both clients read alike.
 _ISO_TIME = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?"
     r"(Z|[+-][0-9]{2}:[0-9]{2})"
@@ -772,7 +728,6 @@ _ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _iso(value: object, pointer: str, form: re.Pattern[str] = _ISO_TIME) -> str:
-    """The string `value` in the ISO 8601 form `form` matches."""
     text = _string(value, pointer)
     if form.fullmatch(text) is None:
         raise FormatError("format_invalid", pointer, "not in the ISO 8601 form")
@@ -780,15 +735,12 @@ def _iso(value: object, pointer: str, form: re.Pattern[str] = _ISO_TIME) -> str:
 
 
 def _load_day(value: object, pointer: str) -> date | None:
-    """A stored ISO date, `YYYY-MM-DD` on a date that exists, or None for null."""
     if value is None:
         return None
     return _load_held_until(_iso(value, pointer, _ISO_DATE), pointer)
 
 
 def _warning_object(notice: Notice) -> dict[str, Any]:
-    """A warning as a provenance record stores it: the four members the record
-    format names, so a `/v2` warning's `params` stay out."""
     return {
         "code": notice.code,
         "severity": notice.severity,
@@ -798,7 +750,6 @@ def _warning_object(notice: Notice) -> dict[str, Any]:
 
 
 def _load_warning(value: object, pointer: str) -> Notice:
-    """A provenance record's warning; a key it does not name is ignored."""
     obj = object_at(value, pointer)
     _require(obj, pointer, ("code", "severity", "message", "spec_id"))
     return Notice(
@@ -844,8 +795,9 @@ class Dataset:
             without being pinned. None when every member is pinned or the server
             does not say.
         pinned: Whether every member's version is kept without a time limit.
-        stale: Whether a saved file's data came from a cache without asking the
-            server for a newer version. False for every fetch.
+        stale: Whether `latest="stored"` read a version DFO marks as due a check
+            for newer data, or a file an earlier client saved came from its cache.
+            False for every other fetch.
         fetched_at: When the data left the server, in UTC to the second: the
             earliest member's time. None for a file saved without one, and for a
             website bundle.
@@ -857,12 +809,11 @@ class Dataset:
             computed dropped for missing data, at any step, each naming its step.
             Empty for a Dataset of dataset versions. DFO lists at most 2,000; the repr
             says "at least" when it dropped more.
-        party_totals_left_out: The group totals a saved file says its fetch left
-            out of each member's rows, one entry per member, party role,
-            provenance and set of kept series and periods. For a frame DFO
-            computed, the totals each reading's read left out, named by the
-            reading's spec. Empty for every fetch, whose definition states
-            whether its totals are left out.
+        party_totals_left_out: The group totals, such as the DAC total, that each
+            member's rows leave out, or that the inputs of a calculation were read
+            without. One entry per member that leaves any out. A file saved from
+            `/api/v1` has one per member or reading, party role, provenance and
+            set of kept series and periods.
     """
 
     sentence: str
@@ -876,25 +827,19 @@ class Dataset:
     stale: bool
     layout_version: str
     _table: _ArrowTable = field(repr=False)
-    # Each member's row count, in member order, summing to the table's rows; empty
-    # for a dataset of no members, whose table is one unit.
+    # Each member's row count, in member order. Empty for a dataset of no members.
     _member_rows: tuple[int, ...] = field(repr=False)
     assumptions: tuple[Assumption, ...] = ()
-    # The owner of the call the repr's newest-versions line names: the fetching
-    # client's `client` or `dfo`, and `dfo` for a dataset `dfo.load` read.
+    # The name the repr's newest-versions line gives the client: `client` or `dfo`, and
+    # `dfo` for a dataset `dfo.load` read.
     _caller: str = field(default="dfo", repr=False)
     left_out: tuple[LeftOutSeries, ...] = ()
     party_totals_left_out: tuple[PartyTotalsLeftOut, ...] = ()
-    # Whether `left_out` lists every series the recipe dropped.
     _left_out_complete: bool = field(default=True, repr=False)
-    # The recipe's steps in the order they ran, for the repr's derived line.
     _steps: tuple[DerivedStep, ...] = field(default=(), repr=False)
-    # The share slot a share fetch read, as the repr's "Shown by" line names it:
-    # `share k3Qx8vTa, slot 2 "Malaria grants", on 3 October 2026`. None otherwise.
     _shown_by: str | None = field(default=None, repr=False)
     fetched_at: datetime | None = None
     question: str | None = None
-    # `held_until` and `pinned`, from the members once, when the dataset is made.
     _retention_of_members: tuple[date | None, bool] = field(
         init=False, repr=False, compare=False
     )
@@ -911,7 +856,6 @@ class Dataset:
                 f"{len(self.members)} members cannot hold the row counts {rows} "
                 f"of a table of {self._table.num_rows} rows"
             )
-        # Every way a dataset is made presents the same reading order.
         object.__setattr__(
             self, "_table", in_reading_order(self._table, member_rows=rows)
         )
@@ -927,6 +871,16 @@ class Dataset:
         """Whether every member's version is kept without a time limit; False
         with no members."""
         return self._retention_of_members[1]
+
+    @property
+    def cite_as(self) -> str | None:
+        """The permanent link to cite the data by, such as
+        `https://developmentfinance.org/v/cv_…`. None for a dataset of several
+        members, each of which has its own `cite_as`, and for one whose version
+        states none."""
+        if len(self.members) != 1 or not isinstance(self.members[0], Member):
+            return None
+        return self.members[0].cite_as
 
     @property
     def ref(self) -> DatasetRef:
@@ -966,8 +920,8 @@ class Dataset:
 
     @property
     def sources(self) -> tuple[str, ...]:
-        """The names of the sources the data comes from."""
-        return tuple(source.label for source in self.citation.sources)
+        """The names of the sources the data comes from, each once."""
+        return tuple(_labels(self.citation.sources))
 
     @property
     def licence(self) -> str:
@@ -1076,11 +1030,12 @@ class Dataset:
         )
 
     def _summary(self) -> list[str]:
-        """The repr's lines after the sentence, ending with the line that keeps
-        the data and, for versions a fetch reads, later fetches their newest."""
         lines: list[str] = []
         if self.sources:
             lines.append("Source: " + "; ".join(self.sources))
+        # The text of a bundle's citation is its title, which is its sentence.
+        if self.citation.text not in {"", self.sentence}:
+            lines.append(f"Cite: {self.citation.text}")
         lines.extend(self._derived_summary())
         if totals := _party_totals_line(
             self.party_totals_left_out,
@@ -1109,7 +1064,8 @@ class Dataset:
         return lines
 
     def _stale_line(self) -> str:
-        """The repr's line for data read from a cache, with its fetch time."""
+        if any(isinstance(member, Member) and member._v2 for member in self.members):
+            return "Stale: DFO is due to check this version for newer data"
         fetched = (
             "fetch time unknown"
             if self.fetched_at is None
@@ -1118,7 +1074,6 @@ class Dataset:
         return f"Stale: read from a cache without asking for a newer version, {fetched}"
 
     def _period_type(self) -> str:
-        """The type `time_period` holds, as the Rows line names it."""
         import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
         names = self._table.column_names
@@ -1132,9 +1087,6 @@ class Dataset:
         return f", time_period as {kind}"
 
     def _derived_summary(self) -> list[str]:
-        """The lines of a derived dataset: its steps, the StatVars it summed, the
-        period its latest years settled on, and the series it left out. Empty for
-        dataset versions."""
         derived = [m for m in self.members if isinstance(m, DerivedMember)]
         if not derived:
             return []
@@ -1164,6 +1116,11 @@ class Dataset:
             "sentence": self.sentence,
             "citation": self.citation.text,
             "sources": list(self.sources),
+            "attributions": _unique(
+                source.attribution
+                for source in self.citation.sources
+                if source.attribution is not None
+            ),
             "licence": self.licence,
             "ref": ref.to_json() if ref is not None else None,
             "complete": self.complete,
@@ -1173,9 +1130,11 @@ class Dataset:
         }
 
     def _metadata(self) -> dict[bytes, bytes]:
-        """The provenance as the saved file's key-value metadata, under `dfo.*`
-        keys. The values `Provenance.to_json` writes come from it, so the file
-        and the record agree."""
+        """The provenance as the saved file's key-value metadata, under `dfo.*` keys.
+
+        Its values come from the record `Provenance.to_json` writes, so the file and the
+        record agree.
+        """
         record = provenance_object(self.provenance)
         derived = any(isinstance(member, DerivedMember) for member in self.members)
         v2 = [m for m in self.members if isinstance(m, Member) and m._v2]
@@ -1190,13 +1149,14 @@ class Dataset:
         metadata = {
             "dfo.format_version": str(version),
             "dfo.sentence": record["sentence"],
-            "dfo.citation": _dumps(record["citation"]),
+            "dfo.citation": _dumps(_closed_citation_object(self.citation)),
             "dfo.sources": _dumps(list(self.sources)),
             "dfo.licence": self.licence,
             "dfo.dataset": _dumps(
                 {
                     "member_citations": [
-                        member["citation"] for member in record["members"]
+                        _closed_citation_object(member.citation)
+                        for member in self.members
                     ],
                     "warnings": record["warnings"],
                     "departures": [asdict(item) for item in self.departures],
@@ -1214,6 +1174,12 @@ class Dataset:
                 }
             ),
         }
+        citations = [self.citation, *(member.citation for member in self.members)]
+        if any(s.publisher or s.attribution for c in citations for s in c.sources):
+            first, *rest = map(_attributions_object, citations)
+            metadata["dfo.attributions"] = _dumps(
+                {"citation": first, "member_citations": rest}
+            )
         if record["ref"] is not None:
             metadata["dfo.ref"] = _dumps(record["ref"])
             metadata["dfo.retention"] = _dumps(
@@ -1223,11 +1189,29 @@ class Dataset:
             metadata["dfo.version_files"] = _dumps(
                 [{"digest": m.digest, "sentence": m.sentence} for m in v2]
             )
-            # A key of its own, since `dfo.version_files` entries are closed and a
-            # reader ignores a `dfo.*` key it does not name.
+            # A separate key, since `dfo.version_files` entries are closed and a reader
+            # ignores a `dfo.*` key it does not name.
             if any(m.parts for m in v2):
                 metadata["dfo.version_parts"] = _dumps([list(m.parts) for m in v2])
-        # Keys of their own, as for the party totals below.
+            totals = {
+                entry.spec_id: [
+                    {"id": dcid, "label": entry.labels.get(dcid, dcid)}
+                    for dcid in entry.entities
+                ]
+                for entry in self.party_totals_left_out
+            }
+            facts = [
+                _statements_object(m)
+                | (
+                    {"party_totals_left_out": totals[m.spec.spec_id]}
+                    if m.spec.spec_id in totals
+                    else {}
+                )
+                for m in v2
+            ]
+            if any(facts):
+                metadata["dfo.version_facts"] = _dumps(facts)
+        # Separate keys, as for the party totals below.
         if record["question"] is not None:
             metadata["dfo.question"] = _dumps(record["question"])
         if record["fetched_at"] is not None:
@@ -1240,9 +1224,9 @@ class Dataset:
                 }
             )
             metadata["dfo.steps"] = _dumps([_step_object(step) for step in self._steps])
-        if self.party_totals_left_out:
-            # A key of its own, since the 0.1.0 loader refuses any key in
-            # `dfo.dataset` it does not know, and reads only the `dfo.*` keys it names.
+        if self.party_totals_left_out and not v2:
+            # A separate key, since the 0.1.0 loader refuses any key in `dfo.dataset` it
+            # does not know, and reads only the `dfo.*` keys it names.
             metadata["dfo.party_totals_left_out"] = _dumps(
                 [_party_totals_object(entry) for entry in self.party_totals_left_out]
             )
@@ -1250,8 +1234,6 @@ class Dataset:
 
 
 def _step_object(step: DerivedStep) -> dict[str, Any]:
-    """A step as a saved file keeps it, with `per` only where the step has one,
-    since format 2 steps are the closed `{verb, by, limit}`."""
     obj = asdict(step)
     if not step.per:
         del obj["per"]
@@ -1261,19 +1243,19 @@ def _step_object(step: DerivedStep) -> dict[str, Any]:
 def _party_totals_line(
     entries: Sequence[PartyTotalsLeftOut], *, derived: bool
 ) -> str | None:
-    """The repr's line counting the totals left out on each role, with the key a
-    caller names it by where the client knows it, as `Party totals left out: 15
-    on financingProvider (origin) · data.party_totals_left_out`, or None when
-    none were. A derived Dataset's line counts the totals its readings left out."""
-    by_role: dict[str, set[str]] = {}
-    keys: dict[str, str | None] = {}
+    """The repr's line counting the totals left out on each role, or None when none
+    were. A derived Dataset's line counts the totals its readings left out."""
+    by_role: dict[str | None, set[str]] = {}
+    keys: dict[str | None, str | None] = {}
     for entry in entries:
         by_role.setdefault(entry.role, set()).update(entry.entities)
         keys[entry.role] = entry.role_key
     if not by_role:
         return None
     counts = ", ".join(
-        f"{len(dcids):,} on {role}" + (f" ({key})" if (key := keys[role]) else "")
+        f"{len(dcids):,}"
+        + (f" on {role}" if role else "")
+        + (f" ({key})" if (key := keys[role]) else "")
         for role, dcids in by_role.items()
     )
     label = (
@@ -1283,11 +1265,8 @@ def _party_totals_line(
 
 
 def _period_line(periods: Sequence[ResolvedPeriod]) -> str | None:
-    """The years a recipe's latest years settled on, and the newest year they
-    count back from, as `Period: 2020 to 2024, counted back from 2024, ...`."""
     if not periods:
         return None
-    # Each period is a year, and its offset counts years back from the newest.
     newest = int(periods[0].period) - periods[0].offset
     years = sorted({int(period.period) for period in periods})
     span = f"{years[0]}" if len(years) == 1 else f"{years[0]} to {years[-1]}"
@@ -1300,30 +1279,15 @@ def _period_line(periods: Sequence[ResolvedPeriod]) -> str | None:
 def in_reading_order(table: pa.Table, *, member_rows: Sequence[int]) -> pa.Table:
     """`table` with its columns and rows in the reading-order rule's order.
 
-    `member_rows` holds each member's row count, in member order. The table is
-    stacked, its first column `part`, when it counts more than one member; in a
-    table of one member, or of none, `part` is an ordinary column.
-
     The columns are `part` first when stacked, then the first name of each
-    `READING_COLUMNS` slot the table holds, in slot order, then the other columns
-    whose values differ between rows, then those holding one value in every row,
-    null included, each group in the table's order, and `stat_var` last. Varying is
-    judged over the whole table, so a stacked one's members are judged together.
+    `READING_COLUMNS` slot the table has, then the other columns whose values differ
+    between rows, then those with one value in every row, null included, each group in
+    the table's order, and `stat_var` last. Varying is judged over the whole table.
 
-    Two cells hold the same value when they are equal: a list cell item by item
-    in order, a struct cell field by field in any order, 0.0 the same as -0.0,
-    and NaN the same as NaN.
-
-    The rows of each member, its `member_rows` count of consecutive rows, sort by
-    the filled slots other than `value` and `time_period`, then by the varying
-    columns, then by `stat_var` when it varies, then by `time_period`: ascending,
-    nulls last, ties in the table's order. A list or struct column is no sort
-    key. The members keep their order. Applied to its own result, the order
-    changes nothing.
-
-    Raises:
-        ContractError: A column holds a type the order cannot compare, such as
-            a 16-bit float as a sort key or a map (`contract_violation`).
+    The rows of each member sort by the filled slots other than `value` and
+    `time_period`, then by the varying columns, then by `stat_var` when it varies, then
+    by `time_period`: ascending, nulls last, ties in the table's order. A list or struct
+    column is no sort key.
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -1340,7 +1304,6 @@ def in_reading_order(table: pa.Table, *, member_rows: Sequence[int]) -> pa.Table
 
 
 def _ordered(table: pa.Table, *, member_rows: Sequence[int]) -> pa.Table:
-    """The body of `in_reading_order`, raising pyarrow's errors."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     names = table.column_names
@@ -1378,13 +1341,11 @@ def _ordered(table: pa.Table, *, member_rows: Sequence[int]) -> pa.Table:
     if table.num_rows < 2 or not keys:
         return table
     sorting = [(name, "ascending") for name in keys]
-    # Arrow's sort is stable and puts nulls last by default.
     runs = [run.sort_by(sorting) for run in _member_runs(table, member_rows)]
     return runs[0] if len(runs) == 1 else pa.concat_tables(runs)
 
 
 def _is_list_or_struct(data_type: pa.DataType) -> bool:
-    """Whether a column of `data_type` holds list or struct cells."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     return (
@@ -1395,8 +1356,8 @@ def _is_list_or_struct(data_type: pa.DataType) -> bool:
 
 
 def _varies(column: pa.ChunkedArray) -> bool:
-    """Whether `column` holds more than one value, null counting as one. List and
-    struct cells compare by `_cell_key`; 0.0 is -0.0 and every NaN is every other."""
+    """Whether `column` has more than one value, null counting as one. 0.0 is -0.0 and
+    every NaN is every other."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -1407,16 +1368,15 @@ def _varies(column: pa.ChunkedArray) -> bool:
         first = next(keys, None)
         return any(key != first for key in keys)
     if pa.types.is_float16(column.type):
-        # Arrow before 26 has no unique kernel for 16-bit floats, so they are cast
-        # to doubles, which hold them exactly.
+        # Arrow before 26 has no unique kernel for 16-bit floats, so they are cast to
+        # doubles, which represent them exactly.
         column = column.cast(pa.float64())
     unique = column.unique()
     if len(unique) < 2 or not pa.types.is_floating(unique.type):
         return len(unique) > 1
-    # Arrow's unique tells 0.0 from -0.0, and one NaN payload from another. Over
-    # the unique values, as doubles, adding 0.0 turns -0.0 into 0.0, and one NaN
-    # stands for every NaN. pyarrow generates its compute functions at import, so
-    # they are called by name.
+    # Arrow's unique tells 0.0 from -0.0, and one NaN payload from another. Adding 0.0
+    # turns -0.0 into 0.0, and one NaN stands for every NaN. pyarrow generates its
+    # compute functions at import, so they are called by name.
     values = unique.cast(pa.float64())
     folded = pc.call_function(
         "if_else",
@@ -1430,9 +1390,9 @@ def _varies(column: pa.ChunkedArray) -> bool:
 
 
 def _cell_key(cell: object) -> object:
-    """A hashable stand-in for a list or struct cell, equal for two cells that hold
-    the same value: list items in order, struct fields in any order, 0.0 as -0.0
-    and NaN as NaN."""
+    """A hashable stand-in for a list or struct cell, equal for two cells of the same
+    value: list items in order, struct fields in any order, 0.0 as -0.0 and NaN as
+    NaN."""
     if isinstance(cell, float) and math.isnan(cell):
         return _NAN
     if isinstance(cell, list):
@@ -1443,8 +1403,6 @@ def _cell_key(cell: object) -> object:
 
 
 def _member_runs(table: pa.Table, member_rows: Sequence[int]) -> list[pa.Table]:
-    """`table` split into its members' rows by their counts, or whole for one member
-    or none."""
     if len(member_rows) < 2:
         return [table]
     starts = [0, *accumulate(member_rows)]
@@ -1457,29 +1415,9 @@ def _member_runs(table: pa.Table, member_rows: Sequence[int]) -> list[pa.Table]:
 def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> Dataset:
     """Make one dataset from the members a fetch downloaded.
 
-    Each member's artifact must decode as Parquet, hold `time_period` and
-    `value` columns of distinct names, hold rows when its manifest's coverage
-    counts some, and, when it holds rows, a numeric `value`. An empty member adds
-    no rows to a stacked table.
-
-    Several members stack into one table in member order, each member's rows
-    together, a `part` column first, which `_part_labels` fills, then the
-    members' columns gathered in member order, each once. Columns one member lacks
-    are null in its rows, and a column whose types differ in width widens, as an
-    int32 with an int64 to int64 and an integer with a double to double. The
-    dataset presents the columns and rows by `in_reading_order`.
-
-    Args:
-        members: The members, in the order given to the fetch.
-        caller: The fetching client's hint name, `client` or `dfo`, which the
-            repr's newest-versions line names.
-
-    Raises:
-        ValueError: No members.
-        ContractError: A member's artifact is not Parquet
-            (`unexpected_response`); an artifact breaks the rules above, or two
-            members hold a column whose types cannot widen to one
-            (`contract_violation`).
+    Several members stack in member order, under a first column `part`. A column one
+    member lacks is null in its rows, and a column whose types differ in width widens,
+    such as an int32 with an int64 to int64.
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -1502,6 +1440,9 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
                 pinned=pinned,
                 held_until=held_until,
                 retention=served_retention_state(fetched.manifest),
+                cite_as=fetched.manifest.get("cite_as"),
+                inputs=fetched.manifest.get("inputs"),
+                resolved_periods=fetched.manifest.get("resolved_periods"),
                 _v2=True,
                 _moved_from=fetched.moved_from,
             )
@@ -1522,8 +1463,8 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
             _with_part(table, label)
             for table, label in zip(tables, _part_labels(built), strict=True)
         ]
-        # An empty member adds no rows, and its all-text columns would not
-        # widen to the others' types.
+        # An empty member adds no rows, and its all-text columns would not widen to the
+        # others' types.
         tables = [table for table in tables if table.num_rows] or tables[:1]
         try:
             table = pa.concat_tables(tables, promote_options="permissive")
@@ -1545,8 +1486,11 @@ def build_dataset(members: Sequence[FetchedMember], *, caller: str = "dfo") -> D
         requested_operations=(),
         complete=True,
         missing=(),
-        stale=False,
+        stale=any(fetched.stale for fetched in members),
         layout_version="frame",
+        party_totals_left_out=version_totals(
+            (fetched.spec.spec_id, fetched.manifest) for fetched in members
+        ),
         _table=table.replace_schema_metadata(None),
         _member_rows=member_rows,
         _caller=caller,
@@ -1559,14 +1503,8 @@ def read_party_totals(
 ) -> PartyTotalsLeftOut:
     """One entry of `party_totals_left_out` as a saved file keeps it.
 
-    It is `{role, entities, provenance, kept_in}`, where an absent `provenance`
-    means every dataset's rows and an absent `kept_in` means the totals left every
-    series in every period.
-
-    Raises:
-        FormatError: A key of that shape is missing or of the wrong type, `role`
-            or an entity is empty, or `kept_in` breaks `_read_kept_in`.
-            `pointer` locates it.
+    An absent `provenance` means every dataset's rows, and an absent `kept_in` means the
+    totals left every series in every period.
     """
     obj = object_at(value, pointer)
     _require(obj, pointer, ("role", "entities"))
@@ -1591,14 +1529,11 @@ def read_party_totals(
 
 
 def _read_kept_in(value: object, pointer: str) -> tuple[KeptSeries, ...]:
-    """An entry's `kept_in`: a non-empty list of `{series, time_periods}` objects
-    in the contract's order, which `_series_order` gives, no two holding the same
-    series. A series maps column names to a string, null or object, and
-    `time_periods` is a non-empty list of non-empty strings, sorted by code
-    point, each once.
+    """An entry's `kept_in`: a non-empty list of `{series, time_periods}` objects in
+    `_series_order`, no two with the same series.
 
-    Raises:
-        FormatError: `value` breaks that shape or order. `pointer` locates it.
+    A series maps column names to a string, null or object. `time_periods` is a
+    non-empty list of non-empty strings, sorted by code point, each once.
     """
     items = _array(value, pointer)
     if not items:
@@ -1644,9 +1579,9 @@ def _read_kept_in(value: object, pointer: str) -> tuple[KeptSeries, ...]:
 def _series_order(
     series: Mapping[str, object], pointer: str
 ) -> tuple[tuple[str, int, str], ...]:
-    """The key `kept_in` items sort by: the series' cells in column-name order,
-    a null cell before a string and a string before an object, strings by code
-    point and objects by the code points of their RFC 8785 (JCS) text."""
+    """The order of `kept_in` items: cells in column-name order, a null before a string
+    and a string before an object, strings by code point and objects by their RFC 8785
+    (JCS) text."""
     order: list[tuple[str, int, str]] = []
     for column in sorted(series):
         cell = series[column]
@@ -1664,8 +1599,49 @@ def _series_order(
     return tuple(order)
 
 
+def version_statements(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """What a version's facts, or a saved file's record of them, state beyond its
+    citation and retention. A member of another shape is left out."""
+    stated: dict[str, Any] = {}
+    if isinstance(link := facts.get("cite_as"), str):
+        stated["cite_as"] = link
+    inputs = facts.get("inputs")
+    if isinstance(inputs, Mapping) and all(
+        isinstance(version, str) for version in inputs.values()
+    ):
+        stated["inputs"] = dict(inputs)
+    if isinstance(periods := facts.get("resolved_periods"), Mapping):
+        stated["resolved_periods"] = dict(periods)
+    served = facts.get("party_totals_left_out")
+    totals = [
+        {"id": entry["id"], "label": entry["label"]}
+        for entry in (served if isinstance(served, list) else ())
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("id"), str)
+        and isinstance(entry.get("label"), str)
+    ]
+    if totals:
+        stated["party_totals_left_out"] = totals
+    return stated
+
+
+def version_totals(
+    versions: Iterable[tuple[str, Mapping[str, Any]]],
+) -> tuple[PartyTotalsLeftOut, ...]:
+    return tuple(
+        PartyTotalsLeftOut(
+            spec_id=dataset,
+            role=None,
+            entities=tuple(total["id"] for total in totals),
+            every_provenance=True,
+            labels={total["id"]: total["label"] for total in totals},
+        )
+        for dataset, stated in versions
+        if (totals := stated.get("party_totals_left_out"))
+    )
+
+
 def _party_totals_object(entry: PartyTotalsLeftOut) -> dict[str, Any]:
-    """An entry as a saved file keeps it: the served shape with its spec id."""
     obj: dict[str, Any] = {
         "spec_id": entry.spec_id,
         "role": entry.role,
@@ -1684,11 +1660,12 @@ def _party_totals_object(entry: PartyTotalsLeftOut) -> dict[str, Any]:
 def _load_party_totals(
     text: str, members: Sequence[AnyRefMember]
 ) -> tuple[PartyTotalsLeftOut, ...]:
-    """A saved file's `dfo.party_totals_left_out`, whose entries name a dataset
-    member of the ref or a root of a derived member (a derived member's own id
-    is refused), in member order and then in the member's root order. A spec id can
-    name several of these, so each entry takes the first one at or after the one
-    the entry before it took, which finds an order whenever one exists."""
+    """A saved file's `dfo.party_totals_left_out`, in member order and then in the order
+    of a derived member's roots.
+
+    A spec id can name several of these, so each entry takes the first one at or after
+    the one the entry before it took, which finds an order whenever one exists.
+    """
     pointer = "/dfo.party_totals_left_out"
     named = [
         spec_id
@@ -1731,12 +1708,6 @@ def read_artifact(
     spec_id: str,
     manifest: Mapping[str, Any],
 ) -> pa.Table:
-    """An artifact's bytes as a table. The coverage of `manifest` counts its rows.
-
-    Raises:
-        ContractError: The bytes are not Parquet (`unexpected_response`), or
-            break a rule `_artifact_fault` checks (`contract_violation`).
-    """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.parquet as pq  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -1756,8 +1727,8 @@ def read_artifact(
 def _artifact_fault(table: pa.Table, manifest: Mapping[str, Any]) -> str | None:
     """What keeps a decoded artifact from being a dataset's table, or None.
 
-    The server writes every column of an empty file as text, so the type of
-    `value` is checked only when the file holds rows.
+    The server writes every column of an empty file as text, so the type of `value` is
+    checked only when the file has rows.
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -1783,8 +1754,6 @@ def _artifact_fault(table: pa.Table, manifest: Mapping[str, Any]) -> str | None:
 
 
 def _schema_fault(schema: pa.Schema) -> str | None:
-    """What keeps an artifact's columns from a dataset's table, or None: two
-    columns of one name, or a column `_nesting_fault` refuses."""
     if len(set(schema.names)) != len(schema.names):
         return "holds two columns of one name"
     faults = ((column.name, _nesting_fault(column.type)) for column in schema)
@@ -1794,9 +1763,6 @@ def _schema_fault(schema: pa.Schema) -> str | None:
 
 
 def _nesting_fault(data_type: pa.DataType) -> str | None:
-    """What keeps a column of `data_type` from a dataset's table, at any depth, or
-    None: a nested type other than a list or a struct, such as a map, or a struct
-    that names a field twice."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
     if pa.types.is_list(data_type) or pa.types.is_large_list(data_type):
@@ -1814,14 +1780,8 @@ def _nesting_fault(data_type: pa.DataType) -> str | None:
 
 
 def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
-    """Rebuild a dataset from a file `Dataset.save` wrote.
-
-    Raises:
-        FormatError: The metadata is not a saved dataset's or is of a later
-            format, at `/dfo.format_version`, or a `dfo.*` key is missing or
-            breaks the saved format. The pointer starts with the key, as in
-            `/dfo.dataset/missing`.
-    """
+    """Rebuild a dataset from a file `Dataset.save` wrote. A `FormatError`'s pointer
+    starts with the key at fault, as in `/dfo.dataset/missing`."""
     values = _saved_values(metadata)
     versions = tuple(
         str(version)
@@ -1861,30 +1821,34 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     )
     version_files = _load_version_files(values.get("dfo.version_files"), ref_members)
     version_parts = _load_version_parts(values.get("dfo.version_parts"), ref_members)
+    version_facts = _load_version_facts(values.get("dfo.version_facts"), ref_members)
+    citation, member_citations = _load_attributions(
+        values.get("dfo.attributions"),
+        _load_citation(
+            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
+            "/dfo.citation",
+        ),
+        [
+            _load_citation(stored, f"/dfo.dataset/member_citations/{index}")
+            for index, stored in enumerate(citations)
+        ],
+    )
     members = tuple(
-        _saved_member(
-            stored,
-            _load_citation(citation, f"/dfo.dataset/member_citations/{index}"),
-            retention,
-            version_file,
-            parts,
-        )
-        for index, (stored, citation, retention, version_file, parts) in enumerate(
-            zip(
-                ref_members,
-                citations,
-                retentions,
-                version_files,
-                version_parts,
-                strict=True,
-            )
+        _saved_member(stored, cited, retention, version_file, parts, facts=facts)
+        for stored, cited, retention, version_file, parts, facts in zip(
+            ref_members,
+            member_citations,
+            retentions,
+            version_files,
+            version_parts,
+            version_facts,
+            strict=True,
         )
     )
     check_retention(pinned, held_until, members, "/dfo.dataset")
     member_rows = _load_member_rows(
         rest["member_rows"], members=len(members), rows=table.num_rows
     )
-    # Only a derived dataset carries left-out series and steps.
     derived = any(isinstance(member, DerivedMember) for member in members)
     v2 = any(isinstance(member, VersionRefMember) for member in ref_members)
     version = values["dfo.format_version"]
@@ -1910,15 +1874,15 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
     party_totals = (
         _load_party_totals(text, ref_members)
         if (text := values.get("dfo.party_totals_left_out")) is not None
-        else ()
+        else version_totals(
+            (member_version(member)[0], facts)
+            for member, facts in zip(ref_members, version_facts, strict=True)
+        )
     )
     return Dataset(
         sentence=_saved_value(values, "dfo.sentence"),
         members=members,
-        citation=_load_citation(
-            decode(_saved_value(values, "dfo.citation"), "/dfo.citation"),
-            "/dfo.citation",
-        ),
+        citation=citation,
         warnings=tuple(
             Notice(
                 **_strings(item, pointer, ("code", "severity", "message"), ("spec_id",))
@@ -1969,9 +1933,6 @@ def saved_dataset(table: pa.Table, metadata: Mapping[bytes, bytes]) -> Dataset:
 def _load_version_files(
     text: str | None, members: Sequence[AnyRefMember]
 ) -> list[tuple[str, str] | None]:
-    """A saved file's `dfo.version_files`, the digest and sentence of each
-    version member, None for every other member. A file whose ref holds no
-    version member carries none."""
     pointer = "/dfo.version_files"
     count = sum(isinstance(member, VersionRefMember) for member in members)
     if text is None:
@@ -1998,9 +1959,6 @@ def _load_version_files(
 def _load_version_parts(
     text: str | None, members: Sequence[AnyRefMember]
 ) -> list[tuple[str, ...]]:
-    """A saved file's `dfo.version_parts`, the words of the answer parts each
-    version member answers, empty for every other member. A file whose members answer
-    no part carries none."""
     if text is None:
         return [()] * len(members)
     pointer = "/dfo.version_parts"
@@ -2021,15 +1979,39 @@ def _load_version_parts(
     ]
 
 
+def _load_version_facts(
+    text: str | None, members: Sequence[AnyRefMember]
+) -> list[Mapping[str, Any]]:
+    if text is None:
+        return [{}] * len(members)
+    pointer = "/dfo.version_facts"
+    entries = _array(decode_value(text, pointer), pointer)
+    count = sum(isinstance(member, VersionRefMember) for member in members)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid",
+            pointer,
+            f"holds {len(entries)} entries for the {count} /v2 versions dfo.ref names",
+        )
+    facts = iter(
+        version_statements(object_at(entry, f"{pointer}/{index}"))
+        for index, entry in enumerate(entries)
+    )
+    return [
+        next(facts) if isinstance(member, VersionRefMember) else {}
+        for member in members
+    ]
+
+
 def _load_saved_retention(
     text: str | None, members: int, *, pinned: bool, held_until: date | None
 ) -> list[_Retention]:
-    """A saved file's `dfo.retention`, one retention per member. A file without
-    it, such as one a client before 0.3.0 saved, reads every member as pinned
-    when the dataset is pinned. Otherwise each member's `pinned` is unknown and
-    its `held_until` is the dataset's, the earliest of its members' dates, so
-    every member is held at least that long and the dataset reads the date it
-    saved."""
+    """A saved file's `dfo.retention`, one retention per member.
+
+    A file without it, such as one a client before 0.3.0 saved, reads every member as
+    pinned when the dataset is pinned. Otherwise each member's `pinned` is unknown and
+    its `held_until` is the dataset's, the earliest of its members' dates.
+    """
     if text is None:
         return [(True, None) if pinned else (None, held_until)] * members
     pointer = "/dfo.retention"
@@ -2050,14 +2032,11 @@ def _load_saved_retention(
 
 
 def _load_fetched_at(text: str) -> datetime:
-    """A saved `dfo.fetched_at`, a JSON string holding an ISO 8601 time with a
-    zone, in UTC."""
     pointer = "/dfo.fetched_at"
     return _load_time(decode_value(text, pointer), pointer)
 
 
 def _load_time(stored: object, pointer: str) -> datetime:
-    """A stored ISO 8601 time with a zone, in UTC."""
     value = _string(stored, pointer)
     try:
         moment = datetime.fromisoformat(value)
@@ -2074,10 +2053,11 @@ def _saved_member(
     retention: _Retention = (None, None),
     version_file: tuple[str, str] | None = None,
     parts: tuple[str, ...] = (),
+    *,
+    facts: Mapping[str, Any] = MappingProxyType({}),
 ) -> Member | DerivedMember:
-    """A saved ref's member as the dataset holds it, with its citation and
-    retention, and for a version member the digest and sentence in
-    `version_file` and the answer `parts` it answers."""
+    """A saved ref's member as the dataset has it. `version_file`, `parts` and `facts`
+    are what the file says of a version member beyond its ids."""
     pinned, held_until = retention
     if isinstance(stored, VersionRefMember):
         if version_file is None:
@@ -2085,6 +2065,7 @@ def _saved_member(
                 "format_invalid", "/dfo.version_files", "missing for a /v2 version"
             )
         digest, sentence = version_file
+        stated = version_statements(facts)
         return Member(
             parts=parts,
             spec=Spec(stored.dataset, {}, sentence or None),
@@ -2095,6 +2076,9 @@ def _saved_member(
             rendering=V2_RENDERING,
             pinned=pinned,
             held_until=held_until,
+            cite_as=stated.get("cite_as"),
+            inputs=stated.get("inputs"),
+            resolved_periods=stated.get("resolved_periods"),
             _v2=True,
         )
     if isinstance(stored, RefMember):
@@ -2123,9 +2107,6 @@ def _left_out_object(series: LeftOutSeries) -> dict[str, Any]:
 
 
 def _load_derived(values: Mapping[str, str], *, per: bool) -> dict[str, Any]:
-    """A saved file's `dfo.left_out` and `dfo.steps`, as the `Dataset` fields
-    they fill; none when the file holds dataset versions. `per` says whether the
-    file's format lets a step carry `per`."""
     loaded: dict[str, Any] = {}
     if (text := values.get("dfo.left_out")) is not None:
         series, complete = _load_left_out(decode(text, "/dfo.left_out"))
@@ -2141,7 +2122,6 @@ def _load_derived(values: Mapping[str, str], *, per: bool) -> dict[str, Any]:
 
 
 def _load_left_out(obj: Mapping[str, Any]) -> tuple[tuple[LeftOutSeries, ...], bool]:
-    """A saved `dfo.left_out`: the dropped series and whether they are all."""
     pointer = "/dfo.left_out"
     check_keys(obj, pointer, required=("series", "complete"))
     complete = obj["complete"]
@@ -2158,14 +2138,8 @@ def _load_left_out(obj: Mapping[str, Any]) -> tuple[tuple[LeftOutSeries, ...], b
 
 
 def read_left_out_series(value: object, pointer: str) -> LeftOutSeries:
-    """One dropped series as the derived manifest serves it and a saved file
-    keeps it: `{coordinates, step: {verb, node}, side, reason, rows}`. A key
-    outside that shape is ignored, so a member DFO adds reads as before.
-
-    Raises:
-        FormatError: A key of that shape is missing or of the wrong type;
-            `pointer` locates it.
-    """
+    """One dropped series as the derived manifest serves it and a saved file keeps it. A
+    key it does not name is ignored, so DFO can add one."""
     obj = object_at(value, pointer)
     _require(obj, pointer, ("coordinates", "step", "side", "reason", "rows"))
     coordinates = object_at(obj["coordinates"], f"{pointer}/coordinates")
@@ -2191,7 +2165,6 @@ def read_left_out_series(value: object, pointer: str) -> LeftOutSeries:
 
 
 def _require(obj: Mapping[str, Any], pointer: str, keys: Sequence[str]) -> None:
-    """Refuse a missing key of `keys`; any other key passes."""
     for key in keys:
         if key not in obj:
             raise FormatError("format_invalid", f"{pointer}/{key}", "missing")
@@ -2228,13 +2201,8 @@ def _load_step(value: object, pointer: str, *, per: bool) -> DerivedStep:
 def _check_per(
     items: Sequence[object], *, verb: str, by: Sequence[str], pointer: str
 ) -> tuple[str, ...]:
-    """Check a step's `per` and return it as a tuple. It must be a non-empty
-    array of distinct, non-empty strings that names no column `by` names, on a
-    rank step.
-
-    Raises:
-        FormatError: `per` breaks one of those rules, at `pointer`.
-    """
+    """Check a step's `per` and return it as a tuple. Only a rank step has one, and it
+    names no column `by` names."""
     columns = tuple(
         _filled(item, f"{pointer}/{index}") for index, item in enumerate(items)
     )
@@ -2251,7 +2219,6 @@ def _check_per(
     return columns
 
 
-# The keys a saved file's `dfo.dataset` object holds.
 _SAVED_DATASET_KEYS = (
     "member_citations",
     "warnings",
@@ -2269,7 +2236,6 @@ _SAVED_DATASET_KEYS = (
 
 
 def _saved_values(metadata: Mapping[bytes, bytes]) -> dict[str, str]:
-    """A saved file's `dfo.*` metadata, decoded as text."""
     values: dict[str, str] = {}
     for key, value in metadata.items():
         if not key.startswith(b"dfo."):
@@ -2289,7 +2255,6 @@ def _saved_value(values: Mapping[str, str], key: str) -> str:
 
 
 def _items(obj: Mapping[str, Any], key: str) -> Iterator[tuple[str, Any]]:
-    """Each item of the saved array `obj[key]`, with its pointer."""
     pointer = f"/dfo.dataset/{key}"
     for index, item in enumerate(_array(obj[key], pointer)):
         yield f"{pointer}/{index}", item
@@ -2308,7 +2273,6 @@ def _string(value: object, pointer: str) -> str:
 
 
 def _filled(value: object, pointer: str) -> str:
-    """A non-empty string."""
     text = _string(value, pointer)
     if not text:
         raise FormatError("format_invalid", pointer, "an empty string")
@@ -2330,8 +2294,8 @@ def _strings(
     *,
     closed: bool = True,
 ) -> dict[str, Any]:
-    """A saved object of string members, of which the optional ones may be null.
-    A closed object refuses a key it does not name; an open one leaves it out."""
+    """A saved object of string members. A closed object refuses a key it does not name,
+    and an open one leaves it out."""
     obj = object_at(value, pointer)
     if closed:
         check_keys(obj, pointer, required=required, allowed=optional)
@@ -2345,8 +2309,6 @@ def _strings(
 
 
 def _load_member_rows(value: object, *, members: int, rows: int) -> tuple[int, ...]:
-    """A saved file's row count per member: one non-negative integer per member
-    of `dfo.ref`, summing to the file's `rows` when there are members."""
     pointer = "/dfo.dataset/member_rows"
     counts = _array(value, pointer)
     if not all(is_integer(count) and count >= 0 for count in counts):
@@ -2402,10 +2364,7 @@ def _load_assumption(value: object, pointer: str) -> Assumption:
 
 def _part_labels(members: Sequence[Member]) -> list[str]:
     """The `part` value of each member's rows: the words of the question it answers.
-
-    Members that answer the same words, as in "aid to Kenya and aid to Ghana", take
-    their sentences, which tell their rows apart.
-    """
+    Members that answer the same words take their sentences."""
     words = ["; ".join(member.parts) for member in members]
     return [
         text if text and words.count(text) == 1 else member.sentence or text
@@ -2414,12 +2373,8 @@ def _part_labels(members: Sequence[Member]) -> list[str]:
 
 
 def _with_part(table: pa.Table, label: str) -> pa.Table:
-    """`table` with the `part` column first, holding `label` on every row.
-
-    Raises:
-        ContractError: The member's file already holds a `part` column
-            (`contract_violation`), so the stacked table could not tell them apart.
-    """
+    """`table` with the `part` column first. A member's file that already has one is
+    refused, since the stacked table could not tell them apart."""
     if PART_COLUMN in table.column_names:
         raise client_error(
             CONTRACT_VIOLATION,
@@ -2433,17 +2388,14 @@ def _with_part(table: pa.Table, label: str) -> pa.Table:
 
 
 def served_retention_state(manifest: Mapping[str, Any]) -> str | None:
-    """The retention value a manifest serves, as given, or None."""
     retention = manifest.get("retention")
     state = retention.get("state") if isinstance(retention, Mapping) else None
     return state if isinstance(state, str) else None
 
 
 def served_retention(manifest: Mapping[str, Any]) -> _Retention:
-    """A version's retention as its manifest serves it: pinned with no date,
-    or not pinned and held until the date the server gives, None when it gives
-    none. A manifest without `retention` leaves both unknown, and a `pinned`
-    that is not a boolean leaves it unknown."""
+    """A version's retention as its manifest serves it, with None for what it does not
+    say."""
     retention = manifest.get("retention")
     if not isinstance(retention, Mapping):
         return None, None
@@ -2457,18 +2409,53 @@ def served_retention(manifest: Mapping[str, Any]) -> _Retention:
 
 
 def _merge_citations(citations: Iterable[Citation]) -> Citation:
-    """One citation of every source, each once by its `ref`. A `/v2` version's
-    sources have no `ref`, and are one source where every field agrees."""
-    texts: list[str] = []
-    sources: dict[str | CitationSource, CitationSource] = {}
-    for citation in citations:
-        texts.append(citation.text)
-        for source in citation.sources:
-            sources.setdefault(source.ref or source, source)
-    return Citation(
-        text="; ".join(_unique(text for text in texts if text)),
-        sources=tuple(sources.values()),
+    """One citation of every source and every text.
+
+    Two sources are one when they share a `ref`, or a label where either has no `ref`,
+    and no other member both state differs. The one kept has every member either
+    states.
+    """
+    cited = list(citations)
+    sources: list[CitationSource] = []
+    for source in (source for citation in cited for source in citation.sources):
+        for index, held in enumerate(sources):
+            if _is_one_source(held, source):
+                sources[index] = _filled_source(held, source)
+                break
+        else:
+            sources.append(source)
+    # A version built before `cite_text` was recorded is cited by its sources' labels.
+    texts = (
+        citation.text or "; ".join(_labels(citation.sources)) for citation in cited
     )
+    stated = any(citation.text for citation in cited)
+    return Citation(
+        text="; ".join(_unique(text for text in texts if text)) if stated else "",
+        sources=tuple(sources),
+    )
+
+
+_SOURCE_KEYS = ("ref", "licence", "licence_url", "url", "publisher", "attribution")
+
+
+def _is_one_source(held: CitationSource, source: CitationSource) -> bool:
+    if not (held.ref and source.ref) and held.label != source.label:
+        return False
+    pairs = ((getattr(held, key), getattr(source, key)) for key in _SOURCE_KEYS)
+    return all(not a or not b or a == b for a, b in pairs)
+
+
+def _filled_source(held: CitationSource, source: CitationSource) -> CitationSource:
+    missing = {
+        key: getattr(source, key)
+        for key in ("label", *_SOURCE_KEYS)
+        if not getattr(held, key)
+    }
+    return replace(held, **missing)
+
+
+def _labels(sources: Iterable[CitationSource]) -> list[str]:
+    return _unique(source.label for source in sources if source.label)
 
 
 def _unique[T](items: Iterable[T]) -> list[T]:
@@ -2476,9 +2463,9 @@ def _unique[T](items: Iterable[T]) -> list[T]:
 
 
 def _unique_notices(notices: Iterable[Notice]) -> list[Notice]:
-    """`notices` without repeats. Two that differ in `params` alone are both kept,
-    since equality leaves `params` out and a `members_left_out` warning says only
-    there which step left members out."""
+    """`notices` without repeats. Two that differ in `params` alone are both kept, since
+    equality leaves `params` out and a `members_left_out` warning says only there which
+    step left members out."""
     return list(
         {
             (notice, json.dumps(notice.params, sort_keys=True)): notice
@@ -2491,16 +2478,91 @@ def _dumps(value: object) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+_ATTRIBUTION_KEYS = ("publisher", "attribution")
+
+
 def _citation_object(citation: Citation) -> dict[str, Any]:
-    return {
-        "text": citation.text,
-        "sources": [asdict(source) for source in citation.sources],
+    closed = _closed_citation_object(citation)
+    return closed | {
+        "sources": [
+            source | stated
+            for source, stated in zip(
+                closed["sources"], _attributions_object(citation), strict=True
+            )
+        ]
     }
 
 
+def _closed_citation_object(citation: Citation) -> dict[str, Any]:
+    return {
+        "text": citation.text,
+        "sources": [
+            {
+                key: value
+                for key, value in asdict(source).items()
+                if key not in _ATTRIBUTION_KEYS
+            }
+            for source in citation.sources
+        ],
+    }
+
+
+def _attributions_object(citation: Citation) -> list[dict[str, str]]:
+    return [
+        {
+            key: value
+            for key in _ATTRIBUTION_KEYS
+            if (value := getattr(source, key)) is not None
+        }
+        for source in citation.sources
+    ]
+
+
+def _load_attributions(
+    text: str | None, citation: Citation, members: Sequence[Citation]
+) -> tuple[Citation, list[Citation]]:
+    if text is None:
+        return citation, list(members)
+    at = "/dfo.attributions"
+    obj = object_at(decode_value(text, at), at)
+    _require(obj, at, ("citation", "member_citations"))
+    entries = _entries(obj["member_citations"], f"{at}/member_citations", len(members))
+    return _attributed(citation, obj["citation"], f"{at}/citation"), [
+        _attributed(member, entry, f"{at}/member_citations/{index}")
+        for index, (member, entry) in enumerate(zip(members, entries, strict=True))
+    ]
+
+
+def _attributed(citation: Citation, value: object, pointer: str) -> Citation:
+    entries = _entries(value, pointer, len(citation.sources))
+    return replace(
+        citation,
+        sources=tuple(
+            replace(
+                source,
+                **_strings(
+                    entry, f"{pointer}/{index}", (), _ATTRIBUTION_KEYS, closed=False
+                ),
+            )
+            for index, (source, entry) in enumerate(
+                zip(citation.sources, entries, strict=True)
+            )
+        ),
+    )
+
+
+def _entries(value: object, pointer: str, count: int) -> Sequence[Any]:
+    entries = _array(value, pointer)
+    if len(entries) != count:
+        raise FormatError(
+            "format_invalid", pointer, f"holds {len(entries)} entries for {count}"
+        )
+    return entries
+
+
 def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citation:
-    """A stored citation. A saved file's is closed; a provenance record's is
-    open, so a key it or a source does not name is ignored."""
+    """A stored citation. A saved file's is closed. A provenance record's is open, so a
+    key it or a source does not name is ignored."""
     obj = object_at(value, pointer)
     if closed:
         check_keys(obj, pointer, required=("text", "sources"))
@@ -2515,7 +2577,12 @@ def _load_citation(value: object, pointer: str, *, closed: bool = True) -> Citat
                     source,
                     f"{pointer}/sources/{index}",
                     ("ref", "label"),
-                    ("licence", "licence_url", "url"),
+                    (
+                        "licence",
+                        "licence_url",
+                        "url",
+                        *(() if closed else _ATTRIBUTION_KEYS),
+                    ),
                     closed=closed,
                 )
             )
@@ -2543,11 +2610,9 @@ def _gap_object(gap: Gap) -> dict[str, Any]:
 
 
 def _load_gap(value: object, pointer: str, *, closed: bool = True) -> Gap:
-    """A stored gap. A candidates part's options are its candidates and a no_data
-    part's are its `no_data.options`, read from the stored part as an answer
-    reads them, so a loaded gap equals the live one, `entity_choice` included.
-    A saved file's gap and its options are closed. A provenance record's are
-    open, so a key they do not name is ignored."""
+    """A stored gap, whose options are read from the stored part as an answer reads
+    them, so a loaded gap equals the live one. A saved file's gap is closed, and a
+    provenance record's open."""
     obj = object_at(value, pointer)
     keys = ("part_index", "part", "kind", "message", "options")
     if closed:
@@ -2603,7 +2668,6 @@ def _load_option(value: object, pointer: str, *, closed: bool) -> Option:
 
 
 def _shown_html(text: str) -> str:
-    """`text` escaped for HTML, on one line without control characters."""
     return html.escape(single_line(text))
 
 

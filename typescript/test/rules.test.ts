@@ -1,7 +1,5 @@
-// Replays the contract's rule vectors for keys, credentials, the reading order, role keys, the
-// client's identity, the comparison of refs, and the client's timeout and retry count, and this
-// repository's own vectors for the base URL. The cache rules have no TypeScript counterpart: this
-// client keeps no cache on disk.
+// Replays the contract's rule vectors, and this repository's vectors for the base URL. The cache
+// rules have no TypeScript counterpart: this client keeps no cache on disk.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -81,9 +79,7 @@ describe("timeout-and-retries", async () => {
     resolved?: number | null;
     error?: { class: string; code: string; source: Source };
   };
-  // Each call's own bound, in milliseconds, when neither it nor the client sets one.
   const callDefaults = { search: 60_000, fetch: Infinity };
-  // The vectors give seconds, and this client takes milliseconds.
   const ms = (value: unknown): unknown => (typeof value === "number" ? value * 1000 : value);
   for (const vector of await vectors<Vector>("timeout-and-retries")) {
     test(vector.name, () => {
@@ -115,7 +111,6 @@ describe("timeout-and-retries", async () => {
         assert.deepEqual([transport.maxRetries, source], [vector.resolved, vector.source]);
         return;
       }
-      // A null at a call is `Infinity` here, as is a resolved bound of none.
       const callArgument = vector.call_argument === null ? Infinity : ms(vector.call_argument);
       const resolve = () =>
         transport.callDeadline(callArgument as number | undefined, callDefaults[vector.call!]);
@@ -207,13 +202,10 @@ describe("key-lookup", async () => {
       const resolved = await resolution;
       assert.equal(resolved.source, vector.source);
       assert.equal(resolved.key?.reveal() ?? null, vector.key);
-      // The file is read only when no earlier source wins.
       const earlier = vector.source === "argument" || vector.source === "environment";
       assert.equal(reads, earlier || vector.api_key === false ? 0 : 1);
     });
 
-    // A client resolves its key when it is built, so a fault raises from the constructor and a
-    // key is resolved before any request.
     test(`${vector.name}: resolved when the client is built`, async () => {
       let reads = 0;
       const build = () =>
@@ -238,8 +230,7 @@ describe("key-lookup", async () => {
   }
 });
 
-// The key-lookup vectors pass strings; a function returning an empty key raises as an empty
-// string does.
+// The key-lookup vectors pass only strings.
 test("an empty key from an apiKey function raises key_empty", async () => {
   await assert.rejects(
     resolveApiKey({
@@ -262,10 +253,8 @@ describe("reading-order", async () => {
   type Cell = string | number | boolean | null | Cell[] | { [field: string]: Cell };
   type Member = { part?: string; columns: string[]; rows: Cell[][] };
   type Vector = { members: Member[]; columns: string[]; rows: Cell[][] };
-  /** The schema elements of a field holding `cells`, as the server writes it: a list as a
-   *  Parquet LIST of its items, a struct as a group of its fields, a number as a double, a
-   *  boolean as a boolean and any other as a string. A vector's cells of one field, nulls
-   *  aside, are of one kind. */
+  /** The schema elements of a field with `cells`, as the server writes it. A vector's cells of
+   *  one field, nulls aside, are of one kind. */
   const field = (name: string, cells: Cell[]): SchemaElement[] => {
     const held = cells.filter((cell) => cell !== null);
     const kinds = new Set(held.map((cell) => (Array.isArray(cell) ? "list" : typeof cell)));
@@ -295,7 +284,6 @@ describe("reading-order", async () => {
     if (kinds.has("boolean")) return [{ ...optional, type: "BOOLEAN" }];
     return [{ ...optional, type: "BYTE_ARRAY", converted_type: "UTF8" }];
   };
-  /** A member's file, each column typed by its cells. */
   const file = ({ columns, rows }: Member): Uint8Array => {
     const data = columns.map((_, at) => rows.map((row) => row[at] ?? null));
     return new Uint8Array(
@@ -358,7 +346,6 @@ describe("role-keys", async () => {
 
   for (const vector of await vectors<Vector | ColumnVector>("role-keys")) {
     if (isColumnVector(vector)) {
-      // A party totals entry on the column names the role by the key a caller uses.
       test(vector.name, async () => {
         const dataset = await Dataset.fromBytes(
           withKeys(await dataFile("saved-v1-chain.parquet"), {

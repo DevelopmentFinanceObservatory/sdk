@@ -26,7 +26,6 @@ const records = async (): Promise<ProvenanceRecord[]> => {
   return Promise.all(names.map((name) => contractJson<ProvenanceRecord>(`provenance/${name}`)));
 };
 
-/** The provenance schema, with the schemas it refers to by `$id`. */
 async function validator(): Promise<(value: unknown) => boolean> {
   const ajv = new Ajv2020({ strict: false, allErrors: true });
   ajv.addSchema(await contractJson<object>("dataset-ref.schema.json"));
@@ -39,7 +38,6 @@ async function validator(): Promise<(value: unknown) => boolean> {
   };
 }
 
-/** A node of the provenance schema, as far as `named` walks it. */
 type SchemaNode = {
   $ref?: string;
   $defs?: Record<string, SchemaNode>;
@@ -47,8 +45,6 @@ type SchemaNode = {
   items?: SchemaNode;
 };
 
-/** `record` with only the keys the schema names, in every object it holds but the ref, which
- *  follows its own schema, as a reader writes it back. */
 async function named(record: unknown): Promise<unknown> {
   const root = await contractJson<SchemaNode>("provenance.schema.json");
   const walk = (value: unknown, node: SchemaNode): unknown => {
@@ -58,7 +54,11 @@ async function named(record: unknown): Promise<unknown> {
       const items = schema.items;
       return items === undefined ? value : value.map((item) => walk(item, items));
     }
-    const properties = schema.properties;
+    // The client names two more members of a source than the schema does.
+    const properties =
+      schema.properties !== undefined && "licence_url" in schema.properties
+        ? { ...schema.properties, publisher: {}, attribution: {} }
+        : schema.properties;
     if (value === null || typeof value !== "object" || properties === undefined) return value;
     return Object.fromEntries(
       Object.entries(value)
@@ -91,8 +91,6 @@ describe("the contract's provenance examples", async () => {
   }
 });
 
-/** A dataset of two versions, with retention, warnings and a question, and the parts a partial
- *  fetch left out when `missing` names any. */
 function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promise<Dataset> {
   const version = (index: number, manifest: Record<string, unknown>) =>
     member(FLOWS, {
@@ -130,16 +128,12 @@ function twoMembers({ missing }: { missing?: readonly Gap[] } = {}): Promise<Dat
   );
 }
 
-/** An old dataset of one member with a part left out, and one whose gap awaits a choice of place,
- *  whose options name the ambiguous wording they settle by `entityChoice`. */
 const partialAnswer = () => oldDataset("partial-answer");
 const placeChoice = () => oldDataset("place-choice");
 
-/** The facts a saved file holds of a dataset, in the provenance record's shape. */
 function provenanceOfFile(metadata: Record<string, string | undefined>): ProvenanceJson {
   const saved = JSON.parse(metadata["dfo.dataset"]!) as Record<string, unknown>;
   const ref = JSON.parse(metadata["dfo.ref"]!) as NonNullable<ProvenanceJson["ref"]>;
-  // A version member's digest and sentence stand beside the ref.
   const files = JSON.parse(metadata["dfo.version_files"] ?? "[]") as {
     digest: string;
     sentence: string;
@@ -199,14 +193,12 @@ describe("a dataset's provenance", async () => {
       const dataset = await make();
       const record = dataset.provenance.toJSON();
       valid(record);
-      // A pipeline stores the record as JSON text and reads it back.
       const text = JSON.stringify(dataset.provenance);
       assert.equal(text, JSON.stringify(record));
       assert.deepEqual(Provenance.fromJSON(text).toJSON(), record);
       assert.ok(Provenance.fromJSON(JSON.parse(text)).equals(dataset.provenance));
       assert.deepEqual(provenanceOfFile(await savedMetadata(dataset)), record);
       assert.ok(dataset.provenance.ref?.equals(dataset.ref));
-      // A gap reads back as the live one, each option's place group included.
       assert.deepEqual(Provenance.fromJSON(text).missing, dataset.missing);
       assert.deepEqual((await Dataset.fromBytes(await dataset.toBytes())).missing, dataset.missing);
     });
@@ -225,7 +217,6 @@ describe("a dataset's provenance", async () => {
       ],
     );
     assert.equal(record.question, "Aid to Nigeria");
-    // A manifest warning keeps the spec it names, as Python records it.
     assert.deepEqual(
       record.warnings.map((warning) => warning.spec_id),
       [null, `spec_${"1".repeat(32)}`],
@@ -312,7 +303,7 @@ describe("Provenance.fromJSON ignores a key the format does not name", () => {
       citation: {
         ...record.citation,
         doi: "10.1787/x",
-        sources: record.citation.sources.map((source) => ({ ...source, publisher: "OECD" })),
+        sources: record.citation.sources.map((source) => ({ ...source, edition: "2026" })),
       },
       warnings: record.warnings.map((warning) => ({ ...warning, url: "u" })),
       members: [{ ...first!, citation: { ...first!.citation, doi: "10.1787/x" } }, second!],

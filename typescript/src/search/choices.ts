@@ -1,12 +1,9 @@
-/**
- * Which part and option a `choose` call names: a part by its index or its variable text, and an
- * option by its index or its label. A key that names nothing, or several, is refused before any
- * request.
- */
 import type { Answer, Candidate, Gap, Option } from "./answer.ts";
 import { clientError } from "../core/errors.ts";
 import type { InvalidRequestError } from "../core/errors.ts";
+import { isRecord } from "../core/json.ts";
 import { nearest } from "../core/nearest.ts";
+import type { Alternative } from "../core/parse.ts";
 import { partText } from "../core/parts.ts";
 import type { Part } from "../core/parts.ts";
 import { inline, trimEnd } from "../core/text.ts";
@@ -17,11 +14,9 @@ export type SourceKey = number | string;
 
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
 
-/** The gaps of the parts that await a choice: a candidates part's, or one that offers options. */
 export const waitingGaps = (answer: Pick<Answer, "gaps">): Gap[] =>
   answer.gaps.filter((gap) => gap.kind === "choice" || gap.options.length > 0);
 
-/** The gap of the only part that awaits a choice. */
 export function onlyChoice(answer: Answer): Gap {
   const waiting = waitingGaps(answer);
   if (waiting.length === 1) return waiting[0]!;
@@ -32,7 +27,6 @@ export function onlyChoice(answer: Answer): Gap {
   );
 }
 
-/** The gap of the part a key names: its index or its variable text. */
 export function gapNamed(answer: Answer, key: ChoiceKey): Gap {
   const index = partIndex(answer.parts, answer.gaps, key);
   const gap = answer.gaps.find((candidate) => candidate.partIndex === index);
@@ -40,8 +34,6 @@ export function gapNamed(answer: Answer, key: ChoiceKey): Gap {
   return gap;
 }
 
-/** The index of the part a key names among `parts`: its index or its variable text. A refusal lists
- *  the parts of `gaps` that await a choice. */
 export function partIndex(parts: readonly Part[], gaps: readonly Gap[], key: ChoiceKey): number {
   if (typeof key === "number") {
     if (Number.isInteger(key) && key >= 0 && key < parts.length) return key;
@@ -70,8 +62,6 @@ export function partIndex(parts: readonly Part[], gaps: readonly Gap[], key: Cho
   throw refuse(`${named.length} parts are named ${JSON.stringify(key)}; use an index.`);
 }
 
-/** The refusal of a key that names nothing: `lead`, then the nearest match, or else `how` to
- *  name one, and the valid choices on a line of their own. */
 function unmatched(
   lead: string,
   near: string | undefined,
@@ -83,20 +73,17 @@ function unmatched(
   return refuse(`${lead}; ${advice}\n  ${choices}`);
 }
 
-/** A label as it compares with a caller's: trimmed and in lower case. */
 const labelFold = (label: string): string => label.trim().toLowerCase();
 
 /** Option text as an answer prints it: on one line, trimmed, without a closing full stop. The
- *  printout and the label match both read it, so a label copied from `String(answer)` names its
- *  option. */
+ *  label match reads it too, so a label copied from `String(answer)` names its option. */
 const shownText = (text: string): string => trimEnd(inline(text).trim(), ".");
 
-/** An option as `String(answer)` prints it: a candidate's label, source and unit joined by
- *  ` · `, as `Kenya's GDP, 1960 to 2024 · World Development Indicators`, its sentence standing
- *  in for a missing label, or a place option's label. */
+/** An option as `String(answer)` prints it, such as
+ *  `Kenya's GDP, 1960 to 2024 · World Development Indicators`. A candidate's sentence stands in
+ *  for a missing label. */
 export function optionLine(option: Candidate | Option): string {
   if (option.kind === "query") return shownText(option.label);
-  // An empty label falls through to the sentence, as Python's `or` does.
   const label = shownText(option.label || option.sentence || "");
   return [label, option.source, option.unit]
     .filter((piece): piece is string => Boolean(piece))
@@ -104,9 +91,8 @@ export function optionLine(option: Candidate | Option): string {
     .join(" · ");
 }
 
-/** Whether `key` names an option: its label or its printed line, each read by `shownText`, so a
- *  line whose source or unit ends in a full stop pastes back. A candidate with no label matches
- *  only by its line. */
+/** A label or a printed line, each read by `shownText`, so a line whose source or unit ends in a
+ *  full stop pastes back. A candidate with no label matches only by its line. */
 function labels(option: Candidate | Option, key: unknown): boolean {
   const asked = typeof key === "string" ? shownText(key) : "";
   if (asked === "") return false;
@@ -116,8 +102,6 @@ function labels(option: Candidate | Option, key: unknown): boolean {
   );
 }
 
-/** A gap's options as a refusal lists them, as `0 = Congo [DRC], 1 = Congo [Republic]`, each as
- *  the answer prints it. A candidate the answer prints as nothing shows its `spec_id`. */
 const optionList = ({ options }: Gap): string =>
   options
     .map((option, index) => {
@@ -126,7 +110,6 @@ const optionList = ({ options }: Gap): string =>
     })
     .join(", ");
 
-/** The candidate or option a key names in a gap. */
 export function pick(gap: Gap, key: ChoiceKey): Candidate | Option {
   const { options } = gap;
   if (options.length === 0) throw refuse(`Part ${gap.partIndex} offers no choice: ${gap.message}`);
@@ -155,7 +138,21 @@ export function pick(gap: Gap, key: ChoiceKey): Candidate | Option {
   );
 }
 
-/** Whether part `index` of `answer` has a reading `fetch` builds: the parts that leave no gap. */
 export function isAnswered(answer: Answer, index: number): boolean {
   return !answer.gaps.some((gap) => gap.partIndex === index);
 }
+
+export const followable = (alternative: Alternative): boolean =>
+  isRecord(alternative.raw["edit"]) ||
+  alternative.dataset !== null ||
+  isRecord(alternative.raw["ask"]);
+
+export const sourceRows = (answer: Answer, index: number): readonly Alternative[] =>
+  answer.facts[index]!.alternatives.filter(
+    (each) => each.relation === "scope" && each.axis === "source",
+  );
+
+export const otherSources = (answer: Answer, index: number): readonly Alternative[] =>
+  sourceRows(answer, index).filter(
+    (row) => row.available !== false && row.active !== true && followable(row),
+  );

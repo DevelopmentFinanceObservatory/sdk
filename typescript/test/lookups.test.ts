@@ -1,5 +1,3 @@
-/** `lookup.resolve`, `lookup.node` and `lookup.members`, on `GET /v2/graph/node`. */
-
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -36,19 +34,26 @@ describe("lookup.resolve", () => {
     const items = [
       { name: "Congo", status: "ambiguous", choices: CONGOS },
       { name: "Kenya", status: "found", node: { ...KENYA, description: "A country." } },
-      { name: "Germny", status: "not_held" },
+      { name: "Atlantis", status: "not_held" },
+      { name: "Kenyaa", status: "not_held", near_matches: [KENYA] },
     ];
     const { lookup, seen } = lookupOf(json({ mode: "lookup", items }));
-    const matches = await lookup.resolve(["Congo", "Kenya", "Germny"]);
+    const matches = await lookup.resolve(["Congo", "Kenya", "Atlantis", "Kenyaa"]);
     assert.deepEqual(asked(seen[0]!.url), [
       "/v2/graph/node",
       [
         ["name", "Congo"],
         ["name", "Kenya"],
-        ["name", "Germny"],
+        ["name", "Atlantis"],
+        ["name", "Kenyaa"],
       ],
     ]);
-    const [congo, kenya, germny] = matches;
+    const [congo, kenya, atlantis, kenyaa] = matches;
+    assert.deepEqual(atlantis?.nearMatches, []);
+    assert.deepEqual(
+      kenyaa?.nearMatches.map((node) => node.id),
+      ["country/KEN"],
+    );
     assert.deepEqual(
       matches.map(({ name, status }) => [name, status]),
       items.map(({ name, status }) => [name, status]),
@@ -62,7 +67,7 @@ describe("lookup.resolve", () => {
       [kenya?.node?.id, kenya?.node?.kind, kenya?.node?.label, kenya?.node?.description],
       ["country/KEN", "place", "Kenya", "A country."],
     );
-    assert.deepEqual([germny?.node, germny?.choices, germny?.raw], [null, [], items[2]]);
+    assert.deepEqual([atlantis.node, atlantis.choices, atlantis.raw], [null, [], items[2]]);
   });
 
   test("passes through a kind and a status it does not know", async () => {
@@ -123,6 +128,10 @@ describe("lookup.resolve", () => {
     ["a node that is no object", [{ name: "Kenya", status: "found", node: "country/KEN" }]],
     ["a node with no id", [{ name: "Kenya", status: "found", node: { label: "Kenya" } }]],
     ["a choice with no label", [{ name: "x", status: "ambiguous", choices: [{ id: "a" }] }]],
+    [
+      "a near match with no label",
+      [{ name: "x", status: "not_held", near_matches: [{ id: "a" }] }],
+    ],
   ] as const) {
     test(`a reply of ${name} breaks the contract`, async () => {
       const { lookup } = lookupOf(() =>

@@ -1,6 +1,3 @@
-"""Redaction of quoted server values, and the artifact-URL rule shared by file
-routes and docs pages."""
-
 import pytest
 
 from dfo._core.text import quoted, same_origin_url

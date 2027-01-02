@@ -1,9 +1,6 @@
-/**
- * A recipe of each `analysis` operation, and its figures computed again from the rows of its
- * inputs. `test/e2e/compute.e2e.ts` runs them against a server, and `compute-cases.test.ts` checks
- * them on small tables. The names, recipes and inputs are those of
- * `python/tests/e2e/test_compute_live.py`, so both runs can compare what DFO stored.
- */
+/** A recipe of each `analysis` operation, and its figures computed again from the rows of its
+ *  inputs. The names, recipes and inputs are those of `python/tests/e2e/test_compute_live.py`,
+ *  so both runs can compare what DFO stored. */
 import assert from "node:assert/strict";
 
 import { analysis, latestYear } from "../src/index.ts";
@@ -12,7 +9,6 @@ import type { Recipe, Row } from "../src/types.ts";
 export const [FIRST, RANKED, LAST] = [2018, 2022, 2023];
 export const SPAN = `${FIRST}/${LAST}`;
 
-/** The frame's column for each word a step uses. */
 export const COLUMNS = {
   provider: "financingProvider",
   recipient: "financingRecipient",
@@ -24,7 +20,6 @@ export type InputName = "aid" | "donors" | "people" | "purposes";
 export type Ids = Readonly<Record<InputName, `spec_${string}`>>;
 export type Tables = Readonly<Partial<Record<InputName, readonly Row[]>>>;
 
-/** Amounts by key: the member each line holds, or `""` for a line of totals, then the period. */
 type Lines = ReadonlyMap<string, number>;
 const keyOf = (member: string, period: string): string => `${member} ${period}`;
 const memberOf = (key: string): string => key.slice(0, key.lastIndexOf(" "));
@@ -35,7 +30,6 @@ const text = (value: unknown): string => {
   return value;
 };
 
-/** The sum of the lines that `rename` gives one key. */
 function regrouped(lines: Lines, rename: (key: string) => string): Lines {
   const sums = new Map<string, number>();
   for (const [key, value] of lines) {
@@ -44,8 +38,6 @@ function regrouped(lines: Lines, rename: (key: string) => string): Lines {
   return sums;
 }
 
-/** The sum of `value` for each member of `role` and period, over every other column, group totals
- *  left out. */
 function linesOf(rows: readonly Row[] | undefined, role?: Role): Lines {
   assert.ok(rows, "the calculation does not read this input");
   const sums = new Map<string, number>();
@@ -66,24 +58,20 @@ const kept = (lines: Lines, keep: (key: string) => boolean): Lines =>
 const inPeriod = (lines: Lines, period: string): Lines =>
   kept(lines, (key) => periodOf(key) === period);
 
-/** One member's lines, as lines of totals. */
 const only = (lines: Lines, member: string): Lines =>
   regrouped(
     kept(lines, (key) => memberOf(key) === member),
     (key) => keyOf("", periodOf(key)),
   );
 
-/** Each member's sum over its years, under the period `SPAN`. */
 const overAllYears = (lines: Lines): Lines => regrouped(lines, (key) => keyOf(memberOf(key), SPAN));
 
-/** The `limit` largest lines, and every line tied with the last of them. */
 function largest(lines: Lines, limit: number): Lines {
   const values = [...lines.values()].sort((a, b) => b - a);
   const last = values[Math.min(limit, values.length) - 1] ?? Infinity;
   return new Map([...lines].filter(([, value]) => value >= last));
 }
 
-/** `figure` of each key both sides have. */
 const matched = (left: Lines, right: Lines, figure: (a: number, b: number) => number): Lines =>
   new Map(
     [...left].flatMap(([key, a]) => {
@@ -100,7 +88,6 @@ const sharesOf = (part: Lines, total: Lines): Lines =>
     }),
   );
 
-/** Each member's change from FIRST to LAST. */
 const changeOf = (lines: Lines, figure: (start: number, end: number) => number): Lines =>
   matched(
     overAllYears(inPeriod(lines, String(FIRST))),
@@ -111,7 +98,6 @@ const changeOf = (lines: Lines, figure: (start: number, end: number) => number):
 const close = (a: number, b: number): boolean =>
   Math.abs(a - b) <= 1e-9 * Math.max(Math.abs(a), Math.abs(b));
 
-/** Every key on both sides, each with values equal to a relative 1e-9. */
 function same(computed: Lines, expected: Lines): void {
   assert.ok(expected.size > 0, "the check has no rows");
   assert.deepEqual([...computed.keys()].sort(), [...expected.keys()].sort());
@@ -122,7 +108,6 @@ function same(computed: Lines, expected: Lines): void {
   );
 }
 
-/** A recipe over named inputs, and the check of its result against their rows. */
 type Case = {
   recipe: (ids: Ids) => Recipe;
   check: (result: readonly Row[], inputs: Tables) => void;
@@ -136,8 +121,8 @@ const GERMANY = "country/DEU";
 const aidTo = (recipient: string, { aid }: Ids): Recipe =>
   analysis.filter(aid, { keep: { recipient: [recipient] } });
 
-/** Aid to one recipient summed by provider. A recipient column left in would set Kenya against
- *  Ghana, and DFO refuses two sides with no member in common. */
+/** A recipient column left in would set Kenya against Ghana, and DFO refuses two sides with no
+ *  member in common. */
 const fromGermanyTo = (recipient: string, ids: Ids): Recipe =>
   aidTo(recipient, ids).aggregate({ by: "provider" });
 
@@ -246,7 +231,6 @@ export const CASES: Readonly<Record<string, Case>> = {
     recipe: (ids) => aidTo(KENYA, ids).join(ids.people, { by: { recipient: "place" } }),
     check: (result, { aid, people = [] }) => {
       const toKenya = only(linesOf(aid, "recipient"), KENYA);
-      // `stat_var` tells the sides apart.
       const variables = new Set(people.map((row) => row["stat_var"]));
       assert.equal(variables.size, 1);
       const [ofPeople, ofAid] = [true, false].map((side) =>

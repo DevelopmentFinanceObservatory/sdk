@@ -1,19 +1,14 @@
-/**
- * The facts the client reads from a Search part beside its reading: what Search assumed,
- * how the reading departs from the question, the computations it left undone, and the part's
- * warnings. `Answer`, a saved gap's part and a version's facts are all read here, so one rule
- * applies to each field. A holder of the wrong type reads as absent, and an item that lacks a
- * required member or holds one of the wrong type is dropped. A read item holds the members its
- * type names alone, an optional member of another type left out.
- */
+/** The facts the client reads from a Search part beside its reading. `Answer`, a saved gap's
+ *  part and a version's facts are all read here, so one rule applies to each field: a value of
+ *  the wrong type reads as absent, and an item that lacks a required member, or has one of the
+ *  wrong type, is dropped. A read item has only the members its type names. */
 import { frozenJson, isRecord, list, objects, present, strings, text } from "./json.ts";
 import type { Frozen } from "./json.ts";
 import type { Assumption, Departure, Notice, RequestedOperation } from "./facts.ts";
 
-/** What a source row stands for: the row back to the part's first answer (`default`), a dataset
- *  that publishes the same quantity (`equivalent`), or another publisher of the answer's own series
- *  (`same_series`); another string from a newer server. */
-export type SourceKind = "default" | "equivalent" | "same_series" | (string & {});
+/** What a source row stands for: a dataset that publishes the same quantity (`equivalent`);
+ *  another string from a newer server, or in a file saved from `/api/v1`. */
+export type SourceKind = "equivalent" | (string & {});
 
 /** Whether a source row can answer the question: `offered` or `greyed`; another string from a
  *  newer server. */
@@ -41,8 +36,7 @@ export type PartSource = {
   readonly key: string;
   /** The source's name, such as "OECD DAC2a". */
   readonly label: string;
-  /** `default`, `equivalent` (a dataset that publishes the same quantity, whose series can
-   *  differ) or `same_series` (another publisher of the answer's own series). */
+  /** `equivalent`, a dataset that publishes the same quantity, whose series can differ. */
   readonly kind: SourceKind;
   /** `offered` when the row is current or can be followed, `greyed` when the source cannot answer
    *  the question. */
@@ -51,10 +45,10 @@ export type PartSource = {
   readonly current: boolean;
   /** Why a greyed row cannot answer, such as `role_not_published`; null on an offered row. */
   readonly reason: SourceReason | null;
-  /** The measure an answer from this source shows, such as "gross disbursements". Only a row of a
-   *  saved file's gap names one; null on every other row. */
+  /** The measure an answer from this source shows, such as "gross disbursements", when it differs
+   *  from the part's; null otherwise. */
   readonly measureLabel: string | null;
-  /** Whether that measure differs from the part's first answer's; false where it names none. */
+  /** Whether an answer from this source shows another measure than the part's. */
   readonly measureDiffers: boolean;
   /** Codes for how the source's figures differ from the first answer's beyond the measure, such
    *  as `concept_narrower`. */
@@ -185,9 +179,8 @@ export function partFacts(part: Readonly<Record<string, unknown>>): PartFacts {
   });
 }
 
-/** A part's source rows, one per item of the list. An item that is not an object reads as a row
- *  with no members, and a member of another JSON type as absent: `key`, `label`, `kind` and
- *  `status` as "", and a `request` that is not an object as null. */
+/** An item that is not an object reads as a row with no members, and a member of another JSON
+ *  type as absent: `key`, `label`, `kind` and `status` as "", and `request` as null. */
 function sourcesOf(value: unknown): readonly PartSource[] {
   return Object.freeze(
     list(value).map((item): PartSource => {
@@ -209,7 +202,6 @@ function sourcesOf(value: unknown): readonly PartSource[] {
   );
 }
 
-/** The items of a JSON array that `readItem` reads, frozen; empty when the value is no array. */
 function itemsOf<T>(
   value: unknown,
   readItem: (item: Record<string, unknown>) => T | null,
@@ -225,8 +217,6 @@ function itemsOf<T>(
 const optionalString = (value: unknown): string | null | undefined =>
   typeof value === "string" || value === null ? value : undefined;
 
-/** A list of assumptions, or undefined when the value is not a list. Each item holds `refs`, `[]`
- *  when the wire item holds no list, as the Python client's `Assumption` does. */
 function assumptionsOf(value: unknown): readonly Assumption[] | undefined {
   return Array.isArray(value) ? itemsOf(value, assumptionOf) : undefined;
 }
@@ -270,18 +260,16 @@ function operationOf(item: Record<string, unknown>): RequestedOperation | null {
 
 type Param = NonNullable<Notice["params"]>[string];
 
-/** A warning's `params` with every JSON value kept, as the Python client keeps them. The
- *  type lists only the shapes the API sends today; the wire holds any JSON. */
+/** Every JSON value is kept, as in the Python client. The type lists only the shapes the API
+ *  sends today. */
 function paramsOf(value: Record<string, unknown>): Record<string, Param> {
   return { ...value } as Record<string, Param>;
 }
 
 type NoticeText = "code" | "severity" | "message";
 
-/** A warning's notice, or null when it lacks a member in `required`. The members a rule reads are
- *  required. Any other reads as `""` when it is absent or not a string, as the Python client
- *  reads it. `spec_id` is kept when it is a string or null,
- *  and `params` when it is an object or null. */
+/** A warning's notice, or null when it lacks a member in `required`, the members a rule reads.
+ *  Any other text reads as `""` when it is absent or not a string, as in the Python client. */
 function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]): Notice | null {
   if (required.some((name) => typeof item[name] !== "string")) return null;
   const read = (name: NoticeText): string => text(item[name]) ?? "";
@@ -297,20 +285,16 @@ function noticeOf(item: Record<string, unknown>, required: readonly NoticeText[]
   };
 }
 
-/** Search's warnings in a JSON array: an answer's or a part's. A warning
- *  needs the `severity` and `message` the `SearchWarning` condition reads. */
+/** A warning needs the `severity` and `message` the `SearchWarning` condition reads. */
 export const warningsOf = (value: unknown): readonly Notice[] =>
   itemsOf(value, (item) => noticeOf(item, ["severity", "message"]));
 
-/** The datasets surface's warnings in a manifest's JSON array. A warning needs the `severity`
- *  the `DataWarning` condition reads. */
+/** A warning needs the `severity` the `DataWarning` condition reads. */
 export const manifestWarningsOf = (value: unknown): readonly Notice[] =>
   itemsOf(value, (item) => noticeOf(item, ["severity"]));
 
 const flag = (value: unknown): boolean | null => (typeof value === "boolean" ? value : null);
 
-/** The alternatives of a `/v2` part or refusal, one per object in the list. A member of another
- *  JSON type reads as absent. */
 export function alternativesOf(value: unknown): readonly Alternative[] {
   return Object.freeze(
     objects(value).map((item): Alternative => {
@@ -337,7 +321,6 @@ export function alternativesOf(value: unknown): readonly Alternative[] {
   );
 }
 
-/** A `/v2` refusal, or null when the value is not an object naming a code. */
 export function refusalOf(value: unknown): Refusal | null {
   if (!isRecord(value) || typeof value["code"] !== "string") return null;
   return Object.freeze({

@@ -39,8 +39,9 @@ export async function datasetIdOptions(client: Client): Promise<void> {
 
 export async function refOptions(client: Client, ref: DatasetRef): Promise<void> {
   await client.fetch(ref, { latest: true, layout: "frame", strict: true });
-  // @ts-expect-error latest is true or false.
-  await client.fetch(ref, { latest: "stored" });
+  await client.fetch(ref, { latest: "stored", onProgress: ({ rowsWritten }) => rowsWritten });
+  // @ts-expect-error latest is true, false or "stored".
+  await client.fetch(ref, { latest: "newest" });
   // @ts-expect-error A ref takes no window.
   await client.fetch(ref, { window: "latest" });
   // @ts-expect-error A ref takes no entities.
@@ -54,7 +55,7 @@ export async function refOptions(client: Client, ref: DatasetRef): Promise<void>
 }
 
 export async function recipeOptions(client: Client, recipe: Recipe): Promise<void> {
-  await client.fetch(recipe, { strict: true, timeout: 60_000 });
+  await client.fetch(recipe, { latest: "stored", strict: true, timeout: 60_000 });
   // @ts-expect-error A recipe takes no window; a filter step or an edit narrows its inputs.
   await client.fetch(recipe, { window: "latest" });
   // @ts-expect-error A recipe reads the latest version of its result.

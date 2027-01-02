@@ -139,7 +139,7 @@ A URL takes down the page alone. Taking a share down again succeeds, so a retry 
 
 ## Keep or cite a version
 
-`dfo.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text and permanent URL. It needs an account key. `dfo.keep(data)` stores the version in an unpublished source card and returns the card:
+`dfo.cite(data)` stores a citation of the exact version, which makes the version permanent, and returns its text, permanent URL and sources. It needs an account key. `dfo.keep(data)` stores the version in an unpublished source card and returns the card:
 
 <!-- docs-check: skip: needs an account key -->
 
@@ -212,7 +212,7 @@ Each takes a `Share` or the URL of its page or embed, as `https://developmentfin
 ### `dfo.keep`, `dfo.cite`
 
 - `dfo.keep(data, /) -> Card`
-- `dfo.cite(data, /) -> ComponentCitation`, with `text` and `url`
+- `dfo.cite(data, /) -> ComponentCitation`, with `text`, `url` and `sources`
 
 ### `Share`
 

@@ -57,8 +57,6 @@ const transport = (): Transport =>
     fetch: mockFetch().fetch,
   });
 
-// Every way the client builds an error from a code a server can send, with a retry stated each
-// time.
 const stated = { action: "retry", retryable: true };
 const refusedWith = (code: string): DfoError =>
   transport().problemError({ code, ...stated }, { status: 503, traceId: null, untold: "Refused." });
@@ -75,7 +73,6 @@ for (const [name, build] of Object.entries(builders)) {
     test(`${name} never makes ${code} retryable`, () => {
       const error = build(code);
       assert.deepEqual([error?.code, error?.retryable], [code, false]);
-      // The same builder keeps the retry a server states for any other code.
       const other = build("internal_error");
       assert.deepEqual([other?.code, other?.retryable], ["internal_error", true]);
     });
@@ -122,12 +119,16 @@ for (const [status, expected] of [
   });
 }
 
+/** The contract's codes no `/v2` call gives. */
+const UNUSED = new Set(["version_not_pinned", "series_left_out"]);
+
 test("every code in contract/client-codes.json builds an error of its class and flag", async () => {
   const { codes } = await contractJson<{
     codes: { code: string; class: string; retryable: boolean | "by_status" }[];
   }>("client-codes.json");
   assert.ok(codes.length > 0);
   for (const { code, class: name, retryable } of codes) {
+    if (UNUSED.has(code)) continue;
     if (name === "by_status" || name === "FormatError" || name === "BundleError") continue;
     const error = clientError(code as Exclude<RaisedClientCode, "refusal_without_code">, {});
     assert.ok(error instanceof DfoError, code);
@@ -138,9 +139,10 @@ test("every code in contract/client-codes.json builds an error of its class and 
 });
 
 test("the client's warning codes are exactly contract/warning-codes.json's, each of its class", async () => {
-  const { codes } = await contractJson<{ codes: { code: string; class: string }[] }>(
+  const listed = await contractJson<{ codes: { code: string; class: string }[] }>(
     "warning-codes.json",
   );
+  const codes = listed.codes.filter(({ code }) => !UNUSED.has(code));
   assert.deepEqual(
     { ...CLIENT_WARNING_CODES },
     Object.fromEntries(codes.map(({ code, class: name }) => [code, name])),
@@ -211,7 +213,6 @@ test("warnOnce forgets what it has seen once it holds 1,024 keys", () => {
 test("the public entry points that take caller input throw only DfoError", async () => {
   const client = clientOver(transport());
   const notJson = new RawResponse(200, new Headers(), new TextEncoder().encode("<html>"));
-  // Each row calls one entry point with input it refuses, and the code the refusal carries.
   const rows: [string, () => unknown, string][] = [
     ["DatasetRef.fromJSON", () => DatasetRef.fromJSON("{"), "format_invalid"],
     ["Answer.fromJSON", () => Answer.fromJSON("{", client), "format_invalid"],

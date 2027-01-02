@@ -1,16 +1,7 @@
 """Every StatVar DFO Search serves, read from the server's StatVar table.
 
-`GET /graph/variables/table` serves a Parquet file whose weak `ETag` names the
-sha256 of its bytes, with one row per StatVar in dcid order. Its columns are
-`stat_var`, `name`, `origins`, `datasets` and `sources`, and its key-value
-metadata holds `built_from`, `gaps`, `origins_served`, `complete`,
-`sources_held` and `datasets_held`, each as JSON text.
-`read_stat_var_table` decodes the file and `StatVarTable.select` applies the
-`origin`, `source` and `dataset` filters locally, with pyarrow compute, so a
-filtered list cannot disagree with the whole one.
-
-Both clients call this module. It is sync and works on local bytes only. It
-imports pyarrow inside the functions that read or filter a table, so
+The filters apply locally, with pyarrow compute, so a filtered list cannot disagree with
+the whole one. pyarrow is imported inside the functions that read or filter a table, so
 `import dfo` stays light.
 """
 
@@ -33,8 +24,8 @@ if TYPE_CHECKING:
     import polars
     import pyarrow as pa
 
-# The table's type. An alias's value is evaluated only when read, so
-# `typing.get_type_hints(StatVars)` resolves `_table` without importing pyarrow.
+# An alias's value is evaluated only when read, so `typing.get_type_hints(StatVars)`
+# resolves `_table` without importing pyarrow.
 type _ArrowTable = pa.Table
 
 type StatVarOrigin = Literal["dfo", "data_commons", "un"]
@@ -43,10 +34,8 @@ Commons' base variables, or the UN System's."""
 
 ORIGINS: Final[tuple[StatVarOrigin, ...]] = ("dfo", "data_commons", "un")
 
-# The table's columns, in order, as `StatVars.to_arrow` returns them.
 COLUMNS: Final = ("stat_var", "name", "origins", "datasets", "sources")
 
-# The gap a list filtered to an origin the deployment does not serve carries.
 ORIGIN_NOT_SERVED: Final = "origin_not_served"
 
 _NOT_A_FRAME = (
@@ -56,13 +45,6 @@ _NOT_A_FRAME = (
 
 
 def check_filters(*, origin: object, source: object, dataset: object) -> None:
-    """Refuse a filter the table cannot hold before any request.
-
-    Raises:
-        InvalidRequestError: `origin` is not None or one of `dfo`,
-            `data_commons` and `un`, or `source` or `dataset` is not None or a
-            non-empty string (`invalid_argument`).
-    """
     if origin is not None and origin not in ORIGINS:
         raise client_error(
             INVALID_ARGUMENT,
@@ -207,8 +189,8 @@ class StatVars:
 class StatVarTable:
     """The decoded StatVar table, before any filter.
 
-    `sources_held` and `datasets_held` are None for a table that does not list
-    them, whose `select` refuses a `source` or `dataset` filter.
+    `sources_held` and `datasets_held` are None for a table that does not list them,
+    whose `select` refuses a `source` or `dataset` filter.
     """
 
     table: _ArrowTable
@@ -229,16 +211,9 @@ class StatVarTable:
         """The StatVars the filters keep, all of them together.
 
         An origin the deployment does not serve keeps no rows and marks the list
-        incomplete with the gap `origin_not_served`, after the table's gaps. A
-        source or dataset the table holds that no row names keeps no rows, and
-        the list is as complete as the table. Every list keeps the table's
-        gaps, `labels_not_held` included.
-
-        Raises:
-            NotFoundError: The table holds no such source or dataset
-                (`node_not_held`), naming the nearest it holds.
-            ContractError: A `source` or `dataset` filter on a table that lists
-                no `sources_held` or `datasets_held` (`contract_violation`).
+        incomplete with the gap `origin_not_served`. A source or dataset the table knows
+        that no row names keeps no rows, and the list is as complete as the table. One
+        the table does not know raises `NotFoundError`.
         """
         table, complete, gaps = self.table, self.complete, self.gaps
         for name, value, held in (
@@ -287,14 +262,13 @@ def _check_held(name: str, value: str, held: frozenset[str] | None) -> None:
 
 
 def _within_reach(word: str, names: Iterable[str]) -> list[str]:
-    """The names whose length lies within `nearest`'s reach of `word`'s, sorted,
-    since no other name can be the nearest and the edit distance is slow."""
+    """The names whose length lies within `nearest`'s reach of `word`'s, sorted, since
+    no other name can be the nearest and the edit distance is slow."""
     reach = max(1, len(word) // 3)
     return sorted(name for name in names if abs(len(name) - len(word)) <= reach)
 
 
 def _rows_naming(table: pa.Table, column: str, value: str) -> pa.Table:
-    """The rows of `table` whose list `column` holds `value`, in their order."""
     import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
 
     lists = table.column(column).combine_chunks()
@@ -307,9 +281,8 @@ def _rows_naming(table: pa.Table, column: str, value: str) -> pa.Table:
 def _string_scalar(value: str) -> pa.Scalar:
     """`value` as an Arrow string scalar, built from its UTF-8 bytes.
 
-    `pa.scalar` and `pa.array` look for pandas types in what they convert, which
-    imports pandas when it is installed, adding a quarter of a second to the
-    first filtered call. Buffers carry no Python objects to look at.
+    `pa.scalar` and `pa.array` look for pandas types in what they convert, which imports
+    pandas when it is installed, a quarter of a second on the first filtered call.
     """
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -319,27 +292,15 @@ def _string_scalar(value: str) -> pa.Scalar:
 
 
 def read_stat_var_table(data: bytes, /) -> StatVarTable:
-    """The StatVar table the Parquet `data` holds, its schema metadata read.
-
-    Columns other than `COLUMNS` are dropped, and the table keeps no metadata.
-
-    Raises:
-        ContractError: `data` is not Parquet, lacks a column, holds it
-            twice or as another type, has a null `stat_var`, `origins`,
-            `datasets` or `sources`, or a null item in one of the last three, or
-            a row naming a dataset or source its `datasets_held` or
-            `sources_held` lacks, or its metadata lacks `built_from`, `gaps`,
-            `origins_served` or a `complete` of `true` or `false`, or holds
-            one, or `sources_held` or `datasets_held`, as another JSON type
-            (`contract_violation`).
-    """
+    """The StatVar table in the Parquet `data`, its schema metadata read. Columns other
+    than `COLUMNS` are dropped."""
     import pyarrow as pa  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
     import pyarrow.parquet as pq  # noqa: PLC0415 - pyarrow loads on first use
 
     try:
-        # One thread: threaded reads under pyarrow 26 hung now and then, and
-        # one thread decodes the whole table in tens of milliseconds.
+        # One thread: threaded reads under pyarrow 26 hung now and then, and one thread
+        # decodes the whole table in tens of milliseconds.
         table = pq.ParquetFile(pa.BufferReader(data)).read(use_threads=False)
     except (pa.ArrowException, OSError) as error:
         raise _refused(f"is not a Parquet file ({error})") from error
@@ -393,14 +354,10 @@ def read_stat_var_table(data: bytes, /) -> StatVarTable:
 
 
 def _check_rows_held(column: pa.ChunkedArray, name: str, held: Iterable[str]) -> None:
-    """Refuse a row's `name` list that holds a ref outside `held`.
+    """Refuse a row's `name` list that has a ref outside `held`.
 
-    Arrow finds the distinct refs, a few thousand in a table of 200,000 rows,
-    and Python checks only those. A lookup array built with `pa.array` would
-    import pandas, as `_string_scalar` explains.
-
-    Raises:
-        ContractError: A row names a ref the table's `{name}_held` lacks.
+    Arrow finds the distinct refs, a few thousand in a table of 200,000 rows, and Python
+    checks only those. A lookup array built with `pa.array` would import pandas.
     """
     import pyarrow.compute as pc  # noqa: PLC0415 - pyarrow loads on first use
 
@@ -413,11 +370,6 @@ def _check_rows_held(column: pa.ChunkedArray, name: str, held: Iterable[str]) ->
 
 
 def _meta[T](metadata: Mapping[bytes, bytes], key: str, kind: type[T]) -> T | None:
-    """The JSON value `key` holds in `metadata`, or None when absent.
-
-    Raises:
-        ContractError: The value is not JSON of type `kind`.
-    """
     text = metadata.get(key.encode())
     if text is None:
         return None
@@ -433,13 +385,6 @@ def _meta[T](metadata: Mapping[bytes, bytes], key: str, kind: type[T]) -> T | No
 def _strings(
     metadata: Mapping[bytes, bytes], key: str, *, required: bool
 ) -> list[str] | None:
-    """The JSON array of strings `key` holds in `metadata`, or None when absent
-    and not `required`.
-
-    Raises:
-        ContractError: The value is absent and `required`, or is not a JSON
-            array of strings.
-    """
     value = _meta(metadata, key, list)
     if value is None:
         if required:

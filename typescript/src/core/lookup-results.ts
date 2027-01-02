@@ -1,12 +1,6 @@
-/**
- * What the lookups return: a `Match` per name resolved, a `Node`, the `Members` of a node, and a
- * `Code`.
- *
- * Each is a frozen object read from a decoded response body. `raw`, on all but the members, holds
- * the wire object untouched. Each prints as one line of at most `LINE_MAX` characters, such as
- * `Kenya -> Kenya  country/KEN  (place)`, through `toString` and Node's `util.inspect`, with the
- * server's text passed through `inline`.
- */
+/** The frozen objects the lookups return. `raw`, on all but the members, is the wire object
+ *  untouched. Each prints as one line of at most `LINE_MAX` characters, with the server's text
+ *  passed through `inline`. */
 
 import type { NameLookup, Node as WireNode, NodeDetail } from "../wire.ts";
 import { inline } from "./text.ts";
@@ -24,16 +18,12 @@ export type CodeRegistryEntry = {
 
 const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
-/** The most characters a result's line holds. */
 const LINE_MAX = 180;
 
-/** The most characters a match's name and a listed node's label take in a line, and the most
- *  nodes a line lists before it counts the rest. */
 const TEXT_MAX = 40;
 const LABEL_MAX = 30;
 const SHOWN_MAX = 3;
 
-/** `text` cut to `width` characters, counted as code points, the last one `…`. */
 function clipped(text: string, width: number): string {
   const characters = Array.from(text);
   if (characters.length <= width) return text;
@@ -43,16 +33,13 @@ function clipped(text: string, width: number): string {
     .trimEnd()}…`;
 }
 
-/** `text` on one line, cut to `LINE_MAX` characters. */
 export const clippedLine = (text: string): string => clipped(inline(text), LINE_MAX);
 
-/** `Kenya  country/KEN`, or the id alone when there is no label. */
 const named = (
   { id, label }: { readonly id: string; readonly label: string },
   width = LINE_MAX,
 ): string => (label === "" ? id : `${clipped(label, width)}  ${id}`);
 
-/** Up to `SHOWN_MAX` nodes as `label  id`, joined by ` | `, then `+N more`. */
 function listed(nodes: readonly Node[]): string {
   const shown = nodes.slice(0, SHOWN_MAX).map((node) => named(node, LABEL_MAX));
   const rest = nodes.length - shown.length;
@@ -108,26 +95,35 @@ export class Match {
   readonly node: Node | null;
   /** The nodes an `ambiguous` name can mean, in the server's order; empty for any other. */
   readonly choices: readonly Node[];
+  /** The nodes with a name similar to a `not_held` one, in the server's order; empty for any
+   *  other. */
+  readonly nearMatches: readonly Node[];
   /** The server's result for the name, untouched. */
   readonly raw: NameLookup["items"][number];
 
   /** @internal Matches come from `client.lookup.resolve`. */
   constructor(item: NameLookup["items"][number]) {
-    // The result of a status this release does not know can hold either.
+    // The result of a status this release does not know can have either.
     const {
       node,
       choices,
-    }: { readonly node?: WireNode | null; readonly choices?: readonly WireNode[] } = item;
+      near_matches,
+    }: {
+      readonly node?: WireNode | null;
+      readonly choices?: readonly WireNode[];
+      readonly near_matches?: readonly WireNode[];
+    } = item;
     this.name = item.name;
     this.status = item.status;
     this.node = node == null ? null : new Node(node);
     this.choices = Object.freeze((choices ?? []).map((choice) => new Node(choice)));
+    this.nearMatches = Object.freeze((near_matches ?? []).map((near) => new Node(near)));
     this.raw = item;
     Object.freeze(this);
   }
 
   /** The name and what it resolved to: `Kenya -> Kenya  country/KEN  (place)`,
-   *  `Congo -> ambiguous: ` and the choices, or `Germny -> not held`. */
+   *  `Congo -> ambiguous: ` and the choices, or `Germny -> not held; nearest: ` and the near matches. */
   toString(): string {
     const name = clipped(this.name, TEXT_MAX);
     if (this.status === "found" && this.node !== null) {
@@ -136,7 +132,8 @@ export class Match {
     const status = this.status.replaceAll("_", " ");
     if (this.node !== null) return clippedLine(`${name} -> ${status}: ${this.node.toString()}`);
     const choices = this.choices.length > 0 ? `: ${listed(this.choices)}` : "";
-    return clippedLine(`${name} -> ${status}${choices}`);
+    const near = this.nearMatches.length > 0 ? `; nearest: ${listed(this.nearMatches)}` : "";
+    return clippedLine(`${name} -> ${status}${choices}${near}`);
   }
 
   /** Node's `console.log` and `util.inspect` show the match as `String(match)` does. */

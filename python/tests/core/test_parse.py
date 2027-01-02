@@ -1,8 +1,5 @@
-"""The parser over the parts, citations and warnings a saved dataset holds.
-
-The parts come from `tests/data/search-*.json`, recorded answers whose parts have
-the form a saved gap keeps, and edited copies.
-"""
+"""The parts come from `tests/data/search-*.json`, recorded answers whose parts have the
+form a saved gap keeps."""
 
 import json
 from collections.abc import Callable
@@ -33,7 +30,6 @@ NARROWED_SPEC_ID = "spec_cb5baa4161de718f18583060674dbca6"
 
 
 def parse_parts(answer: dict[str, Any]) -> tuple[Part, ...]:
-    """Every part of a recorded answer, each read at its place in it."""
     return tuple(
         parse_part(part, f"/parts/{index}")
         for index, part in enumerate(answer["parts"])
@@ -41,7 +37,6 @@ def parse_parts(answer: dict[str, Any]) -> tuple[Part, ...]:
 
 
 def unsupported_answer() -> dict[str, Any]:
-    """The mixed answer with its no_data part replaced by an unsupported one."""
     answer = load("search-4.json")
     part = answer["parts"][1]
     del part["no_data"]
@@ -255,7 +250,6 @@ def test_parts_match_by_their_match_args() -> None:
     ]
 
 
-# Where each object with required members sits in a recorded body.
 STRICT_SITES: dict[str, tuple[Callable[[], Any], tuple[str | int, ...]]] = {
     "DefinitePart": (lambda: load("search-1.json"), ("parts", 0)),
     "Spec": (lambda: load("search-1.json"), ("parts", 0, "spec")),
@@ -279,7 +273,6 @@ def test_every_object_with_required_members_has_a_site() -> None:
     assert set(STRICT_SITES) == set(_REQUIRED)
 
 
-# A value of another JSON type than each strict member's.
 WRONG_TYPE = {"string": [], "integer": True, "array": {}, "object": "x"}
 
 
@@ -315,9 +308,6 @@ def test_a_missing_null_or_mistyped_strict_member_raises(
 
 
 def edited(name: str, edit: Callable[[dict[str, Any]], object]) -> dict[str, Any]:
-    """The recorded answer `name` with `edit` applied to its first part: the
-    definite part of search-1.json, the candidates part of search-2.json or the
-    no-data part of search-3.json."""
     answer = load(name)
     edit(answer["parts"][0])
     return answer
@@ -529,8 +519,6 @@ def test_an_operation_reads_as_its_schema_members(item: Any, read: Any) -> None:
 
 
 def test_assumptions_and_operations_parse_from_their_read_forms() -> None:
-    """An item that does not read is dropped, and a member that reads as absent
-    takes the field's default."""
     (part, *_) = parse_parts(
         edited(
             "search-1.json",

@@ -20,15 +20,12 @@ declare const SERVER_CODE: unique symbol;
  *  client raises itself takes a `ClientErrorCode`. */
 export type ServerErrorCode = string & { readonly [SERVER_CODE]: true };
 
-/** A refusal code's shape: lower-case snake case, such as `dataset_unknown`, of at most 64
- *  characters. The longest code the registry holds has 40. */
 export const REFUSAL_CODE = /^[a-z][a-z0-9_]{0,63}$/;
 
-/** The most characters of server text a refusal's message quotes; the error's `detail` and
+/** The most characters of server text a refusal's message quotes. The error's `detail` and
  *  `problem` keep the whole text. */
 export const MESSAGE_TEXT_MAX = 1000;
 
-/** Server text cut to `MESSAGE_TEXT_MAX` characters, with `…` marking the cut. */
 export function capped(text: string): string {
   if (text.length <= MESSAGE_TEXT_MAX) return text;
   // A cut between a surrogate pair would leave half a character.
@@ -36,14 +33,13 @@ export function capped(text: string): string {
   return `${cut}…`;
 }
 
-/** Marks a code read from a server response. */
 export const serverCode = (code: string): ServerErrorCode => code as ServerErrorCode;
 
 /** An error's code, whether the client raised it or the server sent it. */
 export type DfoErrorCode = ClientErrorCode | ServerErrorCode;
 
-/** The brand `isDfoError` checks. `Symbol.for` returns one symbol for every copy of the package
- *  in a process, so the check holds across bundles. */
+/** `Symbol.for` returns one symbol for every copy of the package in a process, so `isDfoError`
+ *  works across bundles. */
 const BRAND = Symbol.for("dfo.error");
 
 export type DfoErrorOptions = {
@@ -66,10 +62,8 @@ export type DfoErrorOptions = {
   cause?: unknown;
 };
 
-/** Each error's message without the bracket the constructor adds. */
 const TEXTS = new WeakMap<DfoError, string>();
 
-/** The labels an error's bracket names: its code, then its trace id. */
 const labelsOf = ({ code, traceId }: DfoError): string[] => [
   ...(code === null ? [] : [code]),
   ...(traceId === null ? [] : [`trace=${traceId}`]),
@@ -121,31 +115,23 @@ export class DfoError extends Error {
 
 Object.defineProperty(DfoError.prototype, BRAND, { value: true });
 
-/** The errors raised for a request whose work DFO may have done. */
 const LANDED = new WeakSet<object>();
 
-/** Records that DFO may have done the work of the request that raised `error`, and returns it. */
 export function markLanded<E>(error: E): E {
   if (error instanceof DfoError) LANDED.add(error);
   return error;
 }
 
-/** Whether `markLanded` recorded `error`, or the error `withHint` copied it from. */
 export const mayHaveLanded = (error: unknown): boolean =>
   error instanceof DfoError && LANDED.has(error);
 
-/** An error's message without the bracket that names its code and trace id. */
 export const messageOf = (error: DfoError): string => TEXTS.get(error) ?? error.message;
 
-/** Gives `error` the trace id of the response it describes, and names it in the message. The
- *  client settles it once, before it throws. */
 export function settleTraceId(error: DfoError, traceId: string | null): void {
   (error as { traceId: string | null }).traceId = traceId;
   error.message = bracketed(messageOf(error), labelsOf(error));
 }
 
-/** The options that build another error from `error`, with `error` as the cause. The message is
- *  left out, so it defaults to the detail. */
 export const optionsOf = (error: DfoError): DfoErrorOptions => ({
   code: error.code,
   status: error.status,
@@ -167,16 +153,6 @@ export function isDfoError(value: unknown): value is DfoError {
 
 /** The request is malformed. The caller fixes it. */
 export class InvalidRequestError extends DfoError {}
-/** A link is asked for a version DFO keeps for a limited time. The caller pins it first. */
-export class VersionNotPinnedError extends InvalidRequestError {
-  /** When DFO stops guaranteeing the unpinned version, or null when it names no time. */
-  readonly heldUntil: Date | null;
-
-  constructor(options: DfoErrorOptions & { heldUntil?: Date | null }) {
-    super(options);
-    this.heldUntil = options.heldUntil ?? null;
-  }
-}
 /** A spec, version or operation is unknown. The caller checks the id. */
 export class NotFoundError extends DfoError {}
 /** A part of the question has no reading. The caller chooses one or takes the answered parts. */
@@ -188,7 +164,8 @@ export class IncompleteAnswerError extends DfoError {
 
   constructor(options: DfoErrorOptions & { answer?: Answer; gaps?: readonly Gap[] }) {
     super(options);
-    // Not enumerable, so Node prints an uncaught error's message and code and omits the whole answer.
+    // Not enumerable, so Node prints an uncaught error's message and code and omits the whole
+    // answer.
     Object.defineProperties(this, {
       answer: { value: options.answer ?? null },
       gaps: { value: options.gaps ?? [] },
@@ -236,11 +213,10 @@ export class NetworkError extends DfoError {}
 /** A deadline passed. The caller extends the timeout or resumes. */
 export class DfoTimeoutError extends DfoError {}
 
-// Names set on each prototype from the source names, which survive minification.
+// Names set from string literals survive minification.
 for (const [name, errorClass] of Object.entries({
   DfoError,
   InvalidRequestError,
-  VersionNotPinnedError,
   NotFoundError,
   IncompleteAnswerError,
   DeclinedError,
@@ -259,8 +235,8 @@ for (const [name, errorClass] of Object.entries({
 
 type ErrorClass = new (options: DfoErrorOptions) => DfoError;
 
-/** The class for each action. `choose` and `ask_data_question` reach the caller as gaps in an
- *  answer, which the answer raises as `IncompleteAnswerError`. */
+/** `choose` and `ask_data_question` reach the caller as gaps in an answer, which the answer
+ *  raises as `IncompleteAnswerError`. */
 const CLASS_BY_ACTION: Record<Action, ErrorClass> = {
   fix_request: InvalidRequestError,
   check_id: NotFoundError,
@@ -277,8 +253,6 @@ const CLASS_BY_ACTION: Record<Action, ErrorClass> = {
   extend_deadline: DfoTimeoutError,
 };
 
-/** The class for each class name a `contract/proxy-codes.json` row may give: the classes an
- *  action raises. */
 const CLASS_BY_NAME: Record<string, ErrorClass> = {
   InvalidRequestError,
   NotFoundError,
@@ -293,14 +267,12 @@ const CLASS_BY_NAME: Record<string, ErrorClass> = {
   DfoTimeoutError,
 };
 
-/** Statuses retried when the body does not say whether the refusal is retryable. */
 const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
 
-/** Whether a refusal whose body does not say is retryable, by its HTTP status. */
 const isRetryableStatus = (status: number): boolean => RETRYABLE_STATUSES.has(status);
 
-/** Whether a refusal states that it can be retried: as its problem document's `retryable` says,
- *  and otherwise by its status. `DfoError` refuses a retry to a code that forbids one. */
+/** A problem document's `retryable` decides before the status does. `DfoError` still refuses a
+ *  retry to a code that forbids one. */
 export function isRetryable(status: number, body: unknown): boolean {
   if (isRecord(body) && typeof body["retryable"] === "boolean") return body["retryable"];
   return isRetryableStatus(status);
@@ -316,24 +288,19 @@ function classForStatus(status: number): ErrorClass {
   return InvalidRequestError;
 }
 
-/** The value a generated table holds for a code, or undefined for a code it lacks. */
 const lookUp = <T>(table: Readonly<Record<string, T>>, code: string): T | undefined =>
   Object.hasOwn(table, code) ? table[code] : undefined;
 
-/** The action `contract/actions.json` assigns to a code, or undefined for a code it lacks. */
 export function actionFor(code: string): Action | undefined {
   return lookUp(CODE_ACTIONS, code);
 }
 
-/** Whether an error with `code` is never retried, whatever its document and status say: its
- *  code's action is `wait_for_reset`, an allowance that resets on its own schedule, which a retry
- *  only spends. */
+/** A code whose action is `wait_for_reset` is never retried, whatever its document and status
+ *  say: the allowance resets on its own schedule, and a retry only spends it. */
 function retryForbidden(code: string | null): boolean {
   return code !== null && actionFor(code) === "wait_for_reset";
 }
 
-/** The field a problem document names: its `pointer` (a body member), else its `parameter` (a
- *  query parameter) written `?name`. */
 export function faultField(
   problem: Readonly<Record<string, unknown>> | null | undefined,
 ): string | undefined {
@@ -343,12 +310,9 @@ export function faultField(
   return typeof parameter === "string" && parameter !== "" ? `?${parameter}` : undefined;
 }
 
-/** A server refusal's message: its detail, cut to `MESSAGE_TEXT_MAX` characters after the
- *  client's own `lead`, if any, naming the field its problem document names (see `faultField`)
- *  unless the field is empty or the detail names it already, as in
- *  `Field required at /input/definition`. `unmatched` is what a 404 that matched no route adds, as
- *  in `Not found. GET https://… matched no route; check baseUrl`. The error's constructor adds the
- *  bracket that names the code. */
+/** A server refusal's message: `lead`, then its detail cut to `MESSAGE_TEXT_MAX` characters,
+ *  then the field it names unless the detail names it already, as in
+ *  `Field required at /input/definition`. `unmatched` is what a 404 that matched no route adds. */
 export function refusalMessage(
   detail: string,
   pointer: unknown,
@@ -362,12 +326,9 @@ export function refusalMessage(
   return unmatched === undefined ? at : `${at.replace(/\.$/, "")}. ${unmatched}`;
 }
 
-/**
- * The error a 200 response's problem document stands for, or undefined when the body is none. A
- * problem document holds a string `code` and no `kind`. Its class is the one `errorClassFor`
- * gives a code the contract maps to a class. Any other code raises `contract_violation`, since a
- * 200 has no status to read a class from.
- */
+/** The error a 200 response's problem document stands for, or undefined when the body is none. A
+ *  problem document has a string `code` and no `kind`. A code the contract maps to no class
+ *  raises `contract_violation`, since a 200 has no status to read a class from. */
 export function problemAt200(body: unknown, traceId: string | null): DfoError | undefined {
   if (!isRecord(body) || typeof body["code"] !== "string" || "kind" in body) return undefined;
   const code = body["code"];
@@ -393,9 +354,6 @@ export function problemAt200(body: unknown, traceId: string | null): DfoError | 
   });
 }
 
-/** The class for a refusal: by its code through the contract's actions, else by the class its
- *  `contract/proxy-codes.json` row names, else by the status that row gives, else by HTTP
- *  status. */
 export function errorClassFor(code: string, status: number): ErrorClass {
   const action = actionFor(code);
   if (action !== undefined) return CLASS_BY_ACTION[action];
@@ -405,12 +363,10 @@ export function errorClassFor(code: string, status: number): ErrorClass {
   return classForStatus(proxyStatusFor(code) ?? status);
 }
 
-/** The status `contract/proxy-codes.json` gives a code the website proxy answers itself. */
 const proxyStatusFor = (code: string): number | undefined => lookUp(PROXY_CODE_STATUSES, code);
 
-/** The codes `clientError` builds an error for. A `FormatError` takes its `reason` as its code,
- *  and `contract/client-codes.json` also lists the `BundleError` codes, which this client's
- *  `DatasetRef` and `Answer` readers do not raise. Neither class is built from a code alone. */
+/** A `FormatError` takes its `reason` as its code, and `contract/client-codes.json` also lists
+ *  the `BundleError` codes. Neither class is built from a code alone, so both are left out. */
 export type RaisedClientCode = {
   [C in ClientErrorCode]: (typeof CLIENT_CODE_CLASSES)[C] extends "FormatError" | "BundleError"
     ? never
@@ -419,7 +375,6 @@ export type RaisedClientCode = {
 
 type ClientClassName = Exclude<(typeof CLIENT_CODE_CLASSES)[RaisedClientCode], "by_status">;
 
-/** The class for each class name `contract/client-codes.json` uses. */
 const CLIENT_CLASSES = {
   AuthenticationError,
   ContractError,
@@ -430,7 +385,6 @@ const CLIENT_CLASSES = {
   NetworkError,
   NotFoundError,
   ServerError,
-  VersionNotPinnedError,
   VersionUnavailableError,
 } satisfies Record<ClientClassName, ErrorClass>;
 
@@ -439,9 +393,8 @@ type ClientClass<C extends RaisedClientCode> = (typeof CLIENT_CLASSES)[Exclude<
   "by_status"
 >];
 
-/** The options an error with a client code takes: its class's options without the code and
- *  the retryable flag, which the code's row gives, and a status for a code whose class and flag
- *  the status picks. Such a code takes a retryable flag the response states over its status's. */
+/** The code's row gives the class and the retryable flag. A code whose class and flag depend on
+ *  the status takes a `status`, and a `retryable` the response states wins over the status's. */
 export type ClientErrorOptions<C extends RaisedClientCode> =
   (typeof CLIENT_CODE_CLASSES)[C] extends "by_status"
     ? Omit<DfoErrorOptions, "code" | "status" | "retryable"> & {
@@ -450,13 +403,9 @@ export type ClientErrorOptions<C extends RaisedClientCode> =
       }
     : Omit<ConstructorParameters<ClientClass<C>>[0], "code" | "retryable">;
 
-/** The error a client code raises. */
 export type ClientError<C extends RaisedClientCode> =
   (typeof CLIENT_CODE_CLASSES)[C] extends "by_status" ? DfoError : InstanceType<ClientClass<C>>;
 
-/** Builds an error the client raises itself, of the class and retryable flag
- *  `contract/client-codes.json` assigns to its code, or for `refusal_without_code` the class
- *  its status maps to, and the flag the body states or else its status maps to. */
 export function clientError<C extends RaisedClientCode>(
   code: C,
   options: ClientErrorOptions<C>,
@@ -470,8 +419,6 @@ export function clientError<C extends RaisedClientCode>(
   return new ErrorClass({ ...built, retryable }) as ClientError<C>;
 }
 
-/** A copy of `error`, of its own class, whose detail and message end with the sentence `hint`,
- *  with the fields `more` sets. */
 export function withHint(
   error: DfoError,
   hint: string,

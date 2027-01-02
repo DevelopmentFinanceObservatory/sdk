@@ -1,9 +1,8 @@
 """The codes the client raises errors and issues warnings with.
 
-Each constant pairs a row of `dfo._generated.error_map` with the class the row
-names. The class is written here so the type checker knows what `client_error`
-and `client_warning` return. The retryable flag comes from the row.
-`tests/core/test_errors.py` fails when a constant's class differs from its row's.
+Each constant names the class of its `dfo._generated.error_map` row, so the type checker
+knows what `client_error` and `client_warning` return. `tests/core/test_errors.py` fails
+when the two differ.
 """
 
 from typing import Final
@@ -22,13 +21,13 @@ from dfo._core.errors import (
     NetworkError,
     NotFoundError,
     ServerError,
+    VersionUnavailableError,
     WarningCode,
 )
 from dfo._generated.error_map import CLIENT_CODES, ClientCodeName, WarningCodeName
 
 
 def _client[E: DfoError](code: ClientCodeName, error_class: type[E]) -> ClientCode[E]:
-    """The client code `code`, raised as `error_class` with its row's flag."""
     _, retryable = CLIENT_CODES[code]
     return ClientCode(code, error_class, retryable)
 
@@ -36,7 +35,6 @@ def _client[E: DfoError](code: ClientCodeName, error_class: type[E]) -> ClientCo
 def _warning[W: DfoWarning](
     code: WarningCodeName, warning_class: type[W]
 ) -> WarningCode[W]:
-    """The warning code `code`, issued as `warning_class`."""
     return WarningCode(code, warning_class)
 
 
@@ -69,6 +67,7 @@ REF_UNAVAILABLE: Final = _client("ref_unavailable", InvalidRequestError)
 RESPONSE_TOO_LARGE: Final = _client("response_too_large", ServerError)
 SHARE_NOT_REPLACEABLE: Final = _client("share_not_replaceable", InvalidRequestError)
 UNEXPECTED_RESPONSE: Final = _client("unexpected_response", ContractError)
+VERSION_UNAVAILABLE: Final = _client("version_unavailable", VersionUnavailableError)
 KEY_CHECKSUM_MISMATCH: Final = _warning("key_checksum_mismatch", DfoWarning)
 KEY_NOT_BASE62: Final = _warning("key_not_base62", DfoWarning)
 KEY_UNKNOWN_PREFIX: Final = _warning("key_unknown_prefix", DfoWarning)

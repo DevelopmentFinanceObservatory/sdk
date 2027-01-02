@@ -27,8 +27,6 @@ import {
   withKeys,
 } from "./datasets.ts";
 
-/** A file `toBytes()` wrote, read as it stands: its columns and rows in file order, and the
- *  member row counts its `dfo.dataset` records, which Python's `dfo.load` splits it by. */
 function readSaved(bytes: Uint8Array): {
   rows: () => Promise<Row[]>;
   stored: () => Promise<StoredColumn[]>;
@@ -67,9 +65,9 @@ test("a version's Parquet file reads to rows and to Arrow alike", async () => {
 });
 
 describe("Parquet types", () => {
-  // Written by pyarrow 26: year int64, big int64 holding 2**60, small uint8, share float64,
-  // flag bool, label string, stamp timestamp[us, UTC], day date32, amount decimal128(10, 2),
-  // blob binary, nothing null; three rows with a null in the second, which sorts last by year.
+  // Written by pyarrow: year int64, big int64 with 2**60, small uint8, share float64, flag bool,
+  // label string, stamp timestamp[us, UTC], day date32, amount decimal128(10, 2), blob binary,
+  // nothing null; three rows with a null in the second, which sorts last by year.
   const types = async () =>
     await Dataset.create([
       member(new Uint8Array(await readFile(new URL("data/types.parquet", import.meta.url)))),
@@ -117,7 +115,6 @@ describe("Parquet types", () => {
       }),
     );
     const dataset = await Dataset.create([member(data)]);
-    // The reading-order rule puts the reading column `value` first.
     assert.deepEqual(dataset.columns, ["value", name]);
     const rows = await dataset.toRows();
     assert.deepEqual(
@@ -162,12 +159,11 @@ describe("Parquet types", () => {
 });
 
 describe("DECIMAL values", async () => {
-  // Written by pyarrow 26 with store_decimal_as_integer: wide decimal128(22, 4) as a
-  // FIXED_LEN_BYTE_ARRAY holding 12345678901234567.8912, -0.0001 and null; mid
-  // decimal128(18, 3) as INT64 holding 123456789012345.678, -1.000 and null; narrow
-  // decimal128(9, 2) as INT32 holding 1234567.89, null and -0.01.
+  // Written by pyarrow with store_decimal_as_integer: wide decimal128(22, 4) as a
+  // FIXED_LEN_BYTE_ARRAY with 12345678901234567.8912, -0.0001 and null; mid decimal128(18, 3) as
+  // INT64 with 123456789012345.678, -1.000 and null; narrow decimal128(9, 2) as INT32 with
+  // 1234567.89, null and -0.01.
   const data = new Uint8Array(await readFile(new URL("data/decimals.parquet", import.meta.url)));
-  // In reading order, the rows sorted by `wide`: the file's second row, then its first.
   const unscaled = {
     wide: [-1n, 123456789012345678912n, null],
     mid: [-1000n, 123456789012345678n, null],
@@ -187,7 +183,6 @@ describe("DECIMAL values", async () => {
   });
 
   test("toRows() and toArrow() give each decimal the nearest float", async () => {
-    // Number() parses decimal text to the nearest float.
     const nearest = { wide: Number("12345678901234567.8912"), mid: Number("123456789012345.678") };
     const dataset = await Dataset.create([member(data)]);
     const rows = await dataset.toRows();
@@ -272,9 +267,7 @@ describe("a dataset of several members", async () => {
     assert.equal(rows.length, dataset.rowCount);
     assert.equal(dataset.columns[0], "part");
     assert.equal(rows[0]!["part"], "health ODA; education ODA");
-    // A member that answers no part is labelled with its sentence.
     assert.equal(rows.at(-1)!["part"], "GDP.");
-    // A column only the second member has is null in the first member's rows.
     assert.equal(rows[0]!["observationAbout"], null);
     assert.notEqual(rows.at(-1)!["observationAbout"], null);
 
@@ -294,7 +287,6 @@ describe("a dataset of several members", async () => {
 
   test("toBytes() writes one Parquet file of the stacked table, with the provenance", async () => {
     const stacked = await dataset.toBytes();
-    // The file holds the table's columns in reading order, `part` first, and reads back so.
     assert.deepEqual(
       parquetMetadata(stacked.slice().buffer)
         .schema.slice(1)
@@ -311,7 +303,6 @@ describe("a dataset of several members", async () => {
         value,
       ]),
     );
-    // A dataset fetched outside an answer saves no `dfo.question`.
     assert.deepEqual(Object.keys(metadata).toSorted(), [
       "dfo.citation",
       "dfo.dataset",
@@ -360,15 +351,15 @@ test("a stacked file keeps every column type the members store", async () => {
   const written = await readSaved(stacked).stored();
   assert.deepEqual(written, original);
   assert.equal(written.find((column) => column.name === "big")?.values[2], 2n ** 60n);
-  // hyparquet-writer writes the INTEGER logical type in a form pyarrow cannot read, so
-  // integers carry the legacy converted type alone.
+  // hyparquet-writer writes the INTEGER logical type in a form pyarrow cannot read, so integers
+  // carry the legacy converted type alone.
   const schema = parquetMetadata(stacked.slice().buffer).schema;
   assert.ok(schema.every((element) => element.logical_type?.type !== "INTEGER"));
   assert.equal(schema.find((element) => element.name === "small")?.converted_type, "UINT_8");
 });
 
 describe("an empty member beside a member with rows", async () => {
-  // The file dev builds for a window before the data starts, every column typed as a string.
+  // The file DFO builds for a window before the data starts, every column typed as a string.
   const empty = new Uint8Array(
     await readFile(new URL("data/empty-build.parquet", import.meta.url)),
   );
@@ -540,8 +531,8 @@ describe("retention", () => {
     );
   });
 
-  // The forms of `held_until` both clients read alike, and values both read as unknown; Python's
-  // test_held_until_reads_the_date_the_text_writes holds the same rows.
+  // Both clients read these forms of `held_until` alike. Python's
+  // test_held_until_reads_the_date_the_text_writes has the same rows.
   for (const [heldUntil, expected] of [
     ["2026-11-18", "2026-11-18"],
     ["2026-11-18T10:00:00Z", "2026-11-18"],
@@ -605,6 +596,7 @@ describe("String(dataset)", () => {
     assert.deepEqual(lines, [
       "<Dataset A sentence.",
       "  Source: World Development Indicators",
+      "  Cite: WDI.",
       `  Version: cv_${"0".repeat(32)} (exact), held until 11 November 2026, not pinned`,
       '  Rows: 3, time_period as text, such as "2022" or "2021/2022"',
       "  Keep: JSON.stringify(data.ref) · newest later: client.fetch(data.ref, { latest: true })>",
@@ -687,7 +679,7 @@ describe("a frame DFO computed, from an old file", () => {
         "1 on financingRecipient (destination) · data.partyTotalsLeftOut",
       "  Version: ocv_422e3d46d9e05f9ea8027c97c0c2f58b (exact), held until 27 November 2026, " +
         "not pinned",
-      // A frame holds time_period as text, which a filter on 2022 would miss.
+      // A frame has time_period as text, which a filter on 2022 would miss.
       '  Rows: 1, time_period as text, such as "2022" or "2021/2022"',
       "  Keep: await data.toBytes()>",
     ]);
@@ -814,7 +806,6 @@ describe("party totals a saved file names as left out", async () => {
     ],
     ["rows without provenance", { provenance: null }, null, false, []],
     ["every provenance", {}, null, true, []],
-    // Units order by their JCS text, and periods by code point.
     [
       "the series that kept them",
       { provenance: "provenance/OECDCRS", kept_in: keptIn },
@@ -1145,8 +1136,8 @@ describe("members whose column types differ", () => {
         { name: "a", repetition_type: "OPTIONAL", type: "INT32" },
       ],
     ],
-    // Parquet's backward-compatibility rules make each repeated group below the element, a
-    // struct, where hyparquet assembles its one field's values.
+    // Parquet's backward-compatibility rules make each repeated group below the element, a struct,
+    // where hyparquet assembles its one field's values.
     ...(["array", "x_tuple"] as const).map(
       (repeated) =>
         [
@@ -1182,7 +1173,6 @@ describe("members whose column types differ", () => {
         Dataset.create([member(year), member(own, { spec: { spec_id: "s2", definition: {} } })]),
       { name: "ContractError", code: "contract_violation" },
     );
-    // One member is not stacked, so its own part column is its data, ordered as any column.
     assert.deepEqual((await Dataset.create([member(own)])).columns, ["part"]);
     const labelled = file({
       year: { type: "INT32", data: [2022, 2020, 2021] },
@@ -1269,7 +1259,7 @@ describe("widen", () => {
     unit,
     utc,
   });
-  // Each row is what pyarrow 26's concat_tables(promote_options="permissive") gives the pair.
+  // Each row is what pyarrow's concat_tables(promote_options="permissive") gives the pair.
   const rows: [ColumnType, ColumnType, ColumnType | undefined][] = [
     [{ kind: "null" }, { kind: "bool" }, { kind: "bool" }],
     [int(32), int(64), int(64)],

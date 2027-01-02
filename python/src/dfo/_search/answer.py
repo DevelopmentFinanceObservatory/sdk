@@ -1,10 +1,5 @@
 """Answers: what Search understood a question to ask, part by part.
 
-An answer holds readings. `fetch` builds the dataset when the answer is
-complete, and raises `IncompleteAnswerError` before any build when it has a gap.
-`choose` settles a part that awaits a choice and returns a new answer, and
-`follow` reads a part from another of the sources or alternatives it lists.
-
 `dfo._search.answer_v2` reads an answer and posts what `choose` and `follow` ask.
 """
 
@@ -53,8 +48,9 @@ from dfo._datasets.build import (
     check_strict,
     unit_request,
 )
-from dfo._datasets.dataset import Dataset
+from dfo._datasets.dataset import DATA_METHODS, Dataset
 from dfo._datasets.edits import change_of, edited_datasets
+from dfo._datasets.progress import ProgressHandler
 from dfo._datasets.v2 import fetch_versions
 from dfo._generated.error_map import GAP_KINDS
 from dfo._http.transport import SessionSource
@@ -64,10 +60,6 @@ from dfo._search.answer_json import read_answer_json
 if TYPE_CHECKING:
     # The client module reads answers, so the import is for types only.
     from dfo._client.client import AsyncClient
-
-_DATA_METHODS = frozenset(
-    {"to_pandas", "to_polars", "to_arrow", "to_rows", "save", "__arrow_c_stream__"}
-)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True, repr=False)
@@ -116,19 +108,14 @@ class AsyncAnswer:
     trace_id: str | None = field(default=None, compare=False)
     raw: Mapping[str, Any] = field(default_factory=dict, compare=False)
     _source: SessionSource = field(compare=False)
-    # The series code each part's reading is checked against, in part order,
-    # None for a part checked against none; for an answer to a search by codes,
-    # or one a choice or follow carried codes into. None for a question in
-    # words, whose parts are checked against none.
-    # The gaps check each reading against these, and `to_json`, `choose` and
-    # `follow` carry them on.
+    # The series code each part's reading is checked against, in part order, None for a
+    # part checked against none. None as a whole for a question in words.
     _codes: tuple[str | None, ...] | None = field(default=None, compare=False)
-    # The answer as `to_json` writes it, written when the answer is built, so
-    # an edit to `raw` changes none of it.
+    # The answer as `to_json` writes it, written when the answer is built, so an edit to
+    # `raw` changes none of it.
     _json: str = field(compare=False)
-    # The session `from_json` reads through when it names no client. It is the
-    # default client's, which `dfo._client.default` sets, since this layer
-    # cannot import the client layer.
+    # The session `from_json` reads through when it names no client.
+    # `dfo._client.default` sets it, since this layer cannot import the client layer.
     _default_source: ClassVar[SessionSource | None] = None
 
     @override
@@ -139,7 +126,7 @@ class AsyncAnswer:
         return _display.answer_html(self, codes=self._codes)
 
     def __getattr__(self, name: str) -> NoReturn:
-        if name in _DATA_METHODS:
+        if name in DATA_METHODS:
             raise AttributeError(
                 "an Answer holds readings, not data; call answer.fetch()", name=name
             )
@@ -246,7 +233,6 @@ class AsyncAnswer:
     def _chosen(
         self, option: int | str, part: int | str | None
     ) -> tuple[Gap, Candidate | Option]:
-        """The gap `choose` settles and the candidate or option it picks."""
         for key in (option,) if part is None else (option, part):
             # A bool is an int, and a caller without a type checker can pass anything.
             if isinstance(key, bool) or not isinstance(key, int | str):
@@ -303,9 +289,6 @@ class AsyncAnswer:
         return await follow_v2(self, source, part)
 
     def _part_named(self, key: int | str) -> int:
-        """The index of the part `key` names: its index, or its variable text. A
-        text that names no part is refused with the nearest name and the parts
-        that list sources."""
         if isinstance(key, int):
             return _part_index(self.parts, (), key)
         named = [i for i, part in enumerate(self.parts) if part.variable_text == key]
@@ -340,6 +323,7 @@ class AsyncAnswer:
         strict: bool = False,
         layout: Literal["frame"] | None = None,
         party_totals: bool | None = None,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset:
         """Fetch the latest version of each of the answer's datasets.
@@ -386,6 +370,8 @@ class AsyncAnswer:
                 choice: one that names a recipient and says nothing of the
                 provider, or the reverse, can hold the totals, and False then
                 gives a row for each party it said nothing of.
+            on_progress: Called with a `BuildProgress` every few seconds while DFO
+                builds a dataset.
             timeout: The longest the whole build waits, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,
@@ -409,8 +395,8 @@ class AsyncAnswer:
                 keeps running on the server, and the same fetch joins it.
             DfoError: The server refused a request.
         """
-        # The conversion's arguments are the caller's to fix, so they are
-        # checked before what the answer itself lacks.
+        # The conversion's arguments are the caller's to fix, so they are checked before
+        # what the answer itself lacks.
         unit_request(
             currency=currency,
             price_basis=price_basis,
@@ -424,8 +410,8 @@ class AsyncAnswer:
                 detail=self.reason or self.kind,
                 trace_id=self.trace_id,
             )
-        # `fetch_versions` checks `strict` too. This check runs first so a bad
-        # value raises before the incomplete-answer error or the warning.
+        # `fetch_versions` checks `strict` too. This check runs first so a bad value
+        # raises before the incomplete-answer error or the warning.
         check_strict(strict)
         if self.gaps and (not partial or not self.datasets):
             raise self._incomplete_error()
@@ -451,7 +437,6 @@ class AsyncAnswer:
             warn(hint)
         from dfo._search.answer_v2 import saved_gaps  # noqa: PLC0415 - answer_v2 imports this module
 
-        # The session holds its client open until the fetch returns.
         session = self._source()
         transport = session.transport
         deadline = transport.deadline(transport.call_timeout(timeout))
@@ -478,6 +463,7 @@ class AsyncAnswer:
             [(dataset_id, None) for dataset_id in answered],
             parts=[tuple(words) for words in answered.values()],
             strict=strict,
+            on_progress=on_progress,
             deadline=deadline,
         )
         return replace(
@@ -523,12 +509,10 @@ class AsyncAnswer:
 
 
 def _joined[T](stated: Iterable[Sequence[T]]) -> tuple[T, ...]:
-    """What several parts state, in their order, equal items once."""
     return tuple(dict.fromkeys(item for items in stated for item in items))
 
 
 def _gap(index: int, part: Part) -> Gap | None:
-    """The gap a part leaves, or None when it has a reading."""
     match part:
         case DefinitePart():
             return None
@@ -587,7 +571,6 @@ def _part_index(
 
 
 def _pick(gap: Gap, key: int | str) -> Candidate | Option:
-    """The candidate or option `key` names in a gap."""
     choices = gap.options
     if not choices:
         raise client_error(
@@ -631,8 +614,8 @@ def _pick(gap: Gap, key: int | str) -> Candidate | Option:
 def _unmatched(
     lead: str, near: str | None, how: str, choices: str
 ) -> InvalidRequestError:
-    """The refusal of a key that names nothing: `lead`, then the nearest match, or
-    else `how` to name one, and the valid choices on a line of their own."""
+    """The refusal of a key that names nothing: `lead`, then the nearest match, or else
+    `how` to name one, and the valid choices on a separate line."""
     if not choices:
         return client_error(CHOICE_INVALID, f"{lead}; {how}.")
     advice = f"{how}:" if near is None else f"did you mean {cited(near)}?"
@@ -640,14 +623,12 @@ def _unmatched(
 
 
 def _label_fold(label: str) -> str:
-    """A label as it compares with a caller's: trimmed and in lower case."""
     return label.strip().lower()
 
 
 def _option_list(gap: Gap) -> str:
     """A gap's options as a refusal lists them, as `0 = Congo [DRC], 1 = Congo
-    [Republic]`, each as the answer prints it. A candidate the answer prints as
-    nothing shows its spec id."""
+    [Republic]`. A candidate the answer prints as nothing shows its spec id."""
     return ", ".join(
         f"{index} = {_listed(option)}" for index, option in enumerate(gap.options)
     )
@@ -660,7 +641,6 @@ def _listed(option: Candidate | Option) -> str:
 
 
 def _search_warning(answer: AsyncAnswer) -> SearchWarning | None:
-    """One warning for how the readings to build differ from the question."""
     hints = _display.hints(answer, departures=True)
     if not hints:
         return None

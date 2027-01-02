@@ -1,8 +1,5 @@
-/**
- * A search by publisher series codes: the parts it asks for and the checks on Search's answer.
- * `codeParts` builds one part per code, so each code answers on its own, and `codeGap`
- * tells whether a definite part read from a code is that code's series alone.
- */
+/** A search by publisher series codes: the parts it asks for, one per code so that each code
+ *  answers alone, and the checks on Search's answer. */
 import type { Gap, SearchOptions } from "./answer.ts";
 import { clientError } from "../core/errors.ts";
 import { isRecord, objects, present, text } from "../core/json.ts";
@@ -36,7 +33,6 @@ export type CodeSearchOptions = SearchOptions & {
   readonly source?: string | undefined;
 };
 
-/** The keys of a search by codes, which a question in words does not take. */
 export const CODE_SEARCH_KEYS = [
   "codes",
   "variable",
@@ -49,25 +45,17 @@ export const CODE_SEARCH_KEYS = [
 /** The warning Search gives a `time_text` it cannot read, which then reads every year. */
 const TIME_TEXT_NOT_PARSED = "time_text_not_parsed";
 
-/** One part of a search by codes, in the caller's words and role keys. */
 export type CodePart = {
   readonly text: string;
   readonly code: string;
-  /** Each place the part binds, by its caller role key and dcid. */
   readonly entities?: readonly { readonly role: string; readonly dcid: string }[];
   readonly time?: string;
   readonly openRoles?: readonly string[];
   readonly source?: string;
 };
 
-/**
- * The parts of a search by codes: one per code, each with the same variable words, entities, years
- * and source.
- *
- * @throws {InvalidRequestError} A key breaks its rule (`invalid_argument`).
- */
 export function codeParts(search: CodeSearchOptions): CodePart[] {
-  // Read as unknown: a JavaScript caller's arguments need not hold the declared types.
+  // Read as unknown: a JavaScript caller's arguments need not have the declared types.
   const given: { readonly [K in keyof CodeSearchOptions]?: unknown } = search;
   const codes = checkedCodes(given.codes);
   const words = textOf("variable", given.variable);
@@ -82,13 +70,8 @@ export function codeParts(search: CodeSearchOptions): CodePart[] {
   }));
 }
 
-/**
- * The codes a search asks for, each without the surrounding white space `WHITESPACE` lists,
- * which `String.prototype.trim` removes, as both clients trim it.
- *
- * @throws {InvalidRequestError} They are a string, not a non-empty array of non-empty strings,
- *   or name one code twice, compared upper-cased as Search compares them (`invalid_argument`).
- */
+/** The codes a search asks for, trimmed. Codes are compared upper-cased, as Search compares
+ *  them, and naming one twice is refused. */
 export function checkedCodes(codes: unknown): string[] {
   if (typeof codes === "string") {
     throw invalid(
@@ -117,14 +100,6 @@ export function checkedCodes(codes: unknown): string[] {
   });
 }
 
-/**
- * Refuses an answer checked against codes that the client cannot read part by part: one whose
- * parts do not match the codes one to one, or, when `years` says the client sent years as text,
- * that could not read them.
- *
- * @throws {ContractError} Search answered with another number of parts than codes, or warned
- *   `time_text_not_parsed` with `years` true (`contract_violation`).
- */
 export function checkReply(
   parts: readonly Part[],
   warnings: readonly Notice[],
@@ -149,13 +124,10 @@ export function checkReply(
   }
 }
 
-/**
- * The gap a definite part asked by `code` leaves when its reading is not that code's series
- * alone; null when it is, or when no code was asked. Every entry of the spec's
- * `resolved.stat_vars.source_codes` must name `code`, compared upper-cased as Search compares
- * codes, with `exact` true. A spec that lists no code is not known to be the code's series, so it
- * leaves a gap, in a live reply and in an answer read back from JSON alike.
- */
+/** The gap a definite part asked by `code` leaves when its reading is not that code's series
+ *  alone; null when it is, or when no code was asked. Every entry of the spec's
+ *  `resolved.stat_vars.source_codes` must name `code`, compared upper-cased, with `exact` true.
+ *  A spec that lists no code is not known to be the code's series, so it leaves a gap. */
 export function codeGap(partIndex: number, part: Part, code: string | null): Gap | null {
   if (code === null || !isKnownPart(part) || part.status !== "definite") return null;
   const statVars = part.spec.resolved["stat_vars"];
@@ -179,7 +151,6 @@ export function codeGap(partIndex: number, part: Part, code: string | null): Gap
   return { partIndex, part, kind: "no_data", message: `${fact}. ${exits}`, options: [] };
 }
 
-/** One held entry as a gap names it: its code, marked when it is not exact. */
 function heldLine(entry: Readonly<Record<string, unknown>>): string {
   const shown = JSON.stringify(entry["code"] ?? null);
   return entry["exact"] === true ? shown : `${shown} (not exact)`;
@@ -196,12 +167,6 @@ function roleKey(argument: string, key: unknown, keys: readonly string[]): strin
   throw invalid(`${argument} names ${shown(key)}; its role keys are ${keys.join(", ")}.`);
 }
 
-/**
- * The places `entities` names, each by its role and dcid.
- *
- * @throws {InvalidRequestError} `entities` is not an object of role keys to non-empty arrays of
- *   dcids, as `client.fetch` reads it (`invalid_argument`).
- */
 function entitiesOf(entities: unknown): { role: string; dcid: string }[] {
   if (!isRecord(entities)) {
     throw invalid(
@@ -229,8 +194,6 @@ function entitiesOf(entities: unknown): { role: string; dcid: string }[] {
   });
 }
 
-/** The `time` a window posts, read by `client.fetch`'s window rule; null for `"all"`,
- *  which posts none. */
 function timeTextOf(window: unknown): string | null {
   const scope = windowScope(window);
   if (scope["kind"] === "range")
@@ -247,7 +210,6 @@ function openRolesOf(openRoles: unknown): string[] {
   return openRoles.map((key: unknown) => roleKey("openRoles", key, FLOW_KEYS));
 }
 
-/** A value as a refusal names it: a string quoted, an array or object by its kind. */
 export function shown(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value);
   if (Array.isArray(value)) return "an array";

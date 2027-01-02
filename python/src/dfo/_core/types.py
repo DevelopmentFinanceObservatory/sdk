@@ -1,9 +1,8 @@
 """The public data classes: specs, answer parts, candidates, gaps and graph nodes.
 
-Every class is a frozen, slotted dataclass. A member holding the server's JSON
-(`Spec.definition`, each `raw`) keeps the decoded value untouched and stays out of
-equality and hashing. Each class prints one line that names what it is and summarises
-its children, cutting long text with "…" at `REPR_TEXT_MAX` characters.
+A member with the server's JSON (`Spec.definition`, each `raw`) keeps the decoded value
+untouched and stays out of equality and hashing. Each class prints one line, cutting
+long text at `REPR_TEXT_MAX` characters.
 """
 
 import re
@@ -28,29 +27,21 @@ SPEC_ID = re.compile(r"spec_[0-9a-f]{32}")
 CONTENT_VERSION = re.compile(r"cv_[0-9a-f]{32}")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
-# A decoded JSON object as the server sent it.
 type Wire = Mapping[str, Any]
 
 # The periods a fetch asks for: every period, the latest, or (start_year, end_year).
 type Window = Literal["all", "latest"] | tuple[int, int]
 
-# The prices converted amounts hold: each year's own (`current`) or one base
-# year's (`constant`).
 type PriceBasis = Literal["current", "constant"]
 
-# What a source row stands for: the row back to the part's first answer
-# (`default`), a dataset that publishes the same quantity (`equivalent`), or
-# another publisher of the answer's own series (`same_series`).
-type SourceKind = Literal["default", "equivalent", "same_series"]
+type SourceKind = Literal["equivalent"]
 
-# Whether a source row can answer the question: `offered` or `greyed`.
 type SourceStatus = Literal["offered", "greyed"]
 
 # Who fixed the value an alternative offers: the question (`asked`), dfo-apis
 # (`assumed`) or a described dataset (`held`).
 type SettledBy = Literal["asked", "assumed", "held"]
 
-# Why a greyed source row cannot answer the question.
 type SourceReason = Literal[
     "source_excluded",
     "role_not_published",
@@ -65,7 +56,6 @@ type SourceReason = Literal[
 # The gap kind the client adds to Search's: a status this client does not know.
 type _ClientGapKind = Literal["unknown"]
 
-# Why a part leaves a gap in an answer.
 type GapKind = SearchGapKind | _ClientGapKind
 
 _GAP_KINDS: frozenset[str] = frozenset(
@@ -75,25 +65,20 @@ _GAP_KINDS: frozenset[str] = frozenset(
 # Each wire role with the caller key `entities=` takes for it.
 _CALLER_KEYS: dict[str, str] = {wire: key for key, wire in ROLE_KEYS.items()}
 
-# The most characters of one text, such as a label or a message, a repr quotes.
 REPR_TEXT_MAX = 60
 
-# The most options a gap's repr names before it counts the rest, and the widths
-# of a gap's part label and of each option label, which keep its line within 200
-# characters.
+# The most options a gap's repr names before it counts the rest, and the widths of a
+# gap's part label and of each option label, which keep its line within 200 characters.
 REPR_OPTIONS_MAX = 3
 REPR_GAP_LABEL_MAX = 40
 REPR_OPTION_LABEL_MAX = 30
 
 
 def clipped(text: str, width: int = REPR_TEXT_MAX) -> str:
-    """`text` cut to `width` characters, the last one "…", when it is longer."""
     return text if len(text) <= width else text[: width - 1].rstrip() + "…"
 
 
 def counted(count: int, noun: str, plural: str | None = None) -> str:
-    """`1 warning`, `2 warnings`: the count with the noun in its number. `plural`
-    spells a plural that is not the noun and `s`, such as `near matches`."""
     return f"{count} {noun}" if count == 1 else f"{count} {plural or noun + 's'}"
 
 
@@ -102,8 +87,6 @@ def _quoted(text: str | None) -> str | None:
 
 
 def _joined(name: str, *items: str | None) -> str:
-    """`Name(a, b)` from the items that are not None, on one line without
-    control characters."""
     return single_line(
         f"{name}({', '.join(item for item in items if item is not None)})"
     )
@@ -370,18 +353,17 @@ class PartSource:
         key: The source's graph node, such as "provenance/OECDDAC2A", or its label
             when the server names no node.
         label: The source's name, such as "OECD DAC2a".
-        kind: `equivalent`, a source that publishes the same quantity. A gap a file
-            saved from `/api/v1` holds can also have `default`, the part's first
-            answer, or `same_series`, another publisher of the answer's own series.
+        kind: `equivalent`, a source that publishes the same quantity. A file saved
+            from `/api/v1` can hold another value.
         status: `offered` when the row is current or can be followed, or
             `greyed` when the source cannot answer the question.
         current: Whether the part's answer reads from this source.
         reason: Why a greyed row cannot answer, such as `role_not_published`;
             None on an offered row.
-        measure_label: The measure an answer from this source shows, in a gap a
-            file saved from `/api/v1` holds; None otherwise.
-        measure_differs: Whether that measure differs from the part's first
-            answer's.
+        measure_label: The measure an answer from this source shows, when it
+            differs from the part's; None otherwise.
+        measure_differs: Whether an answer from this source shows another measure
+            than the part's.
         caveats: Codes for how the source's figures differ, such as
             `concept_narrower`.
         request: The Search input that read the source, in a gap a file saved from
@@ -487,8 +469,6 @@ class Alternative:
 
 
 def _compared(alternative: Alternative) -> tuple[object, ...]:
-    """What `Alternative` equality compares: each attribute, and `raw` as
-    canonical JSON, or as it is when JSON has no form for it."""
     try:
         raw: object = jcs_text(alternative.raw)
     except (TypeError, ValueError):
@@ -597,7 +577,6 @@ class Part:
         )
 
     def _shown(self) -> tuple[str | None, ...]:
-        """What the repr shows between the variable's words and the warnings."""
         return (self.status,)
 
 
@@ -736,6 +715,9 @@ class CitationSource:
         licence: The licence's name, when the source declares one.
         licence_url: Where the licence is published.
         url: Where the source publishes the data.
+        publisher: Who publishes the source, when the version states it.
+        attribution: The text the publisher asks to be cited by, when the
+            version states one.
     """
 
     ref: str
@@ -743,6 +725,8 @@ class CitationSource:
     licence: str | None = None
     licence_url: str | None = None
     url: str | None = None
+    publisher: str | None = None
+    attribution: str | None = None
 
     @override
     def __repr__(self) -> str:
@@ -762,9 +746,9 @@ class Citation:
         return single_line(f"Citation({_quoted(self.text)}, {sources})")
 
 
-# The two spellings of the party-totals cut in a rendering object, each with the
-# one value it takes there: `without_party_totals` is the spelling refs and
-# served renderings carry, `party_totals` the request spelling.
+# The two spellings of the party-totals cut in a rendering object, each with the one
+# value it takes there. Refs and served renderings use `without_party_totals`, and
+# requests `party_totals`.
 CUT_SPELLINGS: Mapping[str, bool] = {
     "without_party_totals": True,
     "party_totals": False,
@@ -774,11 +758,8 @@ CUT_SPELLINGS: Mapping[str, bool] = {
 def party_totals_cut(rendering: Mapping[str, Any], /) -> bool | None:
     """Whether a rendering object is the party-totals cut, in either spelling.
 
-    `without_party_totals: true` and `party_totals: false` each name the cut,
-    alone or together, and a rendering with neither keeps every total. A
-    spelling with its other value, such as `party_totals: true`, names no
-    rendering a server records, so the answer is None, and a pair that
-    disagrees always holds one of those.
+    A rendering with neither keeps every total. A spelling with its other value, such as
+    `party_totals: true`, names no rendering a server records, so the answer is None.
     """
     if any(
         key in rendering and rendering[key] is not cut
@@ -821,17 +802,16 @@ class Rendering:
 
 
 def shown_text(text: str, /) -> str:
-    """Text as an answer prints a choice: on one line, trimmed, without closing
-    full stops. `choose` reads a caller's key the same way, so a label or line
-    copied from either client's printout names its choice."""
+    """Text as an answer prints a choice: on one line, trimmed, without closing full
+    stops. `choose` reads a caller's key the same way, so a label or line copied from
+    either client's printout names its choice."""
     return single_line(text).strip().rstrip(".")
 
 
 def option_line(option: Candidate | Option, /) -> str:
-    """A choice as an answer prints it: a candidate's label, its sentence standing
-    in for a missing one, then the source and unit it has, joined by ` · `; or a
-    place or source option's label. Each piece is on one line, the label in
-    `shown_text`'s form."""
+    """A choice as an answer prints it: a candidate's label, or its sentence when it has
+    none, then its source and unit, joined by ` · `; or a place or source option's
+    label."""
     if isinstance(option, Option):
         return shown_text(option.label)
     label = shown_text(option.label or option.sentence or "")
@@ -841,15 +821,12 @@ def option_line(option: Candidate | Option, /) -> str:
 
 
 def option_label(option: Candidate | Option, /) -> str:
-    """How a repr names a choice: its label, else its sentence, each in
-    `shown_text`'s form, else its spec id."""
     if isinstance(option, Option):
         return shown_text(option.label)
     return shown_text(option.label or option.sentence or "") or option.spec.spec_id
 
 
 def spec_object(spec: Spec) -> dict[str, Any]:
-    """The spec as a ref member stores it, `{spec_id, definition}`."""
     return {"spec_id": spec.spec_id, "definition": spec.definition}
 
 
@@ -858,27 +835,10 @@ def is_gap_kind(value: object) -> TypeGuard[GapKind]:
 
 
 def decode(text: str | bytes, pointer: str = "") -> Mapping[str, Any]:
-    """A stored JSON object. `NaN` and `Infinity` are refused, as JSON has neither.
-
-    Args:
-        text: The stored JSON.
-        pointer: Where the JSON sits in a larger document, prefixed to the
-            pointer of an error.
-
-    Raises:
-        FormatError: The text is not JSON, nests deeper than `JSON_MAX_DEPTH`
-            levels, or is not an object.
-    """
     return object_at(decode_value(text, pointer), pointer)
 
 
 def decode_value(text: str | bytes, pointer: str = "") -> object:
-    """A stored JSON value of any kind, read as `decode` reads an object.
-
-    Raises:
-        FormatError: The text is not JSON, or nests deeper than `JSON_MAX_DEPTH`
-            levels.
-    """
     try:
         return loads(text)
     except ValueError as error:  # not JSON, nested too deeply, or not UTF-8
@@ -890,8 +850,6 @@ def is_text(value: object) -> bool:
 
 
 def is_integer(value: object) -> bool:
-    """Whether a decoded JSON value is an integer: a number with no fractional
-    part, `1.0` included, that is not a boolean."""
     if isinstance(value, float):
         return value.is_integer()
     return isinstance(value, int) and not isinstance(value, bool)
@@ -923,7 +881,6 @@ def check_keys(
 
 
 def load_spec(value: object, pointer: str) -> Spec:
-    """The spec a stored `{spec_id, definition}` object names."""
     obj = object_at(value, pointer)
     check_keys(obj, pointer, required=("spec_id", "definition"))
     spec_id = obj["spec_id"]
@@ -940,7 +897,6 @@ def load_spec(value: object, pointer: str) -> Spec:
 
 
 def load_definition(value: object, pointer: str) -> Spec:
-    """The spec a stored definition, `{schema_version, spec_id, identity}`, names."""
     definition = object_at(value, pointer)
     check_keys(definition, pointer, required=("schema_version", "spec_id", "identity"))
     if not is_integer(definition["schema_version"]):

@@ -1,6 +1,3 @@
-"""What a share leaves behind on a server that keeps its pages, answers a repeated
-`Idempotency-Key` with the component it made, and drops or refuses a request on cue."""
-
 import asyncio
 import dataclasses
 import json
@@ -73,27 +70,25 @@ FIXED = "DFO fixed the page"
 OWNERSHIP = "that takes the account's key. One made without either has no owner and cannot be withdrawn."
 
 
-# What the server keeps of a page and no read shows.
 _UNSHOWN = {"fixed"}
 
 
 class PageServer:
-    """The `/v2` component routes over components held in memory, and the facts of
-    the dataset versions in `versions`, by path, or the redirect or problem there.
+    """The `/v2` component routes over components held in memory, and the facts of the
+    dataset versions in `versions`, by path, or the redirect or problem there.
 
-    `faults` maps a request's `METHOD kind` (`POST page`, `POST card`,
-    `GET page`, `GET expand`, `GET card`, `PATCH page`, `FIX page`, `DELETE page`,
-    `DELETE card`) to what happens to the next ones: `lost` does the work and
-    drops the reply, `garbled` and `shapeless` do it and answer what the client
-    cannot read, a refusal in `STORED` does it and then refuses, one in `UNSENT`
-    finds no connection, and a refusal in `REFUSALS`, or a code in `NEVER_RETRIED`,
-    does no work. A page create that saves a card in `foreign`, another owner's, puts
-    a copy of it at `copy_revision` on the page, of `copy_dataset` when set, and the
-    same copy at every place with `one_copy`. A plain read of a
-    component in `undrawable` answers a problem whose `current` a withdrawal takes,
-    and an expanded page shows one in `oversized` as its id alone.
-    Each request takes `delay` seconds. With `coded`, each page states a `share_code`,
-    whose component route redirects to the page.
+    `faults` maps a request's `METHOD kind`, such as `POST page`, to what happens to the
+    next ones: `lost` does the work and drops the reply, `garbled` and `shapeless` do it
+    and answer what the client cannot read, a refusal in `STORED` does it and then
+    refuses, one in `UNSENT` finds no connection, and a refusal in `REFUSALS`, or a code
+    in `NEVER_RETRIED`, does no work.
+
+    A page create that saves a card in `foreign`, another owner's, puts a copy of it at
+    `copy_revision` on the page, of `copy_dataset` when set, and the same copy at every
+    place with `one_copy`. A plain read of a component in `undrawable` answers a problem
+    whose `current` a withdrawal takes, and an expanded page shows one in `oversized` as
+    its id alone. With `coded`, each page states a `share_code`, whose component route
+    redirects to the page.
     """
 
     def __init__(self) -> None:
@@ -142,7 +137,6 @@ class PageServer:
 
     @property
     def live_cards(self) -> list[str]:
-        """The published cards that follow new data."""
         return [
             key
             for key, body in self.bodies.items()
@@ -187,7 +181,7 @@ class PageServer:
         if fault == "lost":
             raise httpx2.ReadError("the connection closed", request=request)
         if fault in {"garbled", "shapeless"}:
-            # The write's own status, with a body the client cannot read.
+            # The write's status, with a body the client cannot read.
             text = "<p>" if fault == "garbled" else "{}"
             return httpx2.Response(answer.status_code, text=text)
         return answer
@@ -220,7 +214,6 @@ class PageServer:
         return component_reply(self._stored(name), 201)
 
     def _placed(self, item: str | dict[str, Any]) -> str:
-        """The id a new page holds for `item`."""
         if isinstance(item, str):
             return item
         card = item["from"]
@@ -273,7 +266,6 @@ class PageServer:
         return component_reply(self._stored(name))
 
     def _stored(self, name: str) -> dict[str, Any]:
-        """The component as a write answers it, without the members a read adds."""
         shown = self._plain(name)
         shown.pop("links", None)
         return shown
@@ -282,7 +274,6 @@ class PageServer:
         body = self.bodies[name]
         shown = {key: value for key, value in body.items() if key not in _UNSHOWN}
         if isinstance(source := shown.get("source"), dict):
-            # A response names the dataset as a reference, a request by its id.
             ref = {"id": source["dataset"], "href": f"/v2/datasets/{source['dataset']}"}
             shown["source"] = {**source, "dataset": ref}
         if body["kind"] == "page":
@@ -299,8 +290,9 @@ class PageServer:
         return shown
 
     def _drawn(self, name: str, *, fixed: bool) -> object:
-        """A card as an expanded page shows it: an unpublished one is its id alone."""
-        if self.bodies[name].get("published") is False or name in self.oversized:
+        if name in self.oversized | self.withdrawn:
+            return name
+        if self.bodies[name].get("published") is False:
             return name
         drawn = {"version": LATEST} if fixed else {"version": LATEST, "since": SINCE}
         return {**self._plain(name), "drawn_on": drawn}
@@ -902,7 +894,6 @@ async def test_a_share_that_fails_after_its_page_names_the_page() -> None:
 
 
 async def _theirs(server: PageServer, api: AsyncClient) -> Card:
-    """A card another owner holds, at its second revision."""
     card = await api.cards.line(dataset())
     server.foreign.add(card.id)
     server.bodies[card.id]["revision"] = 2
@@ -1060,6 +1051,29 @@ async def test_a_default_share_fetch_reads_the_exact_drawn_v2_version() -> None:
             await api.fetch(page)
         assert refused.value.code == "version_withdrawn"
         assert server.calls == ["GET expand", "GET version"]
+
+
+@pytest.mark.parametrize("latest", [False, True])
+async def test_a_fetch_of_a_page_whose_card_was_withdrawn_says_so(latest: bool) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        page = await api.share(await api.cards.line(dataset()), latest=latest)
+        server.withdrawn.update(server.bodies[page.id]["items"])
+        server.calls.clear()
+        with pytest.raises(NotFoundError) as refused:
+            await api.fetch(page)
+    assert refused.value.code == "component_withdrawn"
+    assert server.calls == ["GET expand", "GET card"]
+
+
+@pytest.mark.parametrize("latest", [False, True])
+async def test_a_card_too_large_for_its_page_is_read_by_itself(latest: bool) -> None:
+    server = PageServer()
+    async with server.client() as api:
+        page = await api.share(await api.cards.line(dataset()), latest=latest)
+        whole = await api.shown_frame(page)
+        server.oversized.update(server.bodies[page.id]["items"])
+        assert await api.shown_frame(page) == whole
 
 
 async def test_file_url_links_the_file_a_refs_member_names() -> None:

@@ -1,66 +1,28 @@
 /**
  * Search at `POST /v2/search/resolve`, as the Python client's `dfo._search.answer_v2` reads it.
  *
- * A question posts `{"question": ...}` and a search by series codes a `parts` body, one part per
- * code (`partsBody`), buffered. A problem maps as every `/v2` problem does (`v2Error`).
- *
- * `answerFromV2Body` reads the answer. `answer.parts`, `answer.facts`, the gaps and
- * `String(answer)` read each part in the form `core/parts.ts` types, which a saved file's gaps
- * hold too:
- *
- * - a definite part's `dataset` is its `spec`, which holds the dataset id as `spec_id`, an
- *   empty `identity`, and the part's sentence as `resolved.rendered_sentence`; `answer.datasets`
- *   lists the ids;
- * - a part's `tokens` are its sentence and are not read for references; its `names` of kind
- *   `code` are its spec's `resolved.stat_vars.source_codes`, each with its `exact` flag, so a part
- *   asked by a series code is a gap of kind `no_data` unless its code names name that code alone,
- *   each with `exact` true; a code name whose `exact` is false or missing leaves the gap, so
- *   `fetch` asks the reader to confirm the series;
- * - a candidate's `dataset` is its spec, its `sentence` the spec's sentence, and its `reason`
- *   the candidate's `reason`;
- * - a part's `question` is its `variable_text`, `sentence` its `rendered_sentence`, `steps` its
- *   `operations`, an assumption's `code` its `kind`, `about` its `binding_ref` and `detail`, or
- *   else a string `value`, its `text`; a departure's `about` is its `binding_ref`, `served` its
- *   `shown` and `detail` its `text`; a warning's `detail` is its `message`, the id of its
- *   `dataset` its `spec_id`, and its `params`
- *   are kept;
- * - a no-data or unsupported part's refusal code is its `reason` or `code`, its `detail` the
- *   message, and an `edit` alternative carrying an `ask` an `Option` whose `data_query` is
- *   that body;
- * - `scope` alternatives on axis `source` are the part's `sources`, none of which carries a
- *   request;
- * - every alternative is on `answer.facts[i].alternatives`, a part's refusal on
- *   `answer.facts[i].refusal`;
- * - a declined answer's refusal code is its `reason`, and its refusal, with the `next`
- *   requests, is `answer.refusal`.
+ * `answerFromV2Body` reads each part into the form `core/parts.ts` types, which a saved file's gaps
+ * use too. A part asked by a series code is a gap of kind `no_data` unless its names of kind `code`
+ * name that code alone, each with `exact` true. A code name whose `exact` is false or missing
+ * leaves the gap, so `fetch` asks the reader to confirm the series.
  *
  * The answer's actions:
  *
- * - a chosen candidate, or a followed alternative that names a dataset and carries no edit,
- *   posts `{"base": <dataset id>}` to `/v2/search/resolve`, which describes that dataset as a
- *   one-part answer with no model call; a base body carries nothing else;
- * - a followed alternative that carries an `edit` posts the edit to `POST /v2/datasets`, then
- *   the stored dataset's id as a `base`, as above;
+ * - a chosen candidate, or a followed alternative that names a dataset and carries no edit, posts
+ *   `{"base": <dataset id>}`, which describes that dataset as a one-part answer with no model call;
+ * - a followed alternative that carries an `edit` posts the edit to `POST /v2/datasets`, then the
+ *   stored dataset's id as a `base`;
  * - a chosen option, or a followed alternative that carries only an `ask`, posts the ask;
- * - each reply of one part replaces the chosen part alone (`replacePart`): the new answer keeps
- *   every other part as it was, its status the parts' shared status and its sentence the parts'
- *   sentences. An ask answered with another number of parts, or declined, and an alternative of
- *   a declined answer's refusal, are a new question, and the new answer is Search's answer to it
- *   whole. An ask with a coded part reads one part per part it asks, so a reply with another
- *   number of parts is a contract violation (`contract_violation`);
- * - each reply is checked against the series codes of the request posted (`requestCodes`): a
- *   part an ask asks by a code is a gap unless its code names name that code alone, each with
- *   `exact` true, whatever the answer it came from carried, and a described dataset's part is
- *   checked against none;
- * - an `Alternative` binds to its own place in the answer, and `follow` posts the server object
- *   the answer holds;
- * - `fetch` fetches the latest version of each of the answer's datasets, and first edits each
- *   when it narrows or converts;
- * - `toJSON` writes the answer whole.
+ * - each reply of one part replaces the chosen part alone (`replacePart`). An ask answered with
+ *   another number of parts, or declined, and an alternative of a declined answer's refusal, are a
+ *   new question, and the new answer is Search's answer to it whole. An ask with a coded part reads
+ *   one part per part it asks, so a reply with another number of parts is a `contract_violation`;
+ * - each reply is checked against the series codes of the request posted (`requestCodes`),
+ *   whatever the answer it came from carried, and a described dataset's part against none.
  */
 import { Answer } from "./answer.ts";
 import type { AnswerContext, Candidate, Gap, Option, SearchOptions } from "./answer.ts";
-import { partIndex } from "./choices.ts";
+import { followable, otherSources, partIndex, sourceRows } from "./choices.ts";
 import type { ChoiceKey, SourceKey } from "./choices.ts";
 import { checkReply } from "./structured.ts";
 import type { CodePart } from "./structured.ts";
@@ -76,9 +38,8 @@ import { objectOf, send, unexpected } from "../datasets/v2.ts";
 import { SEARCH_TIMEOUT_MS } from "../http/transport.ts";
 import type { Transport } from "../http/transport.ts";
 
-/** The path under the client's base URL a search posts to. */
 const RESOLVE_PATH = "/search/resolve";
-/** The statuses `Answer.status` takes in the `/v2` contract. Another string reads as `mixed`. */
+/** Another string reads as `mixed`. */
 const STATUSES: ReadonlySet<string> = new Set([
   "definite",
   "candidates",
@@ -87,11 +48,8 @@ const STATUSES: ReadonlySet<string> = new Set([
   "mixed",
   "declined",
 ]);
-/** The body `/v2/search/resolve` takes. */
 export type V2SearchBody = { readonly question: string } | { readonly parts: readonly object[] };
 
-/** The `/v2` parts body that asks a search by codes, each part `separate` and each role by its
- *  `/v2` name, a place under `place`. */
 export const partsBody = (parts: readonly CodePart[]): { parts: Record<string, unknown>[] } => ({
   parts: parts.map(({ text, code, entities = [], time, openRoles = [], source }) => ({
     text,
@@ -112,14 +70,6 @@ export const partsBody = (parts: readonly CodePart[]): { parts: Record<string, u
   })),
 });
 
-/**
- * Posts one body to `/v2/search/resolve` and reads the answer.
- *
- * @throws {DfoError} The server answered a problem, mapped by its `action`.
- * @throws {ContractError} The body is not a JSON object, the server answered a status the
- *   contract does not give (`unexpected_response`), or the answer is not one the client can
- *   read (`contract_violation`).
- */
 export async function resolveV2Answer(
   context: AnswerContext,
   body: V2SearchBody | Readonly<Record<string, unknown>>,
@@ -134,7 +84,6 @@ export async function resolveV2Answer(
   );
 }
 
-/** Posts one body to `/v2/search/resolve`: the decoded answer and its trace id. */
 async function postAnswer(
   transport: Transport,
   body: unknown,
@@ -155,12 +104,6 @@ async function postAnswer(
   return { answer, traceId: traceIdOf(sent.response.headers) ?? text(answer["trace_id"]) };
 }
 
-/**
- * The one-part answer `/v2/search/resolve` gives for `{"base": datasetId}`, and its trace id.
- *
- * @throws {ContractError} The answer does not hold one part that is an object
- *   (`contract_violation`).
- */
 async function described(
   transport: Transport,
   datasetId: string,
@@ -182,15 +125,11 @@ async function described(
   return { answer, part: parts[0], traceId };
 }
 
-/** What an answer's actions read beside the answer: the context its requests go through,
- *  and the codes it carries. */
 export type V2Carried = {
   readonly context: AnswerContext;
   readonly codes: readonly (string | null)[] | null;
 };
 
-/** The answer `answer.choose` returns for a `/v2` answer: a chosen candidate described in place
- *  of its part, or a chosen option's ask answered in place of it. */
 export async function chooseV2(
   answer: Answer,
   carried: V2Carried,
@@ -212,7 +151,6 @@ export async function chooseV2(
   return asked(answer, carried, gap.partIndex, query, options);
 }
 
-/** The answer `answer.follow` returns for a `/v2` answer. */
 export async function followV2(
   answer: Answer,
   carried: V2Carried,
@@ -244,8 +182,7 @@ export async function followV2(
   return inPlace(answer, carried, index, dataset, codes, options);
 }
 
-/** `codes` with part `index`'s code cleared: a described dataset's part is the reader's choice,
- *  checked against no code. */
+/** A described dataset's part is the reader's choice, checked against no code. */
 function cleared(
   codes: readonly (string | null)[] | null,
   index: number | null,
@@ -256,7 +193,6 @@ function cleared(
   return copy;
 }
 
-/** The objects of two lists, each once, in order. */
 function joined(first: unknown, second: unknown): Record<string, unknown>[] {
   const out: Record<string, unknown>[] = [];
   const seen = new Set<string>();
@@ -309,12 +245,9 @@ async function asked(
   );
 }
 
-/**
- * The series code each part of a submitted `/v2` request asks by, in part order, null for a
- * part that names none; null for a request with no part that names a code, such as a question
- * in words or a `base`. The answer to the request is checked against these codes whatever the
- * answer it came from carried.
- */
+/** The series code each part of a submitted `/v2` request asks by, in part order, null for a
+ *  part that names none; null for a request with no part that names a code, such as a question
+ *  in words or a `base`. */
 export function requestCodes(request: Readonly<Record<string, unknown>>): (string | null)[] | null {
   const codes = list(request["parts"]).map((part) => {
     const code = isRecord(part) ? text(part["code"]) : null;
@@ -323,8 +256,6 @@ export function requestCodes(request: Readonly<Record<string, unknown>>): (strin
   return codes.some((code) => code !== null) ? codes : null;
 }
 
-/** `answer` with part `index` replaced by Search's description of `dataset`, or that
- *  description whole when `index` is null. */
 async function inPlace(
   answer: Answer,
   carried: V2Carried,
@@ -352,8 +283,8 @@ async function inPlace(
   );
 }
 
-/** The description of a dataset with its part's `question` set to `words`, those the reader asked
- *  by, or left out for null. Search gives the dataset's id there. */
+/** The description of a dataset with its part's `question` set to `words`, those the reader
+ *  asked by, or left out for null. Search gives the dataset's id there. */
 function worded(
   { answer, part }: Pick<Awaited<ReturnType<typeof described>>, "answer" | "part">,
   words: string | null,
@@ -367,16 +298,14 @@ function worded(
  * The `/v2` answer body `answer` with part `index` replaced by the one part of `reply`, and every
  * other part kept as it is.
  *
- * The new body's status is the parts' shared status, else `mixed`, and it has no `sentence`, so
- * the reader joins the parts' sentences. Its warnings are `answer`'s with `reply`'s added, each
- * once, and its `next` requests `answer`'s and `reply`'s, less the derive request when no
- * part still has steps and a dataset, the condition under which Search adds it.
+ * The new body has no `sentence`, so the reader joins the parts' sentences. Its `next` loses the
+ * derive request when no part still has steps and a dataset, the condition under which Search adds
+ * it.
  *
- * `release` names the release every part was read against and is required. The new body takes
- * `reply`'s when the replaced part is the only one, and keeps the shared value when both answers
- * name the same. When the kept parts were read against another release, the body would belong to
- * none, so the call throws `choice_invalid` and the caller asks the question again. `as_of`
- * follows `release`, and is dropped when the days differ.
+ * `release` names the release every part was read against. When the kept parts were read against
+ * another release than the reply, the body would belong to none, so the call throws
+ * `choice_invalid` and the caller asks the question again. `as_of` follows `release`, and is
+ * dropped when the days differ.
  */
 export function replacePart(
   answer: Readonly<Record<string, unknown>>,
@@ -423,14 +352,11 @@ export function replacePart(
   return body;
 }
 
-/** Whether a `next` request of an answer is a derive, whose body the caller writes to the
- *  `DatasetCreateRequest` schema: a POST to the datasets route. */
 const derives = (request: Readonly<Record<string, unknown>>): boolean =>
   request["method"] === "POST" &&
   request["href"] === "/v2/datasets" &&
   request["body_schema"] === "DatasetCreateRequest";
 
-/** The top-level members of a `/v2` answer that name what all its parts were read against. */
 const READ_AGAINST: readonly string[] = ["release", "as_of"];
 
 const refuse = (detail: string): InvalidRequestError => clientError("choice_invalid", { detail });
@@ -438,8 +364,6 @@ const refuse = (detail: string): InvalidRequestError => clientError("choice_inva
 const isKey = (key: unknown): key is number | string =>
   typeof key === "string" || (typeof key === "number" && Number.isInteger(key));
 
-/** The part `follow` reads again, null for an alternative of a declined answer's refusal, and
- *  the alternative it follows. */
 function followed(
   answer: Answer,
   source: SourceKey | Alternative,
@@ -470,11 +394,10 @@ function followed(
   return { index, alternative };
 }
 
-/** Whether two alternatives are equal: every member, `raw` included, as canonical JSON, so the
- *  order of an object's members does not count, as the Python client compares them. */
+/** Compared as canonical JSON, `raw` included, so the order of an object's members does not
+ *  count, as in the Python client. */
 const equal = (a: Alternative, b: Alternative): boolean => canonicalJson(a) === canonicalJson(b);
 
-/** The alternatives a part offers: its own and its refusal's. */
 function offered(answer: Answer, index: number): readonly Alternative[] {
   const facts = answer.facts[index]!;
   return [...facts.alternatives, ...(facts.refusal?.alternatives ?? [])];
@@ -482,10 +405,10 @@ function offered(answer: Answer, index: number): readonly Alternative[] {
 
 /**
  * The part that offers `alternative`, null for the refusal of a declined answer, and the
- * alternative as this answer holds it, whose server object `follow` posts. `part` names the
- * part, else the alternative's own place in this answer binds it: the object itself, else the
- * one alternative read from an equal server object. A copy equal to alternatives of several
- * places is refused, since each would replace another part.
+ * alternative as this answer has it, whose server object `follow` posts. Without `part`, the
+ * object's place in this answer names the part, else the one alternative read from an equal server
+ * object does. A copy equal to alternatives of several places is refused, since each would replace
+ * another part.
  */
 function held(
   answer: Answer,
@@ -518,27 +441,9 @@ function held(
   throw refuse(`${named} is not an alternative of ${where}.`);
 }
 
-/** Whether an alternative names a dataset, carries an edit, or carries an ask to follow. */
-const followable = (alternative: Alternative): boolean =>
-  isRecord(alternative.raw["edit"]) ||
-  alternative.dataset !== null ||
-  isRecord(alternative.raw["ask"]);
-
-/** A part's source rows: its `scope` alternatives on axis `source`, in the order `sources`
- *  lists them. */
-const sourceRows = (answer: Answer, index: number): readonly Alternative[] =>
-  answer.facts[index]!.alternatives.filter(
-    (each) => each.relation === "scope" && each.axis === "source",
-  );
-
-/** The index of the only part with a source row to follow. */
 function sourcedPart(answer: Answer): number {
   const listed = answer.parts.flatMap((_, index) =>
-    sourceRows(answer, index).some(
-      (row) => row.available !== false && row.active !== true && followable(row),
-    )
-      ? [index]
-      : [],
+    otherSources(answer, index).length > 0 ? [index] : [],
   );
   if (listed.length === 1) return listed[0]!;
   if (listed.length === 0) throw refuse("No part of this answer has another source to follow.");
@@ -548,8 +453,6 @@ function sourcedPart(answer: Answer): number {
   );
 }
 
-/** The source row a key names among a part's rows: by index, else by its key (the node it
- *  binds, else its label), else by its exact label. */
 function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alternative {
   const rows = sourceRows(answer, index);
   if (rows.length === 0) throw refuse(`Part ${index} lists no sources.`);
@@ -575,14 +478,11 @@ function sourceAlternative(answer: Answer, index: number, key: SourceKey): Alter
 }
 
 /**
- * Reads a decoded `/v2` answer into an `Answer` that holds a frozen copy of it as `raw`.
- * `codes` are the series codes each part is checked against, one per part in order and null for a
- * part checked against none; a question in words has none. A definite part asked by a code whose
- * reading is not that code's series alone is a gap of kind `no_data`.
+ * Reads a decoded `/v2` answer into an `Answer` that has a frozen copy of it as `raw`. `codes` are
+ * the series codes each part is checked against, one per part in order and null for a part checked
+ * against none; a question in words has none.
  *
- * @throws {ContractError} The body is not an object, names no status or one the contract does not
- *   give, a declined answer names no refusal, any other answer has no parts, a part is not an object or names no status, a definite part or a candidate names
- *   no dataset id, a no-data or unsupported part names no refusal, or, for a search by codes,
+ * @throws {ContractError} The body lacks a member the client acts on, or, for a search by codes,
  *   the parts do not match the codes one to one (`contract_violation`).
  */
 export function answerFromV2Body(
@@ -652,15 +552,13 @@ export function answerFromV2Body(
   });
 }
 
-/** A part built in the form `core/parts.ts` types, frozen. `isKnownPart` decides whether it narrows
- *  on `status`. */
+/** `isKnownPart` decides whether the part narrows on `status`. */
 const asPart = (fields: Record<string, unknown>): Part => frozenJson(fields) as unknown as Part;
 
 function violation(detail: string, pointer: string): Error {
   return clientError("contract_violation", { detail: `${detail}.`, pointer });
 }
 
-/** A `/v2` part in the form `core/parts.ts` types. */
 function partOf(value: unknown, pointer: string): Part {
   if (!isRecord(value)) {
     throw violation(`The Search answer's part at ${pointer} is not an object`, pointer);
@@ -704,7 +602,7 @@ function partOf(value: unknown, pointer: string): Part {
           reasons: Object.fromEntries(
             candidates.map((item, index) => [ids[index]!, item["reason"]]),
           ),
-          // One list per spec, in the order of `specs`, so two of one dataset keep their own.
+          // One list per spec, in the order of `specs`, so two of one dataset keep separate lists.
           warnings: candidates.map((item) => objects(item["warnings"]).map(warningOf)),
         },
         reading_assumptions: Object.fromEntries(
@@ -743,7 +641,7 @@ function partOf(value: unknown, pointer: string): Part {
   return asPart(common);
 }
 
-/** A spec holding the dataset id, no definition, the part's sentence, and the series codes its
+/** A spec with the dataset id, no definition, the part's sentence, and the series codes its
  *  `names` of kind `code` name, each exact only where the name says `exact: true`. */
 function specOf(id: string, sentence: string | null, names: unknown): Record<string, unknown> {
   const codes = objects(names).flatMap((name) =>
@@ -818,7 +716,6 @@ function operationOf(item: Record<string, unknown>): Record<string, unknown>[] {
   ];
 }
 
-/** A `scope` alternative on axis `source` as a source row, which carries no request. */
 function sourceOf(each: Alternative): Record<string, unknown> {
   return {
     key: each.node ?? each.label,
@@ -827,12 +724,13 @@ function sourceOf(each: Alternative): Record<string, unknown> {
     status: each.available === false ? "greyed" : "offered",
     current: each.active === true,
     reason: each.available === false ? each.reason : null,
+    measure_label: text(each.raw["about"]),
+    measure_differs: text(each.raw["about"]) !== null,
     caveats: [...each.caveats],
     request: null,
   };
 }
 
-/** The `edit` alternatives that carry an `ask`, as a refusal's options. */
 function optionsOf(alternatives: readonly Alternative[]): Record<string, unknown>[] {
   return alternatives.flatMap((each) => {
     const ask = each.raw["ask"];

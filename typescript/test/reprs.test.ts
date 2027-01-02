@@ -5,7 +5,7 @@ import { inspect } from "node:util";
 import { clientOver } from "../src/client.ts";
 import { DfoError, NotFoundError, serverCode } from "../src/core/errors.ts";
 import { describing } from "../src/core/trace.ts";
-import { DataWarning, DfoWarning, SeriesLeftOutWarning } from "../src/core/warnings.ts";
+import { DataWarning, DfoWarning } from "../src/core/warnings.ts";
 import { Dataset, LeftOutSeries } from "../src/datasets/dataset.ts";
 import { Card, Served, Share } from "../src/datasets/publication.ts";
 import type { ShareUrl } from "../src/datasets/publication.ts";
@@ -22,7 +22,6 @@ import { mockFetch, recordedV2 } from "./support.ts";
 const SPEC_ID = `spec_${"3f1a".repeat(8)}`;
 const VERSION = `cv_${"b92d".repeat(8)}`;
 
-/** A transport that sends nothing: a request fails the test. */
 const transport = new Transport({
   baseUrl: "https://api.example/v2",
   apiKey: false,
@@ -30,7 +29,6 @@ const transport = new Transport({
 });
 const client = clientOver(transport);
 
-/** A dataset of one version with `taint` in its sentence, source, spec id and version. */
 const datasetOf = (taint: string) =>
   Dataset.create([
     member(FLOWS, {
@@ -43,8 +41,6 @@ const datasetOf = (taint: string) =>
 const dataset = await datasetOf("");
 const answer = answerFromV2Body(await recordedV2("search-1.json"), { transport }, null);
 
-// Each row builds the object and gives what it prints: the whole text when `whole` is set, which
-// holds at most two lines of at most 200 characters, else the start of the text.
 const CARD_ID = "comp_01K6ZV8Q4T3N7R2M9X5B1C0DEF";
 const cardOf = (title: string): Card =>
   new Card({
@@ -105,6 +101,12 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
     "match-not-held",
     () => new Match({ name: "Germny", status: "not_held" }),
     "Germny -> not held",
+    true,
+  ],
+  [
+    "match-not-held-with-near-matches",
+    () => new Match({ name: "Kenyaa", status: "not_held", near_matches: [KENYA] }),
+    "Kenyaa -> not held; nearest: Kenya  country/KEN",
     true,
   ],
   ["node-member", () => HEALTH, "Basic health care  purpose/12220  code 12220", true],
@@ -263,7 +265,6 @@ const ROWS: [string, () => { toString(): string }, string, boolean][] = [
 for (const [name, build, expected, whole] of ROWS) {
   test(`${name} prints its summary in a template string and through util.inspect`, () => {
     const value = build();
-    // What a template string prints.
     const text = value.toString();
     assert.equal(inspect(value), text);
     assert.ok(!text.includes("[object Object]"), text);
@@ -277,7 +278,6 @@ for (const [name, build, expected, whole] of ROWS) {
   });
 }
 
-// Each row gives an error or warning and the message it carries, the bracket at its end.
 for (const [name, build, message] of [
   [
     "an error with a trace id",
@@ -324,12 +324,6 @@ for (const [name, build, message] of [
   ],
   ["a warning with no code", () => new DfoWarning(null, "Differs."), "Differs."],
   [
-    "a series-left-out warning",
-    () =>
-      new SeriesLeftOutWarning("series_left_out", "3 series left out for missing data by growth"),
-    "3 series left out for missing data by growth [series_left_out]",
-  ],
-  [
     "an error whose trace id holds terminal controls",
     () => new DfoError({ code: "invalid_argument", detail: "Bad.", traceId: "x\u001b[31mRED" }),
     "Bad. [invalid_argument trace=x[31mRED]",
@@ -347,18 +341,16 @@ for (const [name, build, message] of [
   });
 }
 
-// Server text that would steer a terminal or start a line of its own: an ESC sequence that
-// clears the screen, the one-byte C1 control sequence introducer and a line break.
+// Server text that would steer a terminal or start a separate line: an ESC sequence that clears the
+// screen, the one-byte C1 control sequence introducer and a line break.
 const TAINT = "x\u001b[2J\u009by\nz";
 // A control that may not reach a display: any C0 control but the display's own line feed,
 // DEL and the C1 controls.
 // eslint-disable-next-line no-control-regex -- the pattern names the controls it matches
 const STEERING = /[\x00-\x09\x0b-\x1f\x7f-\x9f]/;
 
-// The members of a `/v2` answer whose text an answer shows.
 const SHOWN_MEMBERS = new Set(["sentence", "detail", "label"]);
 
-/** `body` with `taint` appended to each string an answer shows. */
 function tainted(body: unknown, taint: string): unknown {
   if (Array.isArray(body)) return body.map((item) => tainted(item, taint));
   if (body === null || typeof body !== "object") return body;
@@ -372,7 +364,6 @@ function tainted(body: unknown, taint: string): unknown {
   );
 }
 
-/** The recorded answers the rows below read, each read with `taint` in its shown text. */
 const ANSWERS = new Map(
   await Promise.all(
     ["search-1", "search-2", "search-4"].map(async (name) => {
@@ -385,10 +376,7 @@ const ANSWERS = new Map(
   ),
 );
 
-// Each row builds an object whose display shows server text with `taint` in it. The empty
-// taint builds the clean twin, whose lines the tainted display must keep.
-/** `datasetOf`'s datasets, built before the rows below read them synchronously, with no
- *  taint and with `TAINT`. */
+// The empty taint builds the clean twin, whose lines the tainted display must keep.
 const DATASETS = new Map([
   ["", await datasetOf("")],
   [TAINT, await datasetOf(TAINT)],
@@ -433,7 +421,6 @@ const TAINTED_ROWS: [string, (taint: string) => { toString(): string }][] = [
   ["a share", (taint) => shareOf(`https://developmentfinance.org/s/k3Qx8vTa${taint}`)],
   [
     "a raw response",
-    // A header value holds no line break, so the response's taint stops at the controls.
     (taint) =>
       new RawResponse(
         200,
@@ -449,7 +436,6 @@ for (const [name, build] of TAINTED_ROWS) {
     const value = build(TAINT);
     for (const text of [String(value), inspect(value)]) {
       assert.doesNotMatch(text, STEERING);
-      // What the display leaves of the taint: the controls dropped, the line break a space.
       assert.ok(text.includes("x[2Jy z"), text);
       assert.equal(text.split("\n").length, lines, text);
     }

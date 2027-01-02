@@ -35,8 +35,8 @@ type SavedExample = {
   error?: { by: "schema" } | { by: "rule"; reason: string };
 };
 
-/** The example's metadata as the key-value metadata of a Parquet file whose rows match its
- *  `member_rows`, as Python's contract test builds it. The Arrow schema key is the writer's. */
+/** The example's metadata on a Parquet file whose rows match its `member_rows`, as Python's
+ *  contract test builds it. The Arrow schema key is the writer's. */
 function exampleFile({ metadata }: SavedExample): Uint8Array {
   const rows = memberRowsIn(metadata["dfo.dataset"]).reduce((sum, count) => sum + count, 0);
   return new Uint8Array(
@@ -53,7 +53,6 @@ function exampleFile({ metadata }: SavedExample): Uint8Array {
   );
 }
 
-/** The row counts a `dfo.dataset` value names, or none when it names none it can. */
 function memberRowsIn(text: string | undefined): number[] {
   try {
     const counts = (JSON.parse(text ?? "") as { member_rows?: unknown }).member_rows;
@@ -78,14 +77,11 @@ describe("the contract's saved-file examples", async () => {
       if (example.expect === "accept") {
         const loaded = await Dataset.fromBytes(content);
         assert.equal(loaded.sentence, example.metadata["dfo.sentence"]);
-        // The loader gives an accepted file's entries as its report, entry for entry and in
-        // order, so writing the dataset again writes them unchanged.
         const written = metadataOf(await loaded.toBytes());
         assert.deepEqual(
           JSON.parse(written["dfo.party_totals_left_out"] ?? "[]"),
           JSON.parse(example.metadata["dfo.party_totals_left_out"] ?? "[]"),
         );
-        // The retention the file states, with or without `dfo.retention`.
         const stated = JSON.parse(example.metadata["dfo.dataset"]!) as {
           pinned: boolean;
           held_until: string | null;
@@ -94,7 +90,6 @@ describe("the contract's saved-file examples", async () => {
           [loaded.pinned, loaded.heldUntil?.toISOString().slice(0, 10) ?? null],
           [stated.pinned, stated.held_until],
         );
-        // The words each version member answers, which a save writes back.
         const parts = example.metadata["dfo.version_parts"];
         assert.deepEqual(written["dfo.version_parts"], parts);
         if (parts !== undefined) {
@@ -114,8 +109,6 @@ describe("the contract's saved-file examples", async () => {
   }
 });
 
-/** The datasets a round trip starts from: two versions stacked, pyarrow's types in one version,
- *  and one of each kind an earlier client saved. */
 const sources: Record<string, () => Promise<Dataset>> = {
   "two versions": () =>
     Dataset.create(
@@ -128,8 +121,8 @@ const sources: Record<string, () => Promise<Dataset>> = {
       ],
       { question: "Aid and GDP" },
     ),
-  // Written by pyarrow: int64, uint8, float64, bool, string, timestamp, date32, decimal, binary
-  // and null columns, each with a null.
+  // Written by pyarrow: int64, uint8, float64, bool, string, timestamp, date32, decimal, binary and
+  // null columns, each with a null.
   "every Parquet type": async () => Dataset.create([member(await dataFile("types.parquet"))]),
   "an old answer of two members": async () =>
     Dataset.fromBytes(await dataFile("saved-typescript.parquet")),
@@ -150,7 +143,6 @@ describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
       assert.deepEqual(loaded.ref.toJSON(), data.ref.toJSON());
       assert.deepEqual(loaded.columns, data.columns);
       assert.equal(loaded.rowCount, data.rowCount);
-      // The file holds its rows in reading order, so the loaded table keeps no row index.
       assert.deepEqual(datasetTable(loaded).order.rows, { kind: "range", length: data.rowCount });
       assert.deepEqual(
         await decodeStored(datasetTable(loaded)),
@@ -161,7 +153,6 @@ describe("Dataset.fromBytes reads back the file toBytes() writes", () => {
         [loaded.layout, loaded.complete, loaded.missing.length, loaded.partyTotalsLeftOut],
         [data.layout, data.complete, data.missing.length, data.partyTotalsLeftOut],
       );
-      // Every fact the file holds survives, so the loaded dataset writes the same file again.
       assert.deepEqual(await loaded.toBytes(), bytes);
     });
   }
@@ -230,7 +221,6 @@ describe("a file an earlier client wrote", () => {
 });
 
 describe("the format a step's per needs", async () => {
-  /** `bytes` with its `dfo.steps` and format version set. */
   const rewritten = (bytes: Uint8Array, version: number, steps: unknown): Uint8Array =>
     withKeys(bytes, { "dfo.steps": steps, "dfo.format_version": version });
   const partitioned = await dataFile("saved-v1-rank-per.parquet");
@@ -324,7 +314,6 @@ describe("Dataset.fromBytes refuses what holds no saved dataset", () => {
   test("a damaged Parquet file", async () => {
     const bytes = await (await sources["two versions"]!()).toBytes();
     await refused(bytes.slice(0, bytes.length / 2), "not_a_bundle");
-    // The footer reads, and the pages it points at do not.
     const pages = bytes.slice();
     pages.fill(0xff, 4, 2000);
     await refused(pages, "not_a_bundle");
@@ -333,7 +322,7 @@ describe("Dataset.fromBytes refuses what holds no saved dataset", () => {
   test("a footer that declares more rows than the file holds, before allocating for them", async () => {
     const minimal = (await examples()).find(({ name }) => name === "saved-minimal");
     assert.ok(minimal);
-    // Three rows of the minimal example, which names no member, so any row count is its own.
+    // The minimal example names no member, so any row count fits it.
     const file = new Uint8Array(
       parquetWriteBuffer({
         columnData: [{ name: "value", data: [1n, 2n, 3n], type: "INT64" }],
@@ -349,7 +338,6 @@ describe("Dataset.fromBytes refuses what holds no saved dataset", () => {
         row_groups: metadata.row_groups.map((group) => ({ ...group, num_rows: rows })),
       }));
     const declared: [Uint8Array, RegExp][] = [
-      // 61 bytes of a later format version and no row group, declaring a billion rows.
       [
         footerOnly({
           version: 2,
@@ -365,12 +353,10 @@ describe("Dataset.fromBytes refuses what holds no saved dataset", () => {
         withFooter(file, (metadata) => ({ ...metadata, num_rows: billion })),
         /declares 1000000000 rows and its row groups hold 3/,
       ],
-      // Footer and row groups agree on a count past the rows this client loads.
       [declaring(billion), /more than the 16,777,216 the TypeScript client loads.*dfo\.load/],
-      // Under that limit, and past what the file's few hundred bytes can hold.
       [declaring(16_000_000n), /declares 16000000 rows in \d+ bytes/],
     ];
-    // The reader once built an index of one entry per declared row before checking anything.
+    // An index of one entry per declared row must not be built before the checks.
     const from = Uint32Array.from.bind(Uint32Array);
     const spy = mock.method(Uint32Array, "from", (...args: [ArrayLike<number>, ...unknown[]]) => {
       const { length } = args[0];
@@ -434,7 +420,6 @@ describe("load(path)", () => {
       const unnamed = await refusal(Dataset.fromBytes(zip));
       assert.match(named, /^bundle\.zip is not a Parquet file\./);
       assert.match(unnamed, /^The bytes are not a Parquet file\./);
-      // Both name the Python client's dfo.load for a website bundle, in one wording.
       assert.match(named, /dfo\.load\(path\)/);
       assert.equal(
         named.replace(/^.*? not a Parquet file/, ""),
@@ -466,7 +451,6 @@ describe("a file Python wrote", () => {
     const loaded = await Dataset.fromBytes(bytes);
     assert.deepEqual(loaded.provenance.toJSON(), stored);
     assert.ok(loaded.members.length > 1);
-    // The `part` column runs member by member, as `member_rows` counts them.
     const memberRows = (JSON.parse(metadataOf(bytes)["dfo.dataset"]!) as { member_rows: number[] })
       .member_rows;
     const runs: number[] = [];

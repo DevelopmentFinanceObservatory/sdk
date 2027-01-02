@@ -1,9 +1,8 @@
-"""Years stated relative to the newest year the data holds.
+"""Years stated relative to the newest year at least half the series hold.
 
-`latest_year(offset)` names a year counted back from the newest year at least half
-the series hold. A card's window sends it as `{"anchor": "latest", "offset": n}`, and
-DFO settles it each time the card is drawn, so a card over
-`(latest_year(-4), latest_year())` moves forward when a source publishes a new year.
+A card's window sends one as `{"anchor": "latest", "offset": n}`, and DFO settles it
+each time the card is drawn, so the card moves forward when a source publishes a new
+year.
 """
 
 from dataclasses import dataclass
@@ -12,7 +11,6 @@ from typing import Any, override
 from dfo._core.codes import INVALID_ARGUMENT
 from dfo._core.errors import client_error
 
-# The furthest back an offset reaches.
 MIN_OFFSET = -9999
 
 
@@ -64,13 +62,6 @@ def latest_year(offset: int = 0) -> LatestYear:
 
 
 def period_object(year: object, name: str) -> str | dict[str, Any]:
-    """`year` as a card's argument: a four-digit year as text, or a latest
-    year as its rolling reference.
-
-    Raises:
-        InvalidRequestError: `year` is neither an integer from 1000 to 9999 nor a
-            `latest_year(...)` (`invalid_argument`). `name` names the argument.
-    """
     if isinstance(year, LatestYear):
         return {"anchor": "latest", "offset": year.offset}
     if isinstance(year, int) and not isinstance(year, bool) and 1000 <= year <= 9999:

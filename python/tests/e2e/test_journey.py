@@ -1,17 +1,12 @@
 """The live journey: thirteen steps against the DFO API at `DFO_BASE_URL`, its `/v2`.
 
-Marked `live` and deselected by default; run it with `pytest -m live`. Each step
-asserts on what the wire carries: codes, ids, digests, row counts and years. The place
-choice skips with what the server served when it offers no option. The client sends no
-key, so step 13 checks that a pin asks for one.
+Each step asserts on what the wire carries: codes, ids, digests, row counts and years.
+The client sends no key, so step 13 checks that a pin asks for one.
 
-`DFO_E2E_DIR` names a directory shared with the TypeScript journey: step 10
-writes the ref it fetched there as `ref-python.json` and its provenance as
-`provenance-python.json`, and reads back `ref-typescript.json` and
-`provenance-typescript.json` when they exist.
-
-`DFO_E2E_ID_TOKEN`, when set, is a Google ID token the client sends, for a target
-Cloud Run keeps private.
+Step 10 writes the ref it fetched to `DFO_E2E_DIR` as `ref-python.json` and its
+provenance as `provenance-python.json`, and reads back the TypeScript journey's two when
+they exist. `DFO_E2E_ID_TOKEN` is a Google ID token, for a target Cloud Run keeps
+private.
 """
 
 import json
@@ -94,19 +89,17 @@ def online(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _facts(client: Client, dataset: str, version: str) -> dict[str, Any]:
-    """What the server says of a stored version."""
     path = f"/datasets/{dataset}/versions/{version}"
     return client.request("GET", path).json()
 
 
 def _definition(client: Client, dataset: str) -> dict[str, Any]:
-    """What the server says a dataset holds. A version's sentence is its title, which
+    """What the server says a dataset is. A version's sentence is its title, which
     states no years and no unit, so they are read here."""
     return client.request("GET", f"/datasets/{dataset}").json()["definition"]
 
 
 def _version(data: Dataset) -> tuple[str, str]:
-    """The dataset and version ids the one member of `data.ref` names."""
     (member,) = data.ref.members
     assert isinstance(member, VersionRefMember)
     return member.dataset, member.version
@@ -121,7 +114,6 @@ def _versions(members: Any) -> list[tuple[str, str, str]]:
 
 
 def _values(data: Dataset) -> list[tuple[str, float]]:
-    """Each row's period and value, in an order both sides of a comparison share."""
     rows = data.to_arrow().select(["time_period", "value"]).to_pylist()
     return sorted((row["time_period"], row["value"]) for row in rows)
 
@@ -153,8 +145,8 @@ def test_02_fetch_reads_back_by_ref(
     ref = DatasetRef.from_json(dataset.ref.to_json())
     assert ref == dataset.ref
 
-    # The ref is read again from the server, its bytes checked against the
-    # digest the version's facts name.
+    # The ref is read again from the server, its bytes checked against the digest the
+    # version's facts name.
     again = client.fetch(ref)
     assert _versions(again.members) == _versions(dataset.members)
     assert len(again) == len(dataset)
@@ -234,7 +226,6 @@ def test_06_a_calculation_is_a_dataset_of_its_own(
     computed_id, computed_version = _version(data)
     assert SPEC_ID.fullmatch(computed_id)
     assert computed_id != dataset_id
-    # The calculation read the exact version its input ref names.
     inputs = _facts(client, computed_id, computed_version)["inputs"]
     assert list(inputs.values()) == [version]
 
@@ -252,7 +243,6 @@ def test_07_a_place_choice_answers_definite(client: Client) -> None:
             f"Search offers no option for the place choice: {refusal['code']}, "
             f"{refusal['detail']}"
         )
-    # An option is the reading of one of the two countries, named in its sentence.
     (option,) = [
         each.label or ""
         for each in gap.options
@@ -310,7 +300,6 @@ def test_10_a_ref_crosses_languages(client: Client, dataset: Dataset) -> None:
     ref = DatasetRef.from_json(other.read_text())
     data = client.fetch(ref)
     assert data.ref == ref
-    # The provenance TypeScript wrote beside its ref names the same versions.
     provenance = shared / "provenance-typescript.json"
     if not provenance.exists():
         pytest.skip(f"read ref-typescript.json; {provenance} does not exist yet")
@@ -344,7 +333,6 @@ def test_11_a_search_by_codes_answers_each_code_held_and_names_the_rest(
 
 
 def _provenance_validator() -> jsonschema.Draft202012Validator:
-    """The contract's provenance schema, with the schemas it refers to by `$id`."""
     schemas = [
         json.loads((CONTRACT / name).read_text())
         for name in (
@@ -406,7 +394,6 @@ def test_13_a_conversion_fetches_rows_in_the_currency_asked_for(
     again = client.fetch(saved.ref)
     assert _versions(again.members) == _versions(data.members)
 
-    # A pin belongs to an account, and this client sends no key.
     with pytest.raises(AuthenticationError):
         client.pin(data)
 

@@ -77,7 +77,6 @@ const stringList = (name: string): SchemaElement[] => [
   { name: "element", repetition_type: "OPTIONAL", type: "BYTE_ARRAY", converted_type: "UTF8" },
 ];
 
-/** A StatVar table of `rows` with `metadata`, in the layout pyarrow writes. */
 function tableBytes(
   rows: readonly Row[] = ROWS,
   metadata: Record<string, string> = METADATA,
@@ -95,7 +94,6 @@ function tableBytes(
     sources: stringList("sources"),
   };
   const names = Object.keys(elements) as (keyof Row)[];
-  // `repeated` writes that column a second time, which the contract refuses.
   const written = repeated === undefined ? names : [...names, repeated];
   const schema: SchemaElement[] = [
     { name: "root", num_children: written.length },
@@ -116,15 +114,12 @@ const sha256 = (bytes: Uint8Array): string => createHash("sha256").update(bytes)
 const BYTES = tableBytes();
 const NEWER = tableBytes(ROWS.slice(0, 1));
 
-/** The route's redirect to a signed URL. */
 const redirect = () => new Response(null, { status: 302, headers: { location: SIGNED } });
-/** The two requests of one load: the redirect, then the download of `bytes`. */
 const file = (bytes: Uint8Array<ArrayBuffer>) => [redirect, () => new Response(bytes)] as const;
 
 const clientOf = (fetch: typeof globalThis.fetch): Client =>
   new Client({ baseUrl: BASE, apiKey: "dfo_k_test", fetch, maxRetries: 0 });
 
-/** A handler that answers `respond` once `release` is called. */
 function held(respond: () => Response): { handler: () => Promise<Response>; release: () => void } {
   let release!: () => void;
   const released = new Promise<void>((resolve) => {
@@ -139,7 +134,6 @@ function held(respond: () => Response): { handler: () => Promise<Response>; rele
   };
 }
 
-/** Resolves once `seen` holds `count` requests. */
 const sent = async (seen: readonly unknown[], count = 1): Promise<void> => {
   while (seen.length < count) await new Promise((resolve) => setImmediate(resolve));
 };
@@ -169,7 +163,6 @@ describe("lookup.statVars", () => {
         ["dfo", "data_commons", "un"],
       ],
     );
-    // The warm call shares the StatVars the cold one decoded.
     assert.equal(warm.items[0], cold.items[3]);
     for (const value of [cold, cold.items, cold.items[0], cold.items[0]!.origins, cold.gaps]) {
       assert.ok(Object.isFrozen(value));
@@ -205,7 +198,6 @@ describe("lookup.statVars", () => {
       lookup.statVars({ signal: AbortSignal.abort(reason) }),
       (error: unknown) => error === reason,
     );
-    // A later call starts the only load, so the aborted call left none running.
     assert.equal((await lookup.statVars()).total, 4);
     assert.equal(seen.length, 2);
   });
@@ -247,13 +239,11 @@ describe("lookup.statVars", () => {
     await sent(seen);
     controller.abort(new Error("stop"));
     await assert.rejects(only);
-    // The fetch is still held open, so this call joins the load the aborted call left.
     const later = lookup.statVars();
     slow.release();
     const table = await later;
     assert.equal(table.total, 4);
     assert.equal(seen.length, 2);
-    // The load has settled and holds its table, so the same bytes decode nothing.
     assert.equal((await lookup.statVars()).items, table.items);
   });
 
@@ -297,11 +287,9 @@ describe("lookup.statVars", () => {
       assert.equal(error.code, "deadline_exceeded");
       return true;
     });
-    // The shared load ran under the client's own timeout, so it held its table.
     assert.equal((await lookup.statVars({ timeout: 1_000 })).total, 4);
   });
 
-  // Each row gives the filters and the StatVars, complete flag and gaps they give.
   const FILTERS: [string, Record<string, string>, string[], boolean, string[]][] = [
     [
       "an origin",

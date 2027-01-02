@@ -1,8 +1,5 @@
-"""`lookup.stat_vars` calls made at once share one download of the table.
-
-The sync client's calls run one after another on a thread, so this test, which
-starts them together on one event loop, has no sync twin.
-"""
+"""The sync client's calls run one after another on a thread, so this test, which starts
+them together on one event loop, has no sync twin."""
 
 import asyncio
 

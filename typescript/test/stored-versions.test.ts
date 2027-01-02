@@ -1,4 +1,3 @@
-// `StoredVersions`, its saved form, and the ids a check names. `v2.test.ts` covers the requests.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, test } from "node:test";
@@ -28,7 +27,6 @@ const SAVED_TEXT =
   '"content_version":"cv_11111111111111111111111111111111"},' +
   '{"spec_id":"spec_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content_version":null}]}';
 
-/** The 32-hex spec id of `index`. */
 const numbered = (index: number): string => `spec_${index.toString(16).padStart(32, "0")}`;
 
 const spec = (specId: string): Spec => ({
@@ -36,7 +34,6 @@ const spec = (specId: string): Spec => ({
   definition: { schema_version: 1, spec_id: specId },
 });
 
-/** A check holding `heads`, as a saved one reads back. */
 const check = (heads: Record<string, string | null>): StoredVersions =>
   StoredVersions.fromJSON({
     format_version: 2,

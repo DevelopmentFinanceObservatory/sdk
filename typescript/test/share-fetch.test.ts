@@ -1,5 +1,3 @@
-// Fetching what a share shows: the slot's frame now or at a moment, read as the exact version,
-// and every refusal of a slot, moment or option.
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
@@ -33,7 +31,6 @@ const share = new Share({
 
 const cardId = (slot: number): string => `comp_${"0".repeat(24)}1${slot}`;
 
-/** A chart whose slot drew `EARLIER` from January 2026 and `LATEST` from March. */
 const chart = (slot: number): Record<string, unknown> => ({
   id: cardId(slot),
   kind: "line",
@@ -48,8 +45,6 @@ const chart = (slot: number): Record<string, unknown> => ({
 });
 const NOTE = { id: cardId(9), kind: "note", revision: 1, text: "Read me" };
 
-/** A transport over a server that holds a page of `items` and both versions, and the paths it
- *  is asked for. */
 function served(items: readonly Record<string, unknown>[] = [chart(1), chart(2), chart(3)]) {
   const asked: string[] = [];
   const transport = new Transport({
@@ -98,6 +93,34 @@ const reads = (version: string): string[] => [
 const refused = { name: "InvalidRequestError", code: "invalid_argument" };
 
 describe("a share fetch", () => {
+  for (const held of ["the page", "a card the page shows as its id"]) {
+    test(`stops at the signal while ${held} is read`, async () => {
+      const controller = new AbortController();
+      const reason = new Error("stop");
+      const transport = new Transport({
+        baseUrl: `${ORIGIN}/v2`,
+        apiKey: false,
+        env: envFrom({}),
+        readCredentialsFile: () => null,
+        fetch: (input, init) => {
+          const { pathname } = new URL(input instanceof Request ? input.url : input);
+          if (held !== "the page" && pathname === `/v2/components/${PAGE}`) {
+            const page = { id: PAGE, kind: "page", revision: 1, live: true, items: [cardId(1)] };
+            return Promise.resolve(componentReply(page));
+          }
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(init.signal?.reason);
+            });
+            controller.abort(reason);
+          });
+        },
+      });
+      const call = fetchDataset(transport, share, { signal: controller.signal, timeout: 1000 });
+      await assert.rejects(call, (error: unknown) => error === reason);
+    });
+  }
+
   for (const [name, target] of [
     ["share", share],
     ["url", SHARE_URL],

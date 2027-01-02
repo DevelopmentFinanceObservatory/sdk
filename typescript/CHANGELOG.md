@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `analysis` holds nine functions that describe a calculation over datasets: `filter`, `aggregate`, `growth`, `rank`, `quotientOf`, `shareOf`, `sumOf`, `compare` and `join`. Each returns a `Recipe` with a method of each name, and `client.fetch(recipe)` has DFO store and run it and returns the result as a `Dataset`. `recipe.derive()` gives the request. [Compute a figure](docs/compute.md) shows each one.
 - `client.lookup.members(id, { relation })` lists every member of a group, or the codes of a code list, as a `Members` of `NodeMember` items.
 - `Notice.params` of a `/v2` warning holds what the server says of it, such as the members a step left out.
+- `data.citeAs` is the permanent link to cite a version by. A computed member has `inputs` and `resolvedPeriods`. `data.save` and `data.provenance` keep all three.
 - `entities` takes a `Node`, a `NodeMember` or a `Match` that is `found` in place of an id.
 - `client.edit(dataset, options)` stores a changed copy of a dataset and returns its id, and builds nothing. It takes `window`, `entities`, `facets`, `currency`, `priceBasis`, `baseYear` and `partyTotals`.
 - `answer.fetch` of an answer that names several datasets returns them stacked in one table, one member per dataset.
@@ -32,23 +33,34 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `snapshot` sends `POST /v2/components/{id}/fix`. The API refused the request it sent before, so every snapshot of a page failed with `request_invalid`.
 - A `/v2` table with several sources cites every one of them in `citation.sources` and the saved file. It cited the first alone.
 - `cite` and `pin` read the stored version from the reply to the citation.
+- `cite` gives the permanent link of the version, `https://developmentfinance.org/v/cv_…`, in its URL and text. It gave the address of the API.
+- A download that fails in a way that can clear is tried again through a new signed URL. The download and the request for its URL share `maxRetries`. One failure ended the fetch.
+- An aborted `signal` stops the fetch of a share while its page is read. The fetch ran on until its timeout.
+- `data.partyTotalsLeftOut` lists the totals a `/v2` version leaves out. It was always empty.
+- `PartSource.measureLabel` and `measureDiffers` say when a source shows another measure than the part. They were always null and false.
+- `fetch` and `shownFrame` read a card that is too large for its page by itself. They raised `InvalidRequestError` about a date.
+- `fetch` and `shownFrame` of a page whose card was withdrawn raise `NotFoundError` with the code `component_withdrawn`. They raised `InvalidRequestError` about a date.
 - `storedVersions` reads each dataset's latest version from `/v2`, one request a dataset, at most 8 at once. It takes a stored calculation by its own id and follows an old id to its dataset. A dataset it cannot read raises an error that names the id.
 
 ### Changed
 
+- The text of a citation from `client.cite(data)` is the one DFO states for the version, and `sources` lists the sources. For a version that states none, the text opens with the dataset's short `title`, or with its sentence where it has no title.
 - `Share.url`, `embedUrl` and `dataUrls` name the page by the eight-character code the API gives it, such as `/s/k3Qx8vTa`, and by its `comp_` id when the API gives none. `Share.id` stays the `comp_` id, and the client takes either form of URL.
 - `StoredVersions.toJSON()` writes format 2, which clients before this release refuse. `fromJSON` refuses format 1, whose versions belong to `/api/v1`, with `FormatError`, and says to check again.
 - Breaking: the client calls `/v2` alone, because DFO does not serve `/api/v1`. `baseUrl` is the URL `/v2` paths resolve under, `https://developmentfinance.org/v2` by default, and a URL with no path gets `/v2`. A `baseUrl` or `DFO_BASE_URL` whose path ends in `/api` or `/api/v1` throws `base_url_invalid` and names the `/v2` URL. A 404 from a server without `/v2` says to check `baseUrl`. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists what a script has to change.
-- Breaking: `answer.toJSON()` writes format 4 alone, and `Answer.fromJSON` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `client.fetch` of a ref made through `/api/v1` throws `InvalidRequestError` before any request. `load`, `Dataset.fromBytes`, `DatasetRef.fromJSON` and `Provenance.fromJSON` read every earlier format.
+- Breaking: `answer.toJSON()` writes format 4 alone, and `Answer.fromJSON` refuses formats 1 to 3, which hold `/api/v1` answers, with `FormatError`. `client.fetch` of a ref made through `/api/v1` reads the versions it names where DFO kept them, which it did for those pinned or cited. For any other it throws an error that says to use `latest: true`. `load`, `Dataset.fromBytes`, `DatasetRef.fromJSON` and `Provenance.fromJSON` read every earlier format.
 - Breaking: `@developmentfinance/client/wire` holds the schemas of the `/v2` document alone, such as `Problem`, `Alternative` and `DatasetCreateRequest`. The schemas of `/api/v1`, such as `ProblemDetails`, `OperationResource` and `SlotOption`, are gone.
 - The declined-answer text names `client.lookup.statVars()` as the next step.
-- `String(answer)` leaves out the line that listed a part's other sources. `answer.facts[i].sources` holds them.
+- A `Dataset` as the input of a calculation is read at the version it holds, as a ref is. An id or a `Spec` follows the latest.
+- `latest: "stored"` reads the newest version DFO has built, for a dataset id, a `Spec`, a recipe or a ref, and `data.stale` says when a check for newer data is due.
+- Breaking: `onProgress` receives a `BuildProgress` with `dataset`, `rowsWritten` and `rowsEstimated`.
 
 ### Removed
 
 - Breaking: `client.analysis`, whose methods returned a `Dataset`, `recipe(start)`, and `data.statVarsSummed`. `data.leftOut` holds series only for a file an earlier release saved. `client.fetch(analysis.rank(dataset))` runs a calculation, and the options have other names. [Upgrade from 0.11](docs/settings.md#upgrade-from-011) lists them. A derived dataset saved by an earlier release loads.
-- Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node` and `choices`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`. DFO suggests no near matches.
-- Breaking: the fetch options `layout: "long"`, `latest: "stored"` and `onProgress`, with `data.freshness` and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`. `client.storedVersions` says whether DFO holds newer data.
+- Breaking: `lookup.catalogue`, with the types `Catalogue`, `Entity` and `ResolveKind`, and the options `kinds`, `codeSystem` and `expandMembers` of `lookup.resolve` and `asOf` of `lookup.node`. `lookup.resolve` takes an array of names. `Match` has `name`, `node`, `choices` and `nearMatches`, and the status `found`, `ambiguous` or `not_held`. `Node` has `id` and `label`.
+- Breaking: the fetch option `layout: "long"`, `data.freshness`, and the types `Freshness`, `Progress`, `ProgressEvent` and `ProgressHandler`.
+- Breaking: `VersionNotPinnedError`, `SeriesLeftOutWarning`, and the values `default` and `same_series` of `PartSource.kind`, which `/v2` never gives.
 - Breaking: the types `AssumptionKind`, `DepartureCode`, `NoDataReason` and `DeclinedReason`. `/v2` lists these codes as open strings, so the fields are `string`.
 - Breaking: write tokens: the `writeToken` option of `share`, `snapshot` and `unshare`, and `Share.writeToken`. The key that made a card or share changes it. `Card.pinned`, `heldUntil`, `series` and `seriesCut`, and `Served.pinned` and `heldUntil`, are gone too.
 - Breaking: `answer.specs`, for which `answer.datasets` gives the ids, `answer.diagnostics`, and `unitConversion` with `ConversionCurrency` and `UnitConversion`, for which the alternatives of a part on the axis `unit` name the units Search offers.
@@ -98,7 +110,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - A card create refused with a problem that carries `current` says that DFO stored the card, and tells you to read your components before you create it again.
 - A `snapshot` whose page is fixed and whose read after it fails names the page: `DFO fixed the page <id> at <url> as a snapshot before this error.`
 - A refusal's `deadline_exceeded` throws `DfoTimeoutError`. A problem's `parameter` appears in the message as `?name`, when the problem has no `pointer`.
-- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_share_spent` or `spend_in_flight`) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
+- `error.problem.cause` holds the reason behind `derive_step_invalid` (the step's former code), `model_unavailable` (`spend_in_flight`), `allowance_exhausted` (`spend_caller_spent` or `spend_share_spent`, with `model_spend` as `error.problem.params.allowance`, when the hour's or day's model spend for new questions is used) and `unauthenticated` (`build_over_anonymous_cap`, with `rows_estimated` and `cap` in `error.problem.params`). The error classes gain no field for them.
 
 #### Changes for users of the unreleased `v2` branch
 

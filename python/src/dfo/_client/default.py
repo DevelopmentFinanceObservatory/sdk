@@ -1,21 +1,15 @@
-"""The module functions `dfo.search`, `dfo.fetch`, `dfo.pin`, `dfo.file_url`,
-`dfo.share`, `dfo.snapshot`, `dfo.unshare`, `dfo.history`,
-`dfo.stored_versions` and `dfo.configure`,
-and the lookups of `dfo.lookup`, over a default client.
+"""The module functions, such as `dfo.search` and `dfo.fetch`, and the lookups of
+`dfo.lookup`, over a default client.
 
-The default client is built on first use, under a lock, so importing `dfo` reads
-neither the environment nor the network, and an invalid `DFO_TIMEOUT` raises at
-the first call. `configure` replaces it. An answer from `dfo.search` reads the
-default client when each of its requests runs, so it stays usable after
-`configure`. A replaced client closes once nothing uses it, since another thread
-may still be in a call on it, and the default client closes at exit.
+The default client is built on first use, so importing `dfo` reads neither the
+environment nor the network, and an invalid `DFO_TIMEOUT` raises at the first call. An
+answer from `dfo.search` reads the default client when each of its requests runs, so it
+stays usable after `configure`. A replaced client closes once nothing uses it, since
+another thread may still be in a call on it.
 
-A forked child keeps the default client, and with it the options `configure`
-set. Its transport builds a fresh connection pool on the child's first request
-and leaves the parent's connections untouched. The child takes a fresh lock,
-since another thread may have held the parent's as the process forked. That
-pool routes through the proxy settings the parent resolved. A client the child
-builds for itself looks the platform's proxy settings up in the child.
+A forked child keeps the default client, its `configure` options and the proxy settings
+the parent resolved. It takes a fresh lock, since another thread may have held the
+parent's as the process forked.
 """
 
 import os
@@ -50,6 +44,7 @@ from dfo._core.types import PriceBasis, Spec, Window
 from dfo._datasets.analysis import Recipe
 from dfo._datasets.build import Entities
 from dfo._datasets.dataset import Dataset
+from dfo._datasets.progress import ProgressHandler
 from dfo._datasets.publication import (
     Card,
     ComponentCitation,
@@ -82,7 +77,6 @@ _client: Client | None = None
 
 
 def default_client() -> Client:
-    """The default client, built with no options on first use."""
     client = _client
     if client is not None:
         return client
@@ -118,6 +112,7 @@ def configure(
     max_retries: MaxRetriesArgument = FROM_ENVIRONMENT,
     headers: Mapping[str, str] | None = None,
     header_provider: HeaderProvider | None = None,
+    cache: bool = True,
 ) -> None:
     """Replace the client `dfo.search` and `dfo.fetch` use.
 
@@ -125,6 +120,7 @@ def configure(
     no `timeout` of its own, and `attempt_timeout` each request attempt.
     `timeout` and `max_retries` left out read `DFO_TIMEOUT` and
     `DFO_MAX_RETRIES`, and `timeout=None` leaves each call its own default.
+    `cache=False` keeps no versions on disk.
     Answers already returned by `dfo.search` use the new client for their next
     request.
 
@@ -149,6 +145,7 @@ def configure(
         max_retries=max_retries,
         headers=headers,
         header_provider=header_provider,
+        cache=cache,
     )
     with _lock:
         _install(client)
@@ -251,7 +248,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -261,8 +260,9 @@ def fetch(
     target: DatasetRef,
     /,
     *,
-    latest: bool = False,
+    latest: bool | Literal["stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -272,7 +272,9 @@ def fetch(
     target: Recipe,
     /,
     *,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -285,6 +287,7 @@ def fetch(
     as_of: Moment | None = None,
     slot: int | None = None,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -303,7 +306,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
+    latest: Literal[False, "stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -315,6 +320,7 @@ def fetch(
     /,
     *,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset: ...
 
@@ -333,8 +339,9 @@ def fetch(
     base_year: int | None = None,
     layout: Literal["frame"] | None = None,
     party_totals: bool | None = None,
-    latest: bool = False,
+    latest: bool | Literal["stored"] = False,
     strict: bool = False,
+    on_progress: ProgressHandler | None = None,
     timeout: CallTimeout = CLIENT_TIMEOUT,
 ) -> Dataset:
     """Fetch a dataset's latest version, the exact versions a ref names, the latest
@@ -350,9 +357,8 @@ def fetch(
 
     Raises:
         InvalidRequestError: The target is not a dataset id, a `Spec`, a
-            `DatasetRef`, a `Recipe`, or a `Share` or its URL; a ref names versions of the
-            API DFO no longer serves; or an option is malformed or one the
-            target does not take (`invalid_argument`).
+            `DatasetRef`, a `Recipe`, or a `Share` or its URL; or an option is
+            malformed or one the target does not take (`invalid_argument`).
         VersionUnavailableError: A ref's version can no longer be fetched.
         ContractError: A file is not Parquet (`unexpected_response`), or lacks a
             `time_period` or numeric `value` column (`contract_violation`).
@@ -360,7 +366,6 @@ def fetch(
             keeps running on the server, and the same fetch joins it.
         DfoError: The server refused a request.
     """
-    # The session holds the default client open until the fetch returns.
     session = _session()
     return _fetch(
         session.transport,
@@ -377,6 +382,7 @@ def fetch(
         party_totals=party_totals,
         latest=latest,
         strict=strict,
+        on_progress=on_progress,
         timeout=timeout,
     )
 

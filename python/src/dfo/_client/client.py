@@ -1,13 +1,7 @@
 """The client: one connection to the DFO API and its key.
 
-A client asks Search what a question means (`search`), fetches datasets (`fetch`),
-edits a dataset's definition (`edit`), makes versions permanent (`pin`) and links
-to their files (`file_url`), stores cards DFO draws (`cards`), publishes them as
-links (`share`, `snapshot`, `unshare`, `history`), checks which versions DFO holds
-now (`stored_versions`), and looks up names, StatVars and codes (`lookup`).
-`request` reaches any route the client does not wrap. The client owns its
-connection pool: `with_options` returns a copy that shares the pool, and only the
-client that built the pool closes it.
+`with_options` returns a copy that shares the connection pool, and only the client that
+built the pool closes it.
 """
 
 from collections.abc import Mapping, Sequence
@@ -48,6 +42,7 @@ from dfo._datasets.dataset import Dataset
 from dfo._datasets.edits import change_of, edited_datasets
 from dfo._datasets.pin import file_url as pinned_file_url
 from dfo._datasets.pin import pin as pin_versions
+from dfo._datasets.progress import ProgressHandler
 from dfo._datasets.publication import (
     Card,
     ComponentCitation,
@@ -79,8 +74,8 @@ class AsyncClient:
 
     lookup: AsyncLookup
     cards: AsyncCards
-    # The owner the client's hints name for a call they suggest, as in
-    # `client.fetch(spec)`. The default client behind `dfo.fetch` names `dfo`.
+    # The name hints give the client in a call they suggest, as in `client.fetch(spec)`.
+    # The default client behind `dfo.fetch` names `dfo`.
     _caller: ClassVar[str] = "client"
 
     def __init__(
@@ -93,6 +88,7 @@ class AsyncClient:
         max_retries: MaxRetriesArgument = FROM_ENVIRONMENT,
         headers: Mapping[str, str] | None = None,
         header_provider: AsyncHeaderProvider | None = None,
+        cache: bool = True,
     ) -> None:
         """Build the client and resolve its key.
 
@@ -122,6 +118,10 @@ class AsyncClient:
             headers: Headers sent with every API request.
             header_provider: Called before every API request for more headers,
                 such as an identity token.
+            cache: Keep a copy on disk of each version fetched, so a fetch of its
+                ref downloads nothing and works offline. `DFO_CACHE_DIR` names the
+                directory, else the platform's cache directory. False reads and
+                writes none.
 
         Raises:
             InvalidRequestError: The base URL, passed or read from
@@ -132,7 +132,7 @@ class AsyncClient:
                 host that is not loopback (`insecure_transport`), `timeout` is
                 not None or a finite number above 0, `attempt_timeout` not a
                 finite number above 0, the retry count not an integer from 0 to
-                10, or `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an argument
+                10, `cache` not a bool, or `DFO_TIMEOUT` or `DFO_MAX_RETRIES`, read for an argument
                 left out, not seconds above 0 such as `300` or `2.5` or a count
                 from 0 to 10 in digits (`invalid_argument`).
             AuthenticationError: The key lookup failed.
@@ -146,6 +146,7 @@ class AsyncClient:
             headers=headers,
             header_provider=header_provider,
             caller=self._caller,
+            cache=cache,
         )
         self._attach(Session(transport))
 
@@ -298,7 +299,9 @@ class AsyncClient:
         base_year: int | None = None,
         layout: Literal["frame"] | None = None,
         party_totals: bool | None = None,
+        latest: Literal[False, "stored"] = False,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -308,8 +311,9 @@ class AsyncClient:
         target: DatasetRef,
         /,
         *,
-        latest: bool = False,
+        latest: bool | Literal["stored"] = False,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -319,7 +323,9 @@ class AsyncClient:
         target: Recipe,
         /,
         *,
+        latest: Literal[False, "stored"] = False,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -332,6 +338,7 @@ class AsyncClient:
         as_of: Moment | None = None,
         slot: int | None = None,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -350,7 +357,9 @@ class AsyncClient:
         base_year: int | None = None,
         layout: Literal["frame"] | None = None,
         party_totals: bool | None = None,
+        latest: Literal[False, "stored"] = False,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -362,6 +371,7 @@ class AsyncClient:
         /,
         *,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset: ...
 
@@ -380,8 +390,9 @@ class AsyncClient:
         base_year: int | None = None,
         layout: Literal["frame"] | None = None,
         party_totals: bool | None = None,
-        latest: bool = False,
+        latest: bool | Literal["stored"] = False,
         strict: bool = False,
+        on_progress: ProgressHandler | None = None,
         timeout: CallTimeout = CLIENT_TIMEOUT,
     ) -> Dataset:
         """Fetch a dataset's latest version, the exact versions a ref names, or with
@@ -395,15 +406,15 @@ class AsyncClient:
         it as `edit` does, and fetches the dataset the edit stored.
 
         A recipe is stored as a dataset, whose latest version the fetch reads. It
-        takes `strict` and `timeout` alone. The result has an id and versions as any
-        dataset has, so `fetch(result.ref)` reads the same rows again and
-        `fetch(result.ref, latest=True)` the result on newer data.
+        takes `latest="stored"`, `strict`, `on_progress` and `timeout`. The result has
+        an id and versions as any dataset has, so `fetch(result.ref)` reads the same
+        rows again and `fetch(result.ref, latest=True)` the result on newer data.
 
         A share reads the version its slot shows now, or with `as_of` the one it
         showed then, and the Dataset's repr names the share, slot, card title and
-        day. It takes `as_of`, `slot`, `strict` and `timeout`, and refuses the
-        options that narrow a dataset and `latest`; `history(share)` lists what
-        each slot showed.
+        day. It takes `as_of`, `slot`, `strict`, `on_progress` and `timeout`, and
+        refuses the options that narrow a dataset and `latest`; `history(share)`
+        lists what each slot showed.
 
         A cancelled or interrupted fetch leaves its build running on the server,
         and the same fetch joins it.
@@ -448,8 +459,14 @@ class AsyncClient:
                 party once.
             latest: True reads the latest version of each of a ref's datasets
                 in place of the exact versions it names. A dataset id always
-                reads its latest version and refuses it.
+                reads its latest version and refuses it. `"stored"` reads the
+                version DFO stores as the latest of a dataset id, a ref's datasets
+                or a recipe, without waiting for newer data, and `data.stale` says
+                whether a check for some is due. It builds only where DFO stores
+                no version.
             strict: Raise the first dataset warning instead of issuing it.
+            on_progress: Called with a `BuildProgress` every few seconds while DFO
+                builds the version.
             timeout: The longest the fetch takes, in seconds, downloads
                 included. None waits as long as the build takes, which the
                 server always ends. Left out, the client's `timeout` applies,
@@ -458,8 +475,7 @@ class AsyncClient:
                 can cancel it.
 
         Raises:
-            InvalidRequestError: The target is none of the above, or a ref names
-                versions of the API DFO no longer serves; an option is given
+            InvalidRequestError: The target is none of the above; an option is given
                 that the target does not take; `window`, `entities` or `facets`
                 is malformed; `currency` is not three capital letters,
                 `price_basis` or `base_year` comes without it, `"constant"` lacks
@@ -497,6 +513,7 @@ class AsyncClient:
             party_totals=party_totals,
             latest=latest,
             strict=strict,
+            on_progress=on_progress,
             timeout=timeout,
         )
 

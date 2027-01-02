@@ -1,10 +1,3 @@
-"""Tests for the module functions and the default client behind them.
-
-The default client is built on first use, replaced by `configure`, kept with a
-fresh connection pool in a forked child and closed at exit; importing `dfo` reads
-nothing.
-"""
-
 import gc
 import inspect
 import json
@@ -47,7 +40,6 @@ ANSWER = json.loads((DATA.parent / "data-v2/search-1.json").read_text())
 
 @pytest.fixture(autouse=True)
 def fresh_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
-    """Each test starts with no default client and no key."""
     monkeypatch.setattr(_default, "_client", None)
     monkeypatch.setenv("DFO_CREDENTIALS_FILE", str(tmp_path / "none.toml"))
     for name in ("DFO_API_KEY", "DFO_PROFILE", "DFO_OFFLINE"):
@@ -55,7 +47,6 @@ def fresh_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
 
 
 def parameters(function: Callable[..., Any]) -> list[inspect.Parameter]:
-    """A callable's parameters, without `self`."""
     found = list(inspect.signature(function).parameters.values())
     return [parameter for parameter in found if parameter.name != "self"]
 
@@ -101,7 +92,6 @@ def unexpected(request: httpx2.Request) -> httpx2.Response:
 def mock_clients(
     monkeypatch: pytest.MonkeyPatch, servers: dict[str, Callable[..., Any]]
 ) -> list[Client]:
-    """Make the default client serve each base URL from its handler."""
     built: list[Client] = []
     default = _default._DefaultClient
 
@@ -322,10 +312,10 @@ FORK = textwrap.dedent(
 
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
 def test_a_forked_child_keeps_the_configured_client_on_a_fresh_pool() -> None:
-    # A fresh interpreter, since this one runs pyarrow's threads and fork warns.
-    # A proxy in the environment keeps the parent off macOS's system proxy
-    # lookup, which starts threads; the child must build its pool over the same
-    # proxies without looking them up.
+    # A fresh interpreter, since this one runs pyarrow's threads and fork warns. A proxy
+    # in the environment keeps the parent off macOS's system proxy lookup, which starts
+    # threads. The child must build its pool over the same proxies without looking them
+    # up.
     result = subprocess.run(
         [sys.executable, "-W", "error", "-c", FORK],
         capture_output=True,
@@ -375,7 +365,7 @@ LOADED = (
 
 
 def test_importing_dfo_reads_no_file_environment_or_network() -> None:
-    # The modules dfo imports load first, so the traps catch only dfo's own code.
+    # The modules dfo imports load first, so the traps catch only dfo's code.
     loaded = subprocess.run(
         [sys.executable, "-c", LOADED], capture_output=True, check=True, text=True
     ).stdout
@@ -400,7 +390,6 @@ def test_importing_dfo_reads_no_file_environment_or_network() -> None:
 
 
 def test_every_public_name_has_a_known_type() -> None:
-    # Runs pyright's type-completeness check, about a second.
     pyright = Path(sys.executable).with_name("pyright")
     result = subprocess.run(
         [str(pyright), "--verifytypes", "dfo", "--ignoreexternal", "--outputjson"],

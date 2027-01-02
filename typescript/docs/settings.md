@@ -39,6 +39,7 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | The script uses                                                                                             | Change                                                                                                                                                                    |
 | ----------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A base URL that ends in `/api` or `/api/v1`                                                                 | Use the `/v2` URL of the same host, or leave `baseUrl` and `DFO_BASE_URL` unset.                                                                                          |
+| A path in `client.request` | Use the path `/v2` has for it, such as `/datasets/{id}`. Paths resolve under the base URL. |
 | `time_period` as a number                                                                                   | Compare text, as in `row.time_period === "2022"`.                                                                                                                         |
 | `financingProvider_kind` or `financingRecipient_kind`                                                       | Read `financingProvider_party_kind` or `financingRecipient_party_kind`: `party` for one provider or recipient, `total` for a group, `residual` for an unallocated amount. |
 | `currency`, `price_basis` or `base_year` columns                                                            | Read `unit_label`.                                                                                                                                                        |
@@ -48,30 +49,32 @@ From 0.12 the client calls `/v2`, and has no form of the `/api/v1` calls that 0.
 | `specRoles(spec)` as the keys of `entities`                                                                 | Name the roles `provider`, `recipient` or `place`. `origin` and `destination` work too.                                                                                   |
 | `unitConversion(spec)`                                                                                      | Read the alternatives of a part whose `axis` is `unit`, as [Show a reading in another currency](web-apps.md#show-a-reading-in-another-currency) shows.                    |
 | `layout: "long"`                                                                                            | Drop the option. A table has one layout, with names in `_label` columns.                                                                                                  |
-| `onProgress`                                                                                                | Drop the option. The client reports no progress.                                                                                                                          |
-| `latest: "stored"` or `data.freshness`                                                                      | Compare versions with `client.storedVersions`, as [Check for newer data than the build](web-apps.md#check-for-newer-data-than-the-build) shows.                           |
+| The `ProgressEvent` that `onProgress` receives | Read `dataset`, `rowsWritten` and `rowsEstimated` of the `BuildProgress` it receives. |
+| `data.freshness` | Read `data.stale` after a fetch with `latest: "stored"`. |
 | `client.analysis.rank(...)` and the other operations as calls that return a Dataset, with `strict`, `timeout` or `signal` | Import `analysis` from the package and pass the call to fetch, as in `client.fetch(analysis.rank(...))`, with those options on `client.fetch`. [Compute a figure](compute.md) lists the operations. |
 | `recipe(start)` | Start from the dataset, as in `analysis.filter(dataset, …).rank(…)`. `recipe.derive()` gives the request the client sends. |
 | `by` on `rank` or `growth` | Sum first, as in `analysis.aggregate(data, { by: "provider" }).rank()`. Both read the lines their input has. |
 | `how`, `change`, `window`, `per`, `on` or `allowSparseBreakdowns` on an operation | Use `operation` for `how` and `change`, `period` for `window`, `partitionBy` for `per`, `by` for `on`, and `allowSparse`. |
-| `aggregate` without `by` | Pass `by: []` with `period: "all"`, or the columns to keep apart. |
+| `aggregate` without `by` | Pass `by: "period"` for one total a year. `by: []` with `period: "all"` gives one figure for all the years together. |
 | `rank` with `limit: null` or no `limit` | Pass `limit: "all"` to keep every line. The default is 10. |
 | `shareOf(data, total, …)`, `by` and `on` together on it, or `join` without `on` | Pass `total` as an option. `shareOf` takes one `by`, and `match: "keyed"` or `match: "pooled"`. `join` needs `by`. |
 | `data.leftOut` or `data.statVarsSummed` | Read `data.warnings`, whose `params` name the members left out. `data.leftOut` holds series only for a file an earlier release saved. [Read what a step left out](compute.md#read-what-a-step-left-out) shows how. |
 | `client.pin` refusing a computed Dataset | Pin it as any other Dataset. |
 | `lookup.resolve` with one name as text, or with `kinds`, `codeSystem` or `expandMembers` | Pass an array of names alone. `client.lookup.members` lists the members of a group or the codes of a code list. |
 | `match.text`, `match.entity`, `match.candidates` or the status `resolved` | Use `match.name`, `match.node`, `match.choices` and the status `found`. |
-| `match.nearMatches`, or the status `not_found` | Compare `match.status` with `not_held`. DFO suggests no other names. |
+| The status `not_found`                         | Compare `match.status` with `not_held`.                              |
 | `node.dcid`, `node.name` or `node.types` | Use `node.id` and `node.label`. `node.raw` holds the rest. |
 | `asOf` on `lookup.node` | Pass it to `client.lookup.members(id, { asOf })`. |
 | `lookup.catalogue`                                                                                          | Use `client.lookup.statVars()`, which lists every indicator.                                                                                                              |
 | An answer whose `kind` is `catalogue`                                                                       | Check for `declined` with the reason `catalogue_question`.                                                                                                                |
 | `answer.diagnostics`                                                                                        | Drop the read. `answer.raw` holds the response as Search sent it.                                                                                                         |
-| A row's `request`, `measureLabel` or `measureDiffers` in `answer.facts[i].sources`                          | Name the row in `answer.follow`. The other measures of a part are the `alternatives` in its facts whose `relation` is `measure`.                                          |
-| A ref saved from `/api/v1`                                                                                  | Fetch the dataset id the error names, and save the new ref. `DatasetRef.fromJSON` opens the old ref, and `client.fetch` refuses it before any request.                    |
+| The `request` of a row in `answer.facts[i].sources` | Name the row in `answer.follow`. |
+| A ref saved from `/api/v1` | Nothing where DFO kept the version, which it did for those pinned or cited: `client.fetch(ref)` reads it. Any other throws `NotFoundError`, and a computed one `VersionUnavailableError`. `latest: true` reads the newest. Save the ref of what you fetch, which names the ids of `/v2`. |
+| `ref.members[0].spec`, `contentVersion`, `digest`, `parts` or `rendering` | Read `dataset` and `version` on a member of a ref. A member of a Dataset, `data.members[0]`, keeps the old names. |
 | A file `data.save` wrote, or a provenance record                                                            | Nothing. `load`, `Dataset.fromBytes` and `Provenance.fromJSON` read every earlier format.                                                                                 |
 | Answer JSON saved from `/api/v1`                                                                            | Ask the question again. `Answer.fromJSON` throws `FormatError` for formats 1 to 3.                                                                                        |
 | Stored versions saved from `/api/v1`                                                                        | Run `client.storedVersions` again. `StoredVersions.fromJSON` throws `FormatError` for format 1.                                                                           |
+| `client.storedVersions` of a recipe | Fetch the recipe once, and pass the Dataset or its ref. |
 | `client.pin` without a key, or `VersionNotPinnedError` from `client.fileUrl`                                | Sign in with an account key to pin. `fileUrl` links any version, and the link works for as long as DFO holds it.                                                          |
 | `cmp_` cards, or `writeToken` on a card or share                                                            | Make the cards and the share again. They belong to the key or guest token that made them, so send the same key to change them.                                            |
 | `share.dataUrls` read as JSON                                                                               | Read them as CSV.                                                                                                                                                         |
@@ -111,4 +114,4 @@ console.log(String(client), String(quick));
 
 ## Settings of the Python client
 
-The Python client also reads `DFO_OFFLINE` and `DFO_PROGRESS`, for offline use and its search status line. This client ignores them.
+The Python client also reads `DFO_CACHE_DIR`, `DFO_OFFLINE` and `DFO_PROGRESS`, for the versions it keeps on disk, offline use and its search status line. This client keeps nothing on disk and ignores them.

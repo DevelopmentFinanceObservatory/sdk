@@ -1,6 +1,3 @@
-"""The client's own bound on JSON nesting, independent of the C stack, the UTF-8
-JSON it reads, and the RFC 8785 (JCS) text it orders objects by."""
-
 import time
 
 import pytest
@@ -40,8 +37,8 @@ def test_text_within_the_depth_bound_parses(text: str | bytes) -> None:
         "[" * PAST + "]" * PAST,
         b"[" * PAST + b"]" * PAST,
         '{"a":' * AT + "{}" + "}" * AT,
-        # In UTF-16 or UTF-32 an escaped quote would hide the brackets after it
-        # from a scan of the bytes.
+        # In UTF-16 or UTF-32 an escaped quote would hide the brackets after it from a
+        # scan of the bytes.
         ('["\\"",' + "[" * PAST + "]" * PAST + "]").encode("utf-16-le"),
         ('["\\"",' + "[" * PAST + "]" * PAST + "]").encode("utf-32"),
         "[NaN]",
@@ -75,8 +72,8 @@ def test_an_unclosed_string_of_escaped_quotes_is_scanned_in_linear_time() -> Non
     assert time.perf_counter() - start < 1
 
 
-# RFC 8785's own examples, section 3.2.2.3 for numbers and 3.2.3 for member order,
-# where a name outside the Basic Multilingual Plane sorts by its UTF-16 surrogates.
+# RFC 8785's examples, section 3.2.2.3 for numbers and 3.2.3 for member order, where a
+# name outside the Basic Multilingual Plane sorts by its UTF-16 surrogates.
 @pytest.mark.parametrize(
     ("value", "text"),
     [

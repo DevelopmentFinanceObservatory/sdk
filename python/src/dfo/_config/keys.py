@@ -1,7 +1,5 @@
-"""The masked API key type, the key format check and the key lookup order.
-
-The format and the lookup order are the contract's (`contract/rules/README.md`).
-"""
+"""The masked API key type, the key format check and the key lookup order, all as the
+contract has them (`contract/rules/README.md`)."""
 
 import hmac
 import importlib
@@ -51,7 +49,6 @@ _CHECKSUM_LENGTH = 6
 _SHOWN_TAIL = 4
 _COLAB_SECRET = "DFO_API_KEY"
 
-# The warning each way a key breaks the format issues.
 _FORMAT_WARNINGS: dict[KeyFormatProblem, WarningCode[DfoWarning]] = {
     "unknown_prefix": KEY_UNKNOWN_PREFIX,
     "not_base62": KEY_NOT_BASE62,
@@ -60,7 +57,6 @@ _FORMAT_WARNINGS: dict[KeyFormatProblem, WarningCode[DfoWarning]] = {
 
 
 def mask(value: str) -> str:
-    """Return `value` with all but its prefix and last four characters hidden."""
     prefix = value[:_PREFIX_LENGTH] if value.startswith(_PREFIXES) else ""
     rest = value[len(prefix) :]
     tail = rest[-_SHOWN_TAIL:] if len(rest) > 3 * _SHOWN_TAIL else ""
@@ -136,8 +132,8 @@ def _base62(number: int) -> str:
 def check_key_format(key: str) -> KeyFormatProblem | None:
     """Return the first way `key` breaks the DFO key format, or None.
 
-    The check ignores length. After the prefix, the last six characters are the
-    checksum and the rest is the body.
+    The check ignores length. After the prefix, the last six characters are the checksum
+    and the rest is the body.
     """
     if not key.startswith(_PREFIXES):
         return "unknown_prefix"
@@ -152,14 +148,7 @@ def check_key_format(key: str) -> KeyFormatProblem | None:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedKey:
-    """The key a lookup found, and where.
-
-    Attributes:
-        source: The source that won.
-        key: The key, or None for anonymous use.
-        path: The credentials file the key came from, for that source.
-        profile: The profile the key came from, for that source.
-    """
+    """The key a lookup found, or None for anonymous use, and where."""
 
     source: KeySource
     key: ApiKey | None
@@ -212,15 +201,15 @@ def _from_file(path: str, env: Mapping[str, str]) -> ResolvedKey | None:
 def _colab_secret() -> str | None:
     """The Colab secret's value, or None when it is missing or cannot be read.
 
-    Colab raises its own classes for a missing secret and a notebook without
-    access, and others when the lookup itself fails. Each leaves no secret.
+    Colab raises classes that only it defines for a missing secret and for a notebook
+    without access, so every exception is caught.
     """
     if "google.colab" not in sys.modules:
         return None
     try:
         userdata = importlib.import_module("google.colab.userdata")
         value = userdata.get(_COLAB_SECRET)
-    except Exception:  # any failed lookup leaves no secret
+    except Exception:
         return None
     return value if isinstance(value, str) and value else None
 
@@ -288,28 +277,13 @@ def resolve_key(
 ) -> ResolvedKey:
     """Find the key a client sends, from the first source that has one.
 
-    The sources, in order: the `api_key` argument (a key, an `ApiKey`, a callable
-    returning one, or False for anonymous use); `DFO_API_KEY`; the credentials
-    file, profile `DFO_PROFILE` else `default`; a Colab secret named
-    `DFO_API_KEY`; otherwise anonymous. An empty `DFO_API_KEY` counts as unset.
-    A key outside visible ASCII, 0x21 to 0x7E, raises `key_invalid`, naming its
-    source and the position of the first such character. A key that fails the
-    format check warns once per process and is used anyway.
+    The sources, in order: the `api_key` argument (False for anonymous use);
+    `DFO_API_KEY`; the credentials file, profile `DFO_PROFILE` else `default`; a Colab
+    secret named `DFO_API_KEY`; otherwise anonymous. An empty `DFO_API_KEY` counts as
+    unset. A key that fails the format check warns once per process and is used anyway.
 
-    Args:
-        api_key: The client's `api_key` argument.
-        env: The environment, defaulting to this process's.
-        path: The credentials file, defaulting to the contract's path.
-
-    Raises:
-        AuthenticationError: The `api_key` argument is empty (`key_empty`), the
-            argument, or what its callable returns, is not a string or an
-            `ApiKey`, or the key holds a character outside visible ASCII
-            (`key_invalid`), the credentials file is invalid
-            (`credentials_file_invalid`) or cannot be read
-            (`credentials_file_unreadable`), `DFO_PROFILE` names a profile it
-            lacks (`profile_not_found`), or the chosen profile has no key or an
-            empty one (`profile_without_key`).
+    Raises `AuthenticationError` when the argument, the file or the chosen profile gives
+    no usable key.
     """
     resolved = _lookup(api_key, os.environ if env is None else env, path)
     if resolved.key is None:
@@ -339,7 +313,6 @@ class KeyState:
     """The key a transport sends, shared by the copies `with_options` makes."""
 
     def __init__(self, api_key: ApiKeyArgument) -> None:
-        """Resolve the key for `api_key` at build."""
         self._argument = api_key
         self.resolved = resolve_key(api_key)
 

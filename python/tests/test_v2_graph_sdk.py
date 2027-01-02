@@ -1,5 +1,3 @@
-"""The StatVar table's cross-origin download from the graph routes."""
-
 import anyio
 import httpx2
 import pytest
@@ -35,8 +33,8 @@ async def test_the_signed_statvar_download_keeps_the_api_key_on_the_gateway():
 async def test_the_statvar_table_survives_a_dropped_download_and_is_decoded_once(
     monkeypatch,
 ):
-    """Two calls at once share a download whose first try drops, and a later
-    download of the same bytes takes the table already decoded."""
+    """Two calls at once share a download whose first try drops, and a later download of
+    the same bytes takes the table already decoded."""
     asked, downloads, decoded = [], [], []
     read = lookups.read_stat_var_table
     monkeypatch.setattr(

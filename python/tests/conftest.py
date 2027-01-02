@@ -1,14 +1,5 @@
-"""Bring `contract/` to the commit `contract/SOURCE` names before any test reads it,
-keep `DFO_BASE_URL` out of every test not marked `live`, and `DFO_TIMEOUT` and
-`DFO_MAX_RETRIES` out of every test.
-
-Every reply the client receives in a test not marked `live` for a `/v2`, `/v` or
-`/internal` path is checked against the strict contract (`tests/_replies.py`).
-`DFO_REPLY_CHECK` selects the mode: `off`; `report`, which appends each test's
-violations as JSON lines to the file `DFO_REPLY_CHECK_REPORT` names and fails
-nothing; `enforce`, the default, which fails each test with violations at
-teardown and also writes the report when `DFO_REPLY_CHECK_REPORT` is set.
-"""
+"""Fetch `contract/` before any test reads it, keep the shell's `DFO_*` settings out of
+the tests, and check every reply a test serves."""
 
 import json
 import os
@@ -36,18 +27,26 @@ except ValueError as error:
 def no_base_url_from_the_environment(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep a `DFO_BASE_URL` set for the live tests away from every other test,
-    since a client built with no base URL reads it."""
+    """A client built with no base URL reads `DFO_BASE_URL`, which only the live tests
+    may use."""
     if request.node.get_closest_marker("live") is None:
         monkeypatch.delenv("DFO_BASE_URL", raising=False)
 
 
 @pytest.fixture(autouse=True)
 def no_limits_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep a `DFO_TIMEOUT` or `DFO_MAX_RETRIES` in the shell away from the
-    tests, since a client built without the argument reads it."""
+    """A client built without the argument reads these from the shell."""
     monkeypatch.delenv("DFO_TIMEOUT", raising=False)
     monkeypatch.delenv("DFO_MAX_RETRIES", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def a_cache_of_its_own(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep each test's copies of versions out of the user's cache and the other
+    tests'."""
+    monkeypatch.setenv("DFO_CACHE_DIR", str(tmp_path_factory.mktemp("cache")))
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -70,7 +69,6 @@ def pytest_configure(config: pytest.Config) -> None:
 def served_replies_follow_the_contract(
     request: pytest.FixtureRequest,
 ) -> Iterator[None]:
-    """Check the replies the test serves; report or fail on violations."""
     collector = _replies.COLLECTOR
     exempt: set[str] = set()
     for marker in request.node.iter_markers(OFF_CONTRACT):

@@ -1,48 +1,21 @@
 """Refuse a release that production would break on a common call.
 
-This script runs the Python client against the default base URL, which is production's
-`/v2` through the public website, with no key:
-
-1. A default fetch of a searched reading returns rows. A failure means production could
-   not be reached or did not answer the control question, and the release stops.
-2. The version's file, at the link `file_url` gives, read with a plain HTTP client, with
-   no key, following redirects: a Parquet file with the member's row count.
-3. Party totals. Aid to Ethiopia from each donor, fetched with `party_totals=True`, holds
-   group totals beside single donors. With `party_totals=False` it holds fewer of those
-   rows, and every row that is no total.
-4. A structured search by two series codes, for one destination, over 2015 to 2023,
-   answers both parts definitely with no gap, and its fetch returns rows.
-5. A ranking of three donors' aid to three recipients in 2023, by
-   `dfo.fetch(dfo.analysis...)`. A control rank of the top two pairs runs first, then
-   the top two donors per recipient with `partition_by="recipient"`. The partitioned
-   rank must keep, for each recipient, the donors an independent rank of the rows of the
-   same version keeps: the two donors with the largest total in 2023, and every donor
-   tied with the second.
-6. The StatVar list. `lookup.stat_vars()` returns a complete list with rows, and a filter
-   on a source its first row names returns rows.
-7. Name lookup. `lookup.resolve` finds two countries by name, and names one it does
-   not hold.
-8. Following a source. A search for German ODA to Kenya answers with a part that offers
-   another source row, and `answer.follow` with that row's key returns a new answer
-   whose part reads from the followed source.
-9. A share. A card of the control's data is published on a live page, which a client with
-   no key reads back at the control's version. The page is then withdrawn. DFO gives a
-   page an owner who can withdraw it only when a key makes it, so this check needs a key
-   in `DFO_PREFLIGHT_API_KEY`, and without one the script prints that it did not run.
-
     cd python && uv run python ../scripts/release_preflight.py [--base-url URL] [--apis PATH]
 
-Release CI passes --apis with full history to verify the deployed revision, which the
-`x-dfo-commit` header of the service document, `GET /v2`, names.
+The checks run the Python client against the default base URL, production's `/v2`
+through the public website, with no key. `--base-url` names another deployment.
+`--apis`, a checkout with full history, also checks the deployed revision, which the
+`x-dfo-commit` header of `GET /v2` names.
 
-`--base-url` runs the checks against another deployment, such as the dev website's `/v2`,
-in place of production. A non-empty `DFO_E2E_ID_TOKEN`, a Google ID token, goes out as
-`X-Serverless-Authorization`, as the e2e journeys send it to a private Cloud Run URL, on
-the client's requests and on the file read while it stays on the API's origin. A redirect
-to another origin, such as a signed storage URL, goes without it.
+The share check needs a key in `DFO_PREFLIGHT_API_KEY`, because a page has an owner who
+can withdraw it only when a key makes it. Without one the script prints that the check
+did not run.
 
-It exits 0 when every check that ran passes, and 1 otherwise, with the reason and the
-class of any error the client raised.
+A non-empty `DFO_E2E_ID_TOKEN`, a Google ID token, goes out as
+`X-Serverless-Authorization`, which a private Cloud Run URL needs. A redirect to another
+origin, such as a signed storage URL, goes without it.
+
+It exits 0 when every check that ran passes, and 1 otherwise, with the reason.
 """
 
 import argparse
@@ -96,12 +69,10 @@ SHARE_REFUSED = "production does not serve a share"
 
 
 class PreflightError(Exception):
-    """A check failed. The message says what production does not do."""
+    pass
 
 
 def check_default_fetch(client: Client) -> tuple[Dataset, Member]:
-    """The control question's dataset and its one member, once a default fetch returns
-    rows."""
     try:
         data = client.search(QUESTION).fetch()
     except DfoError as error:
@@ -121,7 +92,8 @@ def check_default_fetch(client: Client) -> tuple[Dataset, Member]:
 
 
 def check_party_totals(client: Client) -> None:
-    """Fetch one flow with its group totals kept and left out, and compare the rows."""
+    """`party_totals=False` must leave out group totals and keep every row that is no
+    total."""
     try:
         answer = client.search(TOTALLED)
         kept = donor_rows(answer.fetch(party_totals=True).to_arrow())
@@ -148,17 +120,11 @@ def check_party_totals(client: Client) -> None:
 
 
 def donor_rows(table: pa.Table) -> set[tuple[str, str, str, str]]:
-    """Each row's donor kind, donor, series and period.
-
-    Raises:
-        KeyError: `table` lacks one of the columns, named in the error.
-    """
     columns = [DONOR_KIND, DONOR, "stat_var", "time_period"]
     return {tuple(row.values()) for row in table.select(columns).to_pylist()}
 
 
 def check_structured_search(client: Client) -> None:
-    """Search two series codes for one destination and fetch the rows."""
     try:
         answer = client.search(
             codes=CODES,
@@ -184,8 +150,6 @@ def check_structured_search(client: Client) -> None:
 def check_file_route(
     client: Client, member: Member, rows: int, headers: dict[str, str]
 ) -> None:
-    """Read the member's file with no key and compare its row count. `headers`
-    carries the ID token a private Cloud Run URL needs, and is empty otherwise."""
     try:
         url = httpx2.URL(client.file_url(member))
     except DfoError as error:
@@ -217,8 +181,8 @@ def check_file_route(
 def on_origin(
     origin: httpx2.URL, headers: Mapping[str, str]
 ) -> Callable[[httpx2.Request], None]:
-    """A request hook that drops `headers` from any request off `origin`'s
-    scheme, host and port, so a redirect carries no ID token to storage."""
+    """A request hook that drops `headers` off `origin`, so a redirect takes no ID token
+    to storage."""
 
     def drop_off_origin(request: httpx2.Request) -> None:
         url = request.url
@@ -234,11 +198,9 @@ def on_origin(
 
 
 def check_partitioned_rank(client: Client) -> None:
-    """Rank donor and recipient pairs overall, then donors per recipient, and compare
-    the second with a rank of the same version's rows made here."""
     try:
         data = client.search(RANKED).fetch(party_totals=False)
-        # The ref names the version, so DFO ranks the rows this script holds.
+        # The ref names the version, so DFO ranks the rows this script has.
         totals = analysis.aggregate(data.ref, by=["provider", "recipient"])
         control = client.fetch(totals.rank(period=RANKED_YEAR, limit=2))
     except DfoError as error:
@@ -278,7 +240,6 @@ def check_partitioned_rank(client: Client) -> None:
 
 
 def check_stat_vars(client: Client) -> None:
-    """List every StatVar, then the StatVars of one source the list names."""
     try:
         listed = client.lookup.stat_vars()
         table = listed.to_arrow()
@@ -302,7 +263,6 @@ def check_stat_vars(client: Client) -> None:
 
 
 def check_names(client: Client) -> None:
-    """Look up two countries and a name no source holds."""
     try:
         matches = client.lookup.resolve(*NAMES, NOT_A_NAME)
     except DfoError as error:
@@ -323,8 +283,6 @@ def check_names(client: Client) -> None:
 
 
 def check_follow(client: Client) -> None:
-    """Follow the first source row a part offers and require an answer whose
-    part at the same index has a definite reading from that source."""
     try:
         answer = client.search(FOLLOWED)
         offered = [
@@ -368,7 +326,6 @@ def check_follow(client: Client) -> None:
 
 
 def check_share(client: Client, owner: Client, data: Dataset) -> None:
-    """Publish a card of `data` as `owner`, read it back as `client`, and withdraw it."""
     try:
         share = owner.share(owner.cards.table(data), latest=True)
         try:
@@ -387,12 +344,9 @@ def check_share(client: Client, owner: Client, data: Dataset) -> None:
 
 
 def expected_donors(table: pa.Table, *, year: int, limit: int) -> dict[str, set[str]]:
-    """The donors each recipient's top `limit` holds, from the unranked rows
-    `table`: each donor's total in `year`, largest first, with every donor tied
-    with the last place kept, as the engine keeps them.
+    """The donors in each recipient's top `limit` for `year`, from unranked rows.
 
-    Raises:
-        KeyError: `table` lacks a column the rank reads, named in the error.
+    Every donor tied with the last place is kept, as the engine keeps them.
     """
     totals: dict[str, dict[str, float]] = {}
     for row in table.select([RECIPIENT, DONOR, "time_period", "value"]).to_pylist():
@@ -412,7 +366,6 @@ def expected_donors(table: pa.Table, *, year: int, limit: int) -> dict[str, set[
 
 
 def kept_donors(table: pa.Table) -> dict[str, set[str]]:
-    """The donors a server's partitioned rank returned for each recipient."""
     if RECIPIENT not in table.column_names or DONOR not in table.column_names:
         return {}
     kept: dict[str, set[str]] = {}
@@ -428,9 +381,7 @@ def describe(kept: Mapping[str, set[str]]) -> str:
 
 
 def request_headers(token: str | None) -> dict[str, str]:
-    """The headers on every request to production. The User-Agent names this
-    job and the SDK version being released, so the API's logs can tell the
-    release check from outside users."""
+    """The User-Agent lets the API's logs tell the release check from outside users."""
     headers = {"User-Agent": f"dfo-release-check/{__version__}"}
     if token:
         headers["X-Serverless-Authorization"] = f"Bearer {token}"
@@ -438,7 +389,7 @@ def request_headers(token: str | None) -> dict[str, str]:
 
 
 def check_deployment(apis: Path, response: httpx2.Response) -> None:
-    """Require the actual deployed build to include the SDK contract."""
+    """Require the deployed build to include the SDK contract."""
     revision = response.headers.get("x-dfo-commit", "")
     if response.status_code != 200 or not re.fullmatch(r"[a-f0-9]{7,40}", revision):
         raise PreflightError("Cannot establish the deployed API commit")
@@ -460,8 +411,8 @@ def main() -> int:
     arguments = parser.parse_args()
     token = os.environ.get("DFO_E2E_ID_TOKEN")
     headers = request_headers(token)
-    # api_key=False skips DFO_API_KEY and the credentials file, so the run is
-    # anonymous on every machine.
+    # api_key=False skips DFO_API_KEY and the credentials file, so the run is anonymous
+    # on every machine.
     with Client(api_key=False, base_url=arguments.base_url, headers=headers) as client:
         try:
             if arguments.apis:

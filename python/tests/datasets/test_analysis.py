@@ -1,5 +1,5 @@
-"""The recipes of `dfo.analysis`: the request each sends, checked against
-`tests/rules/derive.json`, which both clients read, and what the client refuses."""
+"""The requests are checked against `tests/rules/derive.json`, which both clients
+read."""
 
 import copy
 import json
@@ -25,8 +25,6 @@ from tests._datasets import (
     dataset,
     other_member,
     recorded_member,
-    saved_v1,
-    v1_ref,
 )
 from tests._replies import STRICT_CONTRACT
 
@@ -36,7 +34,6 @@ FIXED = DatasetRef((VersionRefMember(A, "cv_" + "1" * 32),))
 KENYA = "country/KEN"
 YEARLY = a.aggregate(A, by=["provider", "period"])
 
-# Each case of the file as a caller writes it.
 RECIPES: dict[str, Recipe] = {
     "filter keep": a.filter(A, keep={"recipient": KENYA}),
     "filter keep of two ids": a.filter(A, keep={"recipient": [KENYA, "country/GHA"]}),
@@ -113,7 +110,6 @@ RECIPES: dict[str, Recipe] = {
         a.aggregate(B, by=["place", "period"]),
         by={"recipient": "place"},
     ),
-    # The step both sides read is built twice, and sent once.
     "one recipe read twice": a.share_of(
         YEARLY.rank(limit=5),
         a.aggregate(A, by=["provider", "period"]),
@@ -153,12 +149,19 @@ def test_each_body_is_a_dataset_the_contract_takes(name: str) -> None:
     ).validate({"derive": cases()[name]})
 
 
-def test_a_dataset_is_read_live_and_its_ref_fixed() -> None:
+def test_a_dataset_and_its_ref_are_read_at_the_version_they_hold() -> None:
     data = dataset()
-    assert a.rank(data).derive()["inputs"] == {"in0": SPEC_ID}
-    assert a.rank(data.ref).derive()["inputs"] == {
-        "in0": {"dataset": SPEC_ID, "version": VERSION}
-    }
+    held = {"in0": {"dataset": SPEC_ID, "version": VERSION}}
+    assert a.rank(data).derive()["inputs"] == held
+    assert a.rank(data.ref).derive()["inputs"] == held
+    assert a.rank(data.members[0].spec).derive()["inputs"] == {"in0": SPEC_ID}
+
+
+@pytest.mark.parametrize("name", ["to_pandas", "to_arrow", "save"])
+def test_a_recipe_names_the_call_that_gives_its_data(name: str) -> None:
+    with pytest.raises(AttributeError, match=r"dfo\.fetch\(recipe\)"):
+        getattr(a.rank(A), name)
+    assert not hasattr(a.rank(A), "nothing")
 
 
 KEN = Node(KENYA, "place", "Kenya", "base")
@@ -208,8 +211,6 @@ def test_keep_takes_what_a_lookup_returns() -> None:
             lambda: a.rank(build_dataset([recorded_member(), other_member()]).ref),
             "2",
         ),
-        (lambda: a.rank(v1_ref()), "/api/v1"),
-        (lambda: a.rank(saved_v1("rank")), "/api/v1"),
     ],
 )
 def test_a_malformed_calculation_is_refused_when_it_is_written(
