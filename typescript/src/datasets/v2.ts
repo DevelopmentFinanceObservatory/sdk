@@ -684,7 +684,7 @@ export function checkIds(datasetId: unknown, version: unknown): void {
     (CONTENT_VERSION.test(version) || (OPS_ID.test(datasetId) && DERIVED_VERSION.test(version)));
   if (version !== undefined && !named) {
     throw clientError("invalid_argument", {
-      detail: `A /v2 version is a cv_ id, not ${JSON.stringify(version)}.`,
+      detail: `A /v2 version is a cv_ id, or an ocv_ id of an ops_ dataset, not ${JSON.stringify(version)}.`,
     });
   }
 }
